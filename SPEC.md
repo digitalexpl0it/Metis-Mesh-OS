@@ -1,0 +1,263 @@
+# Metis Mesh OS — Master Firmware Specification
+
+**Target Hardware:** LILYGO T-Deck Plus (`ESP32-S3FN16R8`, 16 MB Flash, 8 MB PSRAM, SX1262 LoRa, ST7789 320×240 IPS LCD, GT911 Capacitive Touch, BlackBerry Q10 I2C Keyboard, Hall-Effect Trackball, MIA-M10Q / L76K GNSS, MAX98357A I2S Speaker, microSD)  
+**Design Language:** BlackBerry 10 (Q10 Lock Screen) + Ripe Launcher Desktop (3-Zone Action Bar, Live Mesh KPI/Graph Viewport, Horizontally Scrollable Bottom Dock & Swipe-Up Full App Drawer)  
+**Feature Reference:** MeshCore protocol & companion capabilities inspired by [`ALLFATHER-BV/wadamesh`](https://github.com/ALLFATHER-BV/wadamesh), re-architected from scratch in bare-metal Rust + Slint for lower latency, smaller footprint, cleaner visual polish, and longer battery life.
+
+---
+
+## 1. Tech Stack & Build Constraints
+
+- **Language & Runtime:** `no_std` + `alloc` Rust using `esp-hal` + `embassy-executor` (async interrupt-driven dual-core tasks, zero FreeRTOS / ESP-IDF bloat).
+  - **PSRAM Allocator:** Configure `esp-alloc` with an 8 MB PSRAM heap region for Slint `VecModel`s, map tile LRU cache, and optional offline city boundary polygons; keep hot ISR/radio/SPI buffers in internal SRAM.
+- **UI Framework:** `slint` (`no_std`, `renderer-software`) compiled via `slint-build` with `EmbedForSoftwareRenderer`, subsetted anti-aliased bitmap fonts, and monochrome SVGs colorized at runtime via Slint's `colorize` property.
+- **Display Driver:** `mipidsi` driving the ST7789 over 40 MHz DMA SPI in **16-bit `Rgb565`** with ordered dithering and zero-copy scanline / dirty-rectangle pushes.
+- **LoRa Radio:** `lora-phy` driving the SX1262 transceiver (with 1.8 V TCXO on DIO3), layered under a dedicated `no_std` MeshCore protocol engine (Ed25519 identity/signatures, X25519/AES-128-ECB/HMAC-SHA256 MeshCore packet crypto, flood & direct-path routing).
+- **Storage & Filesystem:** `embedded-sdmmc` (FAT32 / exFAT) for microSD map packs, logs, and transfers; internal flash NVS/LittleFS partition (preserved across OTA/flashing) for Ed25519 identity key, contacts, channels, regions, and settings. All persistent writes use atomic temp-file + rename commits so sudden power loss never corrupts state.
+- **Size & Speed Optimization (T-Deck Plus Tuned):**
+  - **Minimal Flash Footprint:** Release profile configured with `opt-level = "z"` (or `"s"` if benchmarks show tighter hot loops), `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = "symbols"`, and `default-features = false` across all crates so zero unused peripherals, codecs, or UI widgets compile in. Avoid `core::fmt` formatting bloat on the firmware target (use compact fixed-buffer integer/ASCII formatters and `defmt` behind a dev feature flag).
+  - **Subsetted Assets:** Embed only the exact Unicode glyph ranges needed per font size (e.g., digits + `:` + `AM/PM` only for the `54px` Q10 lock clock; ASCII + core symbols for UI fonts) and compact monochrome SVG icons colorized at runtime.
+  - **Hardware-Specific Speed (ESP32-S3):** Place time-critical ISRs (trackball dual-edge handlers, SPI DMA callbacks) and inner RGB565 scanline/tile blitters in internal SRAM/IRAM (`#[ram]`), use double-buffered DMA scanlines to overlap CPU rendering with 40 MHz SPI transfers, and target Xtensa ESP32-S3 (`-C target-cpu=esp32s3`) with `no_std` zero-allocation hot paths.
+  - **Zero-Panic Runtime:** Zero `unwrap()` / `expect()` in runtime loops; all hardware/I2C/SPI/SD/radio errors must degrade gracefully with user-visible diagnostics.
+
+---
+
+## 2. Exact Hardware Pinout & Bus Topology (T-Deck Plus)
+
+Strictly adhere to the verified LILYGO T-Deck Plus hardware mapping:
+
+### Power, Battery & Boot Sequencing
+- **Peripheral Power Rail (`BOARD_POWERON`):** `GPIO10` (`Output`). **Must be driven `HIGH` first at boot**, followed by a **`100 ms` stabilization delay**, before initializing I2C, SPI, LCD, touch, keyboard, trackball, SD, or LoRa. (Required on battery power; safe on USB.)
+- **Battery Voltage ADC:** `GPIO4` (100kΩ / 100kΩ 1:2 voltage divider — multiply ADC reading by `2.0`). Smooth with a rolling median/EMA filter and map LiPo discharge curve (`3.30 V – 4.20 V`) to percentage. (No hardware fuel gauge.)
+- **Debug Console:** Use native **USB Serial/JTAG** (`GPIO19` / `GPIO20`) for logging/defmt. Do **not** attach UART0 console to `GPIO43`/`GPIO44` (reserved for GNSS).
+- **Strapping Pins (handle carefully):** `GPIO0` (Trackball Click / BOOT), `GPIO3` (Trackball Up), `GPIO45` (LoRa DIO1), `GPIO46` (Keyboard INT — never drive `HIGH` during reset).
+
+### Shared SPI Bus (`SPI2`)
+- **Bus Pins:** `SCK = GPIO40`, `MOSI = GPIO41`, `MISO = GPIO38`.
+- **Chip Selects (keep all inactive CS lines `HIGH` before any transaction):**
+  - **ST7789 LCD:** `CS = GPIO12`, `DC = GPIO11`, no hardware RST pin. Color inversion **ON**, post-2024-07-26 LilyGO ST7789 init sequence, landscape `320×240`, **40 MHz** SPI clock.
+  - **SX1262 LoRa:** `CS = GPIO9`, `BUSY = GPIO13`, `RST = GPIO17`, `DIO1 = GPIO45`. **≤ 16 MHz** SPI clock; configure **1.8 V TCXO** via DIO3 (`tcxo_ctrl`).
+  - **microSD Slot:** `CS = GPIO39`. Init at `400 kHz`, step up to `16–20 MHz` after card init.
+- **Arbitration:** Share `SPI2` via `embassy-embedded-hal` async `SpiDevice` mutexes (`Mutex<NoopRawMutex, ...>` or `CriticalSectionRawMutex` only for handle handoff, never holding a critical section across DMA transfers). Complete SD tile reads into PSRAM before initiating LCD frame flushes.
+
+### Display Backlight (AW9364 16-Step Pulse Driver — NOT PWM)
+- **Pin:** `GPIO42` (`Output`).
+- **Protocol:** Hardware uses an AW9364-style 16-step single-wire pulse counter (`0` = off, `1..=16` = brightness steps):
+  - **Turn Off:** Drive `GPIO42` `LOW` for **`≥ 3 ms`**.
+  - **Turn On / Step:** From off, drive `HIGH` (starts at step `16` after `30 µs`), then emit `N` short `LOW -> HIGH` pulses (`~2 µs` each) to step down to the desired level (`1..=16`).
+  - Track the current step in firmware state (the chip has no readback). Do **not** drive `GPIO42` with LEDC PWM.
+
+### Shared I2C Bus (`I2C0` at `400 kHz`)
+- **Bus Pins:** `SDA = GPIO18`, `SCL = GPIO8`.
+- **GT911 Capacitive Touch:** Address `0x5D` (fallback `0x14`), `TOUCH_INT = GPIO16`.
+- **BlackBerry Q10 Keyboard (ESP32-C3 Coprocessor):** Address `0x55`, `KEY_INT = GPIO46`.
+  - Read 1 byte for ASCII key press (`0x0D` Enter, `0x08` Backspace, etc.).
+  - Keyboard Backlight Control: Write `[0x01, duty]` (`duty: 0..=255`) to set brightness immediately; write `[0x02, duty]` (`30..=255`) to configure `Alt+B` default brightness. (`AUTO` mode is implemented in host firmware by syncing keyboard backlight to screen awake/sleep/dim state.)
+- **ES7210 Microphone Codec (Reserved):** Address `0x40` on `I2C0`, I2S pins `MCLK = GPIO48`, `LRCK = GPIO21`, `SCK = GPIO47`, `DIN = GPIO14`. Reserved — do not repurpose these pins.
+
+### Trackball (Hall-Effect + Mechanical Center Switch)
+All configured as `Input` with `Pull::Up` (after boot for `GPIO0`):
+- `UP = GPIO3`
+- `DOWN = GPIO15`
+- `LEFT = GPIO1`
+- `RIGHT = GPIO2`
+- `CLICK = GPIO0` (Active `LOW` mechanical switch)
+
+### GNSS & Audio Peripherals
+- **GNSS UART (`UART1`):** ESP `TX = GPIO43`, ESP `RX = GPIO44`. Supports **u-blox MIA-M10Q** (default `38400` baud) and **L76K** (`9600` baud) via auto-baud NMEA detection at startup.
+- **Speaker (MAX98357A I2S Amp):** `WS = GPIO5`, `BCK = GPIO7`, `DOUT = GPIO6`. Used for subtle notification chimes (DM, `@mention`, channel msg, ACK) — muted completely when **DND** is active.
+
+---
+
+## 3. Dual-Core Task Architecture & Input Subsystem
+
+### Core Allocation (ESP32-S3 Dual-Core LX7)
+- **Core 0 (I/O, Input & Comms):**
+  - Embassy async tasks for Trackball dual-edge capture, GT911 touch I2C reads, Q10 keyboard (`0x55`), SX1262 LoRa TX/RX & MeshCore router, GNSS NMEA parser, Battery ADC monitor, and optional Wi-Fi/BLE tasks.
+  - Pushes normalized input events into a lock-free `embassy_sync::channel::Channel<CriticalSectionRawMutex, InputEvent, 32>`.
+- **Core 1 (Slint UI & DMA Display):**
+  - Drains `InputEvent`s at the start of every `slint::platform::run_event_loop()` iteration, dispatches `WindowEvent`s to `MinimalSoftwareWindow`, runs `slint::platform::update_timers_and_animations()`, and flushes dirty rectangles to the ST7789 over DMA SPI.
+
+### High-Precision Trackball Engine (`src/input/trackball.rs`)
+1. **Dual-Edge (`AnyEdge`) Interrupts / Async Edge Tasks:**
+   - Trigger on both rising and falling edges on `GPIO3`, `GPIO15`, `GPIO1`, `GPIO2` (2× tracking resolution).
+   - Minimal handler: apply **`1.5 ms`** per-pin noise-rejection timestamp check and update `TRACKBALL_DX: AtomicI16`, `TRACKBALL_DY: AtomicI16`.
+2. **Mechanical Click Debounce & Jitter Guard:**
+   - Debounce `GPIO0` (`CLICK`) with a **`20 ms`** confirmation window.
+   - **Click-Jitter Guard:** On press (`LOW`), suppress/discard `DX`/`DY` movement for **`80 ms`** around the click so pressing down never scrolls a list before registering selection.
+3. **Frame-Synced Motion Shaping (`drain_trackball_frame()`):**
+   - Called once per Slint frame (`~16–30 ms`), atomically swapping `DX`/`DY` to `0`:
+   - **Dominant-Axis Locking:** If `abs(dy) >= abs(dx) * 2`, set `dx = 0`; if `abs(dx) >= abs(dy) * 2`, set `dy = 0`.
+   - **Non-Linear Velocity Curve & Momentum:**
+     - `1` raw tick → `14 px` (fine single-item step).
+     - `2..=3` ticks → `24 px` / tick.
+     - `4+` ticks → `36 px` / tick + decaying residual velocity over the next `3` frames (`0.5×` decay/frame) for smooth list/chat/dock gliding.
+4. **Context-Aware Slint Event Dispatch:**
+   - **Scroll Mode (Chat / Lists / Maps / Horizontal Dock):** Emit `WindowEvent::PointerScrolled { position, delta_x, delta_y }` targeted at the **active viewport's center** (e.g., `(160, 108)` for the middle viewport, `(160, 216)` for the dock, `(160, 132)` for the expanded drawer) — never blind screen coordinates that could hit the top status bar.
+   - **Focus / Navigation Mode (Menus / Grids / Settings):** Emit discrete `KeyPressed`/`KeyReleased` (`UpArrow`, `DownArrow`, `LeftArrow`, `RightArrow`) with a `65 ms` repeat cooldown, and `Return` (or Back/Home on long-press) on `CLICK`.
+
+### GT911 Capacitive Touch Driver (`src/input/gt911.rs`)
+1. **Boot & Polarity Auto-Detection:**
+   - After `GPIO10` `HIGH` + `100 ms`, probe `0x5D` (fallback `0x14`) by reading Product ID (`0x8140..0x8143`).
+   - Sample `GPIO16` (`TOUCH_INT`) idle polarity at boot; trigger reads on transitions away from idle, with a **`20 ms`** fallback poll while a finger is down so drags never stall.
+2. **Mandatory Status Clear (`0x814E`):**
+   - Read `0x814E`. If `(status & 0x80) != 0`, extract `points = status & 0x0F`.
+   - If `points > 0`, read primary touch point (`0x8150..0x8155`: `x`, `y`, `size`).
+   - **Always write `0x00` to `0x814E`** whenever buffer-ready is set so the GT911 never locks up.
+3. **Landscape Coordinate Mapping (`320×240`):**
+   - Apply X/Y swap and axis inversion matching the ST7789 `MADCTL` landscape orientation; clamp to `0..320` and `0..240`.
+4. **Touch Slop & Lift Debounce:**
+   - **Touch Slop (`7 px` radius):** Record `anchor_pos` on touch down and emit `PointerPressed`. Suppress `PointerMoved` until distance from `anchor_pos` exceeds `7 px`, preventing finger tremor from turning taps into accidental drags in Slint `Flickable` lists.
+   - **Lift Debounce (`2` consecutive empty reads / `~12 ms`):** Only emit `PointerReleased` after `points == 0` is confirmed twice consecutively to eliminate phantom double-taps.
+
+---
+
+## 4. Battery Optimization & Power States
+
+- **Clock Scaling & Light Sleep:**
+  - Run ESP32-S3 at **80 MHz** baseline; boost to **240 MHz** during active UI animations, map blits, or crypto bursts (safely coordinating peripheral clock dividers for SPI/UART).
+  - Enter hardware **Light Sleep** between interrupts when idle, waking on SX1262 `DIO1` (`GPIO45`), GT911 `TOUCH_INT` (`GPIO16`), Keyboard `KEY_INT` (`GPIO46`), Trackball `CLICK` (`GPIO0`), or Embassy timers.
+- **2-Stage Display Timeout:**
+  - **Stage 1 (10 s idle):** Step `GPIO42` backlight down to step `2` (~12%); dim keyboard backlight if in `AUTO` mode.
+  - **Stage 2 (25 s idle):** Send ST7789 `SLPIN` (`0x10`), drive `GPIO42` `LOW` for `3 ms` (backlight off), put GT911 into sleep mode (`0x8040 = 0x05`), turn keyboard backlight off.
+  - **Wake:** Trackball click (`GPIO0`), any Q10 key press, or incoming DM / `@mention` alert (unless DND is enabled).
+- **Radio & Peripheral Gating:**
+  - **Wi-Fi & BLE:** Completely uninitialized at boot (zero RAM/power draw) unless explicitly toggled on by the user.
+  - **GNSS:** Adaptive power management (active NMEA at 1 Hz when moving, sleep/backup mode when stationary or disabled).
+  - **LoRa Battery Saver:** Optional SX1262 Duty-Cycle RX mode when Battery Saver is enabled.
+- **Dirty-Rectangle Rendering:** Lock screen updates clock once per minute (no seconds); Home KPI graphs update only on packet/telemetry delta.
+
+---
+
+## 5. Visual Design & UI Architecture (`320×240` Landscape)
+
+### Visual Theme (BlackBerry 10 + Ripe Dark Glass)
+Designed specifically to look modern, ultra-crisp, and banding-free on a 16-bit `RGB565` IPS display:
+- **Background:** Deep midnight slate (`#0A0F1A` → `#111C30` subtle dithered gradient).
+- **Glass Cards / Overlays:** `#141D2E` with `1px` `#24324A` hairline borders and `6–8px` corner radii.
+- **Typography:** Clean light/thin sans-serif for the Q10 hero clock; crisp regular/semibold sans-serif (`11px`, `12px`, `14px`, `16px`) for UI chrome.
+- **Semantic Accents:** Primary cyan-blue (`#38BDF8`), Unread red (`#EF4444`), `@Mention` gold (`#F59E0B`), Online/Good SNR emerald (`#22C55E`), Muted secondary text (`#94A3B8`).
+
+### A. BlackBerry Q10-Style Lock Screen (`320×240`)
+Matches the Q10 lock screen layout:
+- **Left Translucent Rail (`48×240px`):** Vertical stack of crisp `20×20px` monochrome white icons, each with a red unread dot on its top-right corner and the unread count directly **underneath**:
+  1. Unread DMs
+  2. Unread Channel Messages
+  3. Unread `@Mentions`
+- **Top-Right Status (`y: 8px`):** Compact battery icon + `%` (and subtle LoRa/GPS status dot).
+- **Center-Right Hero (`x: 64px`):**
+  - Thin/light anti-aliased **Time** (`52–56px` font, e.g., `11:16` with smaller `AM/PM` or 24h option).
+  - **Date** directly underneath (`14px` font, e.g., `Mon, Jun 10`).
+  - **Latest Alert / Status Preview** below the date (2 muted lines, mirroring the Q10 "Next event" block — shows latest `@mention`/DM preview or mesh node count; hidden if private-lock is enabled).
+- **Unlock:** Hold Trackball Click (`GPIO0`) for **3 seconds** (displays a translucent 3→2→1 countdown overlay while held; releasing early cancels), or **swipe up** on the touchscreen.
+
+### B. Main OS 3-Zone Desktop (Ripe Launcher Style)
+1. **Top Action Bar (`320×24px`, `y: 0..24`):**
+   - **Left:** Companion/Node name (`12px` semibold) — optionally shows current **Offline City Locator** town name when enabled and a GPS fix is active.
+   - **Right:** Conditional `13×13px` icons for **Wi-Fi**, **Bluetooth**, and **GPS** (completely collapsed/hidden when disabled), followed by **Battery icon + `%`** and **Time**.
+   - **Interaction:** Tap or swipe down to open the **Slide-Down Quick Settings Drawer**.
+2. **Slide-Down Quick Settings Drawer (`320×240px` overlay):**
+   - **Row 1 (4 toggles):** `GPS`, `Wi-Fi`, `Bluetooth`, `Battery Saver`.
+   - **Row 2 (3 toggles):** `DND` (mutes speaker & wake alerts), `KB Light` (cycles `OFF → ON → AUTO` via I2C `0x55` + host policy), `Lock` (immediately locks screen).
+   - **Row 3:** Thick touch-draggable **16-Step Brightness Slider** (`1..16` mapped to `GPIO42` pulse driver).
+   - **Bottom:** Swipe up / close handle.
+3. **Middle Content Viewport:**
+   - **Home View (`320×168px`, `y: 24..192` — Live Mesh Telemetry & KPIs):**
+     - **RX/TX Traffic Sparkline:** Compact bar chart built from lightweight Slint `Rectangle` bars (zero heavy canvas overhead).
+     - **Signal KPIs:** Live **RSSI (dBm)** and **SNR (dB)** signal meters with color-coded quality bands.
+     - **Mesh KPIs:** Active **Nodes / Repeaters Heard**, **LoRa Airtime / Duty-Cycle %**, and **Battery Voltage (`V`)**.
+   - **Active App View:**
+     - Standard apps render in `320×168px` above the dock.
+     - Full-height apps (**Chat**, **Map**) can auto-collapse the bottom dock to reclaim `320×216px` (`y: 24..240`) so the `28px` keyboard composer or map canvas has maximum vertical room; pressing Trackball Click (`GPIO0`) or swiping up from the bottom edge returns to the Dock / Home.
+4. **Ripe-Style Horizontally Scrollable Bottom Dock & Swipe-Up Full App Drawer:**
+   - **Collapsed Dock (`320×48px`, `y: 192..240`):**
+     - Top-center subtle grab handle (`32×3px` pill).
+     - Horizontal `Flickable` strip of circular/pill app icons (`~36×36px` icon inside `50×38px` touch target) with red unread badges. Scrolls smoothly left/right via touch or trackball.
+   - **Swipe-Up Full App Drawer (`320×216px`, `y: 24..240`):**
+     - Swiping up on the dock (or tapping the grab handle) smoothly expands up to the bottom edge of the Top Action Bar.
+     - Scrollable 4-column grid (`74×58px` tiles: `24×24px` icon + `11px` label) containing all apps & tools:
+       - **Chat**, **Contacts**, **Map**, **Nodes / Radar**, **Repeater Admin**, **Regions**, **Radio Presets**, **Wi-Fi Transfer**, **Files / SD**, **GPS Skyplot**, **Diagnostics**, **Settings**.
+     - Swiping down or pressing Trackball Click (`GPIO0`) collapses the drawer back to the dock or returns to Home.
+
+---
+
+## 6. Feature Specifications (MeshCore + WadaMesh Parity, Faster & Cleaner)
+
+### MeshCore Radio, Routing & Companion Protocol
+- **Packet Engine:** Full MeshCore framing, Ed25519 identity keys, direct-path routing with automatic flood fallback & retry policy, duplicate-packet suppression, and hop-count tracking.
+- **Node Adverts & Zero-Hop Discovery:** Manual & periodic node adverts (flood or zero-hop), automatic contact discovery, and contact verification (hex key / QR code display).
+- **Region Discovery & Per-Channel Flood Scopes:**
+  - Zero-hop discovery scan to query nearby repeaters for their allowed public regions (bounded by radio duty-cycle budget).
+  - **Known Regions** registry and per-channel **Region & Scope** override (blank = device default scope).
+- **Repeater & Room Server Admin:** Password-authenticated login to remote MeshCore repeaters/rooms, remote status & telemetry fetch, neighbor inspection, traceroute/path trace, and remote CLI console.
+- **Companion Bridge Mode (Optional):** When BLE or Wi-Fi TCP (or USB bridge) is toggled on, expose the MeshCore companion serial/frame protocol so external mobile/web companion clients can pair if desired.
+
+### Channels & Messaging View
+- **Separated Channels & DMs (No Mixed List):**
+  - The Chat inbox splits cleanly into two tabs — **Channels** (Public `#hashtag`, Private PSK, Room Servers) and **DMs** (Direct Messages) — switched via a **left/right horizontal swipe** across the Chat inbox (or tapping the compact `Channels | DMs` header pills with independent unread counts).
+  - **Hold-and-Swipe-Left to Delete:** Pressing and holding on any Channel or DM row and swiping left reveals a crimson **Delete** action pill on the right (requiring a tap to confirm so normal scrolling or tab-swiping never accidentally deletes a conversation).
+- **Deterministic Avatars & Color Matching:**
+  - Extract the first Unicode grapheme emoji from the sender's name for a `26×26px` circular `AvatarBadge` (fallback to first uppercase ASCII letter).
+  - Hash `node_id % 8` into a fixed 8-color high-contrast dark-UI palette (`#38BDF8`, `#A78BFA`, `#34D399`, `#FB7185`, `#FBBF24`, `#2DD4BF`, `#F97316`, `#818CF8`) to tint the avatar, bubble border, and subtle bubble fill.
+- **Message Metadata & Reactions:** Sender name, body, timestamp + hop count (`16:34 • 2 hops`) or `Sending` / `Sent` / `Delivered` ACK state, plus lightweight emoji **Reactions**.
+- **Smart Interactive Parsing (in Rust on packet receive):**
+  - `@Mentions`: Render `@Name` as an inline rounded pill. If matching local companion name, highlight bubble border in gold (`#F59E0B`), increment lock screen `@mention` badge, and play chime/wake screen (unless DND).
+  - `#Channels`: Tapping a `#channel` tag jumps to or offers to join that hashtag channel.
+  - **Shared Contacts:** Render MeshCore contact shares/URIs as an inline `[ + Add <Name> ]` button that saves to Contacts and updates to `✓ Saved`.
+  - **GPS Coordinates:** Render coordinate strings or position payloads as a `[ 📍 <lat>, <lon> ]` button that jumps to **Map**, drops a pin, and pauses GPS auto-follow.
+- **Input:** Compact `28px` bottom text composer driven directly by the physical Q10 keyboard (no on-screen virtual keyboard).
+
+### Contacts & Nodes View
+- **True Virtualized List (No Artificial UI Cap):** Backed by a PSRAM-allocated Slint `VecModel` rendered inside a virtualized `ListView` (only instantiating the ~5–6 visible rows on screen). Display **all** saved contacts and discovered nodes smoothly with **no arbitrary list truncation** and no `"X nodes left — search to find"` cutoff.
+  - Separate **Saved / Verified Contacts** (persisted in flash/SD) from the **Heard Nodes Cache** (generous PSRAM ring/LRU store, e.g. 500–1,000+ nodes, only evicting the oldest unverified stale entries if memory limits are ever reached).
+- **Zero Scroll-Jump Live Updates:** When new node adverts or messages arrive while the user is browsing Contacts, Nodes, or Chat:
+  - **Never** rebuild/clear the `VecModel` or reset `viewport-y` back to the top.
+  - Perform **in-place row updates** (`Model::set_row_data`) for existing nodes, and defer list re-sorting / top-insertions while the user is actively scrolling (or compensate `viewport-y` by inserted row height) so the user's reading position stays rock-solid. Optionally show a subtle non-blocking `"• 2 new"` pill at the edge if new items are waiting.
+- **Non-Intrusive Notifications (No Disruptive Toasts):**
+  - Incoming node adverts are **silent** (no toast popup).
+  - Incoming DMs / `@mentions` update unread badges on the Top Action Bar, Dock, and Lock Screen (plus optional I2S chime if not in DND) and may display a slim, non-focus-stealing status-bar ticker — **never** a modal/toast overlay that steals touch/trackball focus or resets the active list.
+- Shared deterministic `AvatarBadge` system.
+- Top `34px` bar with **Category Filter** (`All`, `Favorites`, `Companions`, `Repeaters`, `Rooms`) and live **Search Box** driven by typing on the Q10 keyboard (purely as a fast filter, never required to uncover hidden nodes).
+- Tapping a contact opens its DM thread, locates it on the Map, inspects last-heard RSSI/SNR/path, or opens Repeater Admin (for repeaters/rooms).
+
+### High-Speed Offline / Online Map View
+- **Primary Format (`.pack` RGB565 Archive):** Single contiguous indexed binary archive on microSD storing pre-converted raw **16-bit `RGB565`** `256×256` tiles (`128 KB` each) — zero PNG decode latency and zero FAT32 directory lookup lag.
+- **Secondary Compatibility:** Optional support for unpacked `z/x/y.png` directories and **PMTiles v3** archives (`maps/<name>/<name>.pmtiles`) on SD (exFAT supported for archives `> 4 GB`), plus optional **Zoom: map levels only** clamping.
+- **Zoom Pyramid & Overzoom:** Store even zoom levels (`z = 6, 8, 10, 12, 14, 16`) and perform fast nearest-neighbor 2× scaling in PSRAM for intermediate odd levels (`7, 9, 11, 13, 15`) and instant zoom previews while target tiles load asynchronously.
+- **PSRAM Tile Cache:** `1.5 MB` (`12-tile`) LRU cache in 8 MB PSRAM for smooth touch & trackball panning; graceful vector/grid fallback when no SD card or tiles are present.
+- **Live Overlays:** GPS position, heading, remote node pins, and **Auto-Follow** toggle rendered as lightweight Slint overlays. Optional Wi-Fi on-demand tile fetch (auto-cached to SD) when Wi-Fi is enabled.
+
+### GNSS, Time & Offline City Locator
+- **Clock & Timezones:** Sync internal RTC from GNSS / MeshCore time, apply built-in POSIX timezone/DST table, and enforce a monotonic clock floor so timestamps never regress to 1970 across reboots.
+- **GPS Skyplot:** Satellite constellation & per-PRN SNR view in the GPS diagnostics app.
+- **Offline City Locator (Optional):** Load `cities.bin` (US Census TIGER/Line simplified polygons, ≤ 4 MB) in non-blocking slices into PSRAM on first GPS fix; run point-in-polygon check every `10 s` with 2-check hysteresis (`~20 s`) to display current town/city with zero internet or mesh traffic.
+
+### Wi-Fi Transfer, Files & OTA
+- **Wi-Fi Transfer App:** When launched, starts an authenticated local HTTP server with a 6-digit session code so a browser on the same LAN can upload `.pack` / `.pmtiles` map packs, `cities.bin`, or assets directly to microSD (with resume/skip-existing support).
+- **OTA Updates:** Optional HTTP OTA over Wi-Fi using an NVS-preserving partition layout so identity keys, contacts, channels, and Wi-Fi credentials survive firmware upgrades.
+
+---
+
+## 7. Workspace Architecture & Desktop Simulator
+
+Structure the project as a Cargo workspace so the **exact same `.slint` UI and `no_std` core logic** run both in a fast native desktop simulator and on the ESP32-S3 T-Deck Plus without flashing hardware on every iteration:
+
+- `crates/metis-mesh-core` (`no_std` + `alloc`): MeshCore packet framing/crypto, state models, smart message parser (`@mentions`, `#channels`, contact shares, GPS coordinates), deterministic `AvatarBadge` + 8-color palette, and telemetry ring buffers.
+- `crates/metis-mesh-ui`: Shared `320×240` `.slint` UI (Q10 Lock Screen, Ripe Desktop, Quick Settings, Dock/Drawer, Chat, Contacts, Map) compiled with `slint-build`.
+- `crates/metis-mesh-sim` (`std` desktop binary): Native Linux/macOS/Windows simulator rendering the exact `320×240` Slint UI (scaled 2×/3× for crisp desktop viewing):
+  - **Mouse click/drag** → GT911 touch (with the same `7 px` slop and swipe gestures).
+  - **Mouse wheel / Arrow keys / Enter** → Hall-effect trackball scroll, navigation, and `GPIO0` click.
+  - **PC keyboard** → BlackBerry Q10 I2C keyboard input.
+  - **Mock MeshCore Radio Engine** → Injects simulated LoRa RX/TX traffic, RSSI/SNR updates, incoming DMs, `@mentions`, and node adverts so you can verify zero-scroll-jump, lock screen badges, swipe-to-delete, and every screen interactively before touching hardware.
+- `crates/metis-mesh-firmware` (`no_std` ESP32-S3 binary): Links `metis-mesh-core` + `metis-mesh-ui` with `esp-hal`, `embassy`, `mipidsi`, `lora-phy`, `embedded-sdmmc`, and the T-Deck Plus hardware drivers.
+
+---
+
+## 8. Implementation Order
+
+1. **Workspace & Desktop Simulator First (`metis-mesh-core` + `metis-mesh-ui` + `metis-mesh-sim`):** Build the full `320×240` BlackBerry Q10 Lock Screen + Ripe Desktop shell, Quick Settings shade, Home KPI/Graph view, Horizontally Scrollable Dock & Swipe-Up Drawer, Channels/DMs (with left/right tab swipe + hold-swipe-left delete), Virtualized Contacts, and Map preview — runnable immediately in a live desktop window with simulated MeshCore traffic.
+2. **ESP32-S3 HAL & Display Bring-Up (`metis-mesh-firmware`):** Scaffold `esp-hal` + `embassy` dual-core runtime, 8 MB PSRAM allocator, `GPIO10` power-rail sequencing, `GPIO42` 16-step backlight driver, shared `SPI2` async mutexes, `GPIO4` battery ADC, and `slint` software renderer glued to `mipidsi` (`ST7789`).
+3. **Hardware Input Subsystem (`src/input/`):** Implement `mod.rs` (`InputEvent` channel), `trackball.rs` (dual-edge hall sensors, axis-locking, velocity curve, momentum, click-jitter guard), `gt911.rs` (polarity detection, `0x814E` clear, `7 px` slop, lift debounce), Q10 I2C keyboard (`0x55` + backlight commands), and `src/platform/slint_backend.rs`.
+4. **Persistence & Audio:** Implement atomic flash/SD persistence for contacts, channels, messages, and settings, plus MAX98357A I2S alert chimes.
+5. **MeshCore Radio & Protocol:** Integrate `lora-phy` (SX1262 + 1.8 V TCXO), MeshCore crypto/framing/routing, advert/discovery, region discovery & channel flood scopes, and Repeater Admin.
+6. **Map Engine, GNSS & Utilities:** Build the PSRAM tile blitter + `.pack` (and optional PMTiles) SD reader, zoom/overzoom controls, MIA-M10Q/L76K GNSS + Skyplot + Offline City Locator, Wi-Fi Transfer server, and Light Sleep power management.

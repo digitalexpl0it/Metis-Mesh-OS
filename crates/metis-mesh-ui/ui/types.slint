@@ -1,0 +1,76 @@
+export struct ConversationItem {
+    id: int,
+    node-id: int,
+    title: string,
+    avatar: string,
+    accent: color,
+    is-dm: bool,
+    region-scope: string,
+    preview: string,
+    time: string,
+    unread: int,
+    has-mention: bool,
+}
+
+export struct RxHeardEntry {
+    node-name: string,
+    snr: string,
+    positive: bool,
+}
+
+export struct MessageItem {
+    id: int,
+    sender-name: string,
+    avatar: string,
+    accent: color,
+    body: string,
+    timestamp: string,
+    status: string,
+    hops: int,
+    heard-count: int,
+    byte-len: int,
+    rssi: int,
+    snr: string,
+    outgoing: bool,
+    has-self-mention: bool,
+    mention-pill: string,
+    channel-tag: string,
+    contact-share: string,
+    contact-saved: bool,
+    gps-label: string,
+    gps-lat: float,
+    gps-lon: float,
+    reaction: string,
+}
+
+export struct ContactItem {
+    node-id: int,
+    name: string,
+    avatar: string,
+    accent: color,
+    kind-label: string,
+    kind-index: int, // 0=Companion, 1=Repeater, 2=Room
+    favorite: bool,
+    saved: bool,
+    rssi: int,
+    snr: string,
+    hops: int,
+    last-heard: string,
+    has-gps: bool,
+    lat: float,
+    lon: float,
+}
+
+export struct SparkBar {
+    rx: int, // 0..100
+    tx: int, // 0..100
+}
+
+export struct AppShortcut {
+    id: string,
+    label: string,
+    glyph: string,
+    accent: color,
+    badge: int,
+    pinned: bool,
+}

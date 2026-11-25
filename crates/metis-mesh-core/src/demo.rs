@@ -1,0 +1,264 @@
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use crate::models::{
+    ChatMessage, Contact, Conversation, ConversationKind, NodeKind, TelemetrySnapshot,
+};
+
+pub fn initial_telemetry() -> TelemetrySnapshot {
+    TelemetrySnapshot {
+        rssi_dbm: -84,
+        snr_db: 7.5,
+        nodes_heard: 24,
+        repeaters_heard: 6,
+        airtime_pct: 4,
+        battery_mv: 4040,
+        battery_pct: 84,
+        rx_sparkline: vec![18, 35, 22, 60, 48, 75, 40, 30, 52, 85, 64, 42],
+        tx_sparkline: vec![8, 15, 10, 20, 12, 30, 18, 10, 22, 28, 16, 14],
+    }
+}
+
+pub fn initial_conversations() -> Vec<Conversation> {
+    vec![
+        Conversation {
+            id: 1,
+            node_id: 101,
+            title: String::from("#Public"),
+            kind: ConversationKind::Channel,
+            region_scope: String::from("US-West"),
+            last_preview: String::from("🌲 PineRidge: @Metis signal is +9dB here!"),
+            last_time: String::from("11:14"),
+            unread: 3,
+            has_mention: true,
+        },
+        Conversation {
+            id: 2,
+            node_id: 102,
+            title: String::from("#TrailOps"),
+            kind: ConversationKind::Channel,
+            region_scope: String::from("Sierra"),
+            last_preview: String::from("🏔️ SummitR1: Camp coords 38.7521, -121.2880"),
+            last_time: String::from("10:58"),
+            unread: 1,
+            has_mention: false,
+        },
+        Conversation {
+            id: 3,
+            node_id: 103,
+            title: String::from("#Emergency"),
+            kind: ConversationKind::Channel,
+            region_scope: String::from("Default"),
+            last_preview: String::from("Net check complete. All repeaters green."),
+            last_time: String::from("09:15"),
+            unread: 0,
+            has_mention: false,
+        },
+        Conversation {
+            id: 4,
+            node_id: 104,
+            title: String::from("BaseRoom"),
+            kind: ConversationKind::Channel,
+            region_scope: String::from("Local"),
+            last_preview: String::from("Room server synced 14 msgs."),
+            last_time: String::from("Yesterday"),
+            unread: 0,
+            has_mention: false,
+        },
+        Conversation {
+            id: 10,
+            node_id: 201,
+            title: String::from("🌲 PineRidge"),
+            kind: ConversationKind::Dm,
+            region_scope: String::new(),
+            last_preview: String::from("Meet at north trailhead in 20m?"),
+            last_time: String::from("11:15"),
+            unread: 2,
+            has_mention: false,
+        },
+        Conversation {
+            id: 11,
+            node_id: 202,
+            title: String::from("⚡ AlexK"),
+            kind: ConversationKind::Dm,
+            region_scope: String::new(),
+            last_preview: String::from("Shared meshcore://contact/Tahoe_R2"),
+            last_time: String::from("10:42"),
+            unread: 0,
+            has_mention: false,
+        },
+        Conversation {
+            id: 12,
+            node_id: 203,
+            title: String::from("🛰️ NovaMesh"),
+            kind: ConversationKind::Dm,
+            region_scope: String::new(),
+            last_preview: String::from("Copy that, 2 hops via SummitR1."),
+            last_time: String::from("09:50"),
+            unread: 0,
+            has_mention: false,
+        },
+    ]
+}
+
+pub fn initial_messages() -> Vec<ChatMessage> {
+    vec![
+        ChatMessage {
+            id: 1,
+            conversation_id: 1,
+            sender_node_id: 201,
+            sender_name: String::from("🌲 PineRidge"),
+            body: String::from("Morning everyone! Testing 915MHz narrow preset on #Public."),
+            timestamp: String::from("11:08"),
+            hops: 1,
+            outgoing: false,
+            status: String::from("1 hop"),
+            reaction: String::from("👍"),
+        },
+        ChatMessage {
+            id: 2,
+            conversation_id: 1,
+            sender_node_id: 1,
+            sender_name: String::from("Metis"),
+            body: String::from("Loud and clear from Roseville!"),
+            timestamp: String::from("11:10"),
+            hops: 0,
+            outgoing: true,
+            status: String::from("Delivered"),
+            reaction: String::new(),
+        },
+        ChatMessage {
+            id: 3,
+            conversation_id: 1,
+            sender_node_id: 201,
+            sender_name: String::from("🌲 PineRidge"),
+            body: String::from("@Metis signal is +9dB here! Drop pin 38.7521, -121.2880"),
+            timestamp: String::from("11:14"),
+            hops: 2,
+            outgoing: false,
+            status: String::from("2 hops"),
+            reaction: String::new(),
+        },
+        ChatMessage {
+            id: 4,
+            conversation_id: 10,
+            sender_node_id: 201,
+            sender_name: String::from("🌲 PineRidge"),
+            body: String::from("Meet at north trailhead in 20m? Also add meshcore://contact/Tahoe_R2"),
+            timestamp: String::from("11:15"),
+            hops: 1,
+            outgoing: false,
+            status: String::from("1 hop"),
+            reaction: String::new(),
+        },
+    ]
+}
+
+pub fn initial_contacts() -> Vec<Contact> {
+    let mut list = vec![
+        Contact {
+            node_id: 201,
+            name: String::from("🌲 PineRidge"),
+            kind: NodeKind::Companion,
+            favorite: true,
+            saved: true,
+            rssi_dbm: -78,
+            snr_db: 9.2,
+            hops: 1,
+            last_heard: String::from("1m ago"),
+            lat: Some(38.7521),
+            lon: Some(-121.2880),
+        },
+        Contact {
+            node_id: 202,
+            name: String::from("⚡ AlexK"),
+            kind: NodeKind::Companion,
+            favorite: true,
+            saved: true,
+            rssi_dbm: -86,
+            snr_db: 6.5,
+            hops: 1,
+            last_heard: String::from("4m ago"),
+            lat: Some(38.7610),
+            lon: Some(-121.2740),
+        },
+        Contact {
+            node_id: 301,
+            name: String::from("🏔️ SummitR1"),
+            kind: NodeKind::Repeater,
+            favorite: true,
+            saved: true,
+            rssi_dbm: -71,
+            snr_db: 11.0,
+            hops: 0,
+            last_heard: String::from("Just now"),
+            lat: Some(38.8040),
+            lon: Some(-121.2100),
+        },
+        Contact {
+            node_id: 302,
+            name: String::from("📡 FoothillR2"),
+            kind: NodeKind::Repeater,
+            favorite: false,
+            saved: true,
+            rssi_dbm: -94,
+            snr_db: 2.8,
+            hops: 1,
+            last_heard: String::from("6m ago"),
+            lat: Some(38.7120),
+            lon: Some(-121.3120),
+        },
+        Contact {
+            node_id: 401,
+            name: String::from("🏠 BaseRoom"),
+            kind: NodeKind::Room,
+            favorite: true,
+            saved: true,
+            rssi_dbm: -82,
+            snr_db: 8.0,
+            hops: 1,
+            last_heard: String::from("2m ago"),
+            lat: None,
+            lon: None,
+        },
+        Contact {
+            node_id: 203,
+            name: String::from("🛰️ NovaMesh"),
+            kind: NodeKind::Companion,
+            favorite: false,
+            saved: true,
+            rssi_dbm: -98,
+            snr_db: -1.5,
+            hops: 2,
+            last_heard: String::from("12m ago"),
+            lat: Some(38.7390),
+            lon: Some(-121.2510),
+        },
+    ];
+
+    // Populate additional discovered nodes to demonstrate smooth virtualized scrolling
+    // with zero artificial cap or truncation.
+    for i in 1..=36u32 {
+        let kind = match i % 5 {
+            0 => NodeKind::Repeater,
+            4 => NodeKind::Room,
+            _ => NodeKind::Companion,
+        };
+        list.push(Contact {
+            node_id: 500 + i,
+            name: alloc::format!("Node-{:02}", i),
+            kind,
+            favorite: false,
+            saved: i <= 10,
+            rssi_dbm: -80 - (i as i16 % 32),
+            snr_db: 8.0 - (i as f32 * 0.25),
+            hops: (i % 4) as u8,
+            last_heard: alloc::format!("{}m ago", i + 2),
+            lat: None,
+            lon: None,
+        });
+    }
+
+    list
+}

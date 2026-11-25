@@ -1,0 +1,377 @@
+import { Theme } from "theme.slint";
+import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut } from "types.slint";
+import { LockScreen } from "lock_screen.slint";
+import { TopActionBar, QuickSettingsShade } from "top_bar.slint";
+import { HomeKpiView } from "home_kpi.slint";
+import { RipeBottomDock, FullAppDrawer } from "dock_drawer.slint";
+import { ChatView } from "chat_view.slint";
+import { ContactsView } from "contacts_view.slint";
+import { MapView } from "map_view.slint";
+
+export { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut }
+
+export component MetisMeshWindow inherits Window {
+    title: "Metis Mesh OS — T-Deck Plus (320×240)";
+    width: Theme.screen-w;
+    height: Theme.screen-h;
+    background: Theme.bg-deep;
+
+    // Shell state
+    in-out property <bool> locked: true;
+    in-out property <bool> unlock-holding: false;
+    in-out property <int> unlock-secs-left: 3;
+    in-out property <float> unlock-progress: 0.0;
+    in-out property <bool> shade-open: false;
+    in-out property <bool> drawer-open: false;
+    in-out property <string> active-app: "home"; // home, chat, contacts, map, settings, ...
+
+    // Top bar & Lock screen properties
+    in property <string> node-name: "Metis";
+    in property <string> time-str: "11:16";
+    in property <string> ampm-str: "AM";
+    in-out property <bool> use-24h: false;
+    in property <string> date-str: "November 24th, 2026";
+    in property <string> ticker-text: "";
+    in property <int> unread-dms: 2;
+    in property <int> unread-channels: 4;
+    in property <int> unread-mentions: 1;
+    in property <string> latest-rx-source: "#Public";
+    in property <string> latest-rx-sender: "PineRidge";
+    in property <string> latest-rx-body: "Signal is +9dB here!";
+    in property <int> latest-rx-count: 3;
+    in property <bool> latest-rx-is-dm: false;
+
+    // Quick settings state
+    in-out property <bool> gps-on: true;
+    in-out property <bool> wifi-on: false;
+    in-out property <bool> bt-on: false;
+    in-out property <bool> battery-saver: false;
+    in-out property <bool> dnd-on: false;
+    in property <string> kb-light-label: "AUTO";
+    in-out property <int> brightness-step: 12;
+
+    // Telemetry KPIs
+    in property <[SparkBar]> spark-bars;
+    in property <int> rssi-dbm: -84;
+    in property <string> snr-str: "+7.5 dB";
+    in property <int> snr-pct: 78;
+    in property <int> nodes-heard: 24;
+    in property <int> repeaters-heard: 6;
+    in property <int> airtime-pct: 4;
+    in property <int> packets-heard: 142;
+    in property <string> battery-v: "4.04 V";
+    in property <int> battery-pct: 84;
+    in property <string> region-label: "US-West";
+
+    // App models
+    in property <[AppShortcut]> apps;
+    in property <[AppShortcut]> pinned-apps;
+    in property <int> pinned-count: 6;
+    in property <[ConversationItem]> channels;
+    in property <[ConversationItem]> dms;
+    in property <[MessageItem]> messages;
+    in property <[RxHeardEntry]> rx-heard-log;
+    in-out property <int> chat-tab: 0;
+    in-out property <int> open-conversation-id: -1;
+    in property <string> open-conversation-title: "";
+    in property <string> open-conversation-scope: "";
+    in property <[ContactItem]> contacts;
+    in property <int> total-contacts: 0;
+
+    // Map state
+    in-out property <int> map-zoom: 12;
+    in-out property <bool> map-auto-follow: true;
+    in-out property <string> map-pin-label: "Roseville, CA";
+    in-out property <string> map-coords-label: "38.7521, -121.2880";
+
+    // Callbacks wired to Rust core
+    callback trackball-hold-start();
+    callback trackball-hold-end();
+    callback toggle-pin-app(string);
+    callback cycle-kb-light();
+    callback brightness-changed(int);
+    callback open-conversation(int);
+    callback close-conversation();
+    callback delete-conversation(int);
+    callback send-message(string);
+    callback message-action(int, string);
+    callback load-heard-log(int);
+    callback save-shared-contact(int, string);
+    callback open-gps-pin(float, float, string);
+    callback filter-contacts(int, string);
+    callback open-contact-dm(int);
+
+    // Hardware key handling (Trackball Click / Enter / Esc)
+    FocusScope {
+        width: 320px;
+        height: 240px;
+
+        key-pressed(ev) => {
+            if (root.locked && (ev.text == Key.Return || ev.text == " ")) {
+                if (!ev.repeat) {
+                    root.trackball-hold-start();
+                }
+                return accept;
+            }
+            if (!root.locked && ev.text == Key.Escape) {
+                if (root.shade-open) {
+                    root.shade-open = false;
+                } else if (root.drawer-open) {
+                    root.drawer-open = false;
+                } else if (root.active-app == "chat" && root.open-conversation-id >= 0) {
+                    root.close-conversation();
+                } else {
+                    root.active-app = "home";
+                }
+                return accept;
+            }
+            reject
+        }
+
+        key-released(ev) => {
+            if (root.locked && (ev.text == Key.Return || ev.text == " ")) {
+                root.trackball-hold-end();
+                return accept;
+            }
+            reject
+        }
+
+        // Base desktop backdrop (shared with Lock Screen for unified theme / Settings color picker)
+        Rectangle {
+            width: 320px;
+            height: 240px;
+            background: @linear-gradient(155deg, #16335e 0%, #0e2140 52%, #081224 100%);
+            clip: true;
+
+            Rectangle {
+                x: 165px;
+                y: -35px;
+                width: 180px;
+                height: 180px;
+                border-radius: 90px;
+                background: #38bdf822;
+            }
+        }
+
+        // =====================================================================
+        // DESKTOP SHELL (3-Zone Ripe Launcher Layout)
+        // =====================================================================
+        if !root.locked : Rectangle {
+            width: 320px;
+            height: 240px;
+
+            // Zone 1: Top Action Bar (320x24)
+            TopActionBar {
+                x: 0px;
+                y: 0px;
+                title: root.node-name;
+                wifi-on: root.wifi-on;
+                bt-on: root.bt-on;
+                gps-on: root.gps-on;
+                dnd-on: root.dnd-on;
+                battery-pct: root.battery-pct;
+                time-str: root.time-str;
+                ampm-str: root.ampm-str;
+                use-24h: root.use-24h;
+                ticker-text: root.ticker-text;
+                open-shade => {
+                    root.drawer-open = false;
+                    root.shade-open = true;
+                }
+            }
+
+            // Zone 2: Center Content Viewport (y: 24px)
+            if root.active-app == "home" : HomeKpiView {
+                x: 0px;
+                y: Theme.top-bar-h;
+                rssi-dbm: root.rssi-dbm;
+                snr-str: root.snr-str;
+                snr-pct: root.snr-pct;
+                nodes-heard: root.nodes-heard;
+                repeaters-heard: root.repeaters-heard;
+                airtime-pct: root.airtime-pct;
+                battery-v: root.battery-v;
+                region-label: root.region-label;
+                unread-channels: root.unread-channels;
+                unread-dms: root.unread-dms;
+                unread-mentions: root.unread-mentions;
+                open-app(id) => { root.active-app = id; }
+                open-chat-tab(tab) => {
+                    root.chat-tab = tab;
+                    root.open-conversation-id = -1;
+                    root.active-app = "chat";
+                }
+            }
+
+            if root.active-app == "chat" : ChatView {
+                x: 0px;
+                y: Theme.top-bar-h;
+                channels: root.channels;
+                dms: root.dms;
+                messages: root.messages;
+                rx-heard-log: root.rx-heard-log;
+                active-tab <=> root.chat-tab;
+                open-conversation-id <=> root.open-conversation-id;
+                open-conversation-title: root.open-conversation-title;
+                open-conversation-scope: root.open-conversation-scope;
+                channels-unread: root.unread-channels;
+                dms-unread: root.unread-dms;
+                open-conversation(id) => { root.open-conversation(id); }
+                close-conversation => { root.close-conversation(); }
+                delete-conversation(id) => { root.delete-conversation(id); }
+                send-message(txt) => { root.send-message(txt); }
+                message-action(msg-id, act) => { root.message-action(msg-id, act); }
+                load-heard-log(msg-id) => { root.load-heard-log(msg-id); }
+                save-shared-contact(msg-id, name) => { root.save-shared-contact(msg-id, name); }
+                open-gps-pin(lat, lon, label) => { root.open-gps-pin(lat, lon, label); }
+                back-home => { root.active-app = "home"; }
+            }
+
+            if root.active-app == "contacts" : ContactsView {
+                x: 0px;
+                y: Theme.top-bar-h;
+                contacts: root.contacts;
+                total-count: root.total-contacts;
+                filter-changed(cat, q) => { root.filter-contacts(cat, q); }
+                open-dm(node-id) => { root.open-contact-dm(node-id); }
+                locate-on-map(lat, lon, name) => { root.open-gps-pin(lat, lon, name); }
+                back-home => { root.active-app = "home"; }
+            }
+
+            if root.active-app == "map" : MapView {
+                x: 0px;
+                y: Theme.top-bar-h;
+                zoom-level <=> root.map-zoom;
+                auto-follow <=> root.map-auto-follow;
+                pin-label: root.map-pin-label;
+                coords-label: root.map-coords-label;
+                back-home => { root.active-app = "home"; }
+            }
+
+            // Secondary tool screen placeholder (Regions, Repeaters, Transfer, Settings, etc.)
+            if root.active-app != "home" && root.active-app != "chat" && root.active-app != "contacts" && root.active-app != "map" : Rectangle {
+                x: 0px;
+                y: Theme.top-bar-h;
+                width: 320px;
+                height: Theme.viewport-h;
+
+                VerticalLayout {
+                    padding: 14px;
+                    alignment: center;
+                    spacing: 8px;
+
+                    Text {
+                        text: root.active-app;
+                        color: Theme.accent;
+                        font-size: 16px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: "Module scaffolded — ready for MeshCore / HAL wiring.";
+                        color: Theme.text-secondary;
+                        font-size: 10px;
+                        horizontal-alignment: center;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 92px;
+                            height: 26px;
+                            border-radius: 6px;
+                            background: Theme.card-bg;
+                            border-width: 1px;
+                            border-color: Theme.accent;
+                            TouchArea { clicked => { root.active-app = "home"; } }
+                            Text {
+                                text: "◀ Back Home";
+                                color: Theme.text-primary;
+                                font-size: 10px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Zone 3: Ripe Horizontally Scrollable Bottom Dock (Pinned apps, cap 8)
+            // Auto-hides in full-height Chat & Map views to give 216px vertical room.
+            if !root.drawer-open && root.active-app == "home" : RipeBottomDock {
+                x: 0px;
+                y: 192px;
+                apps: root.pinned-apps;
+                active-app: root.active-app;
+                select-app(id) => {
+                    root.active-app = id;
+                    root.drawer-open = false;
+                }
+                expand-drawer => { root.drawer-open = true; }
+            }
+
+            // Swipe-Up Full App Drawer (y: 24px, 320x216)
+            if root.drawer-open : FullAppDrawer {
+                x: 0px;
+                y: Theme.top-bar-h;
+                apps: root.apps;
+                pinned-count: root.pinned-count;
+                select-app(id) => {
+                    root.active-app = id;
+                    root.drawer-open = false;
+                }
+                toggle-pin(id) => { root.toggle-pin-app(id); }
+                close-drawer => { root.drawer-open = false; }
+            }
+
+            // Slide-Down Quick Settings Overlay (320x240)
+            if root.shade-open : QuickSettingsShade {
+                x: 0px;
+                y: 0px;
+                gps-on <=> root.gps-on;
+                wifi-on <=> root.wifi-on;
+                bt-on <=> root.bt-on;
+                battery-saver <=> root.battery-saver;
+                dnd-on <=> root.dnd-on;
+                kb-light-label: root.kb-light-label;
+                brightness-step <=> root.brightness-step;
+                cycle-kb-light => { root.cycle-kb-light(); }
+                brightness-changed(step) => { root.brightness-changed(step); }
+                lock-now => {
+                    root.shade-open = false;
+                    root.drawer-open = false;
+                    root.locked = true;
+                }
+                close-shade => { root.shade-open = false; }
+            }
+        }
+
+        // =====================================================================
+        // BLACKBERRY Q10-STYLE LOCK SCREEN (320x240)
+        // =====================================================================
+        if root.locked : LockScreen {
+            x: 0px;
+            y: 0px;
+            time-str: root.time-str;
+            ampm-str: root.ampm-str;
+            date-str: root.date-str;
+            battery-pct: root.battery-pct;
+            unread-channels: root.unread-channels;
+            unread-dms: root.unread-dms;
+            unread-mentions: root.unread-mentions;
+            latest-rx-source: root.latest-rx-source;
+            latest-rx-sender: root.latest-rx-sender;
+            latest-rx-body: root.latest-rx-body;
+            latest-rx-count: root.latest-rx-count;
+            latest-rx-is-dm: root.latest-rx-is-dm;
+            packets-heard: root.packets-heard;
+            unlock-holding: root.unlock-holding;
+            unlock-secs-left: root.unlock-secs-left;
+            unlock-progress: root.unlock-progress;
+            unlock => {
+                root.unlock-holding = false;
+                root.locked = false;
+            }
+        }
+    }
+}

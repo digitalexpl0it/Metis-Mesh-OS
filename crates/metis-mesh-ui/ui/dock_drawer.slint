@@ -1,0 +1,341 @@
+import { Theme } from "theme.slint";
+import { AppShortcut } from "types.slint";
+import { GrabHandle } from "components.slint";
+
+component AppSvgIcon inherits Image {
+    in property <string> app-id;
+    in property <color> tint: Theme.accent;
+
+    source: app-id == "home"      ? @image-url("../assets/icons/home.svg") :
+            app-id == "chat"      ? @image-url("../assets/icons/channels.svg") :
+            app-id == "contacts"  ? @image-url("../assets/icons/contacts.svg") :
+            app-id == "map"       ? @image-url("../assets/icons/map.svg") :
+            app-id == "nodes"     ? @image-url("../assets/icons/radar.svg") :
+            app-id == "repeaters" ? @image-url("../assets/icons/repeaters.svg") :
+            app-id == "regions"   ? @image-url("../assets/icons/regions.svg") :
+            app-id == "radio"     ? @image-url("../assets/icons/radio.svg") :
+            app-id == "transfer"  ? @image-url("../assets/icons/transfer.svg") :
+            app-id == "files"     ? @image-url("../assets/icons/files.svg") :
+            app-id == "gps"       ? @image-url("../assets/icons/satellite.svg") :
+                                    @image-url("../assets/icons/settings.svg");
+    colorize: root.tint;
+}
+
+export component RipeBottomDock inherits Rectangle {
+    in property <[AppShortcut]> apps;
+    in property <string> active-app: "home";
+    callback select-app(string);
+    callback expand-drawer();
+
+    width: 320px;
+    height: Theme.dock-h;
+    background: #0d1729b8;
+
+    Rectangle {
+        y: 0px;
+        width: 320px;
+        height: 1px;
+        background: #38bdf822;
+    }
+
+    // Grab handle at top center (tap or swipe up to expand full app drawer)
+    Rectangle {
+        x: 90px;
+        y: 0px;
+        width: 140px;
+        height: 12px;
+        TouchArea {
+            property <length> press-y: 0px;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down) {
+                    self.press-y = self.mouse-y;
+                } else if (ev.kind == PointerEventKind.up) {
+                    if (self.press-y - self.mouse-y > 12px) {
+                        root.expand-drawer();
+                    }
+                }
+            }
+            clicked => { root.expand-drawer(); }
+        }
+        HorizontalLayout {
+            alignment: center;
+            padding-top: 4px;
+            GrabHandle {}
+        }
+    }
+
+    // Horizontally scrollable Ripe-style dock: rounded-square translucent black tiles + solid colored SVG icons
+    Flickable {
+        x: 0px;
+        y: 10px;
+        width: 320px;
+        height: 38px;
+        content-width: max(320px, apps.length * 50px + 16px);
+        content-height: 38px;
+
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 8px;
+            alignment: start;
+
+            for app in root.apps : Rectangle {
+                width: 42px;
+                height: 36px;
+                background: transparent;
+
+                TouchArea {
+                    property <length> press-y: 0px;
+                    pointer-event(ev) => {
+                        if (ev.kind == PointerEventKind.down) {
+                            self.press-y = self.mouse-y;
+                        } else if (ev.kind == PointerEventKind.up) {
+                            if (self.press-y - self.mouse-y > 18px) {
+                                root.expand-drawer();
+                            }
+                        }
+                    }
+                    clicked => { root.select-app(app.id); }
+                }
+
+                // Rounded-square translucent black tile (distinct against lighter translucent dock)
+                Rectangle {
+                    width: 32px;
+                    height: 30px;
+                    x: 5px;
+                    y: 2px;
+                    border-radius: 8px;
+                    background: app.id == root.active-app ? #04070fee : #04070fcc;
+                    border-width: 1px;
+                    border-color: app.id == root.active-app ? app.accent : #ffffff18;
+
+                    AppSvgIcon {
+                        x: 7px;
+                        y: 6px;
+                        width: 18px;
+                        height: 18px;
+                        app-id: app.id;
+                        tint: app.accent;
+                    }
+                }
+
+                // Subtle active indicator bar underneath
+                if app.id == root.active-app : Rectangle {
+                    x: 13px;
+                    y: 33.5px;
+                    width: 16px;
+                    height: 2px;
+                    border-radius: 1px;
+                    background: app.accent;
+                }
+
+                // Unread badge pill
+                if app.badge > 0 : Rectangle {
+                    x: 24px;
+                    y: 0px;
+                    width: 15px;
+                    height: 13px;
+                    border-radius: 6.5px;
+                    background: Theme.unread-red;
+                    border-width: 1px;
+                    border-color: Theme.bg-deep;
+                    Text {
+                        text: app.badge > 9 ? "9+" : app.badge;
+                        color: white;
+                        font-size: 8px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component FullAppDrawer inherits Rectangle {
+    in property <[AppShortcut]> apps;
+    in property <int> pinned-count: 6;
+    in-out property <bool> pin-mode: false;
+    callback select-app(string);
+    callback toggle-pin(string);
+    callback close-drawer();
+
+    width: 320px;
+    height: Theme.full-viewport-h;
+    background: Theme.drawer-bg;
+
+    Rectangle {
+        y: 0px;
+        width: 320px;
+        height: 1px;
+        background: Theme.accent;
+    }
+
+    VerticalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: 4px;
+        padding-bottom: 6px;
+        spacing: 4px;
+
+        // Header: All Apps + Pin mode toggle + Close
+        Rectangle {
+            height: 22px;
+            TouchArea {
+                property <length> press-y: 0px;
+                pointer-event(ev) => {
+                    if (ev.kind == PointerEventKind.down) {
+                        self.press-y = self.mouse-y;
+                    } else if (ev.kind == PointerEventKind.up) {
+                        if (self.mouse-y - self.press-y > 18px) {
+                            root.pin-mode = false;
+                            root.close-drawer();
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: space-between;
+
+                Text {
+                    text: root.pin-mode ? ("Pin to Dock (" + root.pinned-count + "/8)") : "All Apps";
+                    color: root.pin-mode ? Theme.accent : Theme.text-primary;
+                    font-size: 11px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: end;
+
+                    // Pin / Done toggle pill
+                    Rectangle {
+                        width: root.pin-mode ? 42px : 52px;
+                        height: 18px;
+                        y: 2px;
+                        border-radius: 5px;
+                        background: root.pin-mode ? Theme.accent : #1e293b;
+                        TouchArea {
+                            clicked => { root.pin-mode = !root.pin-mode; }
+                        }
+                        Text {
+                            text: root.pin-mode ? "Done" : "★ Pin";
+                            color: root.pin-mode ? #090e18 : Theme.text-secondary;
+                            font-size: 9px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    // Close button
+                    Rectangle {
+                        width: 44px;
+                        height: 18px;
+                        y: 2px;
+                        border-radius: 5px;
+                        background: #131e33;
+                        TouchArea {
+                            clicked => {
+                                root.pin-mode = false;
+                                root.close-drawer();
+                            }
+                        }
+                        Text {
+                            text: "Close ▼";
+                            color: Theme.text-muted;
+                            font-size: 8px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Scrollable 4-column app grid: solid colored SVG icons + text below inside dark-glass cards
+        Flickable {
+            vertical-stretch: 1;
+            content-width: 304px;
+            content-height: 204px;
+
+            for app[idx] in root.apps : Rectangle {
+                x: Math.mod(idx, 4) * 76px;
+                y: Math.floor(idx / 4) * 64px;
+                width: 72px;
+                height: 58px;
+                border-radius: 8px;
+                background: (root.pin-mode && app.pinned) ? #162640 : #050a1499;
+                border-width: (root.pin-mode && app.pinned) ? 1px : 0px;
+                border-color: Theme.accent;
+
+                TouchArea {
+                    clicked => {
+                        if (root.pin-mode) {
+                            root.toggle-pin(app.id);
+                        } else {
+                            root.select-app(app.id);
+                        }
+                    }
+                }
+
+                // Pinned star indicator in top-right corner
+                if app.pinned && root.pin-mode : Text {
+                    x: 56px;
+                    y: 3px;
+                    width: 12px;
+                    height: 12px;
+                    text: "★";
+                    color: Theme.mention-gold;
+                    font-size: 10px;
+                    horizontal-alignment: center;
+                }
+
+                // Unread badge pill
+                if app.badge > 0 && !root.pin-mode : Rectangle {
+                    x: 52px;
+                    y: 4px;
+                    width: 15px;
+                    height: 13px;
+                    border-radius: 6.5px;
+                    background: Theme.unread-red;
+                    Text {
+                        text: app.badge > 9 ? "9+" : app.badge;
+                        color: white;
+                        font-size: 8px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // Solid colored SVG icon (no circle background)
+                AppSvgIcon {
+                    x: 25px;
+                    y: 10px;
+                    width: 22px;
+                    height: 22px;
+                    app-id: app.id;
+                    tint: app.accent;
+                }
+
+                // App label directly underneath
+                Text {
+                    x: 2px;
+                    y: 38px;
+                    width: 68px;
+                    height: 14px;
+                    text: app.label;
+                    color: Theme.text-primary;
+                    font-size: 9px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}

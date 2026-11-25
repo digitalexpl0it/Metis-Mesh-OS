@@ -1,0 +1,92 @@
+import { Theme } from "theme.slint";
+
+export component AvatarBadge inherits Rectangle {
+    in property <string> glyph: "?";
+    in property <color> accent: Theme.accent;
+    in property <length> size: 26px;
+
+    width: size;
+    height: size;
+    border-radius: size / 2;
+    background: accent.darker(0.65);
+    border-width: 1.5px;
+    border-color: accent;
+
+    Text {
+        text: root.glyph;
+        color: Theme.text-primary;
+        font-size: size * 0.48;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component GlassCard inherits Rectangle {
+    background: #050a1499;
+    border-width: 0px;
+    border-radius: 8px;
+}
+
+export component GrabHandle inherits Rectangle {
+    width: 34px;
+    height: 3px;
+    border-radius: 1.5px;
+    background: #64748b88;
+}
+
+export component QuickToggleTile inherits Rectangle {
+    in property <string> label;
+    in property <string> glyph;
+    in property <string> sublabel: "";
+    in property <bool> active: false;
+    callback toggled();
+
+    height: 44px;
+    border-radius: 8px;
+    background: active ? #1e3a5f : Theme.card-bg;
+    border-width: 1px;
+    border-color: active ? Theme.accent : Theme.card-border;
+
+    TouchArea {
+        clicked => { root.toggled(); }
+    }
+
+    // Optional top-right status pill badge (e.g. OFF / ON / AUTO for KB Light)
+    if root.sublabel != "" : Rectangle {
+        x: parent.width - 32px;
+        y: 4px;
+        width: 28px;
+        height: 12px;
+        border-radius: 6px;
+        background: root.active ? Theme.accent : #1e293b;
+        Text {
+            text: root.sublabel;
+            color: root.active ? #090e18 : Theme.text-secondary;
+            font-size: 7px;
+            font-weight: 800;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        padding: 3px;
+
+        Text {
+            text: root.glyph;
+            color: root.active ? Theme.accent : Theme.text-secondary;
+            font-size: 13px;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.label;
+            color: root.active ? Theme.text-primary : Theme.text-secondary;
+            font-size: 9px;
+            font-weight: 600;
+            horizontal-alignment: center;
+        }
+    }
+}

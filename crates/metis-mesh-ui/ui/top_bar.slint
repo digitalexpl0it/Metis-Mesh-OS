@@ -1,0 +1,359 @@
+import { Theme } from "theme.slint";
+import { QuickToggleTile, GrabHandle } from "components.slint";
+
+component TopBatteryGlyph inherits Rectangle {
+    in property <int> pct: 84;
+
+    width: 21px;
+    height: 11px;
+    background: transparent;
+
+    Rectangle {
+        x: 0px;
+        y: 0.5px;
+        width: 18px;
+        height: 10px;
+        border-radius: 2px;
+        border-width: 1.25px;
+        border-color: root.pct <= 20 ? Theme.unread-red : Theme.text-secondary;
+        background: #090e18aa;
+
+        // Dynamic draining charge fill
+        Rectangle {
+            x: 2px;
+            y: 2px;
+            height: 6px;
+            width: max(1.5px, 14px * max(0.0, min(1.0, root.pct / 100)));
+            border-radius: 1px;
+            background: root.pct <= 20 ? Theme.unread-red : (root.pct <= 45 ? Theme.warn-amber : Theme.good-green);
+        }
+    }
+
+    // Positive terminal nub
+    Rectangle {
+        x: 18.5px;
+        y: 3px;
+        width: 2px;
+        height: 5px;
+        border-radius: 1px;
+        background: root.pct <= 20 ? Theme.unread-red : Theme.text-secondary;
+    }
+}
+
+export component TopActionBar inherits Rectangle {
+    in property <string> title: "Metis";
+    in property <bool> wifi-on: false;
+    in property <bool> bt-on: false;
+    in property <bool> gps-on: true;
+    in property <bool> dnd-on: false;
+    in property <int> battery-pct: 84;
+    in property <string> time-str: "11:16";
+    in property <string> ampm-str: "AM";
+    in property <bool> use-24h: false;
+    in property <string> ticker-text: "";
+    callback open-shade();
+
+    width: 320px;
+    height: Theme.top-bar-h;
+    background: Theme.bg-top-bar;
+
+    // Subtle bottom hairline
+    Rectangle {
+        y: 23px;
+        width: 320px;
+        height: 1px;
+        background: #25365488;
+    }
+
+    TouchArea {
+        property <length> press-y: 0px;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down) {
+                self.press-y = self.mouse-y;
+            } else if (ev.kind == PointerEventKind.up) {
+                if (self.mouse-y - self.press-y > 10px) {
+                    root.open-shade();
+                }
+            }
+        }
+        clicked => { root.open-shade(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        alignment: space-between;
+
+        // Left: Companion/Node name (or slim non-blocking ticker)
+        Text {
+            text: root.ticker-text != "" ? root.ticker-text : root.title;
+            color: root.ticker-text != "" ? Theme.mention-gold : Theme.text-primary;
+            font-size: 11px;
+            font-weight: 700;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        // Right: Conditional SVG icons + Battery + 12h/24h Time
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: end;
+
+            if root.dnd-on : VerticalLayout {
+                alignment: center;
+                Image {
+                    width: 12px;
+                    height: 12px;
+                    source: @image-url("../assets/icons/dnd.svg");
+                    colorize: Theme.mention-gold;
+                }
+            }
+            if root.wifi-on : VerticalLayout {
+                alignment: center;
+                Image {
+                    width: 12px;
+                    height: 12px;
+                    source: @image-url("../assets/icons/wifi.svg");
+                    colorize: Theme.accent;
+                }
+            }
+            if root.bt-on : VerticalLayout {
+                alignment: center;
+                Image {
+                    width: 12px;
+                    height: 12px;
+                    source: @image-url("../assets/icons/bluetooth.svg");
+                    colorize: Theme.accent;
+                }
+            }
+            if root.gps-on : VerticalLayout {
+                alignment: center;
+                Image {
+                    width: 12px;
+                    height: 12px;
+                    source: @image-url("../assets/icons/satellite.svg");
+                    colorize: Theme.good-green;
+                }
+            }
+
+            // Dynamic draining battery icon + %
+            HorizontalLayout {
+                spacing: 3px;
+                alignment: center;
+
+                VerticalLayout {
+                    alignment: center;
+                    TopBatteryGlyph {
+                        pct: root.battery-pct;
+                    }
+                }
+                Text {
+                    text: root.battery-pct + "%";
+                    color: root.battery-pct <= 20 ? Theme.unread-red : (root.battery-pct <= 45 ? Theme.warn-amber : Theme.text-secondary);
+                    font-size: 10px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                text: root.use-24h ? root.time-str : (root.time-str + " " + root.ampm-str);
+                color: Theme.text-primary;
+                font-size: 10px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+export component QuickSettingsShade inherits Rectangle {
+    in-out property <bool> gps-on: true;
+    in-out property <bool> wifi-on: false;
+    in-out property <bool> bt-on: false;
+    in-out property <bool> battery-saver: false;
+    in-out property <bool> dnd-on: false;
+    in property <string> kb-light-label: "AUTO";
+    in-out property <int> brightness-step: 12; // 1..16 (AW9364 steps)
+
+    callback cycle-kb-light();
+    callback lock-now();
+    callback close-shade();
+    callback brightness-changed(int);
+
+    width: 320px;
+    height: 240px;
+    background: Theme.drawer-bg;
+
+    // Catch clicks outside controls so underlying screen doesn't receive them
+    TouchArea {
+        property <length> press-y: 0px;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down) {
+                self.press-y = self.mouse-y;
+            } else if (ev.kind == PointerEventKind.up) {
+                if (self.press-y - self.mouse-y > 24px) {
+                    root.close-shade();
+                }
+            }
+        }
+    }
+
+    VerticalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 8px;
+        padding-bottom: 6px;
+        spacing: 7px;
+
+        // Header
+        HorizontalLayout {
+            alignment: space-between;
+            Text {
+                text: "Quick Settings";
+                color: Theme.text-primary;
+                font-size: 13px;
+                font-weight: 700;
+            }
+            Text {
+                text: "T-Deck Plus";
+                color: Theme.text-muted;
+                font-size: 10px;
+                vertical-alignment: center;
+            }
+        }
+
+        // Row 1 (4 toggles): GPS, Wi-Fi, Bluetooth, Battery Saver
+        HorizontalLayout {
+            spacing: 6px;
+            QuickToggleTile {
+                horizontal-stretch: 1;
+                glyph: "◎";
+                label: "GPS";
+                active: root.gps-on;
+                toggled => { root.gps-on = !root.gps-on; }
+            }
+            QuickToggleTile {
+                horizontal-stretch: 1;
+                glyph: "≋";
+                label: "Wi-Fi";
+                active: root.wifi-on;
+                toggled => { root.wifi-on = !root.wifi-on; }
+            }
+            QuickToggleTile {
+                horizontal-stretch: 1;
+                glyph: "ᛒ";
+                label: "BT";
+                active: root.bt-on;
+                toggled => { root.bt-on = !root.bt-on; }
+            }
+            QuickToggleTile {
+                horizontal-stretch: 1;
+                glyph: "⚡";
+                label: "Saver";
+                active: root.battery-saver;
+                toggled => { root.battery-saver = !root.battery-saver; }
+            }
+        }
+
+        // Row 2 (3 toggles): DND, KB Backlight, Lock
+        HorizontalLayout {
+            spacing: 6px;
+            QuickToggleTile {
+                horizontal-stretch: 1;
+                glyph: "☾";
+                label: "DND";
+                active: root.dnd-on;
+                toggled => { root.dnd-on = !root.dnd-on; }
+            }
+            QuickToggleTile {
+                horizontal-stretch: 1;
+                glyph: "⌨";
+                label: "KB Light";
+                sublabel: root.kb-light-label;
+                active: root.kb-light-label != "OFF";
+                toggled => { root.cycle-kb-light(); }
+            }
+            QuickToggleTile {
+                horizontal-stretch: 1;
+                glyph: "🔒";
+                label: "Lock";
+                active: false;
+                toggled => { root.lock-now(); }
+            }
+        }
+
+        // Row 3: Thick touch-draggable 16-step Brightness Slider (AW9364)
+        Rectangle {
+            height: 36px;
+            border-radius: 8px;
+            background: Theme.card-bg;
+            border-width: 1px;
+            border-color: Theme.card-border;
+
+            // Active fill bar
+            Rectangle {
+                x: 2px;
+                y: 2px;
+                height: 32px;
+                width: max(22px, (parent.width - 4px) * (root.brightness-step / 16));
+                border-radius: 6px;
+                background: #1e3a5f;
+            }
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                alignment: space-between;
+                Text {
+                    text: "☀ Brightness";
+                    color: Theme.text-primary;
+                    font-size: 11px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: "Step " + root.brightness-step + "/16";
+                    color: Theme.accent;
+                    font-size: 10px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+
+            TouchArea {
+                moved => {
+                    if (self.pressed) {
+                        root.brightness-step = max(1, min(16, Math.round((self.mouse-x / self.width) * 16)));
+                        root.brightness-changed(root.brightness-step);
+                    }
+                }
+                clicked => {
+                    root.brightness-step = max(1, min(16, Math.round((self.mouse-x / self.width) * 16)));
+                    root.brightness-changed(root.brightness-step);
+                }
+            }
+        }
+
+        // Close handle
+        Rectangle {
+            height: 22px;
+            TouchArea {
+                clicked => { root.close-shade(); }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 3px;
+                HorizontalLayout {
+                    alignment: center;
+                    GrabHandle {}
+                }
+                Text {
+                    text: "Swipe up or tap to close";
+                    color: Theme.text-muted;
+                    font-size: 9px;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+}

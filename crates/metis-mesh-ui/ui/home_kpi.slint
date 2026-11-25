@@ -1,0 +1,410 @@
+import { Theme } from "theme.slint";
+import { GlassCard } from "components.slint";
+
+component UnreadKpiCard inherits GlassCard {
+    in property <image> icon;
+    in property <string> label;
+    in property <int> count;
+    in property <color> accent-color: Theme.accent;
+    callback clicked();
+
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+
+    VerticalLayout {
+        padding: 8px;
+        alignment: center;
+        spacing: 5px;
+
+        // Top row: Solid Icon + Big Count side-by-side
+        HorizontalLayout {
+            alignment: center;
+            spacing: 7px;
+
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    width: 20px;
+                    height: 20px;
+                    source: root.icon;
+                    colorize: root.count > 0 ? root.accent-color : Theme.text-muted;
+                }
+            }
+
+            Text {
+                text: root.count > 99 ? "99+" : root.count;
+                color: root.count > 0 ? Theme.text-primary : Theme.text-muted;
+                font-size: 20px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+
+        // Label centered underneath both
+        Text {
+            text: root.label;
+            color: Theme.text-secondary;
+            font-size: 9px;
+            font-weight: 600;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+component CardToggleRow inherits Rectangle {
+    in property <string> label;
+    in-out property <bool> checked;
+
+    height: 24px;
+    border-radius: 5px;
+    background: checked ? #1e3a5f : Theme.card-bg;
+    border-width: 1px;
+    border-color: checked ? Theme.accent : Theme.card-border;
+
+    TouchArea {
+        clicked => { root.checked = !root.checked; }
+    }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        alignment: space-between;
+        Text {
+            text: root.label;
+            color: Theme.text-primary;
+            font-size: 10px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.checked ? "ON" : "OFF";
+            color: root.checked ? Theme.accent : Theme.text-muted;
+            font-size: 9px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component HomeKpiView inherits Rectangle {
+    in property <int> rssi-dbm: -84;
+    in property <string> snr-str: "+7.5 dB";
+    in property <int> snr-pct: 78;
+    in property <int> nodes-heard: 24;
+    in property <int> repeaters-heard: 6;
+    in property <int> airtime-pct: 4;
+    in property <string> battery-v: "4.04 V";
+    in property <string> region-label: "US-West";
+
+    in property <int> unread-channels: 4;
+    in property <int> unread-dms: 2;
+    in property <int> unread-mentions: 1;
+
+    // Customizable Home KPI card visibility
+    in-out property <bool> show-rf-card: true;
+    in-out property <bool> show-nodes-card: true;
+    in-out property <bool> show-channels-card: true;
+    in-out property <bool> show-dms-card: true;
+    in-out property <bool> show-mentions-card: true;
+    in-out property <bool> customize-open: false;
+
+    callback open-app(string);
+    callback open-chat-tab(int);
+
+    width: 320px;
+    height: Theme.viewport-h;
+    background: transparent;
+
+    // Hold-to-customize: press and hold empty Home space for ~0.8s.
+    // Declared first so child cards / buttons receive their own taps before this.
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        property <float> hold-progress: self.pressed ? 1.0 : 0.0;
+        animate hold-progress { duration: 800ms; easing: linear; }
+        changed hold-progress => {
+            if (self.pressed && self.hold-progress >= 0.99) {
+                root.customize-open = true;
+            }
+        }
+    }
+
+    // Empty state: shown when every KPI card is hidden, so the customizer is always reachable
+    if !root.show-rf-card && !root.show-nodes-card && !root.show-channels-card && !root.show-dms-card && !root.show-mentions-card : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 320px;
+        height: Theme.viewport-h;
+        background: transparent;
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 8px;
+
+            Text {
+                text: "All KPI cards are hidden";
+                color: Theme.text-secondary;
+                font-size: 11px;
+                font-weight: 600;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: "Hold empty space to customize";
+                color: Theme.text-muted;
+                font-size: 9px;
+                horizontal-alignment: center;
+            }
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 128px;
+                    height: 26px;
+                    border-radius: 6px;
+                    background: Theme.accent;
+                    TouchArea { clicked => { root.customize-open = true; } }
+                    Text {
+                        text: "+ Add KPI Cards";
+                        color: #090e18;
+                        font-size: 10px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+
+    VerticalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 6px;
+
+        // Top KPI Row: RF Signal + optional Mesh Nodes
+        if root.show-rf-card || root.show-nodes-card : HorizontalLayout {
+            spacing: 6px;
+            height: 70px;
+
+            if root.show-rf-card : GlassCard {
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    padding: 7px;
+                    spacing: 4px;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: "RF SIGNAL";
+                            color: Theme.text-muted;
+                            font-size: 9px;
+                            font-weight: 700;
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: root.region-label;
+                                color: Theme.accent;
+                                font-size: 9px;
+                                font-weight: 600;
+                            }
+                            // Subtle Customize Home Cards button
+                            Rectangle {
+                                width: 16px;
+                                height: 14px;
+                                border-radius: 3px;
+                                background: #1e293b;
+                                TouchArea { clicked => { root.customize-open = true; } }
+                                Text {
+                                    text: "✎";
+                                    color: Theme.text-secondary;
+                                    font-size: 9px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: "RSSI " + root.rssi-dbm + " dBm";
+                            color: Theme.text-primary;
+                            font-size: 11px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: "SNR " + root.snr-str;
+                            color: Theme.good-green;
+                            font-size: 10px;
+                            font-weight: 600;
+                        }
+                    }
+
+                    // Signal quality bar
+                    Rectangle {
+                        height: 6px;
+                        border-radius: 3px;
+                        background: #0b1322;
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            height: 6px;
+                            width: parent.width * max(0.08, min(1.0, root.snr-pct / 100));
+                            border-radius: 3px;
+                            background: root.snr-pct >= 60 ? Theme.good-green : (root.snr-pct >= 35 ? Theme.warn-amber : Theme.unread-red);
+                        }
+                    }
+                }
+            }
+
+            if root.show-nodes-card : GlassCard {
+                width: root.show-rf-card ? 110px : 304px;
+                TouchArea {
+                    clicked => { root.open-app("contacts"); }
+                }
+                VerticalLayout {
+                    padding: 7px;
+                    spacing: 3px;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: "NODES";
+                            color: Theme.text-muted;
+                            font-size: 9px;
+                            font-weight: 700;
+                        }
+                        if !root.show-rf-card : Rectangle {
+                            width: 16px;
+                            height: 14px;
+                            border-radius: 3px;
+                            background: #1e293b;
+                            TouchArea { clicked => { root.customize-open = true; } }
+                            Text {
+                                text: "✎";
+                                color: Theme.text-secondary;
+                                font-size: 9px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: root.nodes-heard;
+                            color: Theme.text-primary;
+                            font-size: 18px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.repeaters-heard + " Rpt";
+                            color: Theme.accent;
+                            font-size: 10px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: "Air " + root.airtime-pct + "%";
+                            color: Theme.text-secondary;
+                            font-size: 9px;
+                        }
+                        Text {
+                            text: root.battery-v;
+                            color: Theme.good-green;
+                            font-size: 9px;
+                            font-weight: 600;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Bottom KPI Row: Unread Channels, Unread DMs, Mentions
+        if root.show-channels-card || root.show-dms-card || root.show-mentions-card : HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: 6px;
+
+            if root.show-channels-card : UnreadKpiCard {
+                horizontal-stretch: 1;
+                icon: @image-url("../assets/icons/channels.svg");
+                label: "Channels";
+                count: root.unread-channels;
+                accent-color: Theme.accent;
+                clicked => { root.open-chat-tab(0); }
+            }
+
+            if root.show-dms-card : UnreadKpiCard {
+                horizontal-stretch: 1;
+                icon: @image-url("../assets/icons/dm.svg");
+                label: "Direct Msgs";
+                count: root.unread-dms;
+                accent-color: Theme.good-green;
+                clicked => { root.open-chat-tab(1); }
+            }
+
+            if root.show-mentions-card : UnreadKpiCard {
+                horizontal-stretch: 1;
+                icon: @image-url("../assets/icons/mention.svg");
+                label: "Mentions";
+                count: root.unread-mentions;
+                accent-color: Theme.mention-gold;
+                clicked => { root.open-chat-tab(0); }
+            }
+        }
+    }
+
+    // Inline Customize Home Cards Overlay
+    if root.customize-open : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 320px;
+        height: Theme.viewport-h;
+        background: #090e18f2;
+
+        VerticalLayout {
+            padding: 8px;
+            spacing: 5px;
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text {
+                    text: "Customize Home KPI Cards";
+                    color: Theme.text-primary;
+                    font-size: 11px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    width: 44px;
+                    height: 18px;
+                    border-radius: 5px;
+                    background: Theme.accent;
+                    TouchArea { clicked => { root.customize-open = false; } }
+                    Text {
+                        text: "Done";
+                        color: #090e18;
+                        font-size: 9px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            CardToggleRow { label: "RF Signal (RSSI / SNR)"; checked <=> root.show-rf-card; }
+            CardToggleRow { label: "Mesh Nodes & Battery"; checked <=> root.show-nodes-card; }
+            CardToggleRow { label: "Unread Channels"; checked <=> root.show-channels-card; }
+            CardToggleRow { label: "Unread Direct Messages"; checked <=> root.show-dms-card; }
+            CardToggleRow { label: "Mentions"; checked <=> root.show-mentions-card; }
+        }
+    }
+}

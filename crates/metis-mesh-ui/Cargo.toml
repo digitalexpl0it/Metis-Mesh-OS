@@ -1,0 +1,21 @@
+[package]
+name = "metis-mesh-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["std"]
+std = ["slint/std", "slint/backend-winit", "slint/renderer-software"]
+embedded = [
+    "slint/compat-1-18",
+    "slint/unsafe-single-threaded",
+    "slint/libm",
+    "slint/renderer-software",
+]
+
+[dependencies]
+slint = { workspace = true }
+
+[build-dependencies]
+slint-build = { workspace = true }

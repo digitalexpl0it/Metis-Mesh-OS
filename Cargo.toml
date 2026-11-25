@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/metis-mesh-core",
+    "crates/metis-mesh-ui",
+    "crates/metis-mesh-sim",
+]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+slint = { version = "1.19", default-features = false, features = ["compat-1-18"] }
+slint-build = "1.19"
+metis-mesh-core = { path = "crates/metis-mesh-core" }
+metis-mesh-ui = { path = "crates/metis-mesh-ui" }
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

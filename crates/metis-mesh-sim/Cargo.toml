@@ -1,0 +1,10 @@
+[package]
+name = "metis-mesh-sim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+slint = { workspace = true, features = ["std", "backend-winit", "renderer-software"] }
+metis-mesh-core = { workspace = true, features = ["demo"] }
+metis-mesh-ui = { workspace = true, features = ["std"] }

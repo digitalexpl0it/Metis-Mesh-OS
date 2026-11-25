@@ -1,0 +1,528 @@
+import { Theme } from "theme.slint";
+
+component BatteryGlyph inherits Rectangle {
+    in property <int> pct: 84;
+
+    width: 28px;
+    height: 14px;
+    background: transparent;
+
+    // Outer battery body
+    Rectangle {
+        x: 0px;
+        y: 1px;
+        width: 24px;
+        height: 12px;
+        border-radius: 2.5px;
+        border-width: 1.5px;
+        border-color: root.pct <= 20 ? Theme.unread-red : Theme.text-secondary;
+        background: #090e18aa;
+
+        // Dynamic inner charge fill
+        Rectangle {
+            x: 2.5px;
+            y: 2.5px;
+            height: 7px;
+            width: max(2px, 19px * max(0.0, min(1.0, root.pct / 100)));
+            border-radius: 1px;
+            background: root.pct <= 20 ? Theme.unread-red : (root.pct <= 45 ? Theme.warn-amber : Theme.good-green);
+        }
+    }
+
+    // Battery positive terminal nub
+    Rectangle {
+        x: 25px;
+        y: 4px;
+        width: 2.5px;
+        height: 6px;
+        border-radius: 1px;
+        background: root.pct <= 20 ? Theme.unread-red : Theme.text-secondary;
+    }
+}
+
+component LockRailBadge inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <int> count;
+    in property <bool> highlight-gold: false;
+
+    height: 46px;
+    width: 48px;
+    background: transparent;
+
+    // Icon container
+    Rectangle {
+        x: 8px;
+        y: 2px;
+        width: 32px;
+        height: 26px;
+        background: transparent;
+
+        Image {
+            x: 4px;
+            y: 4px;
+            width: 20px;
+            height: 20px;
+            source: root.icon;
+            colorize: root.count > 0 ? Theme.text-primary : Theme.text-muted;
+        }
+
+        // Numeric unread count badge on top-right of icon
+        if root.count > 0 : Rectangle {
+            x: 16px;
+            y: 0px;
+            width: root.count > 9 ? 18px : 14px;
+            height: 13px;
+            border-radius: 6.5px;
+            background: root.highlight-gold ? Theme.mention-gold : Theme.unread-red;
+            border-width: 1px;
+            border-color: Theme.bg-deep;
+
+            Text {
+                width: parent.width;
+                height: parent.height;
+                text: root.count > 99 ? "99+" : root.count;
+                color: root.highlight-gold ? #090e18 : white;
+                font-size: 8px;
+                font-weight: 800;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // Short label underneath (CH, DM, MN)
+    Text {
+        x: 0px;
+        y: 30px;
+        width: 48px;
+        height: 12px;
+        text: root.label;
+        color: root.count > 0 ? Theme.text-secondary : Theme.text-muted;
+        font-size: 8px;
+        font-weight: 700;
+        letter-spacing: 0.6px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component LockScreen inherits Rectangle {
+    in property <string> time-str: "11:16";
+    in property <string> ampm-str: "AM";
+    in property <string> date-str: "November 24th, 2026";
+    in property <int> battery-pct: 84;
+    in property <int> unread-channels: 4;
+    in property <int> unread-dms: 2;
+    in property <int> unread-mentions: 1;
+
+    // Latest incoming RX toast card (Channel or DM)
+    in property <string> latest-rx-source: "#Public";
+    in property <string> latest-rx-sender: "PineRidge";
+    in property <string> latest-rx-body: "Signal is +9dB here!";
+    in property <int> latest-rx-count: 3;
+    in property <bool> latest-rx-is-dm: false;
+
+    // Packets Heard 7-day timeline (daily counts, index 6 = today)
+    in property <int> packets-heard: 202;
+    in property <int> day0-pct: 28;
+    in property <int> day1-pct: 52;
+    in property <int> day2-pct: 38;
+    in property <int> day3-pct: 74;
+    in property <int> day4-pct: 61;
+    in property <int> day5-pct: 86;
+    in property <int> day6-pct: 92;
+
+    // 3-second Trackball Hold-to-Unlock overlay state
+    in property <bool> unlock-holding: false;
+    in property <int> unlock-secs-left: 3;
+    in property <float> unlock-progress: 0.0; // 0.0 .. 1.0
+
+    callback unlock();
+
+    width: 320px;
+    height: 240px;
+    background: @linear-gradient(155deg, #16335e 0%, #0e2140 52%, #081224 100%);
+    clip: true;
+
+    // Subtle ambient glow
+    Rectangle {
+        x: 165px;
+        y: -35px;
+        width: 180px;
+        height: 180px;
+        border-radius: 90px;
+        background: #38bdf822;
+    }
+
+    // Swipe-up to unlock (single tap ignored so pocket touches don't unlock)
+    TouchArea {
+        property <length> press-y: 0px;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down) {
+                self.press-y = self.mouse-y;
+            } else if (ev.kind == PointerEventKind.up) {
+                if (self.press-y - self.mouse-y > 24px) {
+                    root.unlock();
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // LEFT TRANSLUCENT RAIL (48x240px): Battery top-left + Channels, DMs, Mentions
+    // =========================================================================
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 48px;
+        height: 240px;
+        background: Theme.rail-glass;
+
+        // Hairline right divider
+        Rectangle {
+            x: 47px;
+            y: 0px;
+            width: 1px;
+            height: 240px;
+            background: #38bdf828;
+        }
+
+        // Top-left battery icon + %
+        BatteryGlyph {
+            x: 10px;
+            y: 10px;
+            pct: root.battery-pct;
+        }
+        Text {
+            x: 0px;
+            y: 26px;
+            width: 48px;
+            height: 12px;
+            text: root.battery-pct + "%";
+            color: root.battery-pct <= 20 ? Theme.unread-red : Theme.text-secondary;
+            font-size: 9px;
+            font-weight: 600;
+            horizontal-alignment: center;
+        }
+
+        // Subtle separator under battery
+        Rectangle {
+            x: 10px;
+            y: 44px;
+            width: 28px;
+            height: 1px;
+            background: #25365488;
+        }
+
+        // 1. Channel messages
+        LockRailBadge {
+            x: 0px;
+            y: 54px;
+            icon: @image-url("../assets/icons/channels.svg");
+            label: "CH";
+            count: root.unread-channels;
+        }
+
+        // 2. DM messages
+        LockRailBadge {
+            x: 0px;
+            y: 110px;
+            icon: @image-url("../assets/icons/dm.svg");
+            label: "DM";
+            count: root.unread-dms;
+        }
+
+        // 3. Mentions
+        LockRailBadge {
+            x: 0px;
+            y: 166px;
+            icon: @image-url("../assets/icons/mention.svg");
+            label: "MN";
+            count: root.unread-mentions;
+            highlight-gold: true;
+        }
+    }
+
+    // =========================================================================
+    // RIGHT PANE (x: 48..320, width: 272px): Top-Center Clock, Date, Latest RX Card
+    // =========================================================================
+
+    // Large Clock — Top Center
+    HorizontalLayout {
+        x: 48px;
+        y: 12px;
+        width: 272px;
+        height: 54px;
+        alignment: center;
+        spacing: 5px;
+
+        Text {
+            text: root.time-str;
+            color: Theme.text-primary;
+            font-size: 48px;
+            font-weight: 300;
+            letter-spacing: -1px;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.ampm-str;
+            color: Theme.text-secondary;
+            font-size: 13px;
+            font-weight: 500;
+            vertical-alignment: bottom;
+        }
+    }
+
+    // Date directly under the clock (smaller, centered)
+    Text {
+        x: 48px;
+        y: 68px;
+        width: 272px;
+        height: 18px;
+        text: root.date-str;
+        color: Theme.text-secondary;
+        font-size: 12px;
+        font-weight: 400;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    // Latest Incoming RX Toast Card (Channel or DM + unread count)
+    if root.latest-rx-source != "" : Rectangle {
+        x: 62px;
+        y: 94px;
+        width: 244px;
+        height: 56px;
+        border-radius: 9px;
+        background: #131e33e6;
+        border-width: 1px;
+        border-color: root.latest-rx-is-dm ? Theme.accent : #2a3f63;
+
+        // Left accent strip
+        Rectangle {
+            x: 0px;
+            y: 9px;
+            width: 3px;
+            height: 38px;
+            border-radius: 1.5px;
+            background: root.latest-rx-is-dm ? Theme.good-green : Theme.accent;
+        }
+
+        // Header row: Channel/DM name + Count pill
+        HorizontalLayout {
+            x: 11px;
+            y: 6px;
+            width: 224px;
+            height: 17px;
+            alignment: space-between;
+            spacing: 6px;
+
+            HorizontalLayout {
+                spacing: 5px;
+                Text {
+                    text: root.latest-rx-source;
+                    color: Theme.accent;
+                    font-size: 11px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.latest-rx-is-dm ? "• DM" : "• Channel";
+                    color: Theme.text-muted;
+                    font-size: 9px;
+                    vertical-alignment: center;
+                }
+            }
+
+            if root.latest-rx-count > 0 : Rectangle {
+                width: 22px;
+                height: 15px;
+                border-radius: 7.5px;
+                background: Theme.unread-red;
+                Text {
+                    text: root.latest-rx-count > 99 ? "99+" : root.latest-rx-count;
+                    color: white;
+                    font-size: 9px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Latest message preview
+        Text {
+            x: 11px;
+            y: 25px;
+            width: 224px;
+            height: 25px;
+            text: root.latest-rx-sender != "" ? (root.latest-rx-sender + ": " + root.latest-rx-body) : root.latest-rx-body;
+            color: Theme.text-primary;
+            font-size: 10px;
+            wrap: word-wrap;
+            overflow: elide;
+        }
+    }
+
+    // Borderless Compact 7-Day Packets Heard Timeline Line Graph
+    Rectangle {
+        x: 62px;
+        y: 158px;
+        width: 244px;
+        height: 54px;
+        background: transparent;
+
+        // Upper-left label: "Packets heard (202)"
+        Text {
+            x: 0px;
+            y: 0px;
+            width: 180px;
+            height: 13px;
+            text: "Packets heard (" + root.packets-heard + ")";
+            color: Theme.text-secondary;
+            font-size: 9px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+
+        // Upper-right subtle "7d" indicator
+        Text {
+            x: 200px;
+            y: 0px;
+            width: 44px;
+            height: 13px;
+            text: "7-day";
+            color: Theme.text-muted;
+            font-size: 8px;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+
+        // Crisp 7-day polyline graph (explicit width/height for software renderer)
+        Rectangle {
+            x: 0px;
+            y: 15px;
+            width: 244px;
+            height: 28px;
+            background: transparent;
+
+            // Subtle baseline
+            Rectangle {
+                x: 0px;
+                y: 27px;
+                width: 244px;
+                height: 1px;
+                background: #25365488;
+            }
+
+            // Connected line graph across 7 days (x: 8, 46, 84, 122, 160, 198, 236)
+            Path {
+                width: 244px;
+                height: 28px;
+                viewbox-width: 244;
+                viewbox-height: 28;
+                stroke: Theme.accent;
+                stroke-width: 1.75px;
+
+                MoveTo { x: 8;   y: 26 - (root.day0-pct * 0.24); }
+                LineTo { x: 46;  y: 26 - (root.day1-pct * 0.24); }
+                LineTo { x: 84;  y: 26 - (root.day2-pct * 0.24); }
+                LineTo { x: 122; y: 26 - (root.day3-pct * 0.24); }
+                LineTo { x: 160; y: 26 - (root.day4-pct * 0.24); }
+                LineTo { x: 198; y: 26 - (root.day5-pct * 0.24); }
+                LineTo { x: 236; y: 26 - (root.day6-pct * 0.24); }
+            }
+
+            // Data point dots
+            Rectangle { x: 6px;   y: (26 - root.day0-pct * 0.24) * 1px - 2px; width: 4px; height: 4px; border-radius: 2px; background: Theme.accent; }
+            Rectangle { x: 44px;  y: (26 - root.day1-pct * 0.24) * 1px - 2px; width: 4px; height: 4px; border-radius: 2px; background: Theme.accent; }
+            Rectangle { x: 82px;  y: (26 - root.day2-pct * 0.24) * 1px - 2px; width: 4px; height: 4px; border-radius: 2px; background: Theme.accent; }
+            Rectangle { x: 120px; y: (26 - root.day3-pct * 0.24) * 1px - 2px; width: 4px; height: 4px; border-radius: 2px; background: Theme.accent; }
+            Rectangle { x: 158px; y: (26 - root.day4-pct * 0.24) * 1px - 2px; width: 4px; height: 4px; border-radius: 2px; background: Theme.accent; }
+            Rectangle { x: 196px; y: (26 - root.day5-pct * 0.24) * 1px - 2px; width: 4px; height: 4px; border-radius: 2px; background: Theme.accent; }
+            // Today's dot highlighted
+            Rectangle { x: 233px; y: (26 - root.day6-pct * 0.24) * 1px - 3px; width: 6px; height: 6px; border-radius: 3px; background: Theme.good-green; border-width: 1px; border-color: Theme.bg-deep; }
+        }
+
+        // Day labels along timeline bottom
+        Text { x: 0px;   y: 44px; width: 18px; text: "W"; color: Theme.text-muted; font-size: 7px; horizontal-alignment: center; }
+        Text { x: 37px;  y: 44px; width: 18px; text: "T"; color: Theme.text-muted; font-size: 7px; horizontal-alignment: center; }
+        Text { x: 75px;  y: 44px; width: 18px; text: "F"; color: Theme.text-muted; font-size: 7px; horizontal-alignment: center; }
+        Text { x: 113px; y: 44px; width: 18px; text: "S"; color: Theme.text-muted; font-size: 7px; horizontal-alignment: center; }
+        Text { x: 151px; y: 44px; width: 18px; text: "S"; color: Theme.text-muted; font-size: 7px; horizontal-alignment: center; }
+        Text { x: 189px; y: 44px; width: 18px; text: "M"; color: Theme.text-muted; font-size: 7px; horizontal-alignment: center; }
+        Text { x: 224px; y: 44px; width: 22px; text: "Now"; color: Theme.accent; font-size: 7px; font-weight: 700; horizontal-alignment: center; }
+    }
+
+    // Bottom swipe-up hint (cleanly spaced at bottom)
+    Text {
+        x: 48px;
+        y: 220px;
+        width: 272px;
+        height: 14px;
+        text: "▲ Swipe up or hold trackball 3s to unlock";
+        color: Theme.text-muted;
+        font-size: 9px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    // 3-Second Hold-to-Unlock Countdown Overlay
+    if root.unlock-holding : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 320px;
+        height: 240px;
+        background: #060a14cc;
+
+        Rectangle {
+            x: 68px;
+            y: 66px;
+            width: 184px;
+            height: 108px;
+            border-radius: 12px;
+            background: #131e33f5;
+            border-width: 1.5px;
+            border-color: Theme.accent;
+
+            VerticalLayout {
+                padding: 12px;
+                alignment: center;
+                spacing: 6px;
+
+                Text {
+                    text: "HOLD TO UNLOCK";
+                    color: Theme.text-secondary;
+                    font-size: 9px;
+                    font-weight: 700;
+                    letter-spacing: 0.8px;
+                    horizontal-alignment: center;
+                }
+
+                Text {
+                    text: root.unlock-secs-left;
+                    color: Theme.accent;
+                    font-size: 32px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+
+                // Progress bar
+                Rectangle {
+                    height: 6px;
+                    border-radius: 3px;
+                    background: #090e18;
+                    Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        height: 6px;
+                        width: parent.width * max(0.0, min(1.0, root.unlock-progress));
+                        border-radius: 3px;
+                        background: Theme.accent;
+                    }
+                }
+            }
+        }
+    }
+}
