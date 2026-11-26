@@ -162,7 +162,7 @@ export component MapView inherits Rectangle {
             width: 72px;
             height: 20px;
             border-radius: 10px;
-            background: #131e33ee;
+            background: Theme.card-bg;
             border-width: 1px;
             border-color: Theme.good-green;
             Text {
@@ -182,7 +182,7 @@ export component MapView inherits Rectangle {
             width: 104px;
             height: 20px;
             border-radius: 10px;
-            background: #131e33ee;
+            background: Theme.card-bg;
             border-width: 1px;
             border-color: Theme.mention-gold;
             Text {
@@ -248,7 +248,7 @@ export component MapView inherits Rectangle {
         Rectangle {
             height: 26px;
             border-radius: 6px;
-            background: root.settings-open ? #1e3a5faa : #0c132294;
+            background: root.settings-open ? Theme.accent-soft : #0c132294;
             border-width: 1px;
             border-color: root.settings-open ? Theme.accent : #24324aaa;
             TouchArea {
@@ -271,7 +271,7 @@ export component MapView inherits Rectangle {
         Rectangle {
             height: 26px;
             border-radius: 6px;
-            background: root.contacts-open ? #1e3a5faa : #0c132294;
+            background: root.contacts-open ? Theme.accent-soft : #0c132294;
             border-width: 1px;
             border-color: root.contacts-open ? Theme.accent : #24324aaa;
             TouchArea {
@@ -324,7 +324,7 @@ export component MapView inherits Rectangle {
 
                 Rectangle {
                     height: 16px;
-                    background: #08101e88;
+                    background: Theme.bg-mid;
                     Text {
                         text: "Z" + root.zoom-level;
                         color: Theme.accent;
@@ -361,7 +361,7 @@ export component MapView inherits Rectangle {
         Rectangle {
             height: 26px;
             border-radius: 6px;
-            background: root.auto-follow ? #1e3a5faa : #0c132294;
+            background: root.auto-follow ? Theme.accent-soft : #0c132294;
             border-width: 1px;
             border-color: root.auto-follow ? Theme.accent : #24324aaa;
             TouchArea {
@@ -416,7 +416,7 @@ export component MapView inherits Rectangle {
             width: 280px;
             height: 192px;
             border-radius: 10px;
-            background: #0d1a2e;
+            background: Theme.drawer-bg;
             border-width: 1px;
             border-color: Theme.accent;
             TouchArea {}
@@ -430,7 +430,7 @@ export component MapView inherits Rectangle {
                     alignment: space-between;
                     Text { text: "Contacts on Map (" + root.contacts.length + ")"; color: Theme.text-primary; font-size: 10.5px; font-weight: 700; vertical-alignment: center; }
                     Rectangle {
-                        width: 20px; height: 16px; border-radius: 4px; background: #1c2d4a;
+                        width: 20px; height: 16px; border-radius: 4px; background: Theme.bg-mid;
                         TouchArea { clicked => { root.contacts-open = false; } }
                         Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
                     }
@@ -440,7 +440,7 @@ export component MapView inherits Rectangle {
                 Rectangle {
                     height: 22px;
                     border-radius: 6px;
-                    background: #08101e;
+                    background: Theme.bg-mid;
                     border-width: 1px;
                     border-color: Theme.card-border;
 
@@ -492,7 +492,7 @@ export component MapView inherits Rectangle {
                         for c in root.contacts : Rectangle {
                             height: 30px;
                             border-radius: 6px;
-                            background: #14223a;
+                            background: Theme.bg-mid;
                             border-width: 1px;
                             border-color: Theme.card-border;
                             clip: true;
@@ -559,7 +559,7 @@ export component MapView inherits Rectangle {
             width: 284px;
             height: 196px;
             border-radius: 10px;
-            background: #0d1a2e;
+            background: Theme.drawer-bg;
             border-width: 1px;
             border-color: Theme.accent;
             TouchArea {}
@@ -573,7 +573,7 @@ export component MapView inherits Rectangle {
                     alignment: space-between;
                     Text { text: "Map Options & SD Tiles"; color: Theme.text-primary; font-size: 10.5px; font-weight: 700; vertical-alignment: center; }
                     Rectangle {
-                        width: 20px; height: 16px; border-radius: 4px; background: #1c2d4a;
+                        width: 20px; height: 16px; border-radius: 4px; background: Theme.bg-mid;
                         TouchArea { clicked => { root.settings-open = false; } }
                         Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
                     }
@@ -629,7 +629,7 @@ export component MapView inherits Rectangle {
 
                         // 1. Zoom: Map Local (No Zooming)
                         Rectangle {
-                            height: 22px; border-radius: 5px; background: #14223a;
+                            height: 22px; border-radius: 5px; background: Theme.bg-mid;
                             TouchArea { clicked => { root.zoom-local-no-zoom = !root.zoom-local-no-zoom; } }
                             HorizontalLayout {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
@@ -640,7 +640,7 @@ export component MapView inherits Rectangle {
 
                         // 2. Night Mode (Invert)
                         Rectangle {
-                            height: 22px; border-radius: 5px; background: #14223a;
+                            height: 22px; border-radius: 5px; background: Theme.bg-mid;
                             TouchArea { clicked => { root.night-mode = !root.night-mode; root.refresh-tiles(); } }
                             HorizontalLayout {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
@@ -651,7 +651,7 @@ export component MapView inherits Rectangle {
 
                         // 3. Topographic Map
                         Rectangle {
-                            height: 22px; border-radius: 5px; background: #14223a;
+                            height: 22px; border-radius: 5px; background: Theme.bg-mid;
                             TouchArea { clicked => { root.topo-map = !root.topo-map; root.refresh-tiles(); } }
                             HorizontalLayout {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
@@ -662,7 +662,7 @@ export component MapView inherits Rectangle {
 
                         // 4. Zoom +/- Buttons
                         Rectangle {
-                            height: 22px; border-radius: 5px; background: #14223a;
+                            height: 22px; border-radius: 5px; background: Theme.bg-mid;
                             TouchArea { clicked => { root.show-zoom-buttons = !root.show-zoom-buttons; } }
                             HorizontalLayout {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
@@ -675,7 +675,7 @@ export component MapView inherits Rectangle {
                         Text { text: "Show on Map"; color: Theme.accent; font-size: 8px; font-weight: 700; }
 
                         Rectangle {
-                            height: 22px; border-radius: 5px; background: #14223a;
+                            height: 22px; border-radius: 5px; background: Theme.bg-mid;
                             TouchArea { clicked => { root.show-coordinates = !root.show-coordinates; } }
                             HorizontalLayout {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
@@ -685,7 +685,7 @@ export component MapView inherits Rectangle {
                         }
 
                         Rectangle {
-                            height: 22px; border-radius: 5px; background: #14223a;
+                            height: 22px; border-radius: 5px; background: Theme.bg-mid;
                             TouchArea { clicked => { root.show-contacts = !root.show-contacts; } }
                             HorizontalLayout {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
@@ -695,7 +695,7 @@ export component MapView inherits Rectangle {
                         }
 
                         Rectangle {
-                            height: 22px; border-radius: 5px; background: #14223a;
+                            height: 22px; border-radius: 5px; background: Theme.bg-mid;
                             TouchArea { clicked => { root.show-favorites = !root.show-favorites; } }
                             HorizontalLayout {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
@@ -705,7 +705,7 @@ export component MapView inherits Rectangle {
                         }
 
                         Rectangle {
-                            height: 22px; border-radius: 5px; background: #14223a;
+                            height: 22px; border-radius: 5px; background: Theme.bg-mid;
                             TouchArea { clicked => { root.show-direct-only = !root.show-direct-only; } }
                             HorizontalLayout {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
@@ -715,7 +715,7 @@ export component MapView inherits Rectangle {
                         }
 
                         Rectangle {
-                            height: 22px; border-radius: 5px; background: #14223a;
+                            height: 22px; border-radius: 5px; background: Theme.bg-mid;
                             TouchArea { clicked => { root.show-link-lines = !root.show-link-lines; } }
                             HorizontalLayout {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
@@ -725,7 +725,7 @@ export component MapView inherits Rectangle {
                         }
 
                         Rectangle {
-                            height: 24px; border-radius: 6px; background: #1e3a5f;
+                            height: 24px; border-radius: 6px; background: Theme.accent-soft;
                             border-width: 1px; border-color: Theme.accent;
                             TouchArea {
                                 clicked => {

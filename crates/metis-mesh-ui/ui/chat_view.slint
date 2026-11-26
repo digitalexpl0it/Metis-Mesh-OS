@@ -238,7 +238,7 @@ export component ChatView inherits Rectangle {
             Rectangle {
                 horizontal-stretch: 1;
                 border-radius: 6px;
-                background: root.active-tab == 0 ? #1e3a5f : Theme.card-bg;
+                background: root.active-tab == 0 ? Theme.accent-soft : Theme.card-bg;
                 border-width: 1px;
                 border-color: root.active-tab == 0 ? Theme.accent : Theme.card-border;
                 TouchArea {
@@ -261,7 +261,7 @@ export component ChatView inherits Rectangle {
             Rectangle {
                 horizontal-stretch: 1;
                 border-radius: 6px;
-                background: root.active-tab == 1 ? #1e3a5f : Theme.card-bg;
+                background: root.active-tab == 1 ? Theme.accent-soft : Theme.card-bg;
                 border-width: 1px;
                 border-color: root.active-tab == 1 ? Theme.accent : Theme.card-border;
                 TouchArea {
@@ -400,7 +400,7 @@ export component ChatView inherits Rectangle {
                 width: 72px;
                 height: 20px;
                 border-radius: 10px;
-                background: root.auto-scroll ? #12334d : #0c1424;
+                background: root.auto-scroll ? #12334d : Theme.card-bg;
                 border-width: 1px;
                 border-color: root.auto-scroll ? Theme.accent : Theme.card-border;
 
@@ -600,7 +600,7 @@ export component ChatView inherits Rectangle {
                                         height: 16px;
                                         width: 104px;
                                         border-radius: 5px;
-                                        background: msg.contact-saved ? #14532d : #1e3a5f;
+                                        background: msg.contact-saved ? #14532d : Theme.accent-soft;
                                         border-width: 1px;
                                         border-color: msg.contact-saved ? Theme.good-green : Theme.accent;
                                         TouchArea {
@@ -755,7 +755,7 @@ export component ChatView inherits Rectangle {
                 width: 22px;
                 height: 22px;
                 border-radius: 6px;
-                background: root.attach-menu-open ? #1e3a5f : #0c1424;
+                background: root.attach-menu-open ? Theme.accent-soft : Theme.card-bg;
                 border-width: 1px;
                 border-color: root.attach-menu-open ? Theme.accent : Theme.card-border;
                 TouchArea {
@@ -779,7 +779,7 @@ export component ChatView inherits Rectangle {
                 width: 22px;
                 height: 22px;
                 border-radius: 6px;
-                background: root.emoji-picker-open ? #1e3a5f : #0c1424;
+                background: root.emoji-picker-open ? Theme.accent-soft : Theme.card-bg;
                 border-width: 1px;
                 border-color: root.emoji-picker-open ? Theme.accent : Theme.card-border;
                 TouchArea {
@@ -803,7 +803,7 @@ export component ChatView inherits Rectangle {
                 horizontal-stretch: 1;
                 height: 22px;
                 border-radius: 6px;
-                background: #0c1424;
+                background: Theme.card-bg;
                 border-width: 1px;
                 border-color: Theme.card-border;
 
@@ -878,7 +878,7 @@ export component ChatView inherits Rectangle {
         width: 232px;
         height: 66px;
         border-radius: 8px;
-        background: #0b1322f2;
+        background: Theme.drawer-bg;
         border-width: 1px;
         border-color: Theme.accent;
 
@@ -892,7 +892,7 @@ export component ChatView inherits Rectangle {
                     horizontal-stretch: 1;
                     height: 25px;
                     border-radius: 5px;
-                    background: #14223a;
+                    background: Theme.bg-mid;
                     TouchArea {
                         clicked => {
                             root.composer-text = root.composer-text + em;
@@ -914,7 +914,7 @@ export component ChatView inherits Rectangle {
                     horizontal-stretch: 1;
                     height: 25px;
                     border-radius: 5px;
-                    background: #14223a;
+                    background: Theme.bg-mid;
                     TouchArea {
                         clicked => {
                             root.composer-text = root.composer-text + em;
@@ -941,7 +941,7 @@ export component ChatView inherits Rectangle {
         width: 146px;
         height: 72px;
         border-radius: 8px;
-        background: #0b1322f2;
+        background: Theme.drawer-bg;
         border-width: 1px;
         border-color: Theme.accent;
 
@@ -952,7 +952,7 @@ export component ChatView inherits Rectangle {
             Rectangle {
                 height: 20px;
                 border-radius: 5px;
-                background: #14223a;
+                background: Theme.bg-mid;
                 TouchArea {
                     clicked => {
                         root.composer-text = root.composer-text + "38.7521, -121.2880 ";
@@ -965,7 +965,7 @@ export component ChatView inherits Rectangle {
             Rectangle {
                 height: 20px;
                 border-radius: 5px;
-                background: #14223a;
+                background: Theme.bg-mid;
                 TouchArea {
                     clicked => {
                         root.composer-text = root.composer-text + "meshcore://contact/Metis ";
@@ -978,7 +978,7 @@ export component ChatView inherits Rectangle {
             Rectangle {
                 height: 20px;
                 border-radius: 5px;
-                background: #14223a;
+                background: Theme.bg-mid;
                 TouchArea {
                     clicked => {
                         root.composer-text = root.composer-text + "Net check — copy loud & clear!";
@@ -1015,7 +1015,7 @@ export component ChatView inherits Rectangle {
             width: 272px;
             height: 186px;
             border-radius: 10px;
-            background: #0d1a2e;
+            background: Theme.drawer-bg;
             border-width: 1px;
             border-color: Theme.accent;
 
@@ -1038,7 +1038,7 @@ export component ChatView inherits Rectangle {
                         width: 20px;
                         height: 16px;
                         border-radius: 4px;
-                        background: #1c2d4a;
+                        background: Theme.bg-mid;
                         TouchArea { clicked => { root.msg-menu-open = false; } }
                         Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
                     }
@@ -1086,7 +1086,7 @@ export component ChatView inherits Rectangle {
                     Rectangle {
                         horizontal-stretch: 1;
                         border-radius: 5px;
-                        background: #14223a;
+                        background: Theme.bg-mid;
                         TouchArea {
                             clicked => {
                                 root.message-action(root.selected-msg-id, "copy");
@@ -1121,7 +1121,7 @@ export component ChatView inherits Rectangle {
             width: 252px;
             height: 170px;
             border-radius: 10px;
-            background: #0d1a2e;
+            background: Theme.drawer-bg;
             border-width: 1px;
             border-color: Theme.accent;
 
@@ -1144,7 +1144,7 @@ export component ChatView inherits Rectangle {
                         width: 20px;
                         height: 16px;
                         border-radius: 4px;
-                        background: #1c2d4a;
+                        background: Theme.bg-mid;
                         TouchArea { clicked => { root.msg-menu-open = false; } }
                         Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
                     }
@@ -1157,7 +1157,7 @@ export component ChatView inherits Rectangle {
                     Rectangle {
                         horizontal-stretch: 1;
                         border-radius: 6px;
-                        background: #14223a;
+                        background: Theme.bg-mid;
                         TouchArea {
                             clicked => {
                                 root.composer-text = "> " + root.selected-msg-body + " ";
@@ -1169,7 +1169,7 @@ export component ChatView inherits Rectangle {
                     Rectangle {
                         horizontal-stretch: 1;
                         border-radius: 6px;
-                        background: #14223a;
+                        background: Theme.bg-mid;
                         TouchArea {
                             clicked => {
                                 root.composer-text = "@" + root.selected-msg-sender + " " + root.composer-text;
@@ -1187,7 +1187,7 @@ export component ChatView inherits Rectangle {
                     Rectangle {
                         horizontal-stretch: 1;
                         border-radius: 6px;
-                        background: #14223a;
+                        background: Theme.bg-mid;
                         TouchArea {
                             clicked => {
                                 root.message-action(root.selected-msg-id, "copy");
@@ -1199,7 +1199,7 @@ export component ChatView inherits Rectangle {
                     Rectangle {
                         horizontal-stretch: 1;
                         border-radius: 6px;
-                        background: #14223a;
+                        background: Theme.bg-mid;
                         TouchArea {
                             clicked => {
                                 root.composer-text = root.composer-text + "@" + root.selected-msg-sender + " ";
@@ -1217,7 +1217,7 @@ export component ChatView inherits Rectangle {
                     Rectangle {
                         horizontal-stretch: 1;
                         border-radius: 6px;
-                        background: #14223a;
+                        background: Theme.bg-mid;
                         TouchArea {
                             clicked => {
                                 root.message-action(root.selected-msg-id, "ack");
@@ -1229,7 +1229,7 @@ export component ChatView inherits Rectangle {
                     Rectangle {
                         horizontal-stretch: 1;
                         border-radius: 6px;
-                        background: #14223a;
+                        background: Theme.bg-mid;
                         TouchArea {
                             clicked => { root.msg-info-mode = true; }
                         }
@@ -1284,7 +1284,7 @@ export component ChatView inherits Rectangle {
                         width: 38px;
                         height: 16px;
                         border-radius: 4px;
-                        background: #1c2d4a;
+                        background: Theme.bg-mid;
                         TouchArea { clicked => { root.msg-info-mode = false; } }
                         Text { text: "Back"; color: Theme.accent; font-size: 8.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                     }

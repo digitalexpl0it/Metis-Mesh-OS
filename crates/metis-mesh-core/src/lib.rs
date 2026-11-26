@@ -3,6 +3,7 @@
 extern crate alloc;
 
 pub mod avatar;
+pub mod battery;
 pub mod models;
 pub mod parser;
 

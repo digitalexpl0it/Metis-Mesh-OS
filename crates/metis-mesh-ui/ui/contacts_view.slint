@@ -68,7 +68,7 @@ export component ContactsView inherits Rectangle {
             Rectangle {
                 horizontal-stretch: 1;
                 border-radius: 6px;
-                background: root.filter-index > 0 ? #1e3a5f : Theme.card-bg;
+                background: root.filter-index > 0 ? Theme.accent-soft : Theme.card-bg;
                 border-width: 1px;
                 border-color: (root.filter-open || root.filter-index > 0) ? Theme.accent : Theme.card-border;
                 TouchArea {
@@ -100,7 +100,7 @@ export component ContactsView inherits Rectangle {
             Rectangle {
                 width: 28px;
                 border-radius: 6px;
-                background: root.search-query != "" ? #1e3a5f : Theme.card-bg;
+                background: root.search-query != "" ? Theme.accent-soft : Theme.card-bg;
                 border-width: 1px;
                 border-color: (root.search-open || root.search-query != "") ? Theme.accent : Theme.card-border;
                 TouchArea {
@@ -126,7 +126,7 @@ export component ContactsView inherits Rectangle {
             Rectangle {
                 width: 28px;
                 border-radius: 6px;
-                background: root.sort-open ? #1e3a5f : Theme.card-bg;
+                background: root.sort-open ? Theme.accent-soft : Theme.card-bg;
                 border-width: 1px;
                 border-color: root.sort-open ? Theme.accent : Theme.card-border;
                 TouchArea {
@@ -151,7 +151,7 @@ export component ContactsView inherits Rectangle {
             Rectangle {
                 width: 28px;
                 border-radius: 6px;
-                background: root.add-open ? #1e3a5f : Theme.card-bg;
+                background: root.add-open ? Theme.accent-soft : Theme.card-bg;
                 border-width: 1px;
                 border-color: root.add-open ? Theme.accent : Theme.card-border;
                 TouchArea {
@@ -199,7 +199,7 @@ export component ContactsView inherits Rectangle {
                     height: 16px;
                     y: 3px;
                     border-radius: 4px;
-                    background: #0c1424;
+                    background: Theme.card-bg;
                     TouchArea { clicked => { root.action-mode = 0; } }
                     Text {
                         text: "Done";
@@ -425,7 +425,7 @@ export component ContactsView inherits Rectangle {
             width: 272px;
             height: 176px;
             border-radius: 10px;
-            background: #0d1a2e;
+            background: Theme.drawer-bg;
             border-width: 1px;
             border-color: Theme.accent;
             TouchArea {}
@@ -438,7 +438,7 @@ export component ContactsView inherits Rectangle {
                     alignment: space-between;
                     Text { text: "Filter Contacts"; color: Theme.text-primary; font-size: 10.5px; font-weight: 700; vertical-alignment: center; }
                     Rectangle {
-                        width: 20px; height: 16px; border-radius: 4px; background: #1c2d4a;
+                        width: 20px; height: 16px; border-radius: 4px; background: Theme.bg-mid;
                         TouchArea { clicked => { root.filter-open = false; } }
                         Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
                     }
@@ -448,15 +448,15 @@ export component ContactsView inherits Rectangle {
                     height: 26px; spacing: 5px;
                     Rectangle {
                         horizontal-stretch: 1; border-radius: 6px;
-                        background: root.filter-index == 0 ? #1e3a5f : #14223a;
-                        border-width: root.filter-index == 0 ? 1px : 0px; border-color: Theme.accent;
+                        background: root.filter-index == 0 ? Theme.accent-soft : Theme.bg-mid;
+                        border-width: 1px; border-color: root.filter-index == 0 ? Theme.accent : Theme.card-border;
                         TouchArea { clicked => { root.filter-index = 0; root.filter-open = false; root.filter-sort-changed(0, root.sort-index, root.search-query); } }
                         Text { text: "All"; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                     }
                     Rectangle {
                         horizontal-stretch: 1; border-radius: 6px;
-                        background: root.filter-index == 1 ? #1e3a5f : #14223a;
-                        border-width: root.filter-index == 1 ? 1px : 0px; border-color: Theme.accent;
+                        background: root.filter-index == 1 ? Theme.accent-soft : Theme.bg-mid;
+                        border-width: 1px; border-color: root.filter-index == 1 ? Theme.accent : Theme.card-border;
                         TouchArea { clicked => { root.filter-index = 1; root.filter-open = false; root.filter-sort-changed(1, root.sort-index, root.search-query); } }
                         Text { text: "Repeaters"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                     }
@@ -466,15 +466,15 @@ export component ContactsView inherits Rectangle {
                     height: 26px; spacing: 5px;
                     Rectangle {
                         horizontal-stretch: 1; border-radius: 6px;
-                        background: root.filter-index == 2 ? #1e3a5f : #14223a;
-                        border-width: root.filter-index == 2 ? 1px : 0px; border-color: Theme.accent;
+                        background: root.filter-index == 2 ? Theme.accent-soft : Theme.bg-mid;
+                        border-width: 1px; border-color: root.filter-index == 2 ? Theme.accent : Theme.card-border;
                         TouchArea { clicked => { root.filter-index = 2; root.filter-open = false; root.filter-sort-changed(2, root.sort-index, root.search-query); } }
                         Text { text: "Companions"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                     }
                     Rectangle {
                         horizontal-stretch: 1; border-radius: 6px;
-                        background: root.filter-index == 3 ? #1e3a5f : #14223a;
-                        border-width: root.filter-index == 3 ? 1px : 0px; border-color: Theme.accent;
+                        background: root.filter-index == 3 ? Theme.accent-soft : Theme.bg-mid;
+                        border-width: 1px; border-color: root.filter-index == 3 ? Theme.accent : Theme.card-border;
                         TouchArea { clicked => { root.filter-index = 3; root.filter-open = false; root.filter-sort-changed(3, root.sort-index, root.search-query); } }
                         Text { text: "Rooms"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                     }
@@ -484,15 +484,15 @@ export component ContactsView inherits Rectangle {
                     height: 26px; spacing: 5px;
                     Rectangle {
                         horizontal-stretch: 1; border-radius: 6px;
-                        background: root.filter-index == 4 ? #1e3a5f : #14223a;
+                        background: root.filter-index == 4 ? Theme.accent-soft : Theme.bg-mid;
                         border-width: root.filter-index == 4 ? 1px : 0px; border-color: Theme.accent;
                         TouchArea { clicked => { root.filter-index = 4; root.filter-open = false; root.filter-sort-changed(4, root.sort-index, root.search-query); } }
                         Text { text: "Favorites ★"; color: Theme.mention-gold; font-size: 9.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                     }
                     Rectangle {
                         horizontal-stretch: 1; border-radius: 6px;
-                        background: root.filter-index == 5 ? #1e3a5f : #14223a;
-                        border-width: root.filter-index == 5 ? 1px : 0px; border-color: Theme.accent;
+                        background: root.filter-index == 5 ? Theme.accent-soft : Theme.bg-mid;
+                        border-width: 1px; border-color: root.filter-index == 5 ? Theme.accent : Theme.card-border;
                         TouchArea { clicked => { root.filter-index = 5; root.filter-open = false; root.filter-sort-changed(5, root.sort-index, root.search-query); } }
                         Text { text: "Has Location"; color: Theme.accent; font-size: 9.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                     }
@@ -500,7 +500,7 @@ export component ContactsView inherits Rectangle {
 
                 Rectangle {
                     height: 26px; border-radius: 6px;
-                    background: root.filter-index == 6 ? #1e3a5f : #14223a;
+                    background: root.filter-index == 6 ? Theme.accent-soft : Theme.bg-mid;
                     border-width: root.filter-index == 6 ? 1px : 0px; border-color: Theme.accent;
                     TouchArea { clicked => { root.filter-index = 6; root.filter-open = false; root.filter-sort-changed(6, root.sort-index, root.search-query); } }
                     Text { text: "Direct 0-Hop"; color: Theme.good-green; font-size: 9.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
@@ -526,7 +526,7 @@ export component ContactsView inherits Rectangle {
             width: 272px;
             height: 102px;
             border-radius: 10px;
-            background: #0d1a2e;
+            background: Theme.drawer-bg;
             border-width: 1px;
             border-color: Theme.accent;
             TouchArea {}
@@ -539,7 +539,7 @@ export component ContactsView inherits Rectangle {
                     alignment: space-between;
                     Text { text: "Search Contacts (" + root.total-count + ")"; color: Theme.text-primary; font-size: 10.5px; font-weight: 700; vertical-alignment: center; }
                     Rectangle {
-                        width: 20px; height: 16px; border-radius: 4px; background: #1c2d4a;
+                        width: 20px; height: 16px; border-radius: 4px; background: Theme.bg-mid;
                         TouchArea { clicked => { root.search-open = false; } }
                         Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
                     }
@@ -548,7 +548,7 @@ export component ContactsView inherits Rectangle {
                 Rectangle {
                     height: 26px;
                     border-radius: 6px;
-                    background: #08101e;
+                    background: Theme.bg-mid;
                     border-width: 1px;
                     border-color: Theme.card-border;
 
@@ -584,7 +584,7 @@ export component ContactsView inherits Rectangle {
                     Rectangle {
                         horizontal-stretch: 1;
                         border-radius: 6px;
-                        background: #1c2d4a;
+                        background: Theme.bg-mid;
                         TouchArea {
                             clicked => {
                                 root.draft-search = "";
@@ -631,7 +631,7 @@ export component ContactsView inherits Rectangle {
             width: 272px;
             height: 170px;
             border-radius: 10px;
-            background: #0d1a2e;
+            background: Theme.drawer-bg;
             border-width: 1px;
             border-color: Theme.accent;
             TouchArea {}
@@ -644,7 +644,7 @@ export component ContactsView inherits Rectangle {
                     alignment: space-between;
                     Text { text: "Sort Contacts"; color: Theme.text-primary; font-size: 10.5px; font-weight: 700; vertical-alignment: center; }
                     Rectangle {
-                        width: 20px; height: 16px; border-radius: 4px; background: #1c2d4a;
+                        width: 20px; height: 16px; border-radius: 4px; background: Theme.bg-mid;
                         TouchArea { clicked => { root.sort-open = false; } }
                         Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
                     }
@@ -654,14 +654,14 @@ export component ContactsView inherits Rectangle {
                     height: 26px; spacing: 5px;
                     Rectangle {
                         horizontal-stretch: 1; border-radius: 6px;
-                        background: root.sort-index == 0 ? #1e3a5f : #14223a;
+                        background: root.sort-index == 0 ? Theme.accent-soft : Theme.bg-mid;
                         border-width: root.sort-index == 0 ? 1px : 0px; border-color: Theme.accent;
                         TouchArea { clicked => { root.sort-index = 0; root.sort-open = false; root.filter-sort-changed(root.filter-index, 0, root.search-query); } }
                         Text { text: "Name A-Z"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                     }
                     Rectangle {
                         horizontal-stretch: 1; border-radius: 6px;
-                        background: root.sort-index == 1 ? #1e3a5f : #14223a;
+                        background: root.sort-index == 1 ? Theme.accent-soft : Theme.bg-mid;
                         border-width: root.sort-index == 1 ? 1px : 0px; border-color: Theme.accent;
                         TouchArea { clicked => { root.sort-index = 1; root.sort-open = false; root.filter-sort-changed(root.filter-index, 1, root.search-query); } }
                         Text { text: "Recently Heard"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
@@ -672,14 +672,14 @@ export component ContactsView inherits Rectangle {
                     height: 26px; spacing: 5px;
                     Rectangle {
                         horizontal-stretch: 1; border-radius: 6px;
-                        background: root.sort-index == 2 ? #1e3a5f : #14223a;
+                        background: root.sort-index == 2 ? Theme.accent-soft : Theme.bg-mid;
                         border-width: root.sort-index == 2 ? 1px : 0px; border-color: Theme.accent;
                         TouchArea { clicked => { root.sort-index = 2; root.sort-open = false; root.filter-sort-changed(root.filter-index, 2, root.search-query); } }
                         Text { text: "Recent Message"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                     }
                     Rectangle {
                         horizontal-stretch: 1; border-radius: 6px;
-                        background: root.sort-index == 3 ? #1e3a5f : #14223a;
+                        background: root.sort-index == 3 ? Theme.accent-soft : Theme.bg-mid;
                         border-width: root.sort-index == 3 ? 1px : 0px; border-color: Theme.accent;
                         TouchArea { clicked => { root.sort-index = 3; root.sort-open = false; root.filter-sort-changed(root.filter-index, 3, root.search-query); } }
                         Text { text: "Nearest First"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
@@ -688,7 +688,7 @@ export component ContactsView inherits Rectangle {
 
                 Rectangle {
                     height: 26px; border-radius: 6px;
-                    background: root.sort-index == 4 ? #1e3a5f : #14223a;
+                    background: root.sort-index == 4 ? Theme.accent-soft : Theme.bg-mid;
                     border-width: root.sort-index == 4 ? 1px : 0px; border-color: Theme.accent;
                     TouchArea { clicked => { root.sort-index = 4; root.sort-open = false; root.filter-sort-changed(root.filter-index, 4, root.search-query); } }
                     Text { text: "Fewest Hops"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
@@ -728,7 +728,7 @@ export component ContactsView inherits Rectangle {
             width: 280px;
             height: 184px;
             border-radius: 10px;
-            background: #0d1a2e;
+            background: Theme.drawer-bg;
             border-width: 1px;
             border-color: Theme.accent;
             TouchArea {}
@@ -741,7 +741,7 @@ export component ContactsView inherits Rectangle {
                     alignment: space-between;
                     Text { text: "Add / Manage Contacts"; color: Theme.text-primary; font-size: 10.5px; font-weight: 700; vertical-alignment: center; }
                     Rectangle {
-                        width: 20px; height: 16px; border-radius: 4px; background: #1c2d4a;
+                        width: 20px; height: 16px; border-radius: 4px; background: Theme.bg-mid;
                         TouchArea { clicked => { root.add-open = false; } }
                         Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
                     }
@@ -749,7 +749,7 @@ export component ContactsView inherits Rectangle {
 
                 // Manual Name Input
                 Rectangle {
-                    height: 24px; border-radius: 6px; background: #08101e;
+                    height: 24px; border-radius: 6px; background: Theme.bg-mid;
                     border-width: 1px; border-color: Theme.card-border;
                     TextInput {
                         x: 6px; y: 2px; width: parent.width - 12px; height: parent.height - 4px;
@@ -762,7 +762,7 @@ export component ContactsView inherits Rectangle {
                 HorizontalLayout {
                     height: 24px; spacing: 4px;
                     Rectangle {
-                        horizontal-stretch: 1; border-radius: 6px; background: #08101e;
+                        horizontal-stretch: 1; border-radius: 6px; background: Theme.bg-mid;
                         border-width: 1px; border-color: Theme.card-border;
                         TextInput {
                             x: 6px; y: 2px; width: parent.width - 12px; height: parent.height - 4px;
@@ -771,7 +771,7 @@ export component ContactsView inherits Rectangle {
                         if root.add-key == "" : Text { x: 6px; text: "meshcore:// or pubkey…"; color: Theme.text-muted; font-size: 9px; vertical-alignment: center; }
                     }
                     Rectangle {
-                        width: 46px; border-radius: 6px; background: #1e3a5f;
+                        width: 46px; border-radius: 6px; background: Theme.accent-soft;
                         border-width: 1px; border-color: Theme.accent;
                         TouchArea {
                             clicked => {

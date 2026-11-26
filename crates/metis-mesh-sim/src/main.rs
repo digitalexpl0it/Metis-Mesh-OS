@@ -5,8 +5,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use metis_mesh_core::avatar::{accent_rgb, avatar_glyph};
+use metis_mesh_core::battery::{compute_stats, graph_path};
 use metis_mesh_core::demo::{
-    initial_contacts, initial_conversations, initial_messages, initial_telemetry,
+    initial_battery_history, initial_contacts, initial_conversations, initial_messages,
+    initial_telemetry,
 };
 use metis_mesh_core::models::{
     ChatMessage, Contact, Conversation, ConversationKind, KeyboardBacklightMode, NodeKind,
@@ -39,6 +41,9 @@ struct SimState {
 }
 
 const MAX_PINNED_APPS: usize = 8;
+/// Plot box for the Battery Stats graph; must match the Path geometry in settings_view.slint.
+const BATTERY_GRAPH_W: f32 = 244.0;
+const BATTERY_GRAPH_H: f32 = 72.0;
 
 fn rgb_to_color(rgb: u32) -> Color {
     Color::from_rgb_u8(
@@ -439,7 +444,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "{:.2} V",
         f32::from(telemetry.battery_mv) / 1000.0
     )));
-    ui.set_battery_pct(telemetry.battery_pct as i32);
+    ui.set_battery_raw_pct(telemetry.battery_pct as i32);
+
+    // Battery Stats overlay: 24h history (10-min intervals) -> graph path and stats.
+    let battery_history = initial_battery_history();
+    let battery_stats = compute_stats(&battery_history);
+    let battery_line = graph_path(&battery_history, BATTERY_GRAPH_W, BATTERY_GRAPH_H);
+    ui.set_battery_line_path(SharedString::from(battery_line));
+    ui.set_battery_awake_cycles(battery_stats.awake_cycles as i32);
+    ui.set_battery_screen_on_pct(i32::from(battery_stats.screen_on_pct));
+    ui.set_battery_sleep_pct(i32::from(battery_stats.sleep_pct));
 
     let state = Rc::new(RefCell::new(SimState {
         conversations: initial_conversations(),
@@ -922,6 +936,35 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
                 let st = state.borrow();
                 refresh_map(&ui, st.map_lat, st.map_lon);
             }
+        });
+    }
+
+    // System: Factory Reset, Export/Import SD Backups
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_factory_reset_requested(move || {
+            let mut st = state.borrow_mut();
+            st.conversations.clear();
+            st.contacts.clear();
+            st.messages.clear();
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_channels(ModelRc::new(VecModel::from(Vec::<ConversationItem>::new())));
+                ui.set_dms(ModelRc::new(VecModel::from(Vec::<ConversationItem>::new())));
+                ui.set_contacts(ModelRc::new(VecModel::from(Vec::<ContactItem>::new())));
+                ui.set_messages(ModelRc::new(VecModel::from(Vec::<MessageItem>::new())));
+                ui.set_unread_channels(0);
+                ui.set_unread_dms(0);
+                ui.set_unread_mentions(0);
+                ui.set_battery_saver(false);
+                ui.set_battery_cal_ref_pct(0);
+            }
+        });
+        ui.on_export_backup_sd(|| {
+            // Device firmware will serialize settings/contacts/chats to /sd/backups/metis-backup.bin
+        });
+        ui.on_import_backup_sd(|| {
+            // Device firmware will restore settings/contacts/chats from /sd/backups/metis-backup.bin
         });
     }
 

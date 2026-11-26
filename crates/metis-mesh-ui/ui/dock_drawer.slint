@@ -29,7 +29,7 @@ export component RipeBottomDock inherits Rectangle {
 
     width: 320px;
     height: Theme.dock-h;
-    background: #0d1729b8;
+    background: Theme.dock-bg;
 
     Rectangle {
         y: 0px;
@@ -216,7 +216,9 @@ export component FullAppDrawer inherits Rectangle {
                         height: 18px;
                         y: 2px;
                         border-radius: 5px;
-                        background: root.pin-mode ? Theme.accent : #1e293b;
+                        background: root.pin-mode ? Theme.accent : Theme.card-bg;
+                        border-width: 1px;
+                        border-color: root.pin-mode ? Theme.accent : Theme.card-border;
                         TouchArea {
                             clicked => { root.pin-mode = !root.pin-mode; }
                         }
@@ -236,7 +238,9 @@ export component FullAppDrawer inherits Rectangle {
                         height: 18px;
                         y: 2px;
                         border-radius: 5px;
-                        background: #131e33;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
                         TouchArea {
                             clicked => {
                                 root.pin-mode = false;
@@ -268,9 +272,9 @@ export component FullAppDrawer inherits Rectangle {
                 width: 72px;
                 height: 58px;
                 border-radius: 8px;
-                background: (root.pin-mode && app.pinned) ? #162640 : #050a1499;
-                border-width: (root.pin-mode && app.pinned) ? 1px : 0px;
-                border-color: Theme.accent;
+                background: (root.pin-mode && app.pinned) ? Theme.accent-soft : Theme.card-bg;
+                border-width: 1px;
+                border-color: (root.pin-mode && app.pinned) ? Theme.accent : Theme.card-border;
 
                 TouchArea {
                     clicked => {

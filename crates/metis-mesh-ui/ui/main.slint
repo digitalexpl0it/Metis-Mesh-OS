@@ -61,7 +61,17 @@ export component MetisMeshWindow inherits Window {
     in property <int> airtime-pct: 4;
     in property <int> packets-heard: 142;
     in property <string> battery-v: "4.04 V";
-    in property <int> battery-pct: 84;
+    // Battery: raw ADC-derived reading -> calibrated, clamped 0..100 value shared by every indicator
+    in property <int> battery-raw-pct: 84;
+    in-out property <int> battery-cal-ref-pct: 0; // raw reading captured as "100% full" (0 = uncalibrated)
+    in property <string> battery-line-path: "";
+    in property <int> battery-awake-cycles: 0;
+    in property <int> battery-screen-on-pct: 0;
+    in property <int> battery-sleep-pct: 0;
+    out property <int> battery-pct:
+        battery-cal-ref-pct <= 0
+            ? battery-raw-pct
+            : max(0, min(100, round(battery-raw-pct * 100.0 / battery-cal-ref-pct)));
     in property <string> region-label: "US-West";
 
     // App models
@@ -113,6 +123,9 @@ export component MetisMeshWindow inherits Window {
     callback block-contact(int);
     callback unblock-user(string);
     callback clock-format-changed(bool);
+    callback factory-reset-requested();
+    callback export-backup-sd();
+    callback import-backup-sd();
     callback download-map-tiles();
     callback refresh-map-tiles();
     callback filter-map-contacts(string);
@@ -328,7 +341,16 @@ export component MetisMeshWindow inherits Window {
                 brightness <=> root.brightness-step;
                 kb-light-label: root.kb-light-label;
                 battery-saver <=> root.battery-saver;
+                battery-raw-pct: root.battery-raw-pct;
+                battery-cal-ref-pct <=> root.battery-cal-ref-pct;
+                battery-line-path: root.battery-line-path;
+                battery-awake-cycles: root.battery-awake-cycles;
+                battery-screen-on-pct: root.battery-screen-on-pct;
+                battery-sleep-pct: root.battery-sleep-pct;
                 clock-format-changed(v) => { root.clock-format-changed(v); }
+                factory-reset-requested => { root.factory-reset-requested(); }
+                export-backup-sd => { root.export-backup-sd(); }
+                import-backup-sd => { root.import-backup-sd(); }
                 unblock-user(name) => { root.unblock-user(name); }
                 cycle-kb-light => { root.cycle-kb-light(); }
                 brightness-changed(v) => { root.brightness-changed(v); }

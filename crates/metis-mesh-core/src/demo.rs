@@ -2,9 +2,49 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use crate::battery::BatterySample;
 use crate::models::{
     ChatMessage, Contact, Conversation, ConversationKind, NodeKind, TelemetrySnapshot,
 };
+
+/// 24 hours sampled every 10 minutes (145 points, 00:00 through 24:00).
+///
+/// Shape: unplugged discharge from 100% down to 24%, a charge session from
+/// 12:00 to 17:00 that tops out at 100%, then a slow discharge to 84% (the
+/// current demo reading). Sleep has periodic overnight wake-ups and a daytime
+/// active window.
+pub fn initial_battery_history() -> Vec<BatterySample> {
+    // Hourly percentage waypoints from 00:00 through 24:00.
+    const HOURLY_PCT: [u8; 25] = [
+        100, 95, 90, 84, 78, 72, 65, 58, 50, 43, 36, 30, 24, 40, 58, 76, 92, 100, 97, 94, 92, 90,
+        88, 86, 84,
+    ];
+
+    (0..=144usize)
+        .map(|slot| {
+            let hour = slot / 6;
+            let sub = slot % 6;
+            let pct = if hour >= 24 {
+                HOURLY_PCT[24]
+            } else {
+                let a = i32::from(HOURLY_PCT[hour]);
+                let b = i32::from(HOURLY_PCT[hour + 1]);
+                (a + ((b - a) * sub as i32) / 6).clamp(0, 100) as u8
+            };
+            let charging = (72..=102).contains(&slot); // 12:00..=17:00
+            let i = slot as u32;
+            let awake = i % 12 == 0 || ((42..=132).contains(&i) && i % 5 != 4);
+            let screen_on = awake && (48..=126).contains(&i) && i % 3 != 0;
+
+            BatterySample {
+                pct,
+                charging,
+                awake,
+                screen_on,
+            }
+        })
+        .collect()
+}
 
 pub fn initial_telemetry() -> TelemetrySnapshot {
     TelemetrySnapshot {
