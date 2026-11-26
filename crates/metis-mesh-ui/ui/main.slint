@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut } from "types.slint";
+import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry } from "types.slint";
 import { LockScreen } from "lock_screen.slint";
 import { TopActionBar, QuickSettingsShade } from "top_bar.slint";
 import { HomeKpiView } from "home_kpi.slint";
@@ -8,8 +8,9 @@ import { ChatView } from "chat_view.slint";
 import { ContactsView } from "contacts_view.slint";
 import { MapView } from "map_view.slint";
 import { SettingsView } from "settings_view.slint";
+import { SdFilesView } from "sd_files_view.slint";
 
-export { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut }
+export { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry }
 
 export component MetisMeshWindow inherits Window {
     title: "Metis Mesh OS — T-Deck Plus (320×240)";
@@ -126,6 +127,27 @@ export component MetisMeshWindow inherits Window {
     callback factory-reset-requested();
     callback export-backup-sd();
     callback import-backup-sd();
+
+    // SD Files & Local Flash app state & callbacks
+    in-out property <bool> sd-card-mounted: true;
+    in-out property <bool> sd-needs-format: false;
+    in-out property <bool> save-to-sd: false;
+    in property <int> flash-used-pct: 28;
+    in property <string> flash-used-label: "4.5 MB";
+    in property <string> flash-free-label: "11.5 MB";
+    in property <string> flash-total-label: "16.0 MB Internal Flash";
+    in property <int> sd-used-pct: 14;
+    in property <string> sd-used-label: "4.5 GB";
+    in property <string> sd-free-label: "27.5 GB";
+    in property <string> sd-total-label: "32.0 GB microSD";
+    in property <string> sd-current-path: "/sd";
+    in property <[SdEntry]> sd-entries;
+    callback sd-open-explorer(string);
+    callback sd-navigate-up();
+    callback sd-open-dir(int);
+    callback sd-rename-entry(int, string);
+    callback sd-delete-entry(int);
+    callback sd-format-card();
     callback download-map-tiles();
     callback refresh-map-tiles();
     callback filter-map-contacts(string);
@@ -347,6 +369,8 @@ export component MetisMeshWindow inherits Window {
                 battery-awake-cycles: root.battery-awake-cycles;
                 battery-screen-on-pct: root.battery-screen-on-pct;
                 battery-sleep-pct: root.battery-sleep-pct;
+                sd-card-mounted <=> root.sd-card-mounted;
+                save-to-sd <=> root.save-to-sd;
                 clock-format-changed(v) => { root.clock-format-changed(v); }
                 factory-reset-requested => { root.factory-reset-requested(); }
                 export-backup-sd => { root.export-backup-sd(); }
@@ -359,8 +383,34 @@ export component MetisMeshWindow inherits Window {
                 tz-matches(haystack, query) => { root.tz-matches(haystack, query) }
             }
 
+            // SD Files app
+            if root.active-app == "files" : SdFilesView {
+                x: 0px;
+                y: Theme.top-bar-h;
+                sd-mounted: root.sd-card-mounted;
+                sd-needs-format: root.sd-needs-format;
+                save-to-sd: root.save-to-sd;
+                flash-used-pct: root.flash-used-pct;
+                flash-used-label: root.flash-used-label;
+                flash-free-label: root.flash-free-label;
+                flash-total-label: root.flash-total-label;
+                used-pct: root.sd-used-pct;
+                used-label: root.sd-used-label;
+                free-label: root.sd-free-label;
+                total-label: root.sd-total-label;
+                current-path: root.sd-current-path;
+                entries: root.sd-entries;
+                back-home => { root.active-app = "home"; }
+                open-explorer(p) => { root.sd-open-explorer(p); }
+                navigate-up => { root.sd-navigate-up(); }
+                open-dir(id) => { root.sd-open-dir(id); }
+                rename-entry(id, name) => { root.sd-rename-entry(id, name); }
+                delete-entry(id) => { root.sd-delete-entry(id); }
+                format-sd-card => { root.sd-format-card(); }
+            }
+
             // Secondary tool screen placeholder (Regions, Repeaters, Transfer, etc.)
-            if root.active-app != "home" && root.active-app != "chat" && root.active-app != "contacts" && root.active-app != "map" && root.active-app != "settings" : Rectangle {
+            if root.active-app != "home" && root.active-app != "chat" && root.active-app != "contacts" && root.active-app != "map" && root.active-app != "settings" && root.active-app != "files" : Rectangle {
                 x: 0px;
                 y: Theme.top-bar-h;
                 width: 320px;

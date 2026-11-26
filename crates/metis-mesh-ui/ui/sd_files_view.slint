@@ -1,0 +1,708 @@
+import { Theme } from "theme.slint";
+import { SdEntry } from "types.slint";
+
+export component SdFilesView inherits Rectangle {
+    in property <bool> sd-mounted: true;
+    in property <bool> sd-needs-format: false;
+    in property <bool> save-to-sd: false;
+    // Internal Flash storage (16 MB ESP32-S3)
+    in property <int> flash-used-pct: 28;
+    in property <string> flash-used-label: "4.5 MB";
+    in property <string> flash-free-label: "11.5 MB";
+    in property <string> flash-total-label: "16.0 MB Internal Flash";
+    // microSD storage
+    in property <int> used-pct: 14;
+    in property <string> used-label: "4.5 GB";
+    in property <string> free-label: "27.5 GB";
+    in property <string> total-label: "32.0 GB microSD";
+    in property <string> current-path: "/sd";
+    in-out property <bool> in-explorer: false;
+    in property <[SdEntry]> entries;
+
+    property <int> rename-target-id: -1;
+    property <string> rename-input: "";
+    property <int> delete-target-id: -1;
+    property <string> delete-target-name: "";
+    property <bool> delete-target-is-dir: false;
+    property <bool> format-confirm-open: false;
+
+    callback back-home();
+    callback open-explorer(string);
+    callback navigate-up();
+    callback open-dir(int);
+    callback rename-entry(int, string);
+    callback delete-entry(int);
+    callback format-sd-card();
+
+    width: 320px;
+    height: Theme.full-viewport-h;
+    background: transparent;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+
+        // Header bar
+        HorizontalLayout {
+            height: 24px;
+            spacing: 6px;
+
+            Rectangle {
+                width: 28px;
+                height: 24px;
+                border-radius: 6px;
+                background: Theme.card-bg;
+                border-width: 1px;
+                border-color: Theme.card-border;
+                TouchArea {
+                    clicked => {
+                        if (!root.in-explorer) {
+                            root.back-home();
+                        } else if (root.current-path == "/sd" || root.current-path == "/flash") {
+                            root.in-explorer = false;
+                        } else {
+                            root.navigate-up();
+                        }
+                    }
+                }
+                Text {
+                    text: "◀";
+                    color: Theme.text-secondary;
+                    font-size: 10px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Text {
+                    text: root.in-explorer ? root.current-path : "SD Files";
+                    color: Theme.text-primary;
+                    font-size: 11px * Theme.font-scale;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+            }
+
+            if root.in-explorer : Rectangle {
+                width: 56px;
+                height: 22px;
+                border-radius: 5px;
+                background: Theme.card-bg;
+                border-width: 1px;
+                border-color: Theme.card-border;
+                TouchArea { clicked => { root.in-explorer = false; } }
+                Text {
+                    text: "Storage";
+                    color: Theme.accent;
+                    font-size: 8px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // =====================================================================
+        // PAGE 1: STORAGE OVERVIEW (LOCAL FLASH + MICROSD -> FILE EXPLORER)
+        // =====================================================================
+        if !root.in-explorer : Flickable {
+            width: 304px;
+            vertical-stretch: 1;
+            content-width: 304px;
+            content-height: max(self.height, overview-body.preferred-height + 8px);
+
+            overview-body := VerticalLayout {
+                width: 304px;
+                spacing: 6px;
+                alignment: start;
+
+                // Local Internal Flash Storage Button Card (top)
+                Rectangle {
+                    height: 68px;
+                    border-radius: 9px;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: Theme.accent;
+
+                    TouchArea {
+                        clicked => {
+                            root.in-explorer = true;
+                            root.open-explorer("/flash");
+                        }
+                    }
+
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 4px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text {
+                                text: "⚡ " + root.flash-total-label;
+                                color: Theme.text-primary;
+                                font-size: 9.5px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: "Browse ›";
+                                color: Theme.accent;
+                                font-size: 8.5px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Rectangle {
+                            height: 10px;
+                            border-radius: 5px;
+                            background: Theme.bg-mid;
+                            border-width: 1px;
+                            border-color: Theme.card-border;
+                            clip: true;
+
+                            Rectangle {
+                                x: 0px;
+                                y: 0px;
+                                height: parent.height;
+                                width: max(6px, parent.width * clamp(root.flash-used-pct, 0, 100) / 100);
+                                border-radius: 4px;
+                                background: root.flash-used-pct >= 85 ? #ef4444 : (root.flash-used-pct >= 65 ? Theme.mention-gold : Theme.accent);
+                            }
+                        }
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text {
+                                text: "Used: " + root.flash-used-label + " (" + root.flash-used-pct + "%)";
+                                color: Theme.text-secondary;
+                                font-size: 8px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: "Free: " + root.flash-free-label + " (" + (100 - root.flash-used-pct) + "%)";
+                                color: Theme.good-green;
+                                font-size: 8px;
+                                font-weight: 700;
+                            }
+                        }
+                    }
+                }
+
+                // microSD Card Storage Button Card
+                Rectangle {
+                    height: 68px;
+                    border-radius: 9px;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: root.sd-mounted ? Theme.good-green : Theme.card-border;
+
+                    TouchArea {
+                        clicked => {
+                            if (root.sd-needs-format) {
+                                root.format-confirm-open = true;
+                            } else if (root.sd-mounted) {
+                                root.in-explorer = true;
+                                root.open-explorer("/sd");
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 4px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text {
+                                text: root.sd-needs-format ? "⚠ Unreadable SD Card" : (root.sd-mounted ? ("💾 " + root.total-label) : "💾 No SD Card");
+                                color: root.sd-needs-format ? #f59e0b : Theme.text-primary;
+                                font-size: 9.5px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: root.sd-needs-format ? "Format ›" : (root.sd-mounted ? "Browse ›" : "Not Mounted");
+                                color: root.sd-needs-format ? #f59e0b : (root.sd-mounted ? Theme.good-green : Theme.text-muted);
+                                font-size: 8.5px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Rectangle {
+                            height: 10px;
+                            border-radius: 5px;
+                            background: Theme.bg-mid;
+                            border-width: 1px;
+                            border-color: Theme.card-border;
+                            clip: true;
+
+                            Rectangle {
+                                x: 0px;
+                                y: 0px;
+                                height: parent.height;
+                                width: root.sd-mounted
+                                    ? max(6px, parent.width * clamp(root.used-pct, 0, 100) / 100)
+                                    : 0px;
+                                border-radius: 4px;
+                                background: root.used-pct >= 85 ? #ef4444 : (root.used-pct >= 65 ? Theme.mention-gold : Theme.good-green);
+                            }
+                        }
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text {
+                                text: root.sd-mounted
+                                    ? ("Used: " + root.used-label + " (" + root.used-pct + "%)")
+                                    : "Insert FAT32 / exFAT microSD";
+                                color: Theme.text-secondary;
+                                font-size: 8px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: root.sd-mounted
+                                    ? ("Free: " + root.free-label + " (" + (100 - root.used-pct) + "%)")
+                                    : "";
+                                color: Theme.good-green;
+                                font-size: 8px;
+                                font-weight: 700;
+                            }
+                        }
+                    }
+                }
+
+                Text {
+                    text: (root.sd-mounted && root.save-to-sd)
+                        ? "QUICK FOLDERS (SD ACTIVE)"
+                        : (root.sd-mounted ? "QUICK FOLDERS (FLASH + SD)" : "QUICK FOLDERS (LOCAL FLASH)");
+                    color: Theme.text-muted;
+                    font-size: 7.5px;
+                    font-weight: 700;
+                }
+
+                // Auto-updating Quick Folders: follow sd-mounted and save-to-sd live
+                HorizontalLayout {
+                    height: 36px;
+                    spacing: 5px;
+                    Rectangle {
+                        horizontal-stretch: 1; preferred-width: 0px; clip: true;
+                        border-radius: 7px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        TouchArea {
+                            clicked => {
+                                root.in-explorer = true;
+                                root.open-explorer((root.sd-mounted && root.save-to-sd) ? "/sd/metis" : "/flash/metis");
+                            }
+                        }
+                        VerticalLayout {
+                            padding: 6px; alignment: center; spacing: 1px;
+                            Text { text: "💬 Metis Data"; color: Theme.text-primary; font-size: 9px; font-weight: 700; overflow: elide; }
+                            Text { text: (root.sd-mounted && root.save-to-sd) ? "/sd/metis" : "/flash/metis"; color: Theme.accent; font-size: 7px; overflow: elide; }
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1; preferred-width: 0px; clip: true;
+                        border-radius: 7px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        TouchArea {
+                            clicked => {
+                                root.in-explorer = true;
+                                root.open-explorer(root.sd-mounted ? "/sd/backups" : "/flash/backups");
+                            }
+                        }
+                        VerticalLayout {
+                            padding: 6px; alignment: center; spacing: 1px;
+                            Text { text: "📦 Backups"; color: Theme.text-primary; font-size: 9px; font-weight: 700; overflow: elide; }
+                            Text { text: root.sd-mounted ? "/sd/backups" : "/flash/backups"; color: Theme.accent; font-size: 7px; overflow: elide; }
+                        }
+                    }
+                }
+
+                if root.sd-mounted : HorizontalLayout {
+                    height: 36px;
+                    spacing: 5px;
+                    Rectangle {
+                        horizontal-stretch: 1; preferred-width: 0px; clip: true;
+                        border-radius: 7px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        TouchArea {
+                            clicked => {
+                                root.in-explorer = true;
+                                root.open-explorer("/sd/maps");
+                            }
+                        }
+                        VerticalLayout {
+                            padding: 6px; alignment: center; spacing: 1px;
+                            Text { text: "🗺 Maps"; color: Theme.text-primary; font-size: 9px; font-weight: 700; overflow: elide; }
+                            Text { text: "/sd/maps"; color: Theme.accent; font-size: 7px; overflow: elide; }
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1; preferred-width: 0px; clip: true;
+                        border-radius: 7px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        TouchArea {
+                            clicked => {
+                                root.in-explorer = true;
+                                root.open-explorer("/sd/wallpapers");
+                            }
+                        }
+                        VerticalLayout {
+                            padding: 6px; alignment: center; spacing: 1px;
+                            Text { text: "🖼 Wallpapers"; color: Theme.text-primary; font-size: 9px; font-weight: 700; overflow: elide; }
+                            Text { text: "/sd/wallpapers"; color: Theme.accent; font-size: 7px; overflow: elide; }
+                        }
+                    }
+                }
+
+                // Format SD Card button (visible whenever an SD card is present or unreadable)
+                if root.sd-mounted || root.sd-needs-format : Rectangle {
+                    height: 30px;
+                    border-radius: 7px;
+                    background: #2a0d16cc;
+                    border-width: 1px;
+                    border-color: #ef4444;
+                    TouchArea { clicked => { root.format-confirm-open = true; } }
+                    HorizontalLayout {
+                        padding-left: 8px; padding-right: 8px; alignment: space-between;
+                        Text { text: "Format SD Card (FAT32)"; color: #fca5a5; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: "Format ›"; color: #ef4444; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+
+        // =====================================================================
+        // PAGE 2: FILE EXPLORER (BROWSE, RENAME, DELETE)
+        // =====================================================================
+        if root.in-explorer : Flickable {
+            width: 304px;
+            vertical-stretch: 1;
+            content-width: 304px;
+            content-height: max(self.height, explorer-list.preferred-height + 8px);
+
+            explorer-list := VerticalLayout {
+                width: 304px;
+                spacing: 4px;
+                alignment: start;
+
+                if root.entries.length == 0 : Rectangle {
+                    height: 44px;
+                    border-radius: 7px;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+                    Text {
+                        text: "Empty folder";
+                        color: Theme.text-muted;
+                        font-size: 9px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                for entry in root.entries : Rectangle {
+                    height: 32px;
+                    border-radius: 7px;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 5px;
+                        spacing: 5px;
+
+                        // Main row tap target (opens folder if dir)
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            background: transparent;
+                            TouchArea {
+                                clicked => {
+                                    if (entry.is-dir) {
+                                        root.open-dir(entry.id);
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Text {
+                                    text: entry.is-dir ? "📁" : "📄";
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 1px;
+                                    Text {
+                                        text: entry.name;
+                                        color: Theme.text-primary;
+                                        font-size: 9px;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: entry.is-dir
+                                            ? (entry.item-count + (entry.item-count == 1 ? " item" : " items"))
+                                            : entry.size-label;
+                                        color: Theme.text-muted;
+                                        font-size: 7px;
+                                    }
+                                }
+                            }
+                        }
+
+                        // Rename button
+                        Rectangle {
+                            width: 24px;
+                            height: 22px;
+                            border-radius: 5px;
+                            background: Theme.bg-mid;
+                            border-width: 1px;
+                            border-color: Theme.card-border;
+                            TouchArea {
+                                clicked => {
+                                    root.rename-target-id = entry.id;
+                                    root.rename-input = entry.name;
+                                }
+                            }
+                            Text {
+                                text: "✎";
+                                color: Theme.accent;
+                                font-size: 9.5px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        // Delete button
+                        Rectangle {
+                            width: 24px;
+                            height: 22px;
+                            border-radius: 5px;
+                            background: #2a0d16cc;
+                            border-width: 1px;
+                            border-color: #ef444488;
+                            TouchArea {
+                                clicked => {
+                                    root.delete-target-id = entry.id;
+                                    root.delete-target-name = entry.name;
+                                    root.delete-target-is-dir = entry.is-dir;
+                                }
+                            }
+                            Text {
+                                text: "✕";
+                                color: #fca5a5;
+                                font-size: 9px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // OVERLAY: RENAME FILE OR FOLDER
+    // =========================================================================
+    if root.rename-target-id >= 0 : Rectangle {
+        x: 0px; y: 0px; width: 320px; height: Theme.full-viewport-h;
+        background: #040812cc;
+        TouchArea { clicked => { root.rename-target-id = -1; } }
+
+        Rectangle {
+            x: 24px; y: 46px; width: 272px; height: 118px;
+            border-radius: 10px;
+            background: Theme.drawer-bg;
+            border-width: 1px; border-color: Theme.accent;
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
+
+                Text {
+                    text: "Rename";
+                    color: Theme.text-primary;
+                    font-size: 10.5px;
+                    font-weight: 700;
+                }
+
+                Rectangle {
+                    height: 28px;
+                    border-radius: 6px;
+                    background: Theme.bg-mid;
+                    border-width: 1px;
+                    border-color: Theme.accent;
+                    TextInput {
+                        x: 6px; y: 0px; width: parent.width - 12px; height: parent.height;
+                        text <=> root.rename-input;
+                        color: Theme.text-primary;
+                        font-size: 9.5px;
+                        vertical-alignment: center;
+                        single-line: true;
+                    }
+                }
+
+                HorizontalLayout {
+                    height: 26px;
+                    spacing: 8px;
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px;
+                        background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.rename-target-id = -1; } }
+                        Text { text: "Cancel"; color: Theme.text-primary; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px;
+                        background: Theme.accent;
+                        TouchArea {
+                            clicked => {
+                                if (root.rename-input != "") {
+                                    root.rename-entry(root.rename-target-id, root.rename-input);
+                                }
+                                root.rename-target-id = -1;
+                            }
+                        }
+                        Text { text: "Save"; color: #090e18; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // OVERLAY: DELETE CONFIRMATION
+    // =========================================================================
+    if root.delete-target-id >= 0 : Rectangle {
+        x: 0px; y: 0px; width: 320px; height: Theme.full-viewport-h;
+        background: #040812d8;
+        TouchArea { clicked => { root.delete-target-id = -1; } }
+
+        Rectangle {
+            x: 24px; y: 46px; width: 272px; height: 122px;
+            border-radius: 10px;
+            background: Theme.drawer-bg;
+            border-width: 1.5px; border-color: #ef4444;
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
+
+                Text {
+                    text: root.delete-target-is-dir ? "Delete Folder?" : "Delete File?";
+                    color: #fca5a5;
+                    font-size: 10.5px;
+                    font-weight: 700;
+                }
+
+                Text {
+                    text: root.delete-target-is-dir
+                        ? ("Permanently delete \"" + root.delete-target-name + "\" and all files inside?")
+                        : ("Permanently delete \"" + root.delete-target-name + "\"?");
+                    color: Theme.text-secondary;
+                    font-size: 8.5px;
+                    wrap: word-wrap;
+                    vertical-stretch: 1;
+                }
+
+                HorizontalLayout {
+                    height: 26px;
+                    spacing: 8px;
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px;
+                        background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.delete-target-id = -1; } }
+                        Text { text: "Cancel"; color: Theme.text-primary; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px;
+                        background: #dc2626;
+                        border-width: 1px; border-color: #f87171;
+                        TouchArea {
+                            clicked => {
+                                root.delete-entry(root.delete-target-id);
+                                root.delete-target-id = -1;
+                            }
+                        }
+                        Text { text: "Delete"; color: #ffffff; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // OVERLAY: FORMAT SD CARD (MANUAL OR AUTO-DETECTED UNREADABLE CARD)
+    // =========================================================================
+    if root.format-confirm-open || root.sd-needs-format : Rectangle {
+        x: 0px; y: 0px; width: 320px; height: Theme.full-viewport-h;
+        background: #040812d8;
+        TouchArea { clicked => { root.format-confirm-open = false; } }
+
+        Rectangle {
+            x: 20px; y: 38px; width: 280px; height: 146px;
+            border-radius: 10px;
+            background: Theme.drawer-bg;
+            border-width: 1.5px; border-color: root.sd-needs-format ? #f59e0b : #ef4444;
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
+
+                Text {
+                    text: root.sd-needs-format ? "⚠ Unreadable SD Card" : "⚠ Format SD Card?";
+                    color: root.sd-needs-format ? #fcd34d : #fca5a5;
+                    font-size: 10.5px;
+                    font-weight: 700;
+                }
+
+                Text {
+                    text: root.sd-needs-format
+                        ? "The inserted microSD card is not readable or uses an unsupported filesystem. Format as FAT32 and mount it for Metis Mesh OS?"
+                        : "Formatting as FAT32 will permanently erase all maps, backups, wallpapers, and files on the microSD card, then remount it.";
+                    color: Theme.text-secondary;
+                    font-size: 8.5px;
+                    wrap: word-wrap;
+                    vertical-stretch: 1;
+                }
+
+                HorizontalLayout {
+                    height: 26px;
+                    spacing: 8px;
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px;
+                        background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.format-confirm-open = false; } }
+                        Text { text: "Cancel"; color: Theme.text-primary; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px;
+                        background: #dc2626;
+                        border-width: 1px; border-color: #f87171;
+                        TouchArea {
+                            clicked => {
+                                root.format-confirm-open = false;
+                                root.format-sd-card();
+                            }
+                        }
+                        Text { text: "Format & Mount"; color: #ffffff; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -74,7 +74,6 @@ export component SettingsView inherits Rectangle {
     // Contact Management
     in property <[string]> blocked-users;
     in property <int> favorites-count: 0;
-    in-out property <string> channel-history-limit: "7 days"; // 1 hour, 6 hours, 12 hours, 1 day, 7 days, 30 days, Unlimited
     in-out property <bool> overwrite-oldest-contacts: true;
     in-out property <bool> protect-favorites: true;
     in-out property <int> auto-delete-days: 30; // 0=Off, 7, 14, 30, 60, 90
@@ -196,7 +195,7 @@ export component SettingsView inherits Rectangle {
                       root.active-page == "lock" ? I18n.lock-screen :
                       root.active-page == "sound_kb" ? I18n.sound-keyboard :
                       root.active-page == "clock_lang" ? I18n.clock-time-lang :
-                      root.active-page == "system" ? "System" :
+                      root.active-page == "system" ? I18n.system :
                       I18n.battery-device;
                 color: Theme.text-primary;
                 font-size: 11px * Theme.font-scale;
@@ -335,8 +334,8 @@ export component SettingsView inherits Rectangle {
                             TouchArea { clicked => { root.active-page = "system"; settings-flick.content-y = 0px; } }
                             VerticalLayout {
                                 padding: 6px; alignment: center; spacing: 1px;
-                                Text { text: "⚙ System"; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; overflow: elide; }
-                                Text { text: "History, SD, Backups, Reset"; color: Theme.text-muted; font-size: 7.5px; overflow: elide; }
+                                Text { text: "⚙ " + I18n.system; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; overflow: elide; }
+                                Text { text: I18n.sub-system; color: Theme.text-muted; font-size: 7.5px; overflow: elide; }
                             }
                         }
                     }
@@ -553,49 +552,21 @@ export component SettingsView inherits Rectangle {
                         }
                     }
 
-                    Rectangle {
-                        height: 28px; border-radius: 7px; background: Theme.card-bg;
-                        border-width: 1px; border-color: Theme.card-border;
-                        TouchArea {
-                            clicked => {
-                                if (root.channel-history-limit == "1 hour") { root.channel-history-limit = "6 hours"; }
-                                else if (root.channel-history-limit == "6 hours") { root.channel-history-limit = "12 hours"; }
-                                else if (root.channel-history-limit == "12 hours") { root.channel-history-limit = "1 day"; }
-                                else if (root.channel-history-limit == "1 day") { root.channel-history-limit = "7 days"; }
-                                else if (root.channel-history-limit == "7 days") { root.channel-history-limit = "30 days"; }
-                                else if (root.channel-history-limit == "30 days") { root.channel-history-limit = "Unlimited"; }
-                                else { root.channel-history-limit = "1 hour"; }
-                            }
+                    HorizontalLayout {
+                        height: 44px; spacing: 5px;
+                        PillToggleCard {
+                            title: "Overwrite Oldest";
+                            subtitle: "When contact list is full";
+                            checked: root.overwrite-oldest-contacts;
+                            pill-on-color: Theme.good-green;
+                            toggled => { root.overwrite-oldest-contacts = !root.overwrite-oldest-contacts; }
                         }
-                        HorizontalLayout {
-                            padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: "Channel History Limit"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
-                            Text {
-                                text: root.channel-history-limit;
-                                color: Theme.accent; font-size: 9px; font-weight: 700; vertical-alignment: center;
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        height: 28px; border-radius: 7px; background: Theme.card-bg;
-                        border-width: 1px; border-color: Theme.card-border;
-                        TouchArea { clicked => { root.overwrite-oldest-contacts = !root.overwrite-oldest-contacts; } }
-                        HorizontalLayout {
-                            padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: "Overwrite Oldest Contacts"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
-                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.overwrite-oldest-contacts; } }
-                        }
-                    }
-
-                    Rectangle {
-                        height: 28px; border-radius: 7px; background: Theme.card-bg;
-                        border-width: 1px; border-color: Theme.card-border;
-                        TouchArea { clicked => { root.protect-favorites = !root.protect-favorites; } }
-                        HorizontalLayout {
-                            padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: "Never Auto-Remove Favorites"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
-                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.protect-favorites; active-color: Theme.mention-gold; } }
+                        PillToggleCard {
+                            title: "Protect Favorites";
+                            subtitle: "Never auto-remove ★";
+                            checked: root.protect-favorites;
+                            pill-on-color: Theme.mention-gold;
+                            toggled => { root.protect-favorites = !root.protect-favorites; }
                         }
                     }
 
@@ -853,14 +824,13 @@ export component SettingsView inherits Rectangle {
                         }
                     }
 
-                    Rectangle {
-                        height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
-                        TouchArea { clicked => { root.scope-dm-region = !root.scope-dm-region; } }
-                        HorizontalLayout {
-                            padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: "Scope Direct Messages to Region"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
-                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.scope-dm-region; active-color: Theme.accent; } }
-                        }
+                    PillToggleCard {
+                        height: 40px;
+                        title: "Scope DMs to Region";
+                        subtitle: "Restrict direct messages to active region";
+                        checked: root.scope-dm-region;
+                        pill-on-color: Theme.accent;
+                        toggled => { root.scope-dm-region = !root.scope-dm-region; }
                     }
 
                     // --- SIGNAL ---
@@ -888,14 +858,12 @@ export component SettingsView inherits Rectangle {
                     // --- SIGNAL PROBE ---
                     Text { text: "SIGNAL PROBE"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
 
-                    Rectangle {
-                        height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
-                        TouchArea { clicked => { root.probe-auto-discover = !root.probe-auto-discover; } }
-                        HorizontalLayout {
-                            padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: "Auto Discover"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
-                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.probe-auto-discover; } }
-                        }
+                    PillToggleCard {
+                        height: 40px;
+                        title: "Auto Discover";
+                        subtitle: "Automatically probe nearby repeaters";
+                        checked: root.probe-auto-discover;
+                        toggled => { root.probe-auto-discover = !root.probe-auto-discover; }
                     }
 
                     Rectangle {
@@ -937,14 +905,12 @@ export component SettingsView inherits Rectangle {
                     spacing: 5px;
 
                     Text { text: "WI-FI"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
-                    Rectangle {
-                        height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
-                        TouchArea { clicked => { root.wifi-on = !root.wifi-on; } }
-                        HorizontalLayout {
-                            padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: "Wi-Fi Radio"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
-                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.wifi-on; } }
-                        }
+                    PillToggleCard {
+                        height: 40px;
+                        title: "Wi-Fi Radio";
+                        subtitle: root.wifi-on ? ("Connected: " + root.wifi-ssid) : "Disabled at boot for battery life";
+                        checked: root.wifi-on;
+                        toggled => { root.wifi-on = !root.wifi-on; }
                     }
                     Rectangle {
                         height: 26px; border-radius: 6px; background: root.wifi-on ? Theme.accent-soft : Theme.card-bg;
@@ -966,13 +932,21 @@ export component SettingsView inherits Rectangle {
                     }
 
                     Text { text: "BLUETOOTH"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
-                    Rectangle {
-                        height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
-                        TouchArea { clicked => { root.bt-on = !root.bt-on; } }
-                        HorizontalLayout {
-                            padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: "Bluetooth LE"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
-                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.bt-on; active-color: Theme.accent; } }
+                    HorizontalLayout {
+                        height: 44px; spacing: 5px;
+                        PillToggleCard {
+                            title: "Bluetooth LE";
+                            subtitle: root.bt-on ? root.bt-paired-device : "Radio off";
+                            checked: root.bt-on;
+                            pill-on-color: Theme.accent;
+                            toggled => { root.bt-on = !root.bt-on; }
+                        }
+                        PillToggleCard {
+                            title: "BLE Companion";
+                            subtitle: "MeshCore mobile bridge";
+                            checked: root.bt-companion-ble;
+                            pill-on-color: Theme.accent;
+                            toggled => { root.bt-companion-ble = !root.bt-companion-ble; }
                         }
                     }
                     Rectangle {
@@ -993,25 +967,14 @@ export component SettingsView inherits Rectangle {
                             Text { text: root.bt-on ? (root.bt-paired-device + " ▶") : "Off"; color: root.bt-on ? Theme.accent : Theme.text-muted; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
                         }
                     }
-                    Rectangle {
-                        height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
-                        TouchArea { clicked => { root.bt-companion-ble = !root.bt-companion-ble; } }
-                        HorizontalLayout {
-                            padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: "MeshCore BLE Companion"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
-                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.bt-companion-ble; active-color: Theme.accent; } }
-                        }
-                    }
 
                     Text { text: "GPS / GNSS (MIA-M10Q / L76K)"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
-                    Rectangle {
-                        height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
-                        TouchArea { clicked => { root.gps-on = !root.gps-on; } }
-                        HorizontalLayout {
-                            padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: "GNSS Receiver"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
-                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.gps-on; } }
-                        }
+                    PillToggleCard {
+                        height: 40px;
+                        title: "GNSS Receiver";
+                        subtitle: root.gps-on ? ("Mode: " + root.gps-power-mode) : "Receiver powered down";
+                        checked: root.gps-on;
+                        toggled => { root.gps-on = !root.gps-on; }
                     }
                     Rectangle {
                         height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
@@ -1030,14 +993,12 @@ export component SettingsView inherits Rectangle {
                     }
 
                     Text { text: "USB (ESP32-S3 SERIAL / JTAG)"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
-                    Rectangle {
-                        height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
-                        TouchArea { clicked => { root.usb-serial-bridge = !root.usb-serial-bridge; } }
-                        HorizontalLayout {
-                            padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: "USB Companion Serial Bridge"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
-                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.usb-serial-bridge; } }
-                        }
+                    PillToggleCard {
+                        height: 40px;
+                        title: "USB Companion Serial Bridge";
+                        subtitle: "Expose MeshCore protocol over USB-C";
+                        checked: root.usb-serial-bridge;
+                        toggled => { root.usb-serial-bridge = !root.usb-serial-bridge; }
                     }
                 }
 
@@ -1686,14 +1647,13 @@ export component SettingsView inherits Rectangle {
                             Text { text: root.kb-light-label; color: Theme.accent; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
                         }
                     }
-                    Rectangle {
-                        height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
-                        TouchArea { clicked => { root.kb-key-click = !root.kb-key-click; } }
-                        HorizontalLayout {
-                            padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: "Key Press Sound"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
-                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.kb-key-click; active-color: Theme.accent; } }
-                        }
+                    PillToggleCard {
+                        height: 40px;
+                        title: "Key Press Sound";
+                        subtitle: "Subtle I2S click on Q10 key press";
+                        checked: root.kb-key-click;
+                        pill-on-color: Theme.accent;
+                        toggled => { root.kb-key-click = !root.kb-key-click; }
                     }
                 }
 
@@ -1872,15 +1832,12 @@ export component SettingsView inherits Rectangle {
                     }
 
                     // Battery Saver
-                    Rectangle {
-                        height: 28px; border-radius: 7px; background: Theme.card-bg;
-                        border-width: 1px; border-color: Theme.card-border;
-                        TouchArea { clicked => { root.battery-saver = !root.battery-saver; } }
-                        HorizontalLayout {
-                            padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: "Battery Saver Mode"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
-                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.battery-saver; } }
-                        }
+                    PillToggleCard {
+                        height: 40px;
+                        title: "Battery Saver Mode";
+                        subtitle: "SX1262 duty-cycle RX & 80 MHz CPU";
+                        checked: root.battery-saver;
+                        toggled => { root.battery-saver = !root.battery-saver; }
                     }
 
                     // Calibrate Battery as Full: saves the current raw reading as 100%.

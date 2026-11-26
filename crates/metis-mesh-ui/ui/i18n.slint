@@ -121,6 +121,16 @@ export global I18n {
         lang == "Deutsch"  ? "12h/24h, Zone, Sprache" :
         lang == "Français" ? "12h/24h, Fuseau, Langue" : "12h/24h, TZ, Language";
 
+    out property <string> system:
+        lang == "Español"  ? "Sistema" :
+        lang == "Deutsch"  ? "System" :
+        lang == "Français" ? "Système" : "System";
+
+    out property <string> sub-system:
+        lang == "Español"  ? "Historial, SD, Copias, Reset" :
+        lang == "Deutsch"  ? "Verlauf, SD, Backup, Reset" :
+        lang == "Français" ? "Historique, SD, Sauvegarde" : "History, SD, Backups, Reset";
+
     out property <string> battery-device:
         lang == "Español"  ? "Batería y Equipo" :
         lang == "Deutsch"  ? "Akku & Gerät" :

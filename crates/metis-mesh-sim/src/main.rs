@@ -16,16 +16,158 @@ use metis_mesh_core::models::{
 use metis_mesh_core::parser::{format_coords, parse_message};
 use metis_mesh_ui::{
     AppShortcut, ContactItem, ConversationItem, MessageItem, MetisMeshWindow, RxHeardEntry,
-    SparkBar,
+    SdEntry, SparkBar,
 };
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 const LOCAL_NODE_NAME: &str = "Metis";
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StorageVolume {
+    Flash,
+    Sd,
+}
+
+struct SimSdNode {
+    id: i32,
+    volume: StorageVolume,
+    parent_id: Option<i32>,
+    name: String,
+    is_dir: bool,
+    size_kb: u64,
+}
+
+const FLASH_TOTAL_KB: u64 = 16 * 1024; // 16 MB ESP32-S3 Flash
+const SD_TOTAL_KB: u64 = 32 * 1024 * 1024; // 32 GB microSD
+
+fn initial_sd_nodes() -> Vec<SimSdNode> {
+    vec![
+        // Internal Flash (/flash)
+        SimSdNode { id: 101, volume: StorageVolume::Flash, parent_id: None, name: "metis".into(), is_dir: true, size_kb: 0 },
+        SimSdNode { id: 102, volume: StorageVolume::Flash, parent_id: None, name: "backups".into(), is_dir: true, size_kb: 0 },
+        SimSdNode { id: 103, volume: StorageVolume::Flash, parent_id: None, name: "firmware.bin".into(), is_dir: false, size_kb: 3_480 },
+        SimSdNode { id: 110, volume: StorageVolume::Flash, parent_id: Some(101), name: "contacts.db".into(), is_dir: false, size_kb: 48 },
+        SimSdNode { id: 111, volume: StorageVolume::Flash, parent_id: Some(101), name: "messages.log".into(), is_dir: false, size_kb: 320 },
+        SimSdNode { id: 112, volume: StorageVolume::Flash, parent_id: Some(101), name: "settings.toml".into(), is_dir: false, size_kb: 12 },
+        SimSdNode { id: 113, volume: StorageVolume::Flash, parent_id: Some(101), name: "identity.key".into(), is_dir: false, size_kb: 4 },
+        SimSdNode { id: 120, volume: StorageVolume::Flash, parent_id: Some(102), name: "auto-backup.bin".into(), is_dir: false, size_kb: 96 },
+        // microSD (/sd)
+        SimSdNode { id: 1, volume: StorageVolume::Sd, parent_id: None, name: "maps".into(), is_dir: true, size_kb: 0 },
+        SimSdNode { id: 2, volume: StorageVolume::Sd, parent_id: None, name: "backups".into(), is_dir: true, size_kb: 0 },
+        SimSdNode { id: 3, volume: StorageVolume::Sd, parent_id: None, name: "metis".into(), is_dir: true, size_kb: 0 },
+        SimSdNode { id: 4, volume: StorageVolume::Sd, parent_id: None, name: "wallpapers".into(), is_dir: true, size_kb: 0 },
+        SimSdNode { id: 5, volume: StorageVolume::Sd, parent_id: None, name: "cities.bin".into(), is_dir: false, size_kb: 3_840 },
+        SimSdNode { id: 10, volume: StorageVolume::Sd, parent_id: Some(1), name: "us-west-z14.pack".into(), is_dir: false, size_kb: 2_621_440 },
+        SimSdNode { id: 11, volume: StorageVolume::Sd, parent_id: Some(1), name: "sierra-topo.pack".into(), is_dir: false, size_kb: 1_572_864 },
+        SimSdNode { id: 12, volume: StorageVolume::Sd, parent_id: Some(1), name: "bay-area.pmtiles".into(), is_dir: false, size_kb: 418_200 },
+        SimSdNode { id: 20, volume: StorageVolume::Sd, parent_id: Some(2), name: "metis-backup.bin".into(), is_dir: false, size_kb: 128 },
+        SimSdNode { id: 21, volume: StorageVolume::Sd, parent_id: Some(2), name: "keys-2026-11.bak".into(), is_dir: false, size_kb: 16 },
+        SimSdNode { id: 30, volume: StorageVolume::Sd, parent_id: Some(3), name: "contacts.db".into(), is_dir: false, size_kb: 64 },
+        SimSdNode { id: 31, volume: StorageVolume::Sd, parent_id: Some(3), name: "messages.log".into(), is_dir: false, size_kb: 512 },
+        SimSdNode { id: 32, volume: StorageVolume::Sd, parent_id: Some(3), name: "settings.toml".into(), is_dir: false, size_kb: 8 },
+        SimSdNode { id: 40, volume: StorageVolume::Sd, parent_id: Some(4), name: "topo-night.png".into(), is_dir: false, size_kb: 240 },
+        SimSdNode { id: 41, volume: StorageVolume::Sd, parent_id: Some(4), name: "alpine-grid.png".into(), is_dir: false, size_kb: 195 },
+    ]
+}
+
+fn format_size_kb(kb: u64) -> String {
+    if kb >= 1024 * 1024 {
+        format!("{:.1} GB", kb as f64 / (1024.0 * 1024.0))
+    } else if kb >= 1024 {
+        format!("{:.1} MB", kb as f64 / 1024.0)
+    } else {
+        format!("{kb} KB")
+    }
+}
+
+fn sd_dir_path(nodes: &[SimSdNode], volume: StorageVolume, dir_id: Option<i32>) -> String {
+    let root = match volume {
+        StorageVolume::Flash => "/flash",
+        StorageVolume::Sd => "/sd",
+    };
+    let mut parts = Vec::new();
+    let mut cur = dir_id;
+    while let Some(id) = cur {
+        if let Some(n) = nodes.iter().find(|n| n.id == id) {
+            parts.push(n.name.as_str());
+            cur = n.parent_id;
+        } else {
+            break;
+        }
+    }
+    parts.reverse();
+    if parts.is_empty() {
+        root.to_string()
+    } else {
+        format!("{root}/{}", parts.join("/"))
+    }
+}
+
+fn sync_sd_files(ui: &MetisMeshWindow, state: &SimState) {
+    let flash_used_kb: u64 = state
+        .sd_nodes
+        .iter()
+        .filter(|n| n.volume == StorageVolume::Flash && !n.is_dir)
+        .map(|n| n.size_kb)
+        .sum();
+    let flash_free_kb = FLASH_TOTAL_KB.saturating_sub(flash_used_kb);
+    let flash_used_pct = ((flash_used_kb * 100) / FLASH_TOTAL_KB).clamp(0, 100) as i32;
+
+    ui.set_flash_used_pct(flash_used_pct);
+    ui.set_flash_used_label(SharedString::from(format_size_kb(flash_used_kb)));
+    ui.set_flash_free_label(SharedString::from(format_size_kb(flash_free_kb)));
+    ui.set_flash_total_label(SharedString::from("16.0 MB Internal Flash"));
+
+    let sd_used_kb: u64 = state
+        .sd_nodes
+        .iter()
+        .filter(|n| n.volume == StorageVolume::Sd && !n.is_dir)
+        .map(|n| n.size_kb)
+        .sum();
+    let sd_free_kb = SD_TOTAL_KB.saturating_sub(sd_used_kb);
+    let sd_used_pct = ((sd_used_kb * 100) / SD_TOTAL_KB).clamp(0, 100) as i32;
+
+    ui.set_sd_used_pct(sd_used_pct);
+    ui.set_sd_used_label(SharedString::from(format_size_kb(sd_used_kb)));
+    ui.set_sd_free_label(SharedString::from(format_size_kb(sd_free_kb)));
+    ui.set_sd_total_label(SharedString::from("32.0 GB microSD"));
+    ui.set_sd_current_path(SharedString::from(sd_dir_path(
+        &state.sd_nodes,
+        state.sd_cur_volume,
+        state.sd_cur_dir,
+    )));
+
+    let mut entries: Vec<SdEntry> = state
+        .sd_nodes
+        .iter()
+        .filter(|n| n.volume == state.sd_cur_volume && n.parent_id == state.sd_cur_dir)
+        .map(|n| {
+            let item_count = if n.is_dir {
+                state.sd_nodes.iter().filter(|c| c.parent_id == Some(n.id)).count() as i32
+            } else {
+                0
+            };
+            SdEntry {
+                id: n.id,
+                name: SharedString::from(n.name.as_str()),
+                is_dir: n.is_dir,
+                size_label: SharedString::from(format_size_kb(n.size_kb)),
+                item_count,
+            }
+        })
+        .collect();
+    // Folders first, then alphabetical.
+    entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    ui.set_sd_entries(ModelRc::new(VecModel::from(entries)));
+}
+
 struct SimState {
     conversations: Vec<Conversation>,
     messages: Vec<ChatMessage>,
     contacts: Vec<Contact>,
+    sd_nodes: Vec<SimSdNode>,
+    sd_cur_volume: StorageVolume,
+    sd_cur_dir: Option<i32>,
     pinned_ids: Vec<String>,
     open_conv_id: i32,
     kb_mode: KeyboardBacklightMode,
@@ -240,14 +382,6 @@ fn build_app_shortcuts(chat_unread: i32, pinned_ids: &[String]) -> Vec<AppShortc
             pinned: is_pinned("regions"),
         },
         AppShortcut {
-            id: "radio".into(),
-            label: "Radio".into(),
-            glyph: "≋".into(),
-            accent: rgb_to_color(0xFB7185),
-            badge: 0,
-            pinned: is_pinned("radio"),
-        },
-        AppShortcut {
             id: "transfer".into(),
             label: "Transfer".into(),
             glyph: "⇅".into(),
@@ -262,14 +396,6 @@ fn build_app_shortcuts(chat_unread: i32, pinned_ids: &[String]) -> Vec<AppShortc
             accent: rgb_to_color(0xFBBF24),
             badge: 0,
             pinned: is_pinned("files"),
-        },
-        AppShortcut {
-            id: "gps".into(),
-            label: "Skyplot".into(),
-            glyph: "✦".into(),
-            accent: rgb_to_color(0x34D399),
-            badge: 0,
-            pinned: is_pinned("gps"),
         },
         AppShortcut {
             id: "settings".into(),
@@ -459,12 +585,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         conversations: initial_conversations(),
         messages: initial_messages(),
         contacts: initial_contacts(),
+        sd_nodes: initial_sd_nodes(),
+        sd_cur_volume: StorageVolume::Sd,
+        sd_cur_dir: None,
         pinned_ids: vec![
             "chat".to_string(),
             "contacts".to_string(),
             "map".to_string(),
             "nodes".to_string(),
-            "radio".to_string(),
+            "files".to_string(),
             "settings".to_string(),
         ],
         open_conv_id: -1,
@@ -965,6 +1094,124 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
         });
         ui.on_import_backup_sd(|| {
             // Device firmware will restore settings/contacts/chats from /sd/backups/metis-backup.bin
+        });
+    }
+
+    // SD Files app: initial sync + explorer navigation, rename, and delete
+    sync_sd_files(&ui, &state.borrow());
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_sd_open_explorer(move |path| {
+            let mut st = state.borrow_mut();
+            let raw = path.as_str();
+            let (vol, sub) = if let Some(rest) = raw.strip_prefix("/flash") {
+                (StorageVolume::Flash, rest.trim_matches('/'))
+            } else {
+                (StorageVolume::Sd, raw.trim_start_matches("/sd").trim_matches('/'))
+            };
+            st.sd_cur_volume = vol;
+            if sub.is_empty() {
+                st.sd_cur_dir = None;
+            } else {
+                st.sd_cur_dir = st
+                    .sd_nodes
+                    .iter()
+                    .find(|n| n.volume == vol && n.is_dir && n.parent_id.is_none() && n.name == sub)
+                    .map(|n| n.id);
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                sync_sd_files(&ui, &st);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_sd_navigate_up(move || {
+            let mut st = state.borrow_mut();
+            if let Some(cur_id) = st.sd_cur_dir {
+                st.sd_cur_dir = st.sd_nodes.iter().find(|n| n.id == cur_id).and_then(|n| n.parent_id);
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                sync_sd_files(&ui, &st);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_sd_open_dir(move |dir_id| {
+            let mut st = state.borrow_mut();
+            if st.sd_nodes.iter().any(|n| n.id == dir_id && n.is_dir) {
+                st.sd_cur_dir = Some(dir_id);
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                sync_sd_files(&ui, &st);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_sd_rename_entry(move |entry_id, new_name| {
+            let trimmed = new_name.as_str().trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let mut st = state.borrow_mut();
+            if let Some(node) = st.sd_nodes.iter_mut().find(|n| n.id == entry_id) {
+                node.name = trimmed.to_string();
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                sync_sd_files(&ui, &st);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_sd_delete_entry(move |entry_id| {
+            let mut st = state.borrow_mut();
+            // Collect entry and all descendants so deleting a folder removes its children.
+            let mut to_remove = vec![entry_id];
+            let mut idx = 0;
+            while idx < to_remove.len() {
+                let pid = to_remove[idx];
+                idx += 1;
+                for n in &st.sd_nodes {
+                    if n.parent_id == Some(pid) && !to_remove.contains(&n.id) {
+                        to_remove.push(n.id);
+                    }
+                }
+            }
+            st.sd_nodes.retain(|n| !to_remove.contains(&n.id));
+            if let Some(ui) = ui_weak.upgrade() {
+                sync_sd_files(&ui, &st);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_sd_format_card(move || {
+            let mut st = state.borrow_mut();
+            // Wipe all SD entries and initialize clean FAT32 Metis folder structure.
+            st.sd_nodes.retain(|n| n.volume != StorageVolume::Sd);
+            st.sd_nodes.extend([
+                SimSdNode { id: 1, volume: StorageVolume::Sd, parent_id: None, name: "maps".into(), is_dir: true, size_kb: 0 },
+                SimSdNode { id: 2, volume: StorageVolume::Sd, parent_id: None, name: "backups".into(), is_dir: true, size_kb: 0 },
+                SimSdNode { id: 3, volume: StorageVolume::Sd, parent_id: None, name: "metis".into(), is_dir: true, size_kb: 0 },
+                SimSdNode { id: 4, volume: StorageVolume::Sd, parent_id: None, name: "wallpapers".into(), is_dir: true, size_kb: 0 },
+            ]);
+            if st.sd_cur_volume == StorageVolume::Sd {
+                st.sd_cur_dir = None;
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_sd_needs_format(false);
+                ui.set_sd_card_mounted(true);
+                sync_sd_files(&ui, &st);
+            }
         });
     }
 
