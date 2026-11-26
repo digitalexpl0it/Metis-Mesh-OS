@@ -142,18 +142,8 @@ export component LockScreen inherits Rectangle {
 
     width: 320px;
     height: 240px;
-    background: @linear-gradient(155deg, #16335e 0%, #0e2140 52%, #081224 100%);
+    background: transparent;
     clip: true;
-
-    // Subtle ambient glow
-    Rectangle {
-        x: 165px;
-        y: -35px;
-        width: 180px;
-        height: 180px;
-        border-radius: 90px;
-        background: #38bdf822;
-    }
 
     // Swipe-up to unlock (single tap ignored so pocket touches don't unlock)
     TouchArea {
@@ -295,9 +285,9 @@ export component LockScreen inherits Rectangle {
         width: 244px;
         height: 56px;
         border-radius: 9px;
-        background: #131e33e6;
+        background: Theme.card-bg;
         border-width: 1px;
-        border-color: root.latest-rx-is-dm ? Theme.accent : #2a3f63;
+        border-color: root.latest-rx-is-dm ? Theme.accent : Theme.card-border;
 
         // Left accent strip
         Rectangle {

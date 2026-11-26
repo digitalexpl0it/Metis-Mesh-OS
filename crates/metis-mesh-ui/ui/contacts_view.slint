@@ -1,14 +1,32 @@
 import { Theme } from "theme.slint";
+import { I18n } from "i18n.slint";
 import { ContactItem } from "types.slint";
 import { AvatarBadge } from "components.slint";
 
 export component ContactsView inherits Rectangle {
     in property <[ContactItem]> contacts;
     in property <int> total-count: 0;
-    in-out property <int> category-index: 0; // 0=All, 1=Fav, 2=Comp, 3=Rpt, 4=Room
+    // Filter: 0=All, 1=Repeaters, 2=Companions, 3=Rooms, 4=Favorites, 5=Has Location, 6=Direct 0-Hop
+    in-out property <int> filter-index: 0;
+    // Sort: 0=Name A-Z, 1=Recently Heard, 2=Recent Message, 3=Nearest First, 4=Fewest Hops
+    in-out property <int> sort-index: 0;
     in-out property <string> search-query: "";
 
-    callback filter-changed(int, string);
+    // Overlays & Selection Modes
+    property <bool> filter-open: false;
+    property <bool> search-open: false;
+    property <bool> sort-open: false;
+    property <bool> add-open: false;
+    property <int> action-mode: 0; // 0=Normal, 1=Select-to-Delete, 2=Block-User
+    property <int> swiped-node-id: -1;
+    property <string> draft-search: "";
+    property <string> add-name: "";
+    property <string> add-key: "";
+
+    callback filter-sort-changed(int, int, string);
+    callback add-contact(string, string);
+    callback delete-contact(int);
+    callback block-contact(int);
     callback open-dm(int);
     callback locate-on-map(float, float, string);
     callback back-home();
@@ -24,13 +42,14 @@ export component ContactsView inherits Rectangle {
         padding-bottom: 5px;
         spacing: 5px;
 
-        // Top 28px Bar: Back + Category Cycle Pill + Live Q10 Search Box
+        // Top 26px Action Bar: Back | Filter Dropdown | Search | Sort | Add (+)
         HorizontalLayout {
             height: 26px;
-            spacing: 5px;
+            spacing: 4px;
 
+            // Back Button
             Rectangle {
-                width: 30px;
+                width: 28px;
                 border-radius: 6px;
                 background: Theme.card-bg;
                 border-width: 1px;
@@ -45,73 +64,148 @@ export component ContactsView inherits Rectangle {
                 }
             }
 
-            Rectangle {
-                width: 66px;
-                border-radius: 6px;
-                background: #1e3a5f;
-                border-width: 1px;
-                border-color: Theme.accent;
-                TouchArea {
-                    clicked => {
-                        root.category-index = Math.mod(root.category-index + 1, 5);
-                        root.filter-changed(root.category-index, root.search-query);
-                    }
-                }
-                Text {
-                    text: root.category-index == 0 ? "All ▾" :
-                          root.category-index == 1 ? "Fav ★ ▾" :
-                          root.category-index == 2 ? "Comp ▾" :
-                          root.category-index == 3 ? "Rpt ▾" : "Rooms ▾";
-                    color: Theme.text-primary;
-                    font-size: 10px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-            }
-
+            // Filter Trigger Pill (opens Filter Overlay)
             Rectangle {
                 horizontal-stretch: 1;
                 border-radius: 6px;
-                background: #0c1424;
+                background: root.filter-index > 0 ? #1e3a5f : Theme.card-bg;
                 border-width: 1px;
-                border-color: Theme.card-border;
-
-                TextInput {
-                    x: 7px;
-                    y: 4px;
-                    width: parent.width - 42px;
-                    height: parent.height - 8px;
-                    text <=> root.search-query;
-                    color: Theme.text-primary;
-                    font-size: 10px;
-                    vertical-alignment: center;
-                    edited => { root.filter-changed(root.category-index, root.search-query); }
-                }
-
-                if root.search-query == "" : Text {
-                    x: 8px;
-                    text: "Search " + root.total-count + " nodes…";
-                    color: Theme.text-muted;
-                    font-size: 10px;
-                    vertical-alignment: center;
-                }
-
-                if root.search-query != "" : Rectangle {
-                    x: parent.width - 22px;
-                    y: 4px;
-                    width: 18px;
-                    height: 20px;
-                    TouchArea {
-                        clicked => {
-                            root.search-query = "";
-                            root.filter-changed(root.category-index, "");
-                        }
+                border-color: (root.filter-open || root.filter-index > 0) ? Theme.accent : Theme.card-border;
+                TouchArea {
+                    clicked => {
+                        root.filter-open = !root.filter-open;
+                        root.search-open = false;
+                        root.sort-open = false;
+                        root.add-open = false;
                     }
+                }
+                Text {
+                    text: (root.filter-index == 0 ? "All" :
+                           root.filter-index == 1 ? "Repeaters" :
+                           root.filter-index == 2 ? "Companions" :
+                           root.filter-index == 3 ? "Rooms" :
+                           root.filter-index == 4 ? "Favorites ★" :
+                           root.filter-index == 5 ? "Has GPS" : "0-Hop")
+                          + " (" + root.contacts.length + ") ▾";
+                    color: Theme.text-primary;
+                    font-size: 9.5px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            // Search Icon Button (opens Search Overlay)
+            Rectangle {
+                width: 28px;
+                border-radius: 6px;
+                background: root.search-query != "" ? #1e3a5f : Theme.card-bg;
+                border-width: 1px;
+                border-color: (root.search-open || root.search-query != "") ? Theme.accent : Theme.card-border;
+                TouchArea {
+                    clicked => {
+                        root.draft-search = root.search-query;
+                        root.search-open = !root.search-open;
+                        root.filter-open = false;
+                        root.sort-open = false;
+                        root.add-open = false;
+                    }
+                }
+                Image {
+                    source: @image-url("../assets/icons/search.svg");
+                    width: 13px;
+                    height: 13px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    colorize: root.search-query != "" ? Theme.accent : Theme.text-secondary;
+                }
+            }
+
+            // Sort Icon Button (opens Sort & Delete Overlay)
+            Rectangle {
+                width: 28px;
+                border-radius: 6px;
+                background: root.sort-open ? #1e3a5f : Theme.card-bg;
+                border-width: 1px;
+                border-color: root.sort-open ? Theme.accent : Theme.card-border;
+                TouchArea {
+                    clicked => {
+                        root.sort-open = !root.sort-open;
+                        root.filter-open = false;
+                        root.search-open = false;
+                        root.add-open = false;
+                    }
+                }
+                Image {
+                    source: @image-url("../assets/icons/sort.svg");
+                    width: 13px;
+                    height: 13px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    colorize: root.sort-open ? Theme.accent : Theme.text-secondary;
+                }
+            }
+
+            // Add Contact (+) Icon Button (opens Add / Manage Overlay)
+            Rectangle {
+                width: 28px;
+                border-radius: 6px;
+                background: root.add-open ? #1e3a5f : Theme.card-bg;
+                border-width: 1px;
+                border-color: root.add-open ? Theme.accent : Theme.card-border;
+                TouchArea {
+                    clicked => {
+                        root.add-open = !root.add-open;
+                        root.filter-open = false;
+                        root.search-open = false;
+                        root.sort-open = false;
+                    }
+                }
+                Image {
+                    source: @image-url("../assets/icons/plus.svg");
+                    width: 13px;
+                    height: 13px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    colorize: root.add-open ? Theme.accent : Theme.good-green;
+                }
+            }
+        }
+
+        // Active Delete / Block Mode Banner
+        if root.action-mode > 0 : Rectangle {
+            height: 22px;
+            border-radius: 6px;
+            background: root.action-mode == 1 ? #45121b : #3b1d12;
+            border-width: 1px;
+            border-color: root.action-mode == 1 ? Theme.danger-red : Theme.mention-gold;
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 6px;
+                alignment: space-between;
+
+                Text {
+                    text: root.action-mode == 1 ? "Tap a contact to delete" : "Tap a contact to block";
+                    color: root.action-mode == 1 ? #fca5a5 : Theme.mention-gold;
+                    font-size: 9px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+
+                Rectangle {
+                    width: 40px;
+                    height: 16px;
+                    y: 3px;
+                    border-radius: 4px;
+                    background: #0c1424;
+                    TouchArea { clicked => { root.action-mode = 0; } }
                     Text {
-                        text: "✕";
-                        color: Theme.text-muted;
-                        font-size: 9px;
+                        text: "Done";
+                        color: Theme.text-primary;
+                        font-size: 8.5px;
+                        font-weight: 700;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
@@ -119,30 +213,63 @@ export component ContactsView inherits Rectangle {
             }
         }
 
-        // Scrollable Contacts & Nodes List (No artificial cap, zero scroll-jump)
+        // Scrollable Contacts & Nodes List (Zero scroll-jump)
         Flickable {
             vertical-stretch: 1;
             content-width: 304px;
-            content-height: max(120px, root.contacts.length * 42px);
+            content-height: max(self.height, contact-list.preferred-height + 10px);
 
-            VerticalLayout {
+            contact-list := VerticalLayout {
+                width: 304px;
                 spacing: 4px;
                 alignment: start;
 
                 for c in root.contacts : Rectangle {
                     height: 38px;
                     border-radius: 7px;
-                    background: Theme.card-bg;
+                    background: root.swiped-node-id == c.node-id ? #1f131a : Theme.card-bg;
                     border-width: 1px;
-                    border-color: Theme.card-border;
+                    border-color: root.swiped-node-id == c.node-id ? Theme.danger-red : (root.action-mode == 1 ? #ef444466 : (root.action-mode == 2 ? #f59e0b66 : Theme.card-border));
+                    clip: true;
 
                     TouchArea {
-                        clicked => { root.open-dm(c.node-id); }
+                        property <length> down-x: 0px;
+                        property <bool> did-swipe: false;
+
+                        pointer-event(ev) => {
+                            if (ev.kind == PointerEventKind.down) {
+                                self.down-x = self.mouse-x;
+                                self.did-swipe = false;
+                            } else if (ev.kind == PointerEventKind.move && self.pressed) {
+                                if (self.down-x - self.mouse-x > 30px) {
+                                    self.did-swipe = true;
+                                    root.swiped-node-id = c.node-id;
+                                } else if (self.mouse-x - self.down-x > 24px && root.swiped-node-id == c.node-id) {
+                                    self.did-swipe = true;
+                                    root.swiped-node-id = -1;
+                                }
+                            }
+                        }
+
+                        clicked => {
+                            if (!self.did-swipe) {
+                                if (root.swiped-node-id == c.node-id) {
+                                    root.swiped-node-id = -1;
+                                } else if (root.action-mode == 1) {
+                                    root.delete-contact(c.node-id);
+                                } else if (root.action-mode == 2) {
+                                    root.block-contact(c.node-id);
+                                } else {
+                                    root.swiped-node-id = -1;
+                                    root.open-dm(c.node-id);
+                                }
+                            }
+                        }
                     }
 
                     HorizontalLayout {
                         padding-left: 6px;
-                        padding-right: 6px;
+                        padding-right: root.swiped-node-id == c.node-id ? 98px : 6px;
                         spacing: 7px;
 
                         VerticalLayout {
@@ -184,7 +311,29 @@ export component ContactsView inherits Rectangle {
                             }
                         }
 
-                        if c.has-gps : Rectangle {
+                        if root.action-mode == 1 : Rectangle {
+                            width: 44px;
+                            height: 22px;
+                            y: 8px;
+                            border-radius: 5px;
+                            background: Theme.danger-red;
+                            TouchArea { clicked => { root.delete-contact(c.node-id); } }
+                            Text { text: I18n.delete-label; color: white; font-size: 8.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        }
+
+                        if root.action-mode == 2 : Rectangle {
+                            width: 44px;
+                            height: 22px;
+                            y: 8px;
+                            border-radius: 5px;
+                            background: #78350f;
+                            border-width: 1px;
+                            border-color: Theme.mention-gold;
+                            TouchArea { clicked => { root.block-contact(c.node-id); } }
+                            Text { text: I18n.block-label; color: Theme.mention-gold; font-size: 8.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        }
+
+                        if root.action-mode == 0 && root.swiped-node-id != c.node-id && c.has-gps : Rectangle {
                             width: 24px;
                             height: 24px;
                             y: 7px;
@@ -202,6 +351,478 @@ export component ContactsView inherits Rectangle {
                                 vertical-alignment: center;
                             }
                         }
+                    }
+
+                    // Swipe-Left Revealed [ Block ] [ Delete ] Actions
+                    if root.swiped-node-id == c.node-id : HorizontalLayout {
+                        x: parent.width - 94px;
+                        y: 4px;
+                        width: 90px;
+                        height: parent.height - 8px;
+                        spacing: 4px;
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            border-radius: 5px;
+                            background: #78350f;
+                            border-width: 1px;
+                            border-color: Theme.mention-gold;
+                            TouchArea {
+                                clicked => {
+                                    root.swiped-node-id = -1;
+                                    root.block-contact(c.node-id);
+                                }
+                            }
+                            Text {
+                                text: "Block";
+                                color: Theme.mention-gold;
+                                font-size: 8.5px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            border-radius: 5px;
+                            background: Theme.danger-red;
+                            TouchArea {
+                                clicked => {
+                                    root.swiped-node-id = -1;
+                                    root.delete-contact(c.node-id);
+                                }
+                            }
+                            Text {
+                                text: "Delete";
+                                color: white;
+                                font-size: 8.5px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // OVERLAY 1: FILTER BY (All, Repeaters, Companions, Rooms, Favorites, Has Location, Direct 0-Hop)
+    // =========================================================================
+    if root.filter-open : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        background: #050a14cc;
+        TouchArea { clicked => { root.filter-open = false; } }
+
+        Rectangle {
+            x: 24px;
+            y: 16px;
+            width: 272px;
+            height: 176px;
+            border-radius: 10px;
+            background: #0d1a2e;
+            border-width: 1px;
+            border-color: Theme.accent;
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 8px;
+                spacing: 5px;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: "Filter Contacts"; color: Theme.text-primary; font-size: 10.5px; font-weight: 700; vertical-alignment: center; }
+                    Rectangle {
+                        width: 20px; height: 16px; border-radius: 4px; background: #1c2d4a;
+                        TouchArea { clicked => { root.filter-open = false; } }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                HorizontalLayout {
+                    height: 26px; spacing: 5px;
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px;
+                        background: root.filter-index == 0 ? #1e3a5f : #14223a;
+                        border-width: root.filter-index == 0 ? 1px : 0px; border-color: Theme.accent;
+                        TouchArea { clicked => { root.filter-index = 0; root.filter-open = false; root.filter-sort-changed(0, root.sort-index, root.search-query); } }
+                        Text { text: "All"; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px;
+                        background: root.filter-index == 1 ? #1e3a5f : #14223a;
+                        border-width: root.filter-index == 1 ? 1px : 0px; border-color: Theme.accent;
+                        TouchArea { clicked => { root.filter-index = 1; root.filter-open = false; root.filter-sort-changed(1, root.sort-index, root.search-query); } }
+                        Text { text: "Repeaters"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                HorizontalLayout {
+                    height: 26px; spacing: 5px;
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px;
+                        background: root.filter-index == 2 ? #1e3a5f : #14223a;
+                        border-width: root.filter-index == 2 ? 1px : 0px; border-color: Theme.accent;
+                        TouchArea { clicked => { root.filter-index = 2; root.filter-open = false; root.filter-sort-changed(2, root.sort-index, root.search-query); } }
+                        Text { text: "Companions"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px;
+                        background: root.filter-index == 3 ? #1e3a5f : #14223a;
+                        border-width: root.filter-index == 3 ? 1px : 0px; border-color: Theme.accent;
+                        TouchArea { clicked => { root.filter-index = 3; root.filter-open = false; root.filter-sort-changed(3, root.sort-index, root.search-query); } }
+                        Text { text: "Rooms"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                HorizontalLayout {
+                    height: 26px; spacing: 5px;
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px;
+                        background: root.filter-index == 4 ? #1e3a5f : #14223a;
+                        border-width: root.filter-index == 4 ? 1px : 0px; border-color: Theme.accent;
+                        TouchArea { clicked => { root.filter-index = 4; root.filter-open = false; root.filter-sort-changed(4, root.sort-index, root.search-query); } }
+                        Text { text: "Favorites ★"; color: Theme.mention-gold; font-size: 9.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px;
+                        background: root.filter-index == 5 ? #1e3a5f : #14223a;
+                        border-width: root.filter-index == 5 ? 1px : 0px; border-color: Theme.accent;
+                        TouchArea { clicked => { root.filter-index = 5; root.filter-open = false; root.filter-sort-changed(5, root.sort-index, root.search-query); } }
+                        Text { text: "Has Location"; color: Theme.accent; font-size: 9.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                Rectangle {
+                    height: 26px; border-radius: 6px;
+                    background: root.filter-index == 6 ? #1e3a5f : #14223a;
+                    border-width: root.filter-index == 6 ? 1px : 0px; border-color: Theme.accent;
+                    TouchArea { clicked => { root.filter-index = 6; root.filter-open = false; root.filter-sort-changed(6, root.sort-index, root.search-query); } }
+                    Text { text: "Direct 0-Hop"; color: Theme.good-green; font-size: 9.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // OVERLAY 2: SEARCH OVERLAY (Input + Clear + Search buttons)
+    // =========================================================================
+    if root.search-open : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        background: #050a14cc;
+        TouchArea { clicked => { root.search-open = false; } }
+
+        Rectangle {
+            x: 24px;
+            y: 44px;
+            width: 272px;
+            height: 102px;
+            border-radius: 10px;
+            background: #0d1a2e;
+            border-width: 1px;
+            border-color: Theme.accent;
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: "Search Contacts (" + root.total-count + ")"; color: Theme.text-primary; font-size: 10.5px; font-weight: 700; vertical-alignment: center; }
+                    Rectangle {
+                        width: 20px; height: 16px; border-radius: 4px; background: #1c2d4a;
+                        TouchArea { clicked => { root.search-open = false; } }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                Rectangle {
+                    height: 26px;
+                    border-radius: 6px;
+                    background: #08101e;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+
+                    TextInput {
+                        x: 7px;
+                        y: 3px;
+                        width: parent.width - 14px;
+                        height: parent.height - 6px;
+                        text <=> root.draft-search;
+                        color: Theme.text-primary;
+                        font-size: 10.5px;
+                        vertical-alignment: center;
+                        accepted => {
+                            root.search-query = root.draft-search;
+                            root.search-open = false;
+                            root.filter-sort-changed(root.filter-index, root.sort-index, root.search-query);
+                        }
+                    }
+
+                    if root.draft-search == "" : Text {
+                        x: 7px;
+                        text: "Node name or callsign…";
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                        vertical-alignment: center;
+                    }
+                }
+
+                HorizontalLayout {
+                    height: 24px;
+                    spacing: 6px;
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 6px;
+                        background: #1c2d4a;
+                        TouchArea {
+                            clicked => {
+                                root.draft-search = "";
+                                root.search-query = "";
+                                root.search-open = false;
+                                root.filter-sort-changed(root.filter-index, root.sort-index, "");
+                            }
+                        }
+                        Text { text: "Clear"; color: Theme.text-secondary; font-size: 9.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 6px;
+                        background: Theme.accent;
+                        TouchArea {
+                            clicked => {
+                                root.search-query = root.draft-search;
+                                root.search-open = false;
+                                root.filter-sort-changed(root.filter-index, root.sort-index, root.search-query);
+                            }
+                        }
+                        Text { text: I18n.search-label; color: #090e18; font-size: 9.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // OVERLAY 3: SORT & DELETE OVERLAY
+    // =========================================================================
+    if root.sort-open : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        background: #050a14cc;
+        TouchArea { clicked => { root.sort-open = false; } }
+
+        Rectangle {
+            x: 24px;
+            y: 18px;
+            width: 272px;
+            height: 170px;
+            border-radius: 10px;
+            background: #0d1a2e;
+            border-width: 1px;
+            border-color: Theme.accent;
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 8px;
+                spacing: 5px;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: "Sort Contacts"; color: Theme.text-primary; font-size: 10.5px; font-weight: 700; vertical-alignment: center; }
+                    Rectangle {
+                        width: 20px; height: 16px; border-radius: 4px; background: #1c2d4a;
+                        TouchArea { clicked => { root.sort-open = false; } }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                HorizontalLayout {
+                    height: 26px; spacing: 5px;
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px;
+                        background: root.sort-index == 0 ? #1e3a5f : #14223a;
+                        border-width: root.sort-index == 0 ? 1px : 0px; border-color: Theme.accent;
+                        TouchArea { clicked => { root.sort-index = 0; root.sort-open = false; root.filter-sort-changed(root.filter-index, 0, root.search-query); } }
+                        Text { text: "Name A-Z"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px;
+                        background: root.sort-index == 1 ? #1e3a5f : #14223a;
+                        border-width: root.sort-index == 1 ? 1px : 0px; border-color: Theme.accent;
+                        TouchArea { clicked => { root.sort-index = 1; root.sort-open = false; root.filter-sort-changed(root.filter-index, 1, root.search-query); } }
+                        Text { text: "Recently Heard"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                HorizontalLayout {
+                    height: 26px; spacing: 5px;
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px;
+                        background: root.sort-index == 2 ? #1e3a5f : #14223a;
+                        border-width: root.sort-index == 2 ? 1px : 0px; border-color: Theme.accent;
+                        TouchArea { clicked => { root.sort-index = 2; root.sort-open = false; root.filter-sort-changed(root.filter-index, 2, root.search-query); } }
+                        Text { text: "Recent Message"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px;
+                        background: root.sort-index == 3 ? #1e3a5f : #14223a;
+                        border-width: root.sort-index == 3 ? 1px : 0px; border-color: Theme.accent;
+                        TouchArea { clicked => { root.sort-index = 3; root.sort-open = false; root.filter-sort-changed(root.filter-index, 3, root.search-query); } }
+                        Text { text: "Nearest First"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                Rectangle {
+                    height: 26px; border-radius: 6px;
+                    background: root.sort-index == 4 ? #1e3a5f : #14223a;
+                    border-width: root.sort-index == 4 ? 1px : 0px; border-color: Theme.accent;
+                    TouchArea { clicked => { root.sort-index = 4; root.sort-open = false; root.filter-sort-changed(root.filter-index, 4, root.search-query); } }
+                    Text { text: "Fewest Hops"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                }
+
+                Rectangle {
+                    height: 26px; border-radius: 6px;
+                    background: #45121b;
+                    border-width: 1px;
+                    border-color: Theme.danger-red;
+                    TouchArea {
+                        clicked => {
+                            root.sort-open = false;
+                            root.action-mode = 1;
+                        }
+                    }
+                    Text { text: "Select to Delete"; color: #fca5a5; font-size: 9.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // OVERLAY 4: ADD CONTACT (Manual / Paste) + SELECT TO DELETE + BLOCK USER
+    // =========================================================================
+    if root.add-open : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        background: #050a14cc;
+        TouchArea { clicked => { root.add-open = false; } }
+
+        Rectangle {
+            x: 20px;
+            y: 14px;
+            width: 280px;
+            height: 184px;
+            border-radius: 10px;
+            background: #0d1a2e;
+            border-width: 1px;
+            border-color: Theme.accent;
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 8px;
+                spacing: 6px;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: "Add / Manage Contacts"; color: Theme.text-primary; font-size: 10.5px; font-weight: 700; vertical-alignment: center; }
+                    Rectangle {
+                        width: 20px; height: 16px; border-radius: 4px; background: #1c2d4a;
+                        TouchArea { clicked => { root.add-open = false; } }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                // Manual Name Input
+                Rectangle {
+                    height: 24px; border-radius: 6px; background: #08101e;
+                    border-width: 1px; border-color: Theme.card-border;
+                    TextInput {
+                        x: 6px; y: 2px; width: parent.width - 12px; height: parent.height - 4px;
+                        text <=> root.add-name; color: Theme.text-primary; font-size: 10px; vertical-alignment: center;
+                    }
+                    if root.add-name == "" : Text { x: 6px; text: "Contact name (manual)…"; color: Theme.text-muted; font-size: 9.5px; vertical-alignment: center; }
+                }
+
+                // Public Key / URI Input + Paste Button
+                HorizontalLayout {
+                    height: 24px; spacing: 4px;
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px; background: #08101e;
+                        border-width: 1px; border-color: Theme.card-border;
+                        TextInput {
+                            x: 6px; y: 2px; width: parent.width - 12px; height: parent.height - 4px;
+                            text <=> root.add-key; color: Theme.text-primary; font-size: 9.5px; vertical-alignment: center;
+                        }
+                        if root.add-key == "" : Text { x: 6px; text: "meshcore:// or pubkey…"; color: Theme.text-muted; font-size: 9px; vertical-alignment: center; }
+                    }
+                    Rectangle {
+                        width: 46px; border-radius: 6px; background: #1e3a5f;
+                        border-width: 1px; border-color: Theme.accent;
+                        TouchArea {
+                            clicked => {
+                                root.add-name = "SierraR2";
+                                root.add-key = "meshcore://contact/SierraR2#A9F4";
+                            }
+                        }
+                        Text { text: "Paste"; color: Theme.accent; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                // Add Contact Save Button
+                Rectangle {
+                    height: 24px; border-radius: 6px; background: Theme.good-green;
+                    TouchArea {
+                        clicked => {
+                            if (root.add-name != "" || root.add-key != "") {
+                                root.add-contact(root.add-name, root.add-key);
+                                root.add-name = "";
+                                root.add-key = "";
+                                root.add-open = false;
+                            }
+                        }
+                    }
+                    Text { text: "+ Add Contact"; color: #051610; font-size: 9.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                }
+
+                // Manage Actions: Select to Delete | Block User
+                HorizontalLayout {
+                    height: 24px; spacing: 5px;
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px; background: #45121b;
+                        border-width: 1px; border-color: Theme.danger-red;
+                        TouchArea {
+                            clicked => {
+                                root.add-open = false;
+                                root.action-mode = 1;
+                            }
+                        }
+                        Text { text: "Select to Delete"; color: #fca5a5; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px; background: #3b1d12;
+                        border-width: 1px; border-color: Theme.mention-gold;
+                        TouchArea {
+                            clicked => {
+                                root.add-open = false;
+                                root.action-mode = 2;
+                            }
+                        }
+                        Text { text: "Block User"; color: Theme.mention-gold; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
             }

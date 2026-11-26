@@ -1,4 +1,5 @@
 import { Theme } from "theme.slint";
+import { I18n } from "i18n.slint";
 import { GlassCard } from "components.slint";
 
 component UnreadKpiCard inherits GlassCard {
@@ -336,7 +337,7 @@ export component HomeKpiView inherits Rectangle {
             if root.show-channels-card : UnreadKpiCard {
                 horizontal-stretch: 1;
                 icon: @image-url("../assets/icons/channels.svg");
-                label: "Channels";
+                label: I18n.channels;
                 count: root.unread-channels;
                 accent-color: Theme.accent;
                 clicked => { root.open-chat-tab(0); }
@@ -354,7 +355,7 @@ export component HomeKpiView inherits Rectangle {
             if root.show-mentions-card : UnreadKpiCard {
                 horizontal-stretch: 1;
                 icon: @image-url("../assets/icons/mention.svg");
-                label: "Mentions";
+                label: I18n.mentions;
                 count: root.unread-mentions;
                 accent-color: Theme.mention-gold;
                 clicked => { root.open-chat-tab(0); }

@@ -1,3 +1,5 @@
+mod tiles;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -26,7 +28,12 @@ struct SimState {
     open_conv_id: i32,
     kb_mode: KeyboardBacklightMode,
     contact_cat_filter: i32,
+    contact_sort: i32,
     contact_search: String,
+    use_24h: bool,
+    blocked_users: Vec<String>,
+    map_lat: f64,
+    map_lon: f64,
     next_msg_id: u32,
     tick: u32,
 }
@@ -62,7 +69,7 @@ fn format_list_timestamp(raw: &str, use_24h: bool) -> String {
     raw.to_string()
 }
 
-fn to_conv_item(c: &Conversation) -> ConversationItem {
+fn to_conv_item(c: &Conversation, use_24h: bool) -> ConversationItem {
     ConversationItem {
         id: c.id as i32,
         node_id: c.node_id as i32,
@@ -72,7 +79,7 @@ fn to_conv_item(c: &Conversation) -> ConversationItem {
         is_dm: c.kind == ConversationKind::Dm,
         region_scope: SharedString::from(c.region_scope.as_str()),
         preview: SharedString::from(c.last_preview.as_str()),
-        time: SharedString::from(format_list_timestamp(&c.last_time, false)),
+        time: SharedString::from(format_list_timestamp(&c.last_time, use_24h)),
         unread: c.unread as i32,
         has_mention: c.has_mention,
     }
@@ -288,13 +295,13 @@ fn sync_conversations(ui: &MetisMeshWindow, state: &SimState) {
         .conversations
         .iter()
         .filter(|c| c.kind == ConversationKind::Channel)
-        .map(to_conv_item)
+        .map(|c| to_conv_item(c, state.use_24h))
         .collect();
     let dms: Vec<ConversationItem> = state
         .conversations
         .iter()
         .filter(|c| c.kind == ConversationKind::Dm)
-        .map(to_conv_item)
+        .map(|c| to_conv_item(c, state.use_24h))
         .collect();
 
     let ch_unread: i32 = channels.iter().map(|c| c.unread).sum();
@@ -332,7 +339,7 @@ fn sync_open_thread(ui: &MetisMeshWindow, state: &SimState) {
             .messages
             .iter()
             .filter(|m| m.conversation_id == conv.id)
-            .map(|m| to_msg_item(m, &state.contacts, false))
+            .map(|m| to_msg_item(m, &state.contacts, state.use_24h))
             .collect();
         ui.set_messages(ModelRc::new(VecModel::from(msgs)));
     }
@@ -344,25 +351,62 @@ fn sync_contacts(
     state: &SimState,
 ) {
     let q = state.contact_search.trim().to_ascii_lowercase();
-    let filtered: Vec<ContactItem> = state
+    let mut matched: Vec<&Contact> = state
         .contacts
         .iter()
         .filter(|c| {
+            // 0=All, 1=Repeaters, 2=Companions, 3=Rooms, 4=Favorites, 5=Has Location, 6=Direct 0-Hop
             let cat_ok = match state.contact_cat_filter {
-                1 => c.favorite,
+                1 => c.kind == NodeKind::Repeater,
                 2 => c.kind == NodeKind::Companion,
-                3 => c.kind == NodeKind::Repeater,
-                4 => c.kind == NodeKind::Room,
+                3 => c.kind == NodeKind::Room,
+                4 => c.favorite,
+                5 => c.lat.is_some() && c.lon.is_some(),
+                6 => c.hops == 0,
                 _ => true,
             };
             let q_ok = q.is_empty() || c.name.to_ascii_lowercase().contains(&q);
             cat_ok && q_ok
         })
-        .map(to_contact_item)
         .collect();
 
+    // Sort: 0=Name A-Z, 1=Recently Heard, 2=Recent Message, 3=Nearest First, 4=Fewest Hops
+    match state.contact_sort {
+        0 => matched.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase())),
+        1 => matched.sort_by(|a, b| a.last_heard.cmp(&b.last_heard)),
+        2 => matched.sort_by(|a, b| {
+            let a_has_dm = state.conversations.iter().any(|cv| cv.node_id == a.node_id);
+            let b_has_dm = state.conversations.iter().any(|cv| cv.node_id == b.node_id);
+            b_has_dm.cmp(&a_has_dm).then(a.last_heard.cmp(&b.last_heard))
+        }),
+        3 => matched.sort_by(|a, b| {
+            let dist = |c: &Contact| match (c.lat, c.lon) {
+                (Some(lat), Some(lon)) => {
+                    let dlat = lat - 38.7521;
+                    let dlon = lon - (-121.2880);
+                    dlat * dlat + dlon * dlon
+                }
+                _ => f64::MAX,
+            };
+            dist(a).partial_cmp(&dist(b)).unwrap_or(std::cmp::Ordering::Equal)
+        }),
+        4 => matched.sort_by(|a, b| a.hops.cmp(&b.hops).then(b.rssi_dbm.cmp(&a.rssi_dbm))),
+        _ => {}
+    }
+
+    let filtered: Vec<ContactItem> = matched.into_iter().map(to_contact_item).collect();
     contacts_model.set_vec(filtered);
+    let gps_contacts: Vec<ContactItem> = state
+        .contacts
+        .iter()
+        .filter(|c| c.lat.is_some() && c.lon.is_some())
+        .map(to_contact_item)
+        .collect();
+    ui.set_map_contacts(ModelRc::new(VecModel::from(gps_contacts)));
     ui.set_total_contacts(state.contacts.len() as i32);
+    ui.set_favorites_count(state.contacts.iter().filter(|c| c.favorite).count() as i32);
+    let blocked: Vec<SharedString> = state.blocked_users.iter().map(|s| SharedString::from(s.as_str())).collect();
+    ui.set_blocked_users(ModelRc::new(VecModel::from(blocked)));
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -412,7 +456,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         open_conv_id: -1,
         kb_mode: KeyboardBacklightMode::Auto,
         contact_cat_filter: 0,
+        contact_sort: 0,
         contact_search: String::new(),
+        use_24h: false,
+        blocked_users: Vec::new(),
+        map_lat: 38.7521,
+        map_lon: -121.2880,
         next_msg_id: 100,
         tick: 0,
     }));
@@ -658,15 +707,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Jump to Map & drop GPS pin (pauses Auto-Follow)
     {
         let ui_weak = ui.as_weak();
+        let state = state.clone();
         ui.on_open_gps_pin(move |lat, lon, label| {
+            let lat64 = f64::from(lat);
+            let lon64 = f64::from(lon);
+            {
+                let mut st = state.borrow_mut();
+                st.map_lat = lat64;
+                st.map_lon = lon64;
+            }
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_map_pin_label(label);
-                ui.set_map_coords_label(SharedString::from(format_coords(
-                    f64::from(lat),
-                    f64::from(lon),
-                )));
+                ui.set_map_coords_label(SharedString::from(format_coords(lat64, lon64)));
                 ui.set_map_auto_follow(false);
                 ui.set_active_app("map".into());
+                refresh_map(&ui, lat64, lon64);
             }
         });
     }
@@ -676,12 +731,219 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let ui_weak = ui.as_weak();
         let state = state.clone();
         let contacts_model = contacts_model.clone();
-        ui.on_filter_contacts(move |cat, query| {
+        ui.on_filter_contacts(move |filt, sort, query| {
             let mut st = state.borrow_mut();
-            st.contact_cat_filter = cat;
+            st.contact_cat_filter = filt;
+            st.contact_sort = sort;
             st.contact_search = query.to_string();
             if let Some(ui) = ui_weak.upgrade() {
                 sync_contacts(&ui, &contacts_model, &st);
+            }
+        });
+    }
+
+    // Add contact (manual or pasted meshcore:// URI)
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let contacts_model = contacts_model.clone();
+        ui.on_add_contact(move |name, key| {
+            let mut st = state.borrow_mut();
+            let raw_name = name.trim();
+            let display = if !raw_name.is_empty() {
+                raw_name.to_string()
+            } else {
+                key.trim()
+                    .trim_start_matches("meshcore://contact/")
+                    .split('#')
+                    .next()
+                    .unwrap_or("NewNode")
+                    .to_string()
+            };
+            let next_id = st.contacts.iter().map(|c| c.node_id).max().unwrap_or(500) + 1;
+            st.contacts.insert(
+                0,
+                Contact {
+                    node_id: next_id,
+                    name: display,
+                    kind: NodeKind::Companion,
+                    favorite: false,
+                    saved: true,
+                    rssi_dbm: -88,
+                    snr_db: 5.0,
+                    hops: 0,
+                    last_heard: "Just now".to_string(),
+                    lat: None,
+                    lon: None,
+                },
+            );
+            if let Some(ui) = ui_weak.upgrade() {
+                sync_contacts(&ui, &contacts_model, &st);
+            }
+        });
+    }
+
+    // Delete contact (from Select-to-Delete mode)
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let contacts_model = contacts_model.clone();
+        ui.on_delete_contact(move |node_id| {
+            let mut st = state.borrow_mut();
+            st.contacts.retain(|c| c.node_id as i32 != node_id);
+            if let Some(ui) = ui_weak.upgrade() {
+                sync_contacts(&ui, &contacts_model, &st);
+            }
+        });
+    }
+
+    // Block contact (from Block User mode or Swipe-Left)
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let contacts_model = contacts_model.clone();
+        ui.on_block_contact(move |node_id| {
+            let mut st = state.borrow_mut();
+            if let Some(name) = st
+                .contacts
+                .iter()
+                .find(|c| c.node_id as i32 == node_id)
+                .map(|c| c.name.clone())
+            {
+                if !st.blocked_users.contains(&name) {
+                    st.blocked_users.push(name);
+                }
+            }
+            st.contacts.retain(|c| c.node_id as i32 != node_id);
+            st.conversations.retain(|cv| cv.node_id as i32 != node_id);
+            if let Some(ui) = ui_weak.upgrade() {
+                sync_contacts(&ui, &contacts_model, &st);
+                sync_conversations(&ui, &st);
+            }
+        });
+    }
+
+    // Unblock user from Settings -> Contacts -> Blocked Users
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let contacts_model = contacts_model.clone();
+        ui.on_unblock_user(move |name| {
+            let mut st = state.borrow_mut();
+            let target = name.to_string();
+            st.blocked_users.retain(|b| b != &target);
+            if let Some(ui) = ui_weak.upgrade() {
+                sync_contacts(&ui, &contacts_model, &st);
+            }
+        });
+    }
+
+    // Live 12h AM/PM <-> 24h clock format toggle from Settings
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_clock_format_changed(move |use_24h| {
+            let mut st = state.borrow_mut();
+            st.use_24h = use_24h;
+            if let Some(ui) = ui_weak.upgrade() {
+                sync_conversations(&ui, &st);
+                sync_open_thread(&ui, &st);
+            }
+        });
+    }
+
+/// Fast case-insensitive subsequence fuzzy matcher ("smr" matches "SummitR1").
+fn fuzzy_matches(haystack: &str, needle: &str) -> bool {
+    let q = needle.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return true;
+    }
+    let mut chars = q.chars();
+    let mut current = match chars.next() {
+        Some(c) => c,
+        None => return true,
+    };
+    for h in haystack.to_ascii_lowercase().chars() {
+        if h == current {
+            match chars.next() {
+                Some(next) => current = next,
+                None => return true,
+            }
+        }
+    }
+    false
+}
+
+fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
+    let zoom = ui.get_map_zoom().clamp(6, 16) as u32;
+    let topo = ui.get_map_topo();
+    let night = ui.get_map_night_mode();
+    let wifi = ui.get_wifi_on();
+    let (img_opt, count) = tiles::render_map_viewport(lat, lon, zoom, topo, night, wifi);
+    if let Some(img) = img_opt {
+        ui.set_map_tile_image(img);
+        ui.set_map_has_tile_image(true);
+        let src = if topo { "OpenTopoMap" } else { "OSM" };
+        ui.set_map_tile_status(SharedString::from(format!(
+            "{src} Z{zoom} • {count} tiles cached (.cache/sd_maps)"
+        )));
+    } else {
+        ui.set_map_has_tile_image(false);
+        ui.set_map_tile_status(SharedString::from(if wifi {
+            "No tiles loaded • Check network"
+        } else {
+            "Offline • Enable Wi-Fi to fetch OSM tiles"
+        }));
+    }
+}
+
+    // Wi-Fi gated offline map tile download to SD card (.pack)
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_download_map_tiles(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                if ui.get_wifi_on() {
+                    let st = state.borrow();
+                    refresh_map(&ui, st.map_lat, st.map_lon);
+                } else {
+                    ui.set_map_tile_status(SharedString::from("Wi-Fi OFF — cannot download tiles"));
+                }
+            }
+        });
+    }
+
+    // Refresh map tiles on zoom / night-mode / topo toggle / reload
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_refresh_map_tiles(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let st = state.borrow();
+                refresh_map(&ui, st.map_lat, st.map_lon);
+            }
+        });
+    }
+
+    // Fuzzy search for Contacts on Map overlay
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_tz_matches(|haystack, query| {
+            fuzzy_matches(&haystack, &query)
+        });
+
+        ui.on_filter_map_contacts(move |query| {
+            let st = state.borrow();
+            let q = query.as_str();
+            let gps_contacts: Vec<ContactItem> = st
+                .contacts
+                .iter()
+                .filter(|c| c.lat.is_some() && c.lon.is_some() && fuzzy_matches(&c.name, q))
+                .map(to_contact_item)
+                .collect();
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_map_contacts(ModelRc::new(VecModel::from(gps_contacts)));
             }
         });
     }

@@ -219,6 +219,14 @@ Matches the Q10 lock screen layout:
 - Shared deterministic `AvatarBadge` system.
 - Top `34px` bar with **Category Filter** (`All`, `Favorites`, `Companions`, `Repeaters`, `Rooms`) and live **Search Box** driven by typing on the Q10 keyboard (purely as a fast filter, never required to uncover hidden nodes).
 - Tapping a contact opens its DM thread, locates it on the Map, inspects last-heard RSSI/SNR/path, or opens Repeater Admin (for repeaters/rooms).
+- **Swipe-Left Row Actions:** Swiping left on any contact row reveals **Block** and **Delete** buttons.
+- **Contact Management Page (Planned — accessible via Contact Management icon/settings):**
+  - **Blocked Users List:** View and **unblock** previously blocked contacts.
+  - **Favorites Manager:** Dedicated view to browse and manage favorite contacts.
+  - **Channel History Retention:** Configurable option to set message history length/retention on channels.
+  - **Overwrite Oldest Contacts:** Toggle to automatically overwrite the oldest non-favorite contacts when the contact store reaches capacity.
+  - **Protect Favorites:** Toggle to **never automatically remove favorite contacts** during cleanup or overwrite.
+  - **Auto-Delete Stale Contacts:** Configurable option to automatically delete contacts not heard for **X days** (respecting the Protect Favorites toggle).
 
 ### High-Speed Offline / Online Map View
 - **Primary Format (`.pack` RGB565 Archive):** Single contiguous indexed binary archive on microSD storing pre-converted raw **16-bit `RGB565`** `256×256` tiles (`128 KB` each) — zero PNG decode latency and zero FAT32 directory lookup lag.

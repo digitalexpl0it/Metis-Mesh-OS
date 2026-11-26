@@ -1,4 +1,5 @@
 import { Theme } from "theme.slint";
+import { I18n } from "i18n.slint";
 import { ConversationItem, MessageItem, RxHeardEntry } from "types.slint";
 import { AvatarBadge } from "components.slint";
 
@@ -247,7 +248,7 @@ export component ChatView inherits Rectangle {
                     }
                 }
                 Text {
-                    text: root.channels-unread > 0 ? ("Channels (" + root.channels-unread + ")") : "Channels";
+                    text: root.channels-unread > 0 ? (I18n.channels + " (" + root.channels-unread + ")") : I18n.channels;
                     color: root.active-tab == 0 ? Theme.text-primary : Theme.text-secondary;
                     font-size: 10px;
                     font-weight: 700;
@@ -270,7 +271,7 @@ export component ChatView inherits Rectangle {
                     }
                 }
                 Text {
-                    text: root.dms-unread > 0 ? ("DMs (" + root.dms-unread + ")") : "DMs";
+                    text: root.dms-unread > 0 ? (I18n.dms + " (" + root.dms-unread + ")") : I18n.dms;
                     color: root.active-tab == 1 ? Theme.text-primary : Theme.text-secondary;
                     font-size: 10px;
                     font-weight: 700;
@@ -492,9 +493,15 @@ export component ChatView inherits Rectangle {
                         Rectangle {
                             width: 248px;
                             border-radius: 9px;
-                            background: msg.outgoing ? #132d4a : msg.accent.darker(0.84);
+                            background: Theme.color-chat-bubbles
+                                ? (msg.outgoing ? #132d4a : msg.accent.darker(0.84))
+                                : Theme.card-bg;
                             border-width: msg.has-self-mention ? 1.5px : 1px;
-                            border-color: msg.has-self-mention ? Theme.mention-gold : (msg.outgoing ? #26598a : msg.accent.darker(0.35));
+                            border-color: msg.has-self-mention
+                                ? Theme.mention-gold
+                                : (Theme.color-chat-bubbles
+                                    ? (msg.outgoing ? #26598a : msg.accent.darker(0.35))
+                                    : Theme.card-border);
 
                             // Long-press (450ms) timer & touch area for bubble menu
                             hold-timer := Timer {
@@ -533,27 +540,27 @@ export component ChatView inherits Rectangle {
                             }
 
                             VerticalLayout {
-                                padding-left: 7px;
-                                padding-right: 7px;
-                                padding-top: 5px;
-                                padding-bottom: 5px;
-                                spacing: 4px;
+                                padding-left: Theme.compact-messages ? 5px : 7px;
+                                padding-right: Theme.compact-messages ? 5px : 7px;
+                                padding-top: Theme.compact-messages ? 3px : 5px;
+                                padding-bottom: Theme.compact-messages ? 3px : 5px;
+                                spacing: Theme.compact-messages ? 2px : 4px;
 
                                 // Sender Header Row (compact avatar + sender name)
                                 HorizontalLayout {
-                                    spacing: 5px;
+                                    spacing: Theme.compact-messages ? 4px : 5px;
                                     alignment: start;
 
                                     if !msg.outgoing : AvatarBadge {
                                         glyph: msg.avatar;
                                         accent: msg.accent;
-                                        size: 16px;
+                                        size: Theme.compact-messages ? 13px : 16px;
                                     }
 
                                     Text {
                                         text: msg.sender-name;
-                                        color: msg.outgoing ? Theme.text-primary : Theme.text-primary;
-                                        font-size: 9.5px;
+                                        color: Theme.text-primary;
+                                        font-size: Theme.compact-messages ? 8.5px : 9.5px;
                                         font-weight: 700;
                                         vertical-alignment: center;
                                     }
@@ -563,7 +570,7 @@ export component ChatView inherits Rectangle {
                                 Text {
                                     text: msg.body;
                                     color: Theme.text-primary;
-                                    font-size: 10px;
+                                    font-size: (Theme.compact-messages ? 9px : 10px) * Theme.font-scale;
                                     wrap: word-wrap;
                                 }
 

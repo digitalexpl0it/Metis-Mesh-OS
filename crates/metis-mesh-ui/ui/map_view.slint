@@ -1,37 +1,111 @@
 import { Theme } from "theme.slint";
+import { ContactItem } from "types.slint";
+import { ToggleSwitch } from "components.slint";
 
 export component MapView inherits Rectangle {
+    in property <[ContactItem]> contacts;
     in-out property <int> zoom-level: 12;
     in-out property <bool> auto-follow: true;
+    in-out property <bool> zoom-local-no-zoom: false;
+    in-out property <bool> night-mode: true;
+    in-out property <bool> topo-map: true;
+    in-out property <bool> show-zoom-buttons: true;
+    in-out property <bool> show-coordinates: true;
+    in-out property <bool> show-contacts: true;
+    in-out property <bool> show-favorites: true;
+    in-out property <bool> show-direct-only: false;
+    in-out property <bool> show-link-lines: true;
+
+    in property <bool> wifi-on: false;
+    in property <image> tile-image;
+    in property <bool> has-tile-image: false;
+    in-out property <string> tile-status: "Offline RGB565 .pack • PSRAM LRU";
     in property <string> pin-label: "Roseville, CA";
     in property <string> coords-label: "38.7521, -121.2880";
+    property <bool> settings-open: false;
+    property <bool> contacts-open: false;
+    in-out property <string> map-search-query: "";
+    property <length> pan-x: 0px;
+    property <length> pan-y: 0px;
+
+    callback enable-wifi();
+    callback download-tiles();
+    callback refresh-tiles();
+    callback filter-map-contacts(string);
+    callback focus-contact(float, float, string);
     callback back-home();
 
     width: 320px;
     height: Theme.full-viewport-h;
-    background: #0a1424;
+    background: root.night-mode ? #0a1424 : #dce6f2;
     clip: true;
 
-    // Stylized offline tile grid canvas (replaced by RGB565 PSRAM tile image on hardware)
+    // Stylized offline tile grid canvas (pannable; replaced by RGB565 PSRAM tile image on hardware)
     Rectangle {
         width: 320px;
         height: 216px;
-        background: @linear-gradient(180deg, #0b172a 0%, #091220 100%);
+        background: root.night-mode
+            ? @linear-gradient(180deg, #0b172a 0%, #091220 100%)
+            : @linear-gradient(180deg, #e2ebf5 0%, #cfdceb 100%);
 
-        // Subtle topographic grid lines
-        for row in 6 : Rectangle {
-            x: 0px;
-            y: row * 36px;
-            width: 320px;
-            height: 1px;
-            background: #1e293b88;
+        TouchArea {
+            property <length> start-x: 0px;
+            property <length> start-y: 0px;
+            property <length> orig-pan-x: 0px;
+            property <length> orig-pan-y: 0px;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down) {
+                    self.start-x = self.mouse-x;
+                    self.start-y = self.mouse-y;
+                    self.orig-pan-x = root.pan-x;
+                    self.orig-pan-y = root.pan-y;
+                } else if (ev.kind == PointerEventKind.move && self.pressed) {
+                    root.pan-x = clamp(self.orig-pan-x + (self.mouse-x - self.start-x), -90px, 90px);
+                    root.pan-y = clamp(self.orig-pan-y + (self.mouse-y - self.start-y), -70px, 70px);
+                    root.auto-follow = false;
+                }
+            }
         }
-        for col in 8 : Rectangle {
-            x: col * 40px;
-            y: 0px;
-            width: 1px;
+
+        // Pannable map layer
+        Rectangle {
+            x: root.pan-x;
+            y: root.pan-y;
+            width: 320px;
             height: 216px;
-            background: #1e293b88;
+            background: transparent;
+            animate x, y { duration: 140ms; }
+
+            // Real OpenStreetMap / OpenTopoMap tile viewport when cached or fetched
+            if root.has-tile-image : Image {
+                x: 0px;
+                y: 0px;
+                width: 320px;
+                height: 216px;
+                source: root.tile-image;
+                image-fit: fill;
+            }
+
+            // Fallback topographic grid lines (when no tile image is loaded yet)
+            if !root.has-tile-image && root.topo-map : Rectangle {
+            width: 320px;
+            height: 216px;
+            background: transparent;
+
+            for row in 6 : Rectangle {
+                x: 0px;
+                y: row * 36px;
+                width: 320px;
+                height: 1px;
+                background: root.night-mode ? #1e293b88 : #94a3b866;
+            }
+            for col in 8 : Rectangle {
+                x: col * 40px;
+                y: 0px;
+                width: 1px;
+                height: 216px;
+                background: root.night-mode ? #1e293b88 : #94a3b866;
+            }
         }
 
         // Mock vector road/trail lines
@@ -40,14 +114,24 @@ export component MapView inherits Rectangle {
             y: 112px;
             width: 280px;
             height: 2px;
-            background: #334155;
+            background: root.night-mode ? #334155 : #94a3b8;
         }
         Rectangle {
             x: 158px;
             y: 14px;
             width: 2px;
             height: 190px;
-            background: #334155;
+            background: root.night-mode ? #334155 : #94a3b8;
+        }
+
+        // RF Link Line between local node and SummitR1 repeater
+        if root.show-link-lines && root.show-contacts : Path {
+            width: 320px;
+            height: 216px;
+            stroke: Theme.good-green;
+            stroke-width: 1.5px;
+            MoveTo { x: 159; y: 111; }
+            LineTo { x: 242; y: 62; }
         }
 
         // Local Companion GPS Dot
@@ -71,9 +155,9 @@ export component MapView inherits Rectangle {
             }
         }
 
-        // Remote Repeater Pin
-        Rectangle {
-            x: 218px;
+        // Remote Repeater Pin (Direct 0-hop & Favorite)
+        if root.show-contacts && root.show-favorites : Rectangle {
+            x: 204px;
             y: 52px;
             width: 72px;
             height: 20px;
@@ -91,9 +175,9 @@ export component MapView inherits Rectangle {
             }
         }
 
-        // Active Target / Dropped Pin
-        Rectangle {
-            x: 54px;
+        // Active Target / Dropped Pin (multi-hop contact, hidden when Direct Only is ON)
+        if root.show-contacts && !root.show-direct-only : Rectangle {
+            x: 48px;
             y: 136px;
             width: 104px;
             height: 20px;
@@ -110,9 +194,10 @@ export component MapView inherits Rectangle {
                 vertical-alignment: center;
             }
         }
+        } // end pannable map layer
     }
 
-    // Top-Left Back + Coords HUD Pill
+    // Top-Left Back + Optional Coords HUD Pill
     HorizontalLayout {
         x: 8px;
         y: 8px;
@@ -120,7 +205,7 @@ export component MapView inherits Rectangle {
         spacing: 5px;
 
         Rectangle {
-            width: 30px;
+            width: 28px;
             border-radius: 6px;
             background: #0c1322dd;
             border-width: 1px;
@@ -135,8 +220,8 @@ export component MapView inherits Rectangle {
             }
         }
 
-        Rectangle {
-            width: 134px;
+        if root.show-coordinates : Rectangle {
+            width: 130px;
             border-radius: 6px;
             background: #0c1322dd;
             border-width: 1px;
@@ -152,74 +237,147 @@ export component MapView inherits Rectangle {
         }
     }
 
-    // Right Zoom +/- & Auto-Follow Controls
+    // ALL MAP OPTIONS ON RIGHT SIDE OF SCREEN (Translucent Glass: Settings, Contacts, Zoom +/-, Bullseye)
     VerticalLayout {
-        x: 280px;
-        y: 8px;
-        width: 32px;
-        spacing: 5px;
+        x: 284px;
+        y: 6px;
+        width: 28px;
+        spacing: 4px;
 
+        // Map Settings Gear Icon Button
         Rectangle {
-            height: 28px;
+            height: 26px;
             border-radius: 6px;
-            background: #0c1322dd;
+            background: root.settings-open ? #1e3a5faa : #0c132294;
             border-width: 1px;
-            border-color: Theme.card-border;
-            TouchArea { clicked => { root.zoom-level = min(16, root.zoom-level + 1); } }
-            Text {
-                text: "+";
-                color: Theme.text-primary;
-                font-size: 14px;
-                font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            border-color: root.settings-open ? Theme.accent : #24324aaa;
+            TouchArea {
+                clicked => {
+                    root.settings-open = !root.settings-open;
+                    root.contacts-open = false;
+                }
+            }
+            Image {
+                source: @image-url("../assets/icons/settings.svg");
+                width: 13px;
+                height: 13px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                colorize: root.settings-open ? Theme.accent : Theme.text-primary;
             }
         }
 
+        // Contacts on Map Icon Button
         Rectangle {
-            height: 22px;
-            border-radius: 5px;
-            background: #0c1322cc;
-            Text {
-                text: "Z" + root.zoom-level;
-                color: Theme.accent;
-                font-size: 9px;
-                font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            height: 26px;
+            border-radius: 6px;
+            background: root.contacts-open ? #1e3a5faa : #0c132294;
+            border-width: 1px;
+            border-color: root.contacts-open ? Theme.accent : #24324aaa;
+            TouchArea {
+                clicked => {
+                    root.contacts-open = !root.contacts-open;
+                    root.settings-open = false;
+                }
+            }
+            Image {
+                source: @image-url("../assets/icons/contacts.svg");
+                width: 13px;
+                height: 13px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                colorize: root.contacts-open ? Theme.accent : Theme.text-primary;
             }
         }
 
-        Rectangle {
-            height: 28px;
+        // Connected Compact Zoom +/- Pill Group
+        if root.show-zoom-buttons : Rectangle {
+            height: root.zoom-local-no-zoom ? 20px : 58px;
             border-radius: 6px;
-            background: #0c1322dd;
+            background: #0c132294;
             border-width: 1px;
-            border-color: Theme.card-border;
-            TouchArea { clicked => { root.zoom-level = max(6, root.zoom-level - 1); } }
-            Text {
-                text: "−";
-                color: Theme.text-primary;
-                font-size: 14px;
-                font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            border-color: #24324aaa;
+            clip: true;
+
+            VerticalLayout {
+                spacing: 0px;
+
+                if !root.zoom-local-no-zoom : Rectangle {
+                    height: 20px;
+                    TouchArea {
+                        clicked => {
+                            root.zoom-level = min(16, root.zoom-level + 1);
+                            root.refresh-tiles();
+                        }
+                    }
+                    Text {
+                        text: "+";
+                        color: Theme.text-primary;
+                        font-size: 13px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                if !root.zoom-local-no-zoom : Rectangle { height: 1px; background: #24324a88; }
+
+                Rectangle {
+                    height: 16px;
+                    background: #08101e88;
+                    Text {
+                        text: "Z" + root.zoom-level;
+                        color: Theme.accent;
+                        font-size: 8px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                if !root.zoom-local-no-zoom : Rectangle { height: 1px; background: #24324a88; }
+
+                if !root.zoom-local-no-zoom : Rectangle {
+                    height: 20px;
+                    TouchArea {
+                        clicked => {
+                            root.zoom-level = max(6, root.zoom-level - 1);
+                            root.refresh-tiles();
+                        }
+                    }
+                    Text {
+                        text: "−";
+                        color: Theme.text-primary;
+                        font-size: 13px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
             }
         }
 
+        // GPS Bullseye / Center on My Location Button
         Rectangle {
-            height: 28px;
+            height: 26px;
             border-radius: 6px;
-            background: root.auto-follow ? #1e3a5f : #0c1322dd;
+            background: root.auto-follow ? #1e3a5faa : #0c132294;
             border-width: 1px;
-            border-color: root.auto-follow ? Theme.accent : Theme.card-border;
-            TouchArea { clicked => { root.auto-follow = !root.auto-follow; } }
-            Text {
-                text: "◎";
-                color: root.auto-follow ? Theme.accent : Theme.text-muted;
-                font-size: 13px;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            border-color: root.auto-follow ? Theme.accent : #24324aaa;
+            TouchArea {
+                clicked => {
+                    root.pan-x = 0px;
+                    root.pan-y = 0px;
+                    root.auto-follow = true;
+                }
+            }
+            Image {
+                source: @image-url("../assets/icons/crosshair.svg");
+                width: 14px;
+                height: 14px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                colorize: root.auto-follow ? Theme.accent : Theme.text-primary;
             }
         }
     }
@@ -228,16 +386,358 @@ export component MapView inherits Rectangle {
     Rectangle {
         x: 8px;
         y: 192px;
-        width: 176px;
+        width: 210px;
         height: 18px;
         border-radius: 5px;
         background: #0c1322cc;
         Text {
-            text: "Offline RGB565 .pack • PSRAM LRU";
+            text: root.tile-status;
             color: Theme.text-muted;
             font-size: 8px;
             horizontal-alignment: center;
             vertical-alignment: center;
+        }
+    }
+
+    // =========================================================================
+    // CONTACTS ON MAP OVERLAY (Click any contact to move map to its coords)
+    // =========================================================================
+    if root.contacts-open : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        background: #050a14cc;
+        TouchArea { clicked => { root.contacts-open = false; } }
+
+        Rectangle {
+            x: 20px;
+            y: 12px;
+            width: 280px;
+            height: 192px;
+            border-radius: 10px;
+            background: #0d1a2e;
+            border-width: 1px;
+            border-color: Theme.accent;
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 8px;
+                spacing: 5px;
+
+                HorizontalLayout {
+                    height: 18px;
+                    alignment: space-between;
+                    Text { text: "Contacts on Map (" + root.contacts.length + ")"; color: Theme.text-primary; font-size: 10.5px; font-weight: 700; vertical-alignment: center; }
+                    Rectangle {
+                        width: 20px; height: 16px; border-radius: 4px; background: #1c2d4a;
+                        TouchArea { clicked => { root.contacts-open = false; } }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                // Fuzzy Search Input Box
+                Rectangle {
+                    height: 22px;
+                    border-radius: 6px;
+                    background: #08101e;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+
+                    TextInput {
+                        x: 6px;
+                        y: 2px;
+                        width: parent.width - 26px;
+                        height: parent.height - 4px;
+                        text <=> root.map-search-query;
+                        color: Theme.text-primary;
+                        font-size: 9.5px;
+                        vertical-alignment: center;
+                        edited => { root.filter-map-contacts(root.map-search-query); }
+                    }
+
+                    if root.map-search-query == "" : Text {
+                        x: 6px;
+                        text: "Fuzzy search map contacts…";
+                        color: Theme.text-muted;
+                        font-size: 9px;
+                        vertical-alignment: center;
+                    }
+
+                    if root.map-search-query != "" : Rectangle {
+                        x: parent.width - 18px;
+                        y: 2px;
+                        width: 16px;
+                        height: 18px;
+                        TouchArea {
+                            clicked => {
+                                root.map-search-query = "";
+                                root.filter-map-contacts("");
+                            }
+                        }
+                        Text { text: "✕"; color: Theme.text-muted; font-size: 8.5px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                Flickable {
+                    vertical-stretch: 1;
+                    content-width: 264px;
+                    content-height: max(self.height, map-contacts-list.preferred-height + 8px);
+
+                    map-contacts-list := VerticalLayout {
+                        width: 264px;
+                        spacing: 4px;
+                        alignment: start;
+
+                        for c in root.contacts : Rectangle {
+                            height: 30px;
+                            border-radius: 6px;
+                            background: #14223a;
+                            border-width: 1px;
+                            border-color: Theme.card-border;
+                            clip: true;
+
+                            TouchArea {
+                                clicked => {
+                                    root.contacts-open = false;
+                                    root.auto-follow = false;
+                                    root.pan-x = 24px;
+                                    root.pan-y = -18px;
+                                    root.focus-contact(c.lat, c.lon, c.name);
+                                }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                alignment: space-between;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    Text {
+                                        text: c.name + (c.favorite ? " ★" : "");
+                                        color: Theme.text-primary;
+                                        font-size: 9.5px;
+                                        font-weight: 700;
+                                    }
+                                    Text {
+                                        text: c.kind-label + " • " + c.hops + "h • " + c.rssi + "dBm";
+                                        color: Theme.text-secondary;
+                                        font-size: 7.5px;
+                                    }
+                                }
+
+                                Text {
+                                    text: "Go ▶";
+                                    color: Theme.accent;
+                                    font-size: 8.5px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // SCROLLABLE MAP SETTINGS & SD TILES OVERLAY
+    // =========================================================================
+    if root.settings-open : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        background: #050a14cc;
+        TouchArea { clicked => { root.settings-open = false; } }
+
+        Rectangle {
+            x: 18px;
+            y: 10px;
+            width: 284px;
+            height: 196px;
+            border-radius: 10px;
+            background: #0d1a2e;
+            border-width: 1px;
+            border-color: Theme.accent;
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 8px;
+                spacing: 5px;
+
+                HorizontalLayout {
+                    height: 18px;
+                    alignment: space-between;
+                    Text { text: "Map Options & SD Tiles"; color: Theme.text-primary; font-size: 10.5px; font-weight: 700; vertical-alignment: center; }
+                    Rectangle {
+                        width: 20px; height: 16px; border-radius: 4px; background: #1c2d4a;
+                        TouchArea { clicked => { root.settings-open = false; } }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                Flickable {
+                    vertical-stretch: 1;
+                    content-width: 268px;
+                    content-height: max(self.height, map-opts.preferred-height + 8px);
+
+                    map-opts := VerticalLayout {
+                        width: 268px;
+                        spacing: 4px;
+                        alignment: start;
+
+                        // Wi-Fi Status + Save Tiles to SD Card
+                        Rectangle {
+                            height: 24px; border-radius: 6px;
+                            background: root.wifi-on ? #0f2e22 : #3b1d12;
+                            border-width: 1px; border-color: root.wifi-on ? Theme.good-green : Theme.mention-gold;
+                            HorizontalLayout {
+                                padding-left: 7px; padding-right: 5px; alignment: space-between;
+                                Text {
+                                    text: root.wifi-on ? "Wi-Fi ON • Ready for SD tiles" : "Wi-Fi OFF • Needed to download";
+                                    color: root.wifi-on ? Theme.good-green : Theme.mention-gold;
+                                    font-size: 8px; font-weight: 700; vertical-alignment: center;
+                                }
+                                if !root.wifi-on : Rectangle {
+                                    width: 48px; height: 16px; y: 4px; border-radius: 4px; background: Theme.accent;
+                                    TouchArea { clicked => { root.enable-wifi(); } }
+                                    Text { text: "Turn On"; color: #090e18; font-size: 7.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 24px; border-radius: 6px;
+                            background: root.wifi-on ? Theme.accent : #1c283d;
+                            TouchArea {
+                                clicked => {
+                                    if (root.wifi-on) {
+                                        root.download-tiles();
+                                        root.settings-open = false;
+                                    }
+                                }
+                            }
+                            Text {
+                                text: root.wifi-on ? ("Save Z" + root.zoom-level + " Tiles to SD Card (.pack)") : "Enable Wi-Fi to Save SD Tiles";
+                                color: root.wifi-on ? #090e18 : Theme.text-muted;
+                                font-size: 8.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center;
+                            }
+                        }
+
+                        // 1. Zoom: Map Local (No Zooming)
+                        Rectangle {
+                            height: 22px; border-radius: 5px; background: #14223a;
+                            TouchArea { clicked => { root.zoom-local-no-zoom = !root.zoom-local-no-zoom; } }
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 8px; alignment: space-between;
+                                Text { text: "Zoom: Map Local (No Zooming)"; color: Theme.text-primary; font-size: 8.5px; vertical-alignment: center; }
+                                VerticalLayout { alignment: center; ToggleSwitch { checked: root.zoom-local-no-zoom; active-color: Theme.accent; } }
+                            }
+                        }
+
+                        // 2. Night Mode (Invert)
+                        Rectangle {
+                            height: 22px; border-radius: 5px; background: #14223a;
+                            TouchArea { clicked => { root.night-mode = !root.night-mode; root.refresh-tiles(); } }
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 8px; alignment: space-between;
+                                Text { text: "Night Mode (Invert)"; color: Theme.text-primary; font-size: 8.5px; vertical-alignment: center; }
+                                VerticalLayout { alignment: center; ToggleSwitch { checked: root.night-mode; } }
+                            }
+                        }
+
+                        // 3. Topographic Map
+                        Rectangle {
+                            height: 22px; border-radius: 5px; background: #14223a;
+                            TouchArea { clicked => { root.topo-map = !root.topo-map; root.refresh-tiles(); } }
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 8px; alignment: space-between;
+                                Text { text: "Topographic Map"; color: Theme.text-primary; font-size: 8.5px; vertical-alignment: center; }
+                                VerticalLayout { alignment: center; ToggleSwitch { checked: root.topo-map; } }
+                            }
+                        }
+
+                        // 4. Zoom +/- Buttons
+                        Rectangle {
+                            height: 22px; border-radius: 5px; background: #14223a;
+                            TouchArea { clicked => { root.show-zoom-buttons = !root.show-zoom-buttons; } }
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 8px; alignment: space-between;
+                                Text { text: "Zoom +/- Buttons"; color: Theme.text-primary; font-size: 8.5px; vertical-alignment: center; }
+                                VerticalLayout { alignment: center; ToggleSwitch { checked: root.show-zoom-buttons; } }
+                            }
+                        }
+
+                        // 5. Show on Map Section
+                        Text { text: "Show on Map"; color: Theme.accent; font-size: 8px; font-weight: 700; }
+
+                        Rectangle {
+                            height: 22px; border-radius: 5px; background: #14223a;
+                            TouchArea { clicked => { root.show-coordinates = !root.show-coordinates; } }
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 8px; alignment: space-between;
+                                Text { text: "Show Coordinates"; color: Theme.text-primary; font-size: 8.5px; vertical-alignment: center; }
+                                VerticalLayout { alignment: center; ToggleSwitch { checked: root.show-coordinates; } }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 22px; border-radius: 5px; background: #14223a;
+                            TouchArea { clicked => { root.show-contacts = !root.show-contacts; } }
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 8px; alignment: space-between;
+                                Text { text: "Show Contacts"; color: Theme.text-primary; font-size: 8.5px; vertical-alignment: center; }
+                                VerticalLayout { alignment: center; ToggleSwitch { checked: root.show-contacts; } }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 22px; border-radius: 5px; background: #14223a;
+                            TouchArea { clicked => { root.show-favorites = !root.show-favorites; } }
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 8px; alignment: space-between;
+                                Text { text: "Show Favorites"; color: Theme.text-primary; font-size: 8.5px; vertical-alignment: center; }
+                                VerticalLayout { alignment: center; ToggleSwitch { checked: root.show-favorites; active-color: Theme.mention-gold; } }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 22px; border-radius: 5px; background: #14223a;
+                            TouchArea { clicked => { root.show-direct-only = !root.show-direct-only; } }
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 8px; alignment: space-between;
+                                Text { text: "Show Direct Only (0-Hop)"; color: Theme.text-primary; font-size: 8.5px; vertical-alignment: center; }
+                                VerticalLayout { alignment: center; ToggleSwitch { checked: root.show-direct-only; active-color: Theme.accent; } }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 22px; border-radius: 5px; background: #14223a;
+                            TouchArea { clicked => { root.show-link-lines = !root.show-link-lines; } }
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 8px; alignment: space-between;
+                                Text { text: "Show Link Lines"; color: Theme.text-primary; font-size: 8.5px; vertical-alignment: center; }
+                                VerticalLayout { alignment: center; ToggleSwitch { checked: root.show-link-lines; } }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 24px; border-radius: 6px; background: #1e3a5f;
+                            border-width: 1px; border-color: Theme.accent;
+                            TouchArea {
+                                clicked => {
+                                    root.refresh-tiles();
+                                    root.settings-open = false;
+                                }
+                            }
+                            Text { text: "↻ Reload Tiles in View"; color: Theme.accent; font-size: 8.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        }
+                    }
+                }
+            }
         }
     }
 }

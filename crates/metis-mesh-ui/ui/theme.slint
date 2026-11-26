@@ -1,26 +1,86 @@
-// BlackBerry 10 (Q10) + Ripe Launcher Dark-Glass Theme
+// BlackBerry 10 (Q10) + Ripe Launcher Live-Reactive Theme
 // Tuned for crisp 16-bit RGB565 rendering on a 320x240 IPS display.
 
 export global Theme {
-    // Base surfaces
-    out property <color> bg-deep: #090e18;
-    out property <color> bg-mid: #10192b;
-    out property <color> bg-top-bar: #0c1322;
-    out property <color> rail-glass: #0c1526cc;
-    out property <color> card-bg: #131e33;
-    out property <color> card-bg-hover: #1a2844;
-    out property <color> card-border: #253654;
-    out property <color> dock-bg: #0d1628e6;
-    out property <color> drawer-bg: #0b1220f5;
+    // Live-configurable theme state (updated directly from Settings -> Display & Theme)
+    in-out property <bool> light-mode: false;
+    in-out property <bool> high-contrast: false;
+    in-out property <string> text-size: "Normal"; // Normal, Large, Huge
+    out property <float> font-scale:
+        text-size == "Huge"  ? 1.25 :
+        text-size == "Large" ? 1.12 : 1.0;
+    in-out property <string> accent-name: "Cyan"; // Cyan, Emerald, Amber, Violet, Coral, Cobalt, Teal
+    in-out property <string> bg-mode: "Gradient"; // Gradient, Color, Image, Black
+    in-out property <color> bg-solid-color: #0e2140;
+    in-out property <color> bg-grad-start: #16335e;
+    in-out property <color> bg-grad-end: #081224;
+    in-out property <string> bg-image-name: "Topo Ridge";
+    in-out property <color> card-tint-color: #0000008c;
+    in-out property <bool> card-gradient: false;
+    in-out property <bool> color-chat-bubbles: true;
+    in-out property <bool> compact-messages: false;
+
+    // Base surfaces (neutral translucent black/white glass so any background or accent shines cleanly)
+    out property <color> bg-deep: high-contrast
+        ? (light-mode ? #ffffff : #000000)
+        : (light-mode ? #e8eef6 : #06080c);
+    out property <color> bg-mid: high-contrast
+        ? (light-mode ? #f1f5f9 : #0a0a0a)
+        : (light-mode ? #dce4ee : #00000088);
+    out property <color> bg-top-bar: high-contrast
+        ? (light-mode ? #ffffff : #000000)
+        : (light-mode ? #f1f5f9dd : #000000b8);
+    out property <color> rail-glass: high-contrast
+        ? (light-mode ? #ffffffeb : #000000eb)
+        : (light-mode ? #ffffffcc : #000000a8);
+    out property <brush> card-bg: high-contrast
+        ? (light-mode ? #ffffff : #000000)
+        : (card-gradient
+            ? (light-mode
+                ? @linear-gradient(180deg, #ffffffe8 0%, #dbe4f0cc 100%)
+                : @linear-gradient(180deg, card-tint-color.brighter(0.45) 0%, card-tint-color 100%))
+            : (light-mode ? #ffffffc8 : card-tint-color));
+    out property <color> card-bg-hover: high-contrast
+        ? (light-mode ? #e2e8f0 : #161616)
+        : (light-mode ? #ffffffe6 : #000000b8);
+    out property <color> card-border: high-contrast
+        ? (light-mode ? #0f172a : #ffffff)
+        : (light-mode ? #0f172a28 : #ffffff24);
+    out property <color> dock-bg: high-contrast
+        ? (light-mode ? #fffffff2 : #000000f2)
+        : (light-mode ? #f1f5f9e0 : #000000b8);
+    out property <color> drawer-bg: high-contrast
+        ? (light-mode ? #fffffff8 : #000000f8)
+        : (light-mode ? #f8fafcf2 : #05070bf0);
 
     // Typography
-    out property <color> text-primary: #f1f5f9;
-    out property <color> text-secondary: #94a3b8;
-    out property <color> text-muted: #64748b;
+    out property <color> text-primary: light-mode ? #0b1220 : #f1f5f9;
+    out property <color> text-secondary: high-contrast
+        ? (light-mode ? #1e293b : #e2e8f0)
+        : (light-mode ? #334155 : #94a3b8);
+    out property <color> text-muted: high-contrast
+        ? (light-mode ? #334155 : #cbd5e1)
+        : (light-mode ? #475569 : #64748b);
 
-    // Accents
-    out property <color> accent: #38bdf8;
-    out property <color> accent-soft: #1d4ed833;
+    // Accents (reactive to accent-name)
+    out property <color> accent:
+        accent-name == "Emerald" ? #22c55e :
+        accent-name == "Amber"   ? #f59e0b :
+        accent-name == "Violet"  ? #a855f7 :
+        accent-name == "Coral"   ? #f43f5e :
+        accent-name == "Cobalt"  ? #3b82f6 :
+        accent-name == "Teal"    ? #14b8a6 :
+        (light-mode ? #0284c7 : #38bdf8);
+
+    out property <color> accent-soft:
+        accent-name == "Emerald" ? #16a34a33 :
+        accent-name == "Amber"   ? #d9770633 :
+        accent-name == "Violet"  ? #9333ea33 :
+        accent-name == "Coral"   ? #e11d4833 :
+        accent-name == "Cobalt"  ? #2563eb33 :
+        accent-name == "Teal"    ? #0d948833 :
+        #1d4ed833;
+
     out property <color> unread-red: #ef4444;
     out property <color> mention-gold: #f59e0b;
     out property <color> good-green: #22c55e;

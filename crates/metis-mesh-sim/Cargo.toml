@@ -8,3 +8,5 @@ license.workspace = true
 slint = { workspace = true, features = ["std", "backend-winit", "renderer-software"] }
 metis-mesh-core = { workspace = true, features = ["demo"] }
 metis-mesh-ui = { workspace = true, features = ["std"] }
+ureq = "2"
+image = { version = "0.25", default-features = false, features = ["png"] }

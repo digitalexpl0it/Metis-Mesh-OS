@@ -7,6 +7,7 @@ import { RipeBottomDock, FullAppDrawer } from "dock_drawer.slint";
 import { ChatView } from "chat_view.slint";
 import { ContactsView } from "contacts_view.slint";
 import { MapView } from "map_view.slint";
+import { SettingsView } from "settings_view.slint";
 
 export { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut }
 
@@ -26,7 +27,7 @@ export component MetisMeshWindow inherits Window {
     in-out property <string> active-app: "home"; // home, chat, contacts, map, settings, ...
 
     // Top bar & Lock screen properties
-    in property <string> node-name: "Metis";
+    in-out property <string> node-name: "Metis";
     in property <string> time-str: "11:16";
     in property <string> ampm-str: "AM";
     in-out property <bool> use-24h: false;
@@ -76,11 +77,19 @@ export component MetisMeshWindow inherits Window {
     in property <string> open-conversation-title: "";
     in property <string> open-conversation-scope: "";
     in property <[ContactItem]> contacts;
+    in property <[ContactItem]> map-contacts;
     in property <int> total-contacts: 0;
 
     // Map state
     in-out property <int> map-zoom: 12;
     in-out property <bool> map-auto-follow: true;
+    in-out property <bool> map-night-mode: true;
+    in-out property <bool> map-topo: false;
+    in property <image> map-tile-image;
+    in property <bool> map-has-tile-image: false;
+    in-out property <string> map-tile-status: "Offline RGB565 .pack • PSRAM LRU";
+    in property <[string]> blocked-users;
+    in property <int> favorites-count: 0;
     in-out property <string> map-pin-label: "Roseville, CA";
     in-out property <string> map-coords-label: "38.7521, -121.2880";
 
@@ -98,8 +107,17 @@ export component MetisMeshWindow inherits Window {
     callback load-heard-log(int);
     callback save-shared-contact(int, string);
     callback open-gps-pin(float, float, string);
-    callback filter-contacts(int, string);
+    callback filter-contacts(int, int, string);
+    callback add-contact(string, string);
+    callback delete-contact(int);
+    callback block-contact(int);
+    callback unblock-user(string);
+    callback clock-format-changed(bool);
+    callback download-map-tiles();
+    callback refresh-map-tiles();
+    callback filter-map-contacts(string);
     callback open-contact-dm(int);
+    pure callback tz-matches(string, string) -> bool;
 
     // Hardware key handling (Trackball Click / Enter / Esc)
     FocusScope {
@@ -136,20 +154,53 @@ export component MetisMeshWindow inherits Window {
             reject
         }
 
-        // Base desktop backdrop (shared with Lock Screen for unified theme / Settings color picker)
+        // Base desktop backdrop (live-reactive to Theme background mode, colors, gradient, image, or pure black)
         Rectangle {
             width: 320px;
             height: 240px;
-            background: @linear-gradient(155deg, #16335e 0%, #0e2140 52%, #081224 100%);
             clip: true;
+            background:
+                Theme.bg-mode == "Black" ? #000000 :
+                Theme.bg-mode == "Color" ? Theme.bg-solid-color :
+                Theme.bg-mode == "Image" ? (
+                    Theme.bg-image-name == "Alpine Mesh" ? @linear-gradient(170deg, #1b3a4b 0%, #0d2137 55%, #07131e 100%) :
+                    Theme.bg-image-name == "Deep Orbit"  ? @linear-gradient(145deg, #241442 0%, #10162f 55%, #060913 100%) :
+                    @linear-gradient(160deg, #102a2e 0%, #0b1c26 55%, #071018 100%)
+                ) :
+                (Theme.light-mode
+                    ? @linear-gradient(155deg, #dbeafe 0%, #e8eef6 55%, #cbd5e1 100%)
+                    : @linear-gradient(155deg, Theme.bg-grad-start 0%, Theme.bg-grad-end 100%));
 
-            Rectangle {
+            // Subtle ambient glow for Gradient & Image modes
+            if Theme.bg-mode == "Gradient" || Theme.bg-mode == "Image" : Rectangle {
                 x: 165px;
                 y: -35px;
                 width: 180px;
                 height: 180px;
                 border-radius: 90px;
-                background: #38bdf822;
+                background: Theme.accent.transparentize(0.86);
+            }
+
+            // Stylized topographic/mesh wallpaper rings when Image mode is active
+            if Theme.bg-mode == "Image" : Rectangle {
+                x: -40px;
+                y: 95px;
+                width: 210px;
+                height: 210px;
+                border-radius: 105px;
+                border-width: 1.5px;
+                border-color: Theme.accent.transparentize(0.75);
+                background: transparent;
+            }
+            if Theme.bg-mode == "Image" : Rectangle {
+                x: 110px;
+                y: 120px;
+                width: 240px;
+                height: 160px;
+                border-radius: 80px;
+                border-width: 1px;
+                border-color: Theme.accent.transparentize(0.82);
+                background: transparent;
             }
         }
 
@@ -232,7 +283,10 @@ export component MetisMeshWindow inherits Window {
                 y: Theme.top-bar-h;
                 contacts: root.contacts;
                 total-count: root.total-contacts;
-                filter-changed(cat, q) => { root.filter-contacts(cat, q); }
+                filter-sort-changed(filt, sort, q) => { root.filter-contacts(filt, sort, q); }
+                add-contact(name, key) => { root.add-contact(name, key); }
+                delete-contact(node-id) => { root.delete-contact(node-id); }
+                block-contact(node-id) => { root.block-contact(node-id); }
                 open-dm(node-id) => { root.open-contact-dm(node-id); }
                 locate-on-map(lat, lon, name) => { root.open-gps-pin(lat, lon, name); }
                 back-home => { root.active-app = "home"; }
@@ -241,15 +295,50 @@ export component MetisMeshWindow inherits Window {
             if root.active-app == "map" : MapView {
                 x: 0px;
                 y: Theme.top-bar-h;
+                contacts: root.map-contacts;
                 zoom-level <=> root.map-zoom;
                 auto-follow <=> root.map-auto-follow;
+                night-mode <=> root.map-night-mode;
+                topo-map <=> root.map-topo;
+                wifi-on: root.wifi-on;
+                tile-image: root.map-tile-image;
+                has-tile-image: root.map-has-tile-image;
+                tile-status <=> root.map-tile-status;
                 pin-label: root.map-pin-label;
                 coords-label: root.map-coords-label;
+                enable-wifi => { root.wifi-on = true; root.refresh-map-tiles(); }
+                download-tiles => { root.download-map-tiles(); }
+                refresh-tiles => { root.refresh-map-tiles(); }
+                filter-map-contacts(q) => { root.filter-map-contacts(q); }
+                focus-contact(lat, lon, name) => { root.open-gps-pin(lat, lon, name); }
                 back-home => { root.active-app = "home"; }
             }
 
-            // Secondary tool screen placeholder (Regions, Repeaters, Transfer, Settings, etc.)
-            if root.active-app != "home" && root.active-app != "chat" && root.active-app != "contacts" && root.active-app != "map" : Rectangle {
+            if root.active-app == "settings" : SettingsView {
+                x: 0px;
+                y: Theme.top-bar-h;
+                node-name <=> root.node-name;
+                use-24h <=> root.use-24h;
+                wifi-on <=> root.wifi-on;
+                bt-on <=> root.bt-on;
+                gps-on <=> root.gps-on;
+                dnd-on <=> root.dnd-on;
+                blocked-users: root.blocked-users;
+                favorites-count: root.favorites-count;
+                brightness <=> root.brightness-step;
+                kb-light-label: root.kb-light-label;
+                battery-saver <=> root.battery-saver;
+                clock-format-changed(v) => { root.clock-format-changed(v); }
+                unblock-user(name) => { root.unblock-user(name); }
+                cycle-kb-light => { root.cycle-kb-light(); }
+                brightness-changed(v) => { root.brightness-changed(v); }
+                pick-advert-from-map => { root.active-app = "map"; }
+                back-home => { root.active-app = "home"; }
+                tz-matches(haystack, query) => { root.tz-matches(haystack, query) }
+            }
+
+            // Secondary tool screen placeholder (Regions, Repeaters, Transfer, etc.)
+            if root.active-app != "home" && root.active-app != "chat" && root.active-app != "contacts" && root.active-app != "map" && root.active-app != "settings" : Rectangle {
                 x: 0px;
                 y: Theme.top-bar-h;
                 width: 320px;

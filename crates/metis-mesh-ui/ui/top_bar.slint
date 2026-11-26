@@ -1,4 +1,5 @@
 import { Theme } from "theme.slint";
+import { I18n } from "i18n.slint";
 import { QuickToggleTile, GrabHandle } from "components.slint";
 
 component TopBatteryGlyph inherits Rectangle {
@@ -209,7 +210,7 @@ export component QuickSettingsShade inherits Rectangle {
         HorizontalLayout {
             alignment: space-between;
             Text {
-                text: "Quick Settings";
+                text: I18n.quick-settings;
                 color: Theme.text-primary;
                 font-size: 13px;
                 font-weight: 700;

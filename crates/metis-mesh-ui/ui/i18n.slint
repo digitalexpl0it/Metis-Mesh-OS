@@ -1,0 +1,230 @@
+// Live Multi-Language Localization (English, Español, Deutsch, Français)
+// Zero-allocation reactive Slint global for instant OS-wide language switching.
+
+export global I18n {
+    in-out property <string> lang: "English (US)";
+
+    // Core navigation & app titles
+    out property <string> settings:
+        lang == "Español"  ? "Ajustes" :
+        lang == "Deutsch"  ? "Einstellungen" :
+        lang == "Français" ? "Paramètres" : "Settings";
+
+    out property <string> chats:
+        lang == "Español"  ? "Mensajes" :
+        lang == "Deutsch"  ? "Nachrichten" :
+        lang == "Français" ? "Messages" : "Chats";
+
+    out property <string> channels:
+        lang == "Español"  ? "Canales" :
+        lang == "Deutsch"  ? "Kanäle" :
+        lang == "Français" ? "Canaux" : "Channels";
+
+    out property <string> dms:
+        lang == "Español"  ? "Directos" :
+        lang == "Deutsch"  ? "Direkt" :
+        lang == "Français" ? "Directs" : "DMs";
+
+    out property <string> mentions:
+        lang == "Español"  ? "Menciones" :
+        lang == "Deutsch"  ? "Erwähnungen" :
+        lang == "Français" ? "Mentions" : "Mentions";
+
+    out property <string> contacts:
+        lang == "Español"  ? "Contactos" :
+        lang == "Deutsch"  ? "Kontakte" :
+        lang == "Français" ? "Contacts" : "Contacts";
+
+    out property <string> map:
+        lang == "Español"  ? "Mapa" :
+        lang == "Deutsch"  ? "Karte" :
+        lang == "Français" ? "Carte" : "Map";
+
+    // Settings Hub section headers & tiles
+    out property <string> sec-display-lock:
+        lang == "Español"  ? "PANTALLA, BLOQUEO Y EQUIPO" :
+        lang == "Deutsch"  ? "ANZEIGE, SPERRE & GERÄT" :
+        lang == "Français" ? "AFFICHAGE, VERROUILLAGE" : "DISPLAY, LOCK & DEVICE";
+
+    out property <string> profile-general:
+        lang == "Español"  ? "Perfil e ID" :
+        lang == "Deutsch"  ? "Profil & ID" :
+        lang == "Français" ? "Profil & ID" : "Profile & ID";
+
+    out property <string> sub-profile:
+        lang == "Español"  ? "Nombre, Clave, QR" :
+        lang == "Deutsch"  ? "Name, Schlüssel, QR" :
+        lang == "Français" ? "Nom, Clé, QR" : "Name, Advert, Key, QR";
+
+    out property <string> radio-mesh:
+        lang == "Español"  ? "Radio y Malla" :
+        lang == "Deutsch"  ? "Funk & Mesh" :
+        lang == "Français" ? "Radio & Mesh" : "Radio & Mesh";
+
+    out property <string> sub-radio:
+        lang == "Español"  ? "LoRa, Rutas, Señal" :
+        lang == "Deutsch"  ? "LoRa, Routing, Signal" :
+        lang == "Français" ? "LoRa, Routage, Signal" : "LoRa, Routing, Signal";
+
+    out property <string> contact-mgmt:
+        lang == "Español"  ? "Contactos" :
+        lang == "Deutsch"  ? "Kontakte" :
+        lang == "Français" ? "Contacts" : "Contacts";
+
+    out property <string> sub-contacts:
+        lang == "Español"  ? "Bloqueados, Favs, Hist." :
+        lang == "Deutsch"  ? "Blockiert, Favs, Verlauf" :
+        lang == "Français" ? "Bloqués, Favs, Hist." : "Blocked, Favs, History";
+
+    out property <string> connections:
+        lang == "Español"  ? "Conexiones" :
+        lang == "Deutsch"  ? "Verbindungen" :
+        lang == "Français" ? "Connexions" : "Connections";
+
+    out property <string> display-theme:
+        lang == "Español"  ? "Pantalla y Tema" :
+        lang == "Deutsch"  ? "Anzeige & Design" :
+        lang == "Français" ? "Affichage & Thème" : "Display & Theme";
+
+    out property <string> sub-display:
+        lang == "Español"  ? "Brillo, Tiempo, Tema" :
+        lang == "Deutsch"  ? "Helligkeit, Zeit, Design" :
+        lang == "Français" ? "Luminosité, Thème" : "Backlight, Timeout, Theme";
+
+    out property <string> lock-screen:
+        lang == "Español"  ? "Bloqueo" :
+        lang == "Deutsch"  ? "Sperrbildschirm" :
+        lang == "Français" ? "Verrouillage" : "Lock Screen";
+
+    out property <string> sub-lock:
+        lang == "Español"  ? "PIN, Mantener 3s" :
+        lang == "Deutsch"  ? "PIN, 3s Halten" :
+        lang == "Français" ? "PIN, Maintien 3s" : "PIN, 3s Hold, Previews";
+
+    out property <string> sound-keyboard:
+        lang == "Español"  ? "Sonido y Teclas" :
+        lang == "Deutsch"  ? "Ton & Tasten" :
+        lang == "Français" ? "Son & Clavier" : "Sound & Keys";
+
+    out property <string> sub-sound:
+        lang == "Español"  ? "Alertas, Luz Teclado" :
+        lang == "Deutsch"  ? "Töne, Tastaturlicht" :
+        lang == "Français" ? "Alertes, Rétroéclairage" : "I2S Chimes, Q10 KB Light";
+
+    out property <string> clock-time-lang:
+        lang == "Español"  ? "Reloj e Idioma" :
+        lang == "Deutsch"  ? "Uhr & Sprache" :
+        lang == "Français" ? "Horloge & Langue" : "Clock & Lang";
+
+    out property <string> sub-clock:
+        lang == "Español"  ? "12h/24h, Zona, Idioma" :
+        lang == "Deutsch"  ? "12h/24h, Zone, Sprache" :
+        lang == "Français" ? "12h/24h, Fuseau, Langue" : "12h/24h, TZ, Language";
+
+    out property <string> battery-device:
+        lang == "Español"  ? "Batería y Equipo" :
+        lang == "Deutsch"  ? "Akku & Gerät" :
+        lang == "Français" ? "Batterie & Appareil" : "Battery & Device Info";
+
+    out property <string> sub-battery:
+        lang == "Español"  ? "Ahorro, SD, Firmware ESP32-S3" :
+        lang == "Deutsch"  ? "Sparmodus, SD, ESP32-S3 Firmware" :
+        lang == "Français" ? "Éco, SD, Firmware ESP32-S3" : "Battery Saver, SD Card, ESP32-S3 Firmware";
+
+    // Clock, Time & Language labels
+    out property <string> clock-format:
+        lang == "Español"  ? "Formato de Hora" :
+        lang == "Deutsch"  ? "Zeitformat" :
+        lang == "Français" ? "Format de l'Heure" : "Clock Format";
+
+    out property <string> gnss-sync:
+        lang == "Español"  ? "Sinc. GNSS" :
+        lang == "Deutsch"  ? "GNSS-Sync" :
+        lang == "Français" ? "Synchro GNSS" : "GNSS Sync";
+
+    out property <string> gnss-sync-sub:
+        lang == "Español"  ? "Auto-sinc. por GPS" :
+        lang == "Deutsch"  ? "Auto-Sync über GPS" :
+        lang == "Français" ? "Auto-synchro GPS" : "Auto-sync from GPS";
+
+    out property <string> wifi-ntp-sub:
+        lang == "Español"  ? "Sinc. Wi-Fi guardado" :
+        lang == "Deutsch"  ? "Sync über WLAN" :
+        lang == "Français" ? "Synchro Wi-Fi enregistré" : "Sync from saved Wi-Fi";
+
+    out property <string> sync-now:
+        lang == "Español"  ? "Sincronizar" :
+        lang == "Deutsch"  ? "Jetzt sync." :
+        lang == "Français" ? "Synchroniser" : "Sync Now";
+
+    out property <string> search-label:
+        lang == "Español"  ? "Buscar" :
+        lang == "Deutsch"  ? "Suchen" :
+        lang == "Français" ? "Chercher" : "Search";
+
+    out property <string> set-label:
+        lang == "Español"  ? "Ajustar" :
+        lang == "Deutsch"  ? "Setzen" :
+        lang == "Français" ? "Régler" : "Set";
+
+    out property <string> auto-clock-sub:
+        lang == "Español"  ? "Usando reloj automático" :
+        lang == "Deutsch"  ? "Automatische Uhr aktiv" :
+        lang == "Français" ? "Horloge automatique active" : "Using automatic clock";
+
+    out property <string> timezone:
+        lang == "Español"  ? "Zona Horaria" :
+        lang == "Deutsch"  ? "Zeitzone" :
+        lang == "Français" ? "Fuseau Horaire" : "Timezone";
+
+    out property <string> manual-time:
+        lang == "Español"  ? "Hora Manual" :
+        lang == "Deutsch"  ? "Manuelle Zeit" :
+        lang == "Français" ? "Heure Manuelle" : "Manual Time Override";
+
+    out property <string> sync-wifi-time:
+        lang == "Español"  ? "Sincronizar Hora Wi-Fi" :
+        lang == "Deutsch"  ? "Zeit über WLAN sync." :
+        lang == "Français" ? "Synchro Heure Wi-Fi" : "Sync Time from Saved Wi-Fi";
+
+    out property <string> language-label:
+        lang == "Español"  ? "Idioma" :
+        lang == "Deutsch"  ? "Sprache" :
+        lang == "Français" ? "Langue" : "Language";
+
+    out property <string> select-language:
+        lang == "Español"  ? "Seleccionar Idioma" :
+        lang == "Deutsch"  ? "Sprache Wählen" :
+        lang == "Français" ? "Choisir la Langue" : "Select Language";
+
+    // Quick Settings, Chat, Contacts, Lock Screen
+    out property <string> quick-settings:
+        lang == "Español"  ? "Ajustes Rápidos" :
+        lang == "Deutsch"  ? "Schnelleinstellungen" :
+        lang == "Français" ? "Réglages Rapides" : "Quick Settings";
+
+    out property <string> type-message:
+        lang == "Español"  ? "Escribir mensaje…" :
+        lang == "Deutsch"  ? "Nachricht schreiben…" :
+        lang == "Français" ? "Écrire un message…" : "Type message…";
+
+    out property <string> filter-all:
+        lang == "Español"  ? "Todos" :
+        lang == "Deutsch"  ? "Alle" :
+        lang == "Français" ? "Tous" : "All";
+
+    out property <string> block-label:
+        lang == "Español"  ? "Bloquear" :
+        lang == "Deutsch"  ? "Blockieren" :
+        lang == "Français" ? "Bloquer" : "Block";
+
+    out property <string> delete-label:
+        lang == "Español"  ? "Eliminar" :
+        lang == "Deutsch"  ? "Löschen" :
+        lang == "Français" ? "Supprimer" : "Delete";
+
+    out property <string> unlock-hint:
+        lang == "Español"  ? "Desliza arriba o mantén 3s" :
+        lang == "Deutsch"  ? "Hochwischen oder 3s halten" :
+        lang == "Français" ? "Glisser ou maintenir 3s" : "Swipe up or hold trackball 3s";
+}

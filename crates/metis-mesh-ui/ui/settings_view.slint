@@ -1,0 +1,2873 @@
+import { Theme } from "theme.slint";
+import { I18n } from "i18n.slint";
+import { ToggleSwitch, SliderBar } from "components.slint";
+
+export component SettingsView inherits Rectangle {
+    // "" = Settings Hub Grid; otherwise sub-page id:
+    // "general", "contacts", "radio", "connections", "display", "lock", "sound_kb", "clock_lang", "battery"
+    in-out property <string> active-page: "";
+    // General
+    in-out property <string> node-name: "Metis";
+    in-out property <string> advert-lat: "38.7521";
+    in-out property <string> advert-lon: "-121.2880";
+    in-out property <bool> share-location-advert: true;
+    in property <string> public-key: "A4F891C27E0B44D988123F6AC901E2B4";
+    property <bool> key-copied: false;
+    property <bool> qr-open: false;
+    in-out property <bool> use-24h: false;
+    in-out property <bool> offline-city-locator: true;
+    in-out property <bool> private-lock-screen: false;
+    in-out property <bool> audio-chime: true;
+
+    // Connections (wired live to Quick Settings)
+    in-out property <bool> wifi-on: false;
+    in-out property <bool> bt-on: false;
+    in-out property <bool> gps-on: true;
+    in-out property <bool> dnd-on: false;
+    in-out property <string> wifi-ssid: "MeshHome-2.4G";
+    property <bool> wifi-scan-open: false;
+    property <string> wifi-selected-ssid: "";
+    property <string> wifi-passphrase: "";
+    in-out property <bool> bt-companion-ble: true;
+    in-out property <string> bt-paired-device: "None";
+    property <bool> bt-scan-open: false;
+    property <string> bt-selected-device: "";
+    property <string> bt-pin-input: "";
+    in-out property <bool> usb-serial-bridge: true;
+    in-out property <string> gps-power-mode: "Balanced";
+
+    // Display, Theme, Lock, Sound, Keyboard, Language, Clock
+    in-out property <bool> sd-card-mounted: true;
+    property <bool> bg-image-picker-open: false;
+    in-out property <string> theme-accent: "Cyan Steel";
+    in-out property <int> screen-timeout-idx: 1; // 0=30s, 1=60s, 2=2m, 3=5m, 4=10m, 5=Never
+    in-out property <string> text-size: "Normal"; // Normal, Large, Huge
+    in-out property <bool> hide-device-name: false;
+    in-out property <bool> distance-miles: true;
+    in-out property <bool> temp-fahrenheit: true;
+    in-out property <bool> show-new-msgs-lock: true;
+    in-out property <bool> toast-new-msg: true;
+    in-out property <bool> lock-trackball-3s: true;
+    in-out property <bool> lock-when-screen-off: true;
+    in-out property <bool> pin-lock-enabled: false;
+    in-out property <string> unlock-pin: "";
+    property <bool> pin-setup-open: false;
+    property <string> pin-entry-1: "";
+    property <string> pin-entry-2: "";
+    property <string> pin-error: "";
+    in-out property <int> speaker-volume: 75;
+    in-out property <bool> sound-mention: true;
+    in-out property <bool> sound-dm: true;
+    in-out property <bool> kb-key-click: false;
+    in-out property <string> language: "English (US)";
+    property <bool> lang-picker-open: false;
+    in-out property <bool> gnss-time-sync: true;
+    in-out property <bool> wifi-ntp-sync: true;
+    property <string> wifi-sync-status: "";
+    in-out property <string> timezone: "America/Los_Angeles (UTC-8)";
+    property <bool> tz-picker-open: false;
+    property <string> tz-search: "";
+    property <bool> manual-time-open: false;
+    in-out property <string> manual-date-input: "2026-11-25";
+    in-out property <string> manual-time-input: "14:50";
+    property <bool> manual-time-active: false;
+    // Contact Management
+    in property <[string]> blocked-users;
+    in property <int> favorites-count: 0;
+    in-out property <string> channel-history-limit: "7 days"; // 1 hour, 6 hours, 12 hours, 1 day, 7 days, 30 days, Unlimited
+    in-out property <bool> overwrite-oldest-contacts: true;
+    in-out property <bool> protect-favorites: true;
+    in-out property <int> auto-delete-days: 30; // 0=Off, 7, 14, 30, 60, 90
+    // Radio & Mesh Settings
+    in-out property <string> lora-preset: "USA/Canada (Rec)";
+    in-out property <string> freq-mhz: "910.525";
+    in-out property <string> bw-khz: "62.5";
+    in-out property <string> sf-val: "7";
+    in-out property <string> cr-val: "5";
+    in-out property <string> tx-dbm-str: "22";
+    in-out property <string> af-val: "1";
+    property <bool> preset-open: false;
+
+    // Mesh
+    in-out property <bool> answer-telemetry: true;
+    in-out property <bool> ignore-one-char: false;
+    in-out property <bool> hide-mediamesh-tak: false;
+    in-out property <int> share-loc-mode: 0; // 0=Never, 1=On, 2=Chosen Contacts
+    in-out property <bool> exact-position: false;
+    property <bool> whitelist-open: false;
+    property <bool> wl-pineridge: true;
+    property <bool> wl-alexk: true;
+    property <bool> wl-summitr1: false;
+    property <bool> wl-novamesh: false;
+
+    // Routing
+    in-out property <int> path-hash-bytes: 3; // 1, 2, 3 (default 3)
+    in-out property <string> region-scope: "";
+    in-out property <bool> scope-dm-region: false;
+    property <bool> regions-open: false;
+    property <string> new-region-input: "";
+    property <bool> scanning-regions: false;
+
+    // Signal & Signal Probe
+    in-out property <bool> buffered-rx: true;
+    in-out property <bool> retry-until-heard: false; // default OFF
+    in-out property <bool> probe-auto-discover: true;
+    in-out property <string> probe-poll-min: "15";
+
+    // Auto Advert
+    in-out property <string> advert-interval: "30m";
+    property <bool> advert-open: false;
+    property <bool> advert-sent-flash: false;
+    // Device (wired live to Quick Settings / hardware)
+    in-out property <int> brightness: 12;
+    in property <string> kb-light-label: "AUTO";
+    in-out property <bool> battery-saver: false;
+    property <bool> battery-calibrated: false;
+
+    callback clock-format-changed(bool);
+    callback unblock-user(string);
+    callback cycle-kb-light();
+    callback brightness-changed(int);
+    callback pick-advert-from-map();
+    callback back-home();
+    pure callback tz-matches(string, string) -> bool;
+
+    width: 320px;
+    height: Theme.full-viewport-h;
+    background: transparent;
+
+    VerticalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: 5px;
+        padding-bottom: 5px;
+        spacing: 5px;
+
+        // Top Bar: Back (to Hub or Home) + Page Title
+        HorizontalLayout {
+            height: 26px;
+            spacing: 6px;
+
+            Rectangle {
+                width: 28px;
+                border-radius: 6px;
+                background: Theme.card-bg;
+                border-width: 1px;
+                border-color: Theme.card-border;
+                TouchArea {
+                    clicked => {
+                        if (root.active-page == "") {
+                            root.back-home();
+                        } else {
+                            root.active-page = "";
+                            settings-flick.content-y = 0px;
+                        }
+                    }
+                }
+                Text { text: "◀"; color: Theme.text-secondary; font-size: 10px; horizontal-alignment: center; vertical-alignment: center; }
+            }
+
+            Text {
+                horizontal-stretch: 1;
+                text: root.active-page == "" ? I18n.settings :
+                      root.active-page == "general" ? I18n.profile-general :
+                      root.active-page == "radio" ? I18n.radio-mesh :
+                      root.active-page == "contacts" ? I18n.contact-mgmt :
+                      root.active-page == "connections" ? I18n.connections :
+                      root.active-page == "display" ? I18n.display-theme :
+                      root.active-page == "lock" ? I18n.lock-screen :
+                      root.active-page == "sound_kb" ? I18n.sound-keyboard :
+                      root.active-page == "clock_lang" ? I18n.clock-time-lang :
+                      I18n.battery-device;
+                color: Theme.text-primary;
+                font-size: 11px * Theme.font-scale;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        // Scrollable Settings Content
+        settings-flick := Flickable {
+            width: 304px;
+            vertical-stretch: 1;
+            content-width: 304px;
+            content-height: max(self.height, settings-body.preferred-height + 12px);
+
+            settings-body := VerticalLayout {
+                width: 304px;
+                padding-top: 2px;
+                spacing: 5px;
+                alignment: start;
+
+                // =============================================================
+                // HUB: SETTINGS BUTTON GRID
+                // =============================================================
+                if root.active-page == "" : VerticalLayout {
+                    spacing: 5px;
+
+                    Text { text: "MESHCORE"; color: Theme.accent; font-size: 8px; font-weight: 700; }
+
+                    HorizontalLayout {
+                        height: 36px; spacing: 6px;
+                        Rectangle {
+                            width: 149px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                            TouchArea { clicked => { root.active-page = "general"; settings-flick.content-y = 0px; } }
+                            VerticalLayout {
+                                padding: 6px; alignment: center; spacing: 1px;
+                                Text { text: "👤 " + I18n.profile-general; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; overflow: elide; }
+                                Text { text: I18n.sub-profile; color: Theme.text-muted; font-size: 7.5px; overflow: elide; }
+                            }
+                        }
+                        Rectangle {
+                            width: 149px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                            TouchArea { clicked => { root.active-page = "radio"; settings-flick.content-y = 0px; } }
+                            VerticalLayout {
+                                padding: 6px; alignment: center; spacing: 1px;
+                                Text { text: "📡 " + I18n.radio-mesh; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; overflow: elide; }
+                                Text { text: I18n.sub-radio; color: Theme.text-muted; font-size: 7.5px; overflow: elide; }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        height: 36px; spacing: 6px;
+                        Rectangle {
+                            width: 149px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                            TouchArea { clicked => { root.active-page = "contacts"; settings-flick.content-y = 0px; } }
+                            VerticalLayout {
+                                padding: 6px; alignment: center; spacing: 1px;
+                                Text { text: "👥 " + I18n.contact-mgmt; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; overflow: elide; }
+                                Text { text: I18n.sub-contacts; color: Theme.text-muted; font-size: 7.5px; overflow: elide; }
+                            }
+                        }
+                        Rectangle {
+                            width: 149px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                            TouchArea { clicked => { root.active-page = "connections"; settings-flick.content-y = 0px; } }
+                            VerticalLayout {
+                                padding: 6px; alignment: center; spacing: 1px;
+                                Text { text: "📶 " + I18n.connections; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; overflow: elide; }
+                                Text { text: "Wi-Fi, BT, GPS, USB"; color: Theme.text-muted; font-size: 7.5px; overflow: elide; }
+                            }
+                        }
+                    }
+
+                    Text { text: I18n.sec-display-lock; color: Theme.accent; font-size: 8px; font-weight: 700; }
+
+                    HorizontalLayout {
+                        height: 36px; spacing: 6px;
+                        Rectangle {
+                            width: 149px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                            TouchArea { clicked => { root.active-page = "display"; settings-flick.content-y = 0px; } }
+                            VerticalLayout {
+                                padding: 6px; alignment: center; spacing: 1px;
+                                Text { text: "☀ " + I18n.display-theme; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; overflow: elide; }
+                                Text { text: I18n.sub-display; color: Theme.text-muted; font-size: 7.5px; overflow: elide; }
+                            }
+                        }
+                        Rectangle {
+                            width: 149px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                            TouchArea { clicked => { root.active-page = "lock"; settings-flick.content-y = 0px; } }
+                            VerticalLayout {
+                                padding: 6px; alignment: center; spacing: 1px;
+                                Text { text: "🔒 " + I18n.lock-screen; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; overflow: elide; }
+                                Text { text: I18n.sub-lock; color: Theme.text-muted; font-size: 7.5px; overflow: elide; }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        height: 36px; spacing: 6px;
+                        Rectangle {
+                            width: 149px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                            TouchArea { clicked => { root.active-page = "sound_kb"; settings-flick.content-y = 0px; } }
+                            VerticalLayout {
+                                padding: 6px; alignment: center; spacing: 1px;
+                                Text { text: "🔊 " + I18n.sound-keyboard; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; overflow: elide; }
+                                Text { text: I18n.sub-sound; color: Theme.text-muted; font-size: 7.5px; overflow: elide; }
+                            }
+                        }
+                        Rectangle {
+                            width: 149px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                            TouchArea { clicked => { root.active-page = "clock_lang"; settings-flick.content-y = 0px; } }
+                            VerticalLayout {
+                                padding: 6px; alignment: center; spacing: 1px;
+                                Text { text: "🕒 " + I18n.clock-time-lang; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; overflow: elide; }
+                                Text { text: I18n.sub-clock; color: Theme.text-muted; font-size: 7.5px; overflow: elide; }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 34px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.active-page = "battery"; settings-flick.content-y = 0px; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            VerticalLayout {
+                                alignment: center;
+                                Text { text: "🔋 " + I18n.battery-device; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; }
+                                Text { text: I18n.sub-battery; color: Theme.text-muted; font-size: 7.5px; }
+                            }
+                            Text { text: "▶"; color: Theme.text-muted; font-size: 9px; vertical-alignment: center; }
+                        }
+                    }
+                }
+
+                // =============================================================
+                // PAGE: GENERAL / PROFILE
+                // =============================================================
+                if root.active-page == "general" : VerticalLayout {
+                    spacing: 5px;
+
+                    // Editable Node Name (updates Top Bar live)
+                    Rectangle {
+                        height: 30px; border-radius: 7px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 6px; spacing: 8px;
+                            Text { text: "Node Name"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                            Rectangle {
+                                horizontal-stretch: 1; height: 20px; y: 5px; border-radius: 5px;
+                                background: #08101e; border-width: 1px; border-color: Theme.card-border;
+                                TextInput {
+                                    x: 6px; y: 1px; width: parent.width - 12px; height: parent.height - 2px;
+                                    text <=> root.node-name;
+                                    color: Theme.accent; font-size: 9.5px; font-weight: 700; vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    // Advert Location: Lat / Lon + [GPS] + [Map] buttons
+                    Rectangle {
+                        height: 52px; border-radius: 7px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        VerticalLayout {
+                            padding: 6px; spacing: 4px;
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text { text: "Advert Location (Lat / Lon)"; color: Theme.text-primary; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                                HorizontalLayout {
+                                    spacing: 4px;
+                                    Rectangle {
+                                        width: 44px; height: 16px; border-radius: 4px; background: #0f2e22;
+                                        border-width: 1px; border-color: Theme.good-green;
+                                        TouchArea {
+                                            clicked => {
+                                                root.advert-lat = "38.7521";
+                                                root.advert-lon = "-121.2880";
+                                            }
+                                        }
+                                        Text { text: "GPS"; color: Theme.good-green; font-size: 8px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                    }
+                                    Rectangle {
+                                        width: 56px; height: 16px; border-radius: 4px; background: #1e3a5f;
+                                        border-width: 1px; border-color: Theme.accent;
+                                        TouchArea { clicked => { root.pick-advert-from-map(); } }
+                                        Text { text: "Pick Map"; color: Theme.accent; font-size: 8px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                height: 20px; spacing: 5px;
+                                Rectangle {
+                                    horizontal-stretch: 1; border-radius: 5px; background: #08101e;
+                                    border-width: 1px; border-color: Theme.card-border;
+                                    TextInput {
+                                        x: 5px; y: 1px; width: parent.width - 10px; height: parent.height - 2px;
+                                        text <=> root.advert-lat; color: Theme.text-primary; font-size: 9px; vertical-alignment: center;
+                                    }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1; border-radius: 5px; background: #08101e;
+                                    border-width: 1px; border-color: Theme.card-border;
+                                    TextInput {
+                                        x: 5px; y: 1px; width: parent.width - 10px; height: parent.height - 2px;
+                                        text <=> root.advert-lon; color: Theme.text-primary; font-size: 9px; vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Share Location in Advert ON/OFF
+                    Rectangle {
+                        height: 28px; border-radius: 7px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.share-location-advert = !root.share-location-advert; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Share Location in Advert"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.share-location-advert; } }
+                        }
+                    }
+
+                    // Device Identity Public Key (Tap to Copy) + Share QR Code Button
+                    Rectangle {
+                        height: 46px; border-radius: 7px; background: Theme.card-bg;
+                        border-width: 1px; border-color: root.key-copied ? Theme.good-green : Theme.card-border;
+                        TouchArea {
+                            clicked => {
+                                root.key-copied = true;
+                            }
+                        }
+                        VerticalLayout {
+                            padding: 6px; spacing: 3px;
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text {
+                                    text: root.key-copied ? "Identity Public Key • ✓ Copied!" : "Identity Public Key (Tap to copy)";
+                                    color: root.key-copied ? Theme.good-green : Theme.text-secondary;
+                                    font-size: 8px; font-weight: 700; vertical-alignment: center;
+                                }
+                                Rectangle {
+                                    width: 60px; height: 16px; border-radius: 4px; background: #1e3a5f;
+                                    border-width: 1px; border-color: Theme.accent;
+                                    TouchArea { clicked => { root.qr-open = true; } }
+                                    Text { text: "Share QR"; color: Theme.accent; font-size: 8px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                            }
+                            Text {
+                                text: root.public-key;
+                                color: Theme.text-primary;
+                                font-size: 8.5px;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    // 12h / 24h Clock Format
+                    Rectangle {
+                        height: 32px; border-radius: 7px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        TouchArea {
+                            clicked => {
+                                root.use-24h = !root.use-24h;
+                                root.clock-format-changed(root.use-24h);
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            VerticalLayout {
+                                alignment: center;
+                                Text { text: "Clock Format"; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; }
+                                Text { text: "Top Bar, Lock Screen & Chats"; color: Theme.text-muted; font-size: 7.5px; }
+                            }
+                            Rectangle {
+                                width: 62px; height: 18px; y: 7px; border-radius: 5px; background: #1e3a5f;
+                                border-width: 1px; border-color: Theme.accent;
+                                Text {
+                                    text: root.use-24h ? "24-Hour" : "12h AM/PM";
+                                    color: Theme.accent; font-size: 8.5px; font-weight: 700;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    // Offline City Locator
+                    Rectangle {
+                        height: 28px; border-radius: 7px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.offline-city-locator = !root.offline-city-locator; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Offline City Locator (GNSS)"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.offline-city-locator; } }
+                        }
+                    }
+
+                    // Private Lock Screen
+                    Rectangle {
+                        height: 28px; border-radius: 7px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.private-lock-screen = !root.private-lock-screen; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Hide Message Previews on Lock"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.private-lock-screen; active-color: Theme.accent; } }
+                        }
+                    }
+
+                    // Speaker Chimes (MAX98357A)
+                    Rectangle {
+                        height: 28px; border-radius: 7px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.audio-chime = !root.audio-chime; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Message Alert Chimes (I2S)"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.audio-chime; } }
+                        }
+                    }
+                }
+
+                // =============================================================
+                // PAGE: CONTACT MANAGEMENT
+                // =============================================================
+                if root.active-page == "contacts" : VerticalLayout {
+                    spacing: 5px;
+
+                    Rectangle {
+                        height: 26px; border-radius: 7px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "★ Saved Favorites"; color: Theme.mention-gold; font-size: 9.5px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: root.favorites-count + " contacts"; color: Theme.text-secondary; font-size: 9px; vertical-alignment: center; }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 28px; border-radius: 7px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        TouchArea {
+                            clicked => {
+                                if (root.channel-history-limit == "1 hour") { root.channel-history-limit = "6 hours"; }
+                                else if (root.channel-history-limit == "6 hours") { root.channel-history-limit = "12 hours"; }
+                                else if (root.channel-history-limit == "12 hours") { root.channel-history-limit = "1 day"; }
+                                else if (root.channel-history-limit == "1 day") { root.channel-history-limit = "7 days"; }
+                                else if (root.channel-history-limit == "7 days") { root.channel-history-limit = "30 days"; }
+                                else if (root.channel-history-limit == "30 days") { root.channel-history-limit = "Unlimited"; }
+                                else { root.channel-history-limit = "1 hour"; }
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Channel History Limit"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                            Text {
+                                text: root.channel-history-limit;
+                                color: Theme.accent; font-size: 9px; font-weight: 700; vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 28px; border-radius: 7px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.overwrite-oldest-contacts = !root.overwrite-oldest-contacts; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Overwrite Oldest Contacts"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.overwrite-oldest-contacts; } }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 28px; border-radius: 7px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.protect-favorites = !root.protect-favorites; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Never Auto-Remove Favorites"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.protect-favorites; active-color: Theme.mention-gold; } }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 28px; border-radius: 7px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        TouchArea {
+                            clicked => {
+                                if (root.auto-delete-days == 0) { root.auto-delete-days = 7; }
+                                else if (root.auto-delete-days == 7) { root.auto-delete-days = 14; }
+                                else if (root.auto-delete-days == 14) { root.auto-delete-days = 30; }
+                                else if (root.auto-delete-days == 30) { root.auto-delete-days = 60; }
+                                else if (root.auto-delete-days == 60) { root.auto-delete-days = 90; }
+                                else { root.auto-delete-days = 0; }
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Auto-Delete Stale Contacts"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                            Text {
+                                text: root.auto-delete-days == 0 ? "Off" : (root.auto-delete-days + " days");
+                                color: root.auto-delete-days == 0 ? Theme.text-muted : Theme.accent;
+                                font-size: 9px; font-weight: 700; vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: "Blocked Users (" + root.blocked-users.length + ")";
+                        color: Theme.text-muted;
+                        font-size: 8.5px;
+                        font-weight: 700;
+                    }
+
+                    if root.blocked-users.length == 0 : Rectangle {
+                        height: 24px; border-radius: 6px; background: #0c1424;
+                        Text { text: "No blocked users"; color: Theme.text-muted; font-size: 8.5px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+
+                    for blocked in root.blocked-users : Rectangle {
+                        height: 26px; border-radius: 6px; background: #26141a;
+                        border-width: 1px; border-color: #ef444455;
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 6px; alignment: space-between;
+                            Text { text: blocked; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                            Rectangle {
+                                width: 52px; height: 18px; y: 4px; border-radius: 4px; background: #1e3a5f;
+                                border-width: 1px; border-color: Theme.accent;
+                                TouchArea { clicked => { root.unblock-user(blocked); } }
+                                Text { text: "Unblock"; color: Theme.accent; font-size: 8px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                        }
+                    }
+                }
+
+                // =============================================================
+                // PAGE: RADIO & MESH SETTINGS (Grouped Sections)
+                // =============================================================
+                if root.active-page == "radio" : VerticalLayout {
+                    spacing: 5px;
+
+                    // --- RADIO ---
+                    Text { text: "RADIO"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+
+                    // Community Presets Dropdown Trigger
+                    Rectangle {
+                        height: 28px; border-radius: 7px; background: #162a47;
+                        border-width: 1px; border-color: Theme.accent;
+                        TouchArea { clicked => { root.preset-open = true; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Community Presets"; color: Theme.text-primary; font-size: 9px; font-weight: 600; vertical-alignment: center; }
+                            Text { text: root.lora-preset + " ▾"; color: Theme.accent; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                        }
+                    }
+
+                    // Override Form: Frequency (MHz) + Bandwidth (kHz)
+                    Rectangle {
+                        height: 44px; border-radius: 7px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        HorizontalLayout {
+                            padding: 5px; spacing: 6px;
+                            VerticalLayout {
+                                horizontal-stretch: 1; spacing: 2px;
+                                Text { text: "Frequency (MHz)"; color: Theme.text-muted; font-size: 7.5px; font-weight: 600; }
+                                Rectangle {
+                                    height: 20px; border-radius: 4px; background: #08101e; border-width: 1px; border-color: Theme.card-border;
+                                    TextInput { x: 5px; y: 1px; width: parent.width - 10px; height: parent.height - 2px; text <=> root.freq-mhz; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1; spacing: 2px;
+                                Text { text: "Bandwidth (kHz)"; color: Theme.text-muted; font-size: 7.5px; font-weight: 600; }
+                                Rectangle {
+                                    height: 20px; border-radius: 4px; background: #08101e; border-width: 1px; border-color: Theme.card-border;
+                                    TextInput { x: 5px; y: 1px; width: parent.width - 10px; height: parent.height - 2px; text <=> root.bw-khz; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                                }
+                            }
+                        }
+                    }
+
+                    // Override Form: SF | CR | TX dBm | AF
+                    Rectangle {
+                        height: 44px; border-radius: 7px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        HorizontalLayout {
+                            padding: 5px; spacing: 5px;
+                            VerticalLayout {
+                                horizontal-stretch: 1; spacing: 2px;
+                                Text { text: "SF"; color: Theme.text-muted; font-size: 7.5px; font-weight: 600; }
+                                Rectangle {
+                                    height: 20px; border-radius: 4px; background: #08101e; border-width: 1px; border-color: Theme.card-border;
+                                    TextInput { x: 4px; y: 1px; width: parent.width - 8px; height: parent.height - 2px; text <=> root.sf-val; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1; spacing: 2px;
+                                Text { text: "CR"; color: Theme.text-muted; font-size: 7.5px; font-weight: 600; }
+                                Rectangle {
+                                    height: 20px; border-radius: 4px; background: #08101e; border-width: 1px; border-color: Theme.card-border;
+                                    TextInput { x: 4px; y: 1px; width: parent.width - 8px; height: parent.height - 2px; text <=> root.cr-val; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1; spacing: 2px;
+                                Text { text: "TX dBm"; color: Theme.text-muted; font-size: 7.5px; font-weight: 600; }
+                                Rectangle {
+                                    height: 20px; border-radius: 4px; background: #08101e; border-width: 1px; border-color: Theme.card-border;
+                                    TextInput { x: 4px; y: 1px; width: parent.width - 8px; height: parent.height - 2px; text <=> root.tx-dbm-str; color: Theme.good-green; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1; spacing: 2px;
+                                Text { text: "AF"; color: Theme.text-muted; font-size: 7.5px; font-weight: 600; }
+                                Rectangle {
+                                    height: 20px; border-radius: 4px; background: #08101e; border-width: 1px; border-color: Theme.card-border;
+                                    TextInput { x: 4px; y: 1px; width: parent.width - 8px; height: parent.height - 2px; text <=> root.af-val; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                                }
+                            }
+                        }
+                    }
+
+                    // --- MESH ---
+                    Text { text: "MESH"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+
+                    Rectangle {
+                        height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.answer-telemetry = !root.answer-telemetry; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Answer Telemetry Requests"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.answer-telemetry; } }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.ignore-one-char = !root.ignore-one-char; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Ignore 1-Character Messages"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.ignore-one-char; active-color: Theme.accent; } }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.hide-mediamesh-tak = !root.hide-mediamesh-tak; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Hide MediaMesh & TAK Texts"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.hide-mediamesh-tak; active-color: Theme.accent; } }
+                        }
+                    }
+
+                    // Share My Location When Asked: Never / On / Chosen Contacts (+ Whitelist button)
+                    Rectangle {
+                        height: 28px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 6px; spacing: 4px; alignment: space-between;
+                            TouchArea {
+                                horizontal-stretch: 1;
+                                clicked => { root.share-loc-mode = Math.mod(root.share-loc-mode + 1, 3); }
+                            }
+                            Text { text: "Share Location When Asked"; color: Theme.text-primary; font-size: 8.5px; vertical-alignment: center; }
+                            HorizontalLayout {
+                                spacing: 4px; y: 5px; height: 18px;
+                                Rectangle {
+                                    width: 54px; border-radius: 4px; background: #14223a;
+                                    TouchArea { clicked => { root.share-loc-mode = Math.mod(root.share-loc-mode + 1, 3); } }
+                                    Text {
+                                        text: root.share-loc-mode == 0 ? "Never" : (root.share-loc-mode == 1 ? "Always" : "Chosen");
+                                        color: root.share-loc-mode == 0 ? Theme.text-muted : Theme.good-green;
+                                        font-size: 8px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center;
+                                    }
+                                }
+                                if root.share-loc-mode == 2 : Rectangle {
+                                    width: 48px; border-radius: 4px; background: #1e3a5f; border-width: 1px; border-color: Theme.accent;
+                                    TouchArea { clicked => { root.whitelist-open = true; } }
+                                    Text { text: "Whitelist"; color: Theme.accent; font-size: 7.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.exact-position = !root.exact-position; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Exact Position to These Contacts"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.exact-position; } }
+                        }
+                    }
+
+                    // --- ROUTING ---
+                    Text { text: "ROUTING"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+
+                    // Multi-Byte Routing (Path Hash): 1B | 2B | 3B (default)
+                    Rectangle {
+                        height: 28px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 6px; alignment: space-between;
+                            Text { text: "Path Hash (Multi-Byte)"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                            HorizontalLayout {
+                                spacing: 3px; y: 5px; height: 18px;
+                                for b in [1, 2, 3] : Rectangle {
+                                    width: 28px; border-radius: 4px;
+                                    background: root.path-hash-bytes == b ? #1e3a5f : #14223a;
+                                    border-width: root.path-hash-bytes == b ? 1px : 0px; border-color: Theme.accent;
+                                    TouchArea { clicked => { root.path-hash-bytes = b; } }
+                                    Text { text: b + "B"; color: root.path-hash-bytes == b ? Theme.accent : Theme.text-secondary; font-size: 8px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                            }
+                        }
+                    }
+
+                    // Region Scope (#tag, blank=none) + Known Regions button
+                    Rectangle {
+                        height: 30px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 6px; spacing: 5px;
+                            Text { text: "Region"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                            Rectangle {
+                                horizontal-stretch: 1; height: 20px; y: 5px; border-radius: 4px; background: #08101e; border-width: 1px; border-color: Theme.card-border;
+                                TextInput { x: 5px; y: 1px; width: parent.width - 10px; height: parent.height - 2px; text <=> root.region-scope; color: Theme.accent; font-size: 9px; vertical-alignment: center; }
+                                if root.region-scope == "" : Text { x: 5px; text: "#tag (blank=none)"; color: Theme.text-muted; font-size: 8px; vertical-alignment: center; }
+                            }
+                            Rectangle {
+                                width: 62px; height: 20px; y: 5px; border-radius: 4px; background: #1e3a5f; border-width: 1px; border-color: Theme.accent;
+                                TouchArea { clicked => { root.regions-open = true; } }
+                                Text { text: "Regions ▾"; color: Theme.accent; font-size: 8px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.scope-dm-region = !root.scope-dm-region; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Scope Direct Messages to Region"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.scope-dm-region; active-color: Theme.accent; } }
+                        }
+                    }
+
+                    // --- SIGNAL ---
+                    Text { text: "SIGNAL"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+
+                    Rectangle {
+                        height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.buffered-rx = !root.buffered-rx; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Buffered Receive"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.buffered-rx; } }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.retry-until-heard = !root.retry-until-heard; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Retry Sends Until Heard"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.retry-until-heard; active-color: Theme.mention-gold; } }
+                        }
+                    }
+
+                    // --- SIGNAL PROBE ---
+                    Text { text: "SIGNAL PROBE"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+
+                    Rectangle {
+                        height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.probe-auto-discover = !root.probe-auto-discover; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Auto Discover"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.probe-auto-discover; } }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 28px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 6px; alignment: space-between;
+                            Text { text: "Poll Every X Min (1–1440)"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                            Rectangle {
+                                width: 52px; height: 20px; y: 4px; border-radius: 4px; background: #08101e; border-width: 1px; border-color: Theme.card-border;
+                                TextInput { x: 6px; y: 1px; width: parent.width - 12px; height: parent.height - 2px; text <=> root.probe-poll-min; color: Theme.accent; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                            }
+                        }
+                    }
+
+                    // --- AUTO ADVERT ---
+                    Text { text: "AUTO ADVERT"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+
+                    Rectangle {
+                        height: 28px; border-radius: 7px; background: #162a47;
+                        border-width: 1px; border-color: Theme.accent;
+                        TouchArea {
+                            clicked => {
+                                root.advert-sent-flash = false;
+                                root.advert-open = true;
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Auto Advert & Send Now"; color: Theme.text-primary; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: "Every " + root.advert-interval + " ▶"; color: Theme.accent; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                        }
+                    }
+                }
+
+                // =============================================================
+                // PAGE: CONNECTIONS (Wi-Fi, Bluetooth, GPS, USB Serial)
+                // =============================================================
+                if root.active-page == "connections" : VerticalLayout {
+                    spacing: 5px;
+
+                    Text { text: "WI-FI"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+                    Rectangle {
+                        height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.wifi-on = !root.wifi-on; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Wi-Fi Radio"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.wifi-on; } }
+                        }
+                    }
+                    Rectangle {
+                        height: 26px; border-radius: 6px; background: root.wifi-on ? #162a47 : Theme.card-bg;
+                        border-width: 1px; border-color: root.wifi-on ? Theme.accent : Theme.card-border;
+                        TouchArea {
+                            clicked => {
+                                if (root.wifi-on) {
+                                    root.wifi-selected-ssid = "";
+                                    root.wifi-passphrase = "";
+                                    root.wifi-scan-open = true;
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: root.wifi-on ? "Scan & Connect Wi-Fi" : "Wi-Fi Network"; color: Theme.text-primary; font-size: 8.5px; font-weight: 600; vertical-alignment: center; }
+                            Text { text: root.wifi-on ? (root.wifi-ssid + " ▶") : "Off"; color: root.wifi-on ? Theme.accent : Theme.text-muted; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                        }
+                    }
+
+                    Text { text: "BLUETOOTH"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+                    Rectangle {
+                        height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.bt-on = !root.bt-on; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Bluetooth LE"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.bt-on; active-color: Theme.accent; } }
+                        }
+                    }
+                    Rectangle {
+                        height: 26px; border-radius: 6px; background: root.bt-on ? #162a47 : Theme.card-bg;
+                        border-width: 1px; border-color: root.bt-on ? Theme.accent : Theme.card-border;
+                        TouchArea {
+                            clicked => {
+                                if (root.bt-on) {
+                                    root.bt-selected-device = "";
+                                    root.bt-pin-input = "";
+                                    root.bt-scan-open = true;
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: root.bt-on ? "Scan & Pair Device" : "Paired Device"; color: Theme.text-primary; font-size: 8.5px; font-weight: 600; vertical-alignment: center; }
+                            Text { text: root.bt-on ? (root.bt-paired-device + " ▶") : "Off"; color: root.bt-on ? Theme.accent : Theme.text-muted; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                        }
+                    }
+                    Rectangle {
+                        height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.bt-companion-ble = !root.bt-companion-ble; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "MeshCore BLE Companion"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.bt-companion-ble; active-color: Theme.accent; } }
+                        }
+                    }
+
+                    Text { text: "GPS / GNSS (MIA-M10Q / L76K)"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+                    Rectangle {
+                        height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.gps-on = !root.gps-on; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "GNSS Receiver"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.gps-on; } }
+                        }
+                    }
+                    Rectangle {
+                        height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea {
+                            clicked => {
+                                if (root.gps-power-mode == "Balanced") { root.gps-power-mode = "High Accuracy"; }
+                                else if (root.gps-power-mode == "High Accuracy") { root.gps-power-mode = "Low Power"; }
+                                else { root.gps-power-mode = "Balanced"; }
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "GNSS Power Mode"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                            Text { text: root.gps-power-mode; color: Theme.accent; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                        }
+                    }
+
+                    Text { text: "USB (ESP32-S3 SERIAL / JTAG)"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+                    Rectangle {
+                        height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.usb-serial-bridge = !root.usb-serial-bridge; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "USB Companion Serial Bridge"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.usb-serial-bridge; } }
+                        }
+                    }
+                }
+
+                // =============================================================
+                // PAGE: DISPLAY & THEME
+                // =============================================================
+                if root.active-page == "display" : VerticalLayout {
+                    spacing: 5px;
+
+                    // Backlight Slider (1..16)
+                    Rectangle {
+                        height: 40px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        VerticalLayout {
+                            padding-left: 8px; padding-right: 8px; padding-top: 4px; padding-bottom: 4px; spacing: 2px;
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text { text: "Backlight (AW9364)"; color: Theme.text-primary; font-size: 9px; font-weight: 600; }
+                                Text { text: root.brightness + "/16"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+                            }
+                            SliderBar {
+                                minimum: 1;
+                                maximum: 16;
+                                value <=> root.brightness;
+                                changed(v) => { root.brightness-changed(v); }
+                            }
+                        }
+                    }
+
+                    // Screen Timeout Slider (30s -> Never)
+                    Rectangle {
+                        height: 40px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        VerticalLayout {
+                            padding-left: 8px; padding-right: 8px; padding-top: 4px; padding-bottom: 4px; spacing: 2px;
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text { text: "Screen Timeout"; color: Theme.text-primary; font-size: 9px; font-weight: 600; }
+                                Text {
+                                    text: root.screen-timeout-idx == 0 ? "30s" :
+                                          root.screen-timeout-idx == 1 ? "60s" :
+                                          root.screen-timeout-idx == 2 ? "2m" :
+                                          root.screen-timeout-idx == 3 ? "5m" :
+                                          root.screen-timeout-idx == 4 ? "10m" : "Never";
+                                    color: Theme.accent; font-size: 8.5px; font-weight: 700;
+                                }
+                            }
+                            SliderBar {
+                                minimum: 0;
+                                maximum: 5;
+                                value <=> root.screen-timeout-idx;
+                            }
+                        }
+                    }
+
+                    // OS Theme Preset (live-updates Theme immediately)
+                    Rectangle {
+                        height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea {
+                            clicked => {
+                                if (root.theme-accent == "Cyan Steel") {
+                                    root.theme-accent = "Emerald Tactical";
+                                    Theme.light-mode = false;
+                                    Theme.high-contrast = false;
+                                    Theme.accent-name = "Emerald";
+                                    Theme.bg-mode = "Gradient";
+                                    Theme.bg-grad-start = #0f3a2e;
+                                    Theme.bg-grad-end = #071412;
+                                    Theme.card-tint-color = #0d261fcc;
+                                } else if (root.theme-accent == "Emerald Tactical") {
+                                    root.theme-accent = "Amber Night";
+                                    Theme.light-mode = false;
+                                    Theme.high-contrast = false;
+                                    Theme.accent-name = "Amber";
+                                    Theme.bg-mode = "Gradient";
+                                    Theme.bg-grad-start = #3b240c;
+                                    Theme.bg-grad-end = #120b05;
+                                    Theme.card-tint-color = #291c0ecc;
+                                } else if (root.theme-accent == "Amber Night") {
+                                    root.theme-accent = "Daylight Crisp";
+                                    Theme.light-mode = true;
+                                    Theme.high-contrast = false;
+                                    Theme.accent-name = "Cobalt";
+                                    Theme.bg-mode = "Gradient";
+                                    Theme.card-tint-color = #0000008c;
+                                } else if (root.theme-accent == "Daylight Crisp") {
+                                    root.theme-accent = "High Contrast";
+                                    Theme.light-mode = false;
+                                    Theme.high-contrast = true;
+                                    Theme.accent-name = "Cyan";
+                                    Theme.bg-mode = "Black";
+                                    Theme.card-tint-color = #0000008c;
+                                } else {
+                                    root.theme-accent = "Cyan Steel";
+                                    Theme.light-mode = false;
+                                    Theme.high-contrast = false;
+                                    Theme.accent-name = "Cyan";
+                                    Theme.bg-mode = "Gradient";
+                                    Theme.bg-grad-start = #16335e;
+                                    Theme.bg-grad-end = #081224;
+                                    Theme.card-tint-color = #0d1d38cc;
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Theme Preset"; color: Theme.text-primary; font-size: 9px; font-weight: 600; vertical-alignment: center; }
+                            Text { text: root.theme-accent; color: Theme.accent; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                        }
+                    }
+
+                    // Appearance (Night/Light) + High Contrast 2-Column Tile Row
+                    HorizontalLayout {
+                        spacing: 6px; height: 42px;
+                        // Night / Light Mode
+                        Rectangle {
+                            width: 149px; border-radius: 7px;
+                            background: Theme.accent-soft;
+                            border-width: 1px; border-color: Theme.accent;
+                            TouchArea { clicked => { Theme.light-mode = !Theme.light-mode; } }
+                            Rectangle {
+                                x: parent.width - 38px; y: 5px; width: 33px; height: 13px; border-radius: 6.5px;
+                                background: Theme.light-mode ? Theme.accent : #24324a;
+                                Text {
+                                    text: Theme.light-mode ? "LIGHT" : "NIGHT";
+                                    color: Theme.light-mode ? #090e18 : Theme.text-primary;
+                                    font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center;
+                                }
+                            }
+                            VerticalLayout {
+                                padding-left: 8px; padding-right: 40px; padding-top: 5px; padding-bottom: 5px; alignment: end;
+                                Text { text: "Appearance"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
+                                Text { text: Theme.light-mode ? "Light Mode" : "Night Mode"; color: Theme.text-muted; font-size: 6.8px; }
+                            }
+                        }
+                        // High Contrast
+                        Rectangle {
+                            width: 149px; border-radius: 7px;
+                            background: Theme.high-contrast ? Theme.accent-soft : Theme.card-bg;
+                            border-width: 1px; border-color: Theme.high-contrast ? Theme.accent : Theme.card-border;
+                            TouchArea { clicked => { Theme.high-contrast = !Theme.high-contrast; } }
+                            Rectangle {
+                                x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
+                                background: Theme.high-contrast ? Theme.good-green : #24324a;
+                                Text { text: Theme.high-contrast ? "ON" : "OFF"; color: Theme.high-contrast ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                            VerticalLayout {
+                                padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
+                                Text { text: "High Contrast"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
+                                Text { text: "Max readability"; color: Theme.text-muted; font-size: 6.8px; }
+                            }
+                        }
+                    }
+
+                    // Predefined Accent Colors Swatch Row
+                    Rectangle {
+                        height: 44px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        VerticalLayout {
+                            padding-left: 8px; padding-right: 8px; padding-top: 5px; padding-bottom: 5px; spacing: 4px;
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text { text: "Accent Color"; color: Theme.text-primary; font-size: 8.5px; font-weight: 600; }
+                                Text { text: Theme.accent-name; color: Theme.accent; font-size: 8px; font-weight: 700; }
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                for sw in [
+                                    { name: "Cyan",    col: #38bdf8 },
+                                    { name: "Emerald", col: #22c55e },
+                                    { name: "Amber",   col: #f59e0b },
+                                    { name: "Violet",  col: #a855f7 },
+                                    { name: "Coral",   col: #f43f5e },
+                                    { name: "Cobalt",  col: #3b82f6 },
+                                    { name: "Teal",    col: #14b8a6 },
+                                ] : Rectangle {
+                                    width: 16px; height: 16px; border-radius: 8px;
+                                    background: sw.col;
+                                    border-width: Theme.accent-name == sw.name ? 2px : 1px;
+                                    border-color: Theme.accent-name == sw.name ? #ffffff : #00000044;
+                                    TouchArea { clicked => { Theme.accent-name = sw.name; } }
+                                }
+                            }
+                        }
+                    }
+
+                    // Background Style: Gradient / Color / Image / None (Black)
+                    Rectangle {
+                        height: Theme.bg-mode == "Black" ? 44px : 70px;
+                        border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        VerticalLayout {
+                            padding: 6px; spacing: 4px;
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text { text: "Background"; color: Theme.text-primary; font-size: 8.5px; font-weight: 600; }
+                                Text { text: Theme.bg-mode == "Black" ? "None (Black)" : Theme.bg-mode; color: Theme.accent; font-size: 8px; font-weight: 700; }
+                            }
+                            HorizontalLayout {
+                                spacing: 4px; height: 18px;
+                                Rectangle {
+                                    horizontal-stretch: 1; border-radius: 4px;
+                                    background: Theme.bg-mode == "Gradient" ? Theme.accent-soft : Theme.bg-mid;
+                                    border-width: 1px; border-color: Theme.bg-mode == "Gradient" ? Theme.accent : Theme.card-border;
+                                    TouchArea { clicked => { Theme.bg-mode = "Gradient"; } }
+                                    Text { text: "Gradient"; color: Theme.bg-mode == "Gradient" ? Theme.accent : Theme.text-secondary; font-size: 7.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1; border-radius: 4px;
+                                    background: Theme.bg-mode == "Color" ? Theme.accent-soft : Theme.bg-mid;
+                                    border-width: 1px; border-color: Theme.bg-mode == "Color" ? Theme.accent : Theme.card-border;
+                                    TouchArea { clicked => { Theme.bg-mode = "Color"; } }
+                                    Text { text: "Color"; color: Theme.bg-mode == "Color" ? Theme.accent : Theme.text-secondary; font-size: 7.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                                if root.sd-card-mounted : Rectangle {
+                                    horizontal-stretch: 1; border-radius: 4px;
+                                    background: Theme.bg-mode == "Image" ? Theme.accent-soft : Theme.bg-mid;
+                                    border-width: 1px; border-color: Theme.bg-mode == "Image" ? Theme.accent : Theme.card-border;
+                                    TouchArea {
+                                        clicked => {
+                                            Theme.bg-mode = "Image";
+                                            root.bg-image-picker-open = true;
+                                        }
+                                    }
+                                    Text { text: "Image"; color: Theme.bg-mode == "Image" ? Theme.accent : Theme.text-secondary; font-size: 7.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1; border-radius: 4px;
+                                    background: Theme.bg-mode == "Black" ? Theme.accent-soft : Theme.bg-mid;
+                                    border-width: 1px; border-color: Theme.bg-mode == "Black" ? Theme.accent : Theme.card-border;
+                                    TouchArea { clicked => { Theme.bg-mode = "Black"; } }
+                                    Text { text: "None"; color: Theme.bg-mode == "Black" ? Theme.accent : Theme.text-secondary; font-size: 7.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                            }
+
+                            // Sub-picker for Gradient
+                            if Theme.bg-mode == "Gradient" : HorizontalLayout {
+                                spacing: 5px; height: 18px;
+                                for g in [
+                                    { s: #16335e, e: #081224 },
+                                    { s: #0f3a2e, e: #071412 },
+                                    { s: #3b240c, e: #120b05 },
+                                    { s: #2e164a, e: #0d081a },
+                                    { s: #3d1226, e: #12070d },
+                                    { s: #1e293b, e: #090e18 },
+                                ] : Rectangle {
+                                    horizontal-stretch: 1; border-radius: 4px;
+                                    background: @linear-gradient(135deg, g.s 0%, g.e 100%);
+                                    border-width: Theme.bg-grad-start == g.s ? 1.5px : 1px;
+                                    border-color: Theme.bg-grad-start == g.s ? Theme.accent : Theme.card-border;
+                                    TouchArea { clicked => { Theme.bg-grad-start = g.s; Theme.bg-grad-end = g.e; } }
+                                }
+                            }
+
+                            // Sub-picker for Solid Color
+                            if Theme.bg-mode == "Color" : HorizontalLayout {
+                                spacing: 5px; height: 18px;
+                                for c in [#0e2140, #0d2b26, #2b1d0e, #241438, #2b121e, #18202c] : Rectangle {
+                                    horizontal-stretch: 1; border-radius: 4px;
+                                    background: c;
+                                    border-width: Theme.bg-solid-color == c ? 1.5px : 1px;
+                                    border-color: Theme.bg-solid-color == c ? Theme.accent : Theme.card-border;
+                                    TouchArea { clicked => { Theme.bg-solid-color = c; } }
+                                }
+                            }
+
+                            // Sub-picker for SD Card Image Wallpaper
+                            if Theme.bg-mode == "Image" && root.sd-card-mounted : Rectangle {
+                                height: 18px; border-radius: 4px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
+                                TouchArea { clicked => { root.bg-image-picker-open = true; } }
+                                HorizontalLayout {
+                                    padding-left: 6px; padding-right: 6px; alignment: space-between;
+                                    Text { text: "/sd/wallpapers/" + Theme.bg-image-name; color: Theme.text-secondary; font-size: 7.5px; vertical-alignment: center; overflow: elide; }
+                                    Text { text: "Browse SD ▾"; color: Theme.accent; font-size: 7.5px; font-weight: 700; vertical-alignment: center; }
+                                }
+                            }
+                        }
+                    }
+
+                    // Card Color & Gradient Picker
+                    Rectangle {
+                        height: 68px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        VerticalLayout {
+                            padding: 6px; spacing: 5px;
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text { text: "Card Color"; color: Theme.text-primary; font-size: 8.5px; font-weight: 600; vertical-alignment: center; }
+                                HorizontalLayout {
+                                    spacing: 5px;
+                                    Text { text: "Gradient"; color: Theme.text-secondary; font-size: 8px; vertical-alignment: center; }
+                                    TouchArea {
+                                        width: 28px; height: 15px;
+                                        clicked => { Theme.card-gradient = !Theme.card-gradient; }
+                                        ToggleSwitch { checked: Theme.card-gradient; }
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 5px; height: 18px;
+                                for cc in [#0000008c, #161e2ccc, #0d1d38cc, #0d261fcc, #291c0ecc, #221233cc] : Rectangle {
+                                    horizontal-stretch: 1; border-radius: 4px;
+                                    background: Theme.card-gradient
+                                        ? @linear-gradient(180deg, cc.brighter(0.45) 0%, cc 100%)
+                                        : cc;
+                                    border-width: Theme.card-tint-color == cc ? 1.5px : 1px;
+                                    border-color: Theme.card-tint-color == cc ? Theme.accent : Theme.card-border;
+                                    TouchArea { clicked => { Theme.card-tint-color = cc; } }
+                                }
+                            }
+                        }
+                    }
+
+                    Text { text: "LAYOUT & UNITS"; color: Theme.accent; font-size: 8px; font-weight: 700; }
+
+                    // Layout: Text Size Segmented Buttons (Normal / Large / Huge) — live-applied via Theme.font-scale
+                    Rectangle {
+                        height: 28px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 5px; alignment: space-between;
+                            Text {
+                                text: "Text Size";
+                                color: Theme.text-primary;
+                                font-size: 9px * Theme.font-scale;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                            HorizontalLayout {
+                                y: 4px; height: 20px; spacing: 3px;
+                                for sz in ["Normal", "Large", "Huge"] : Rectangle {
+                                    width: 44px; border-radius: 5px;
+                                    background: Theme.text-size == sz ? Theme.accent-soft : Theme.bg-mid;
+                                    border-width: 1px;
+                                    border-color: Theme.text-size == sz ? Theme.accent : Theme.card-border;
+                                    TouchArea {
+                                        clicked => {
+                                            Theme.text-size = sz;
+                                            root.text-size = sz;
+                                        }
+                                    }
+                                    Text {
+                                        text: sz;
+                                        color: Theme.text-size == sz ? Theme.accent : Theme.text-secondary;
+                                        font-size: 7.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 2-Column Toggle Tile Grid (Layout & Units)
+                    HorizontalLayout {
+                        spacing: 6px; height: 42px;
+                        // Color Chat Bubbles
+                        Rectangle {
+                            width: 149px; border-radius: 7px;
+                            background: Theme.color-chat-bubbles ? Theme.accent-soft : Theme.card-bg;
+                            border-width: 1px; border-color: Theme.color-chat-bubbles ? Theme.accent : Theme.card-border;
+                            TouchArea { clicked => { Theme.color-chat-bubbles = !Theme.color-chat-bubbles; } }
+                            Rectangle {
+                                x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
+                                background: Theme.color-chat-bubbles ? Theme.good-green : #24324a;
+                                Text { text: Theme.color-chat-bubbles ? "ON" : "OFF"; color: Theme.color-chat-bubbles ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                            VerticalLayout {
+                                padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
+                                Text { text: "Color Bubbles"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
+                                Text { text: "Off = theme card"; color: Theme.text-muted; font-size: 6.8px; }
+                            }
+                        }
+                        // Compact Messages
+                        Rectangle {
+                            width: 149px; border-radius: 7px;
+                            background: Theme.compact-messages ? Theme.accent-soft : Theme.card-bg;
+                            border-width: 1px; border-color: Theme.compact-messages ? Theme.accent : Theme.card-border;
+                            TouchArea { clicked => { Theme.compact-messages = !Theme.compact-messages; } }
+                            Rectangle {
+                                x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
+                                background: Theme.compact-messages ? Theme.good-green : #24324a;
+                                Text { text: Theme.compact-messages ? "ON" : "OFF"; color: Theme.compact-messages ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                            VerticalLayout {
+                                padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
+                                Text { text: "Compact Msgs"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
+                                Text { text: "Tighter chat rows"; color: Theme.text-muted; font-size: 6.8px; }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px; height: 42px;
+                        // Distance in Miles
+                        Rectangle {
+                            width: 149px; border-radius: 7px;
+                            background: root.distance-miles ? Theme.accent-soft : Theme.card-bg;
+                            border-width: 1px; border-color: root.distance-miles ? Theme.accent : Theme.card-border;
+                            TouchArea { clicked => { root.distance-miles = !root.distance-miles; } }
+                            Rectangle {
+                                x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
+                                background: root.distance-miles ? Theme.good-green : #24324a;
+                                Text { text: root.distance-miles ? "MI" : "KM"; color: root.distance-miles ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                            VerticalLayout {
+                                padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
+                                Text { text: "Distance"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
+                                Text { text: root.distance-miles ? "Miles (mi)" : "Kilometers (km)"; color: Theme.text-muted; font-size: 6.8px; }
+                            }
+                        }
+                        // Temperature in Fahrenheit
+                        Rectangle {
+                            width: 149px; border-radius: 7px;
+                            background: root.temp-fahrenheit ? Theme.accent-soft : Theme.card-bg;
+                            border-width: 1px; border-color: root.temp-fahrenheit ? Theme.accent : Theme.card-border;
+                            TouchArea { clicked => { root.temp-fahrenheit = !root.temp-fahrenheit; } }
+                            Rectangle {
+                                x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
+                                background: root.temp-fahrenheit ? Theme.good-green : #24324a;
+                                Text { text: root.temp-fahrenheit ? "°F" : "°C"; color: root.temp-fahrenheit ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                            VerticalLayout {
+                                padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
+                                Text { text: "Temperature"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
+                                Text { text: root.temp-fahrenheit ? "Fahrenheit (°F)" : "Celsius (°C)"; color: Theme.text-muted; font-size: 6.8px; }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px; height: 42px;
+                        // Hide Device Name
+                        Rectangle {
+                            width: 149px; border-radius: 7px;
+                            background: root.hide-device-name ? Theme.accent-soft : Theme.card-bg;
+                            border-width: 1px; border-color: root.hide-device-name ? Theme.accent : Theme.card-border;
+                            TouchArea { clicked => { root.hide-device-name = !root.hide-device-name; } }
+                            Rectangle {
+                                x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
+                                background: root.hide-device-name ? Theme.good-green : #24324a;
+                                Text { text: root.hide-device-name ? "ON" : "OFF"; color: root.hide-device-name ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                            VerticalLayout {
+                                padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
+                                Text { text: "Hide Name"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
+                                Text { text: "Hide device title"; color: Theme.text-muted; font-size: 6.8px; }
+                            }
+                        }
+                        // Show New Messages on Lock Screen
+                        Rectangle {
+                            width: 149px; border-radius: 7px;
+                            background: root.show-new-msgs-lock ? Theme.accent-soft : Theme.card-bg;
+                            border-width: 1px; border-color: root.show-new-msgs-lock ? Theme.accent : Theme.card-border;
+                            TouchArea { clicked => { root.show-new-msgs-lock = !root.show-new-msgs-lock; } }
+                            Rectangle {
+                                x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
+                                background: root.show-new-msgs-lock ? Theme.good-green : #24324a;
+                                Text { text: root.show-new-msgs-lock ? "ON" : "OFF"; color: root.show-new-msgs-lock ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                            VerticalLayout {
+                                padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
+                                Text { text: "Lock Messages"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
+                                Text { text: "Show on lock"; color: Theme.text-muted; font-size: 6.8px; }
+                            }
+                        }
+                    }
+
+                    // Drop-Down Toast Banner for New Messages (full-width tile with top-right pill)
+                    Rectangle {
+                        height: 36px; border-radius: 7px;
+                        background: root.toast-new-msg ? Theme.accent-soft : Theme.card-bg;
+                        border-width: 1px; border-color: root.toast-new-msg ? Theme.accent : Theme.card-border;
+                        TouchArea { clicked => { root.toast-new-msg = !root.toast-new-msg; } }
+                        Rectangle {
+                            x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
+                            background: root.toast-new-msg ? Theme.good-green : #24324a;
+                            Text { text: root.toast-new-msg ? "ON" : "OFF"; color: root.toast-new-msg ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        }
+                        VerticalLayout {
+                            padding-left: 8px; padding-right: 36px; padding-top: 4px; padding-bottom: 4px; alignment: center;
+                            Text { text: "New Message Drop-Down Toast"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
+                            Text { text: "Drops down briefly then auto-dismisses"; color: Theme.text-muted; font-size: 7px; }
+                        }
+                    }
+                }
+
+                // =============================================================
+                // PAGE: LOCK SCREEN SETTINGS
+                // =============================================================
+                if root.active-page == "lock" : VerticalLayout {
+                    spacing: 5px;
+
+                    Rectangle {
+                        height: 28px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.lock-when-screen-off = !root.lock-when-screen-off; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Lock When Screen Off"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.lock-when-screen-off; } }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 28px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.lock-trackball-3s = !root.lock-trackball-3s; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "3s Trackball Hold-to-Unlock"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.lock-trackball-3s; } }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 28px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.private-lock-screen = !root.private-lock-screen; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Hide Message Previews on Lock"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.private-lock-screen; active-color: Theme.accent; } }
+                        }
+                    }
+
+                    Text { text: "PIN SECURITY"; color: Theme.accent; font-size: 8px; font-weight: 700; }
+
+                    Rectangle {
+                        height: 28px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea {
+                            clicked => {
+                                if (!root.pin-lock-enabled && root.unlock-pin == "") {
+                                    root.pin-entry-1 = "";
+                                    root.pin-entry-2 = "";
+                                    root.pin-error = "";
+                                    root.pin-setup-open = true;
+                                } else {
+                                    root.pin-lock-enabled = !root.pin-lock-enabled;
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Require PIN to Unlock"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.pin-lock-enabled; } }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 30px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea {
+                            clicked => {
+                                root.pin-entry-1 = "";
+                                root.pin-entry-2 = "";
+                                root.pin-error = "";
+                                root.pin-setup-open = true;
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            VerticalLayout {
+                                alignment: center;
+                                Text { text: root.unlock-pin == "" ? "Setup Unlock PIN" : "Change / Clear Unlock PIN"; color: Theme.text-primary; font-size: 9px; font-weight: 600; }
+                                Text {
+                                    text: root.unlock-pin == "" ? "No PIN configured (4–6 digits)" : "PIN configured (••••)";
+                                    color: Theme.text-muted; font-size: 7.5px;
+                                }
+                            }
+                            Text { text: "Configure ›"; color: Theme.accent; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                        }
+                    }
+                }
+
+                // =============================================================
+                // PAGE: SOUND & KEYBOARD
+                // =============================================================
+                if root.active-page == "sound_kb" : VerticalLayout {
+                    spacing: 5px;
+
+                    Text { text: "SOUND (MAX98357A I2S)"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+
+                    // 2x2 Sound Alert Tile Grid with Top-Right ON/OFF Pills
+                    HorizontalLayout {
+                        spacing: 6px;
+                        height: 44px;
+
+                        // Channel Message Sound
+                        Rectangle {
+                            width: 149px; border-radius: 7px;
+                            background: root.audio-chime ? Theme.accent-soft : Theme.card-bg;
+                            border-width: 1px;
+                            border-color: root.audio-chime ? Theme.accent : Theme.card-border;
+                            TouchArea { clicked => { root.audio-chime = !root.audio-chime; } }
+                            Rectangle {
+                                x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
+                                background: root.audio-chime ? Theme.good-green : #24324a;
+                                Text { text: root.audio-chime ? "ON" : "OFF"; color: root.audio-chime ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                            VerticalLayout {
+                                padding-left: 8px; padding-right: 34px; padding-top: 6px; padding-bottom: 5px; alignment: end;
+                                Text { text: "Channel Msg"; color: Theme.text-primary; font-size: 9px; font-weight: 700; }
+                                Text { text: "Chime on RX"; color: Theme.text-muted; font-size: 7px; }
+                            }
+                        }
+
+                        // Direct Message (DM) Sound
+                        Rectangle {
+                            width: 149px; border-radius: 7px;
+                            background: root.sound-dm ? Theme.accent-soft : Theme.card-bg;
+                            border-width: 1px;
+                            border-color: root.sound-dm ? Theme.accent : Theme.card-border;
+                            TouchArea { clicked => { root.sound-dm = !root.sound-dm; } }
+                            Rectangle {
+                                x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
+                                background: root.sound-dm ? Theme.good-green : #24324a;
+                                Text { text: root.sound-dm ? "ON" : "OFF"; color: root.sound-dm ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                            VerticalLayout {
+                                padding-left: 8px; padding-right: 34px; padding-top: 6px; padding-bottom: 5px; alignment: end;
+                                Text { text: "Direct Msg"; color: Theme.text-primary; font-size: 9px; font-weight: 700; }
+                                Text { text: "DM alert tone"; color: Theme.text-muted; font-size: 7px; }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        height: 44px;
+
+                        // @Mention Alert Sound
+                        Rectangle {
+                            width: 149px; border-radius: 7px;
+                            background: root.sound-mention ? Theme.accent-soft : Theme.card-bg;
+                            border-width: 1px;
+                            border-color: root.sound-mention ? Theme.mention-gold : Theme.card-border;
+                            TouchArea { clicked => { root.sound-mention = !root.sound-mention; } }
+                            Rectangle {
+                                x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
+                                background: root.sound-mention ? Theme.mention-gold : #24324a;
+                                Text { text: root.sound-mention ? "ON" : "OFF"; color: root.sound-mention ? #1c1002 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                            VerticalLayout {
+                                padding-left: 8px; padding-right: 34px; padding-top: 6px; padding-bottom: 5px; alignment: end;
+                                Text { text: "@Mention"; color: Theme.text-primary; font-size: 9px; font-weight: 700; }
+                                Text { text: "Priority chime"; color: Theme.text-muted; font-size: 7px; }
+                            }
+                        }
+
+                        // Do Not Disturb (DND)
+                        Rectangle {
+                            width: 149px; border-radius: 7px;
+                            background: root.dnd-on ? #3b240c88 : Theme.card-bg;
+                            border-width: 1px;
+                            border-color: root.dnd-on ? Theme.mention-gold : Theme.card-border;
+                            TouchArea { clicked => { root.dnd-on = !root.dnd-on; } }
+                            Rectangle {
+                                x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
+                                background: root.dnd-on ? Theme.mention-gold : #24324a;
+                                Text { text: root.dnd-on ? "ON" : "OFF"; color: root.dnd-on ? #1c1002 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                            VerticalLayout {
+                                padding-left: 8px; padding-right: 34px; padding-top: 6px; padding-bottom: 5px; alignment: end;
+                                Text { text: "Do Not Disturb"; color: Theme.text-primary; font-size: 9px; font-weight: 700; }
+                                Text { text: "Mute all alerts"; color: Theme.text-muted; font-size: 7px; }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 40px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        VerticalLayout {
+                            padding-left: 8px; padding-right: 8px; padding-top: 4px; padding-bottom: 4px; spacing: 2px;
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text { text: "Speaker Volume"; color: Theme.text-primary; font-size: 9px; font-weight: 600; }
+                                Text { text: root.speaker-volume + "%"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+                            }
+                            SliderBar {
+                                minimum: 0;
+                                maximum: 100;
+                                value <=> root.speaker-volume;
+                            }
+                        }
+                    }
+
+                    Text { text: "Q10 KEYBOARD (I2C 0x55)"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+                    Rectangle {
+                        height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.cycle-kb-light(); } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Keyboard Backlight"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                            Text { text: root.kb-light-label; color: Theme.accent; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                        }
+                    }
+                    Rectangle {
+                        height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.kb-key-click = !root.kb-key-click; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Key Press Sound"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.kb-key-click; active-color: Theme.accent; } }
+                        }
+                    }
+                }
+
+                // =============================================================
+                // PAGE: CLOCK, TIME & LANGUAGE
+                // =============================================================
+                if root.active-page == "clock_lang" : VerticalLayout {
+                    spacing: 5px;
+
+                    Rectangle {
+                        height: 30px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea {
+                            clicked => {
+                                root.use-24h = !root.use-24h;
+                                root.clock-format-changed(root.use-24h);
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: I18n.clock-format; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                            Text { text: root.use-24h ? "24-Hour" : "12h AM/PM"; color: Theme.accent; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                        }
+                    }
+
+                    // 2-Column Time Sync Tiles (GNSS + Wi-Fi NTP)
+                    HorizontalLayout {
+                        spacing: 6px; height: 42px;
+                        Rectangle {
+                            width: 149px; border-radius: 7px;
+                            background: root.gnss-time-sync ? Theme.accent-soft : Theme.card-bg;
+                            border-width: 1px; border-color: root.gnss-time-sync ? Theme.accent : Theme.card-border;
+                            TouchArea { clicked => { root.gnss-time-sync = !root.gnss-time-sync; } }
+                            Rectangle {
+                                x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
+                                background: root.gnss-time-sync ? Theme.good-green : #24324a;
+                                Text { text: root.gnss-time-sync ? "ON" : "OFF"; color: root.gnss-time-sync ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                            VerticalLayout {
+                                padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
+                                Text { text: I18n.gnss-sync; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
+                                Text { text: I18n.gnss-sync-sub; color: Theme.text-muted; font-size: 6.8px; }
+                            }
+                        }
+                        Rectangle {
+                            width: 149px; border-radius: 7px;
+                            background: root.wifi-ntp-sync ? Theme.accent-soft : Theme.card-bg;
+                            border-width: 1px; border-color: root.wifi-ntp-sync ? Theme.accent : Theme.card-border;
+                            TouchArea { clicked => { root.wifi-ntp-sync = !root.wifi-ntp-sync; } }
+                            Rectangle {
+                                x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
+                                background: root.wifi-ntp-sync ? Theme.good-green : #24324a;
+                                Text { text: root.wifi-ntp-sync ? "ON" : "OFF"; color: root.wifi-ntp-sync ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                            VerticalLayout {
+                                padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
+                                Text { text: "Wi-Fi NTP"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
+                                Text { text: I18n.wifi-ntp-sub; color: Theme.text-muted; font-size: 6.8px; }
+                            }
+                        }
+                    }
+
+                    // Sync Time Now from Saved Wi-Fi
+                    Rectangle {
+                        height: 28px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea {
+                            clicked => {
+                                if (root.wifi-on) {
+                                    root.manual-time-active = false;
+                                    root.wifi-sync-status = "Synced (" + root.wifi-ssid + ")";
+                                } else {
+                                    root.wifi-sync-status = "Turn on Wi-Fi first";
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: I18n.sync-wifi-time; color: Theme.text-primary; font-size: 9px; font-weight: 600; vertical-alignment: center; }
+                            Text {
+                                text: root.wifi-sync-status != "" ? root.wifi-sync-status : I18n.sync-now;
+                                color: root.wifi-on ? Theme.good-green : Theme.warn-amber;
+                                font-size: 8px; font-weight: 700; vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    // Timezone (opens fuzzy-search overlay)
+                    Rectangle {
+                        height: 30px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea {
+                            clicked => {
+                                root.tz-search = "";
+                                root.tz-picker-open = true;
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            VerticalLayout {
+                                alignment: center;
+                                Text { text: I18n.timezone; color: Theme.text-primary; font-size: 9px; font-weight: 600; }
+                                Text { text: root.timezone; color: Theme.accent; font-size: 7.5px; font-weight: 700; overflow: elide; }
+                            }
+                            Text { text: I18n.search-label + " ▾"; color: Theme.accent; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                        }
+                    }
+
+                    // Manual Time Override (opens manual date/time overlay)
+                    Rectangle {
+                        height: 30px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.manual-time-open = true; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            VerticalLayout {
+                                alignment: center;
+                                Text { text: I18n.manual-time; color: Theme.text-primary; font-size: 9px; font-weight: 600; }
+                                Text {
+                                    text: root.manual-time-active ? (root.manual-date-input + " " + root.manual-time-input + " (Override)") : I18n.auto-clock-sub;
+                                    color: root.manual-time-active ? Theme.mention-gold : Theme.text-muted;
+                                    font-size: 7.5px;
+                                }
+                            }
+                            Text { text: I18n.set-label + " ›"; color: Theme.accent; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 28px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.lang-picker-open = true; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: I18n.language-label; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                            Text { text: I18n.lang + " ▾"; color: Theme.accent; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                        }
+                    }
+                }
+
+                // =============================================================
+                // PAGE: BATTERY & DEVICE (T-Deck Plus)
+                // =============================================================
+                if root.active-page == "battery" : VerticalLayout {
+                    spacing: 5px;
+
+                    // Display Brightness (AW9364 16-step)
+                    Rectangle {
+                        height: 28px; border-radius: 7px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 6px; alignment: space-between;
+                            Text { text: "Backlight (AW9364)"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                            HorizontalLayout {
+                                spacing: 4px; y: 5px; height: 18px;
+                                Rectangle {
+                                    width: 22px; border-radius: 4px; background: #14223a;
+                                    TouchArea { clicked => { root.brightness = max(1, root.brightness - 2); root.brightness-changed(root.brightness); } }
+                                    Text { text: "−"; color: Theme.text-primary; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                                Text { text: root.brightness + "/16"; color: Theme.accent; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                                Rectangle {
+                                    width: 22px; border-radius: 4px; background: #14223a;
+                                    TouchArea { clicked => { root.brightness = min(16, root.brightness + 2); root.brightness-changed(root.brightness); } }
+                                    Text { text: "+"; color: Theme.text-primary; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                            }
+                        }
+                    }
+
+                    // Keyboard Backlight (I2C 0x55)
+                    Rectangle {
+                        height: 28px; border-radius: 7px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.cycle-kb-light(); } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Q10 Keyboard Backlight"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                            Text { text: root.kb-light-label; color: Theme.accent; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                        }
+                    }
+
+                    // Battery Saver
+                    Rectangle {
+                        height: 28px; border-radius: 7px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.battery-saver = !root.battery-saver; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "Battery Saver Mode"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; ToggleSwitch { checked: root.battery-saver; } }
+                        }
+                    }
+
+                    // Calibrate Battery as Full (100% ADC reference)
+                    Rectangle {
+                        height: 30px; border-radius: 7px;
+                        background: root.battery-calibrated ? Theme.accent-soft : Theme.card-bg;
+                        border-width: 1px;
+                        border-color: root.battery-calibrated ? Theme.good-green : Theme.card-border;
+                        TouchArea { clicked => { root.battery-calibrated = true; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            VerticalLayout {
+                                alignment: center;
+                                Text { text: "Calibrate as Full (100%)"; color: Theme.text-primary; font-size: 9px; font-weight: 600; }
+                                Text {
+                                    text: root.battery-calibrated ? "Current ADC saved as 100% full" : "Tap when fully charged on USB";
+                                    color: root.battery-calibrated ? Theme.good-green : Theme.text-muted;
+                                    font-size: 7px;
+                                }
+                            }
+                            Text {
+                                text: root.battery-calibrated ? "✓ Calibrated" : "Calibrate";
+                                color: root.battery-calibrated ? Theme.good-green : Theme.accent;
+                                font-size: 8.5px; font-weight: 700; vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    // Hardware & Firmware Info Card
+                    Rectangle {
+                        height: 46px; border-radius: 7px; background: #0c1424;
+                        border-width: 1px; border-color: Theme.card-border;
+                        VerticalLayout {
+                            padding: 7px; spacing: 2px; alignment: center;
+                            Text { text: "Metis Mesh OS v0.1.0 • T-Deck Plus"; color: Theme.text-primary; font-size: 9px; font-weight: 700; }
+                            Text { text: "ESP32-S3FN16R8 • 16MB Flash • 8MB PSRAM"; color: Theme.text-secondary; font-size: 8px; }
+                            Text { text: "SD: /sd/maps/ (RGB565 .pack) • SX1262 TCXO"; color: Theme.text-muted; font-size: 7.5px; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // SHARE IDENTITY QR CODE OVERLAY
+    // =========================================================================
+    if root.qr-open : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        background: #050a14d8;
+        TouchArea { clicked => { root.qr-open = false; } }
+
+        Rectangle {
+            x: 42px;
+            y: 12px;
+            width: 236px;
+            height: 192px;
+            border-radius: 10px;
+            background: #0d1a2e;
+            border-width: 1px;
+            border-color: Theme.accent;
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 8px;
+                spacing: 5px;
+                alignment: center;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: "Share Contact QR"; color: Theme.text-primary; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                    Rectangle {
+                        width: 20px; height: 16px; border-radius: 4px; background: #1c2d4a;
+                        TouchArea { clicked => { root.qr-open = false; } }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                // High-contrast White QR Code Card (scannable finder + data matrix placeholder)
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 112px;
+                        height: 112px;
+                        border-radius: 6px;
+                        background: #ffffff;
+
+                        // Top-Left Finder Pattern
+                        Rectangle { x: 8px; y: 8px; width: 28px; height: 28px; border-width: 4px; border-color: #090e18; background: transparent;
+                            Rectangle { x: 8px; y: 8px; width: 12px; height: 12px; background: #090e18; }
+                        }
+                        // Top-Right Finder Pattern
+                        Rectangle { x: 76px; y: 8px; width: 28px; height: 28px; border-width: 4px; border-color: #090e18; background: transparent;
+                            Rectangle { x: 8px; y: 8px; width: 12px; height: 12px; background: #090e18; }
+                        }
+                        // Bottom-Left Finder Pattern
+                        Rectangle { x: 8px; y: 76px; width: 28px; height: 28px; border-width: 4px; border-color: #090e18; background: transparent;
+                            Rectangle { x: 8px; y: 8px; width: 12px; height: 12px; background: #090e18; }
+                        }
+                        // Center & Data Modules
+                        Rectangle { x: 44px; y: 12px; width: 8px; height: 8px; background: #090e18; }
+                        Rectangle { x: 58px; y: 12px; width: 8px; height: 16px; background: #090e18; }
+                        Rectangle { x: 44px; y: 28px; width: 16px; height: 8px; background: #090e18; }
+                        Rectangle { x: 12px; y: 44px; width: 16px; height: 8px; background: #090e18; }
+                        Rectangle { x: 36px; y: 44px; width: 8px; height: 16px; background: #090e18; }
+                        Rectangle { x: 52px; y: 44px; width: 16px; height: 16px; background: #090e18; }
+                        Rectangle { x: 76px; y: 44px; width: 8px; height: 8px; background: #090e18; }
+                        Rectangle { x: 92px; y: 44px; width: 12px; height: 16px; background: #090e18; }
+                        Rectangle { x: 12px; y: 60px; width: 8px; height: 8px; background: #090e18; }
+                        Rectangle { x: 28px; y: 60px; width: 16px; height: 8px; background: #090e18; }
+                        Rectangle { x: 60px; y: 64px; width: 8px; height: 16px; background: #090e18; }
+                        Rectangle { x: 76px; y: 60px; width: 16px; height: 8px; background: #090e18; }
+                        Rectangle { x: 44px; y: 76px; width: 8px; height: 24px; background: #090e18; }
+                        Rectangle { x: 60px; y: 88px; width: 16px; height: 8px; background: #090e18; }
+                        Rectangle { x: 84px; y: 76px; width: 16px; height: 16px; background: #090e18; }
+                        Rectangle { x: 76px; y: 96px; width: 24px; height: 8px; background: #090e18; }
+                    }
+                }
+
+                Text {
+                    text: root.node-name;
+                    color: Theme.text-primary;
+                    font-size: 10px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+
+                Text {
+                    text: "meshcore://contact/" + root.node-name;
+                    color: Theme.accent;
+                    font-size: 8px;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // OVERLAY: COMMUNITY PRESETS DROPDOWN (Auto-populates override form)
+    // =========================================================================
+    if root.preset-open : Rectangle {
+        x: 0px; y: 0px; width: parent.width; height: parent.height;
+        background: #050a14d8;
+        TouchArea { clicked => { root.preset-open = false; } }
+
+        Rectangle {
+            x: 24px; y: 14px; width: 272px; height: 186px;
+            border-radius: 10px; background: #0d1a2e; border-width: 1px; border-color: Theme.accent;
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 8px; spacing: 5px;
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: "Community Presets"; color: Theme.text-primary; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                    Rectangle {
+                        width: 20px; height: 16px; border-radius: 4px; background: #1c2d4a;
+                        TouchArea { clicked => { root.preset-open = false; } }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                Flickable {
+                    vertical-stretch: 1;
+                    content-width: 256px;
+                    content-height: max(self.height, preset-list.preferred-height + 8px);
+
+                    preset-list := VerticalLayout {
+                        width: 256px;
+                        spacing: 4px;
+                        alignment: start;
+
+                        for p in [
+                            { name: "USA/Canada (Rec)", freq: "910.525", bw: "62.5", sf: "7", cr: "5", tx: "22" },
+                            { name: "SoCal (927.875)", freq: "927.875", bw: "62.5", sf: "7", cr: "5", tx: "22" },
+                            { name: "NorCal / Bay Area", freq: "910.525", bw: "62.5", sf: "7", cr: "5", tx: "22" },
+                            { name: "PNW / Cascadia", freq: "910.525", bw: "62.5", sf: "7", cr: "5", tx: "22" },
+                            { name: "USA/Canada (Long)", freq: "906.875", bw: "250.0", sf: "11", cr: "5", tx: "22" },
+                            { name: "EU/UK (Narrow)", freq: "869.618", bw: "62.5", sf: "8", cr: "8", tx: "14" },
+                            { name: "EU/UK (Long Range)", freq: "869.525", bw: "250.0", sf: "11", cr: "5", tx: "14" },
+                            { name: "EU/UK (Med Range)", freq: "869.525", bw: "250.0", sf: "10", cr: "5", tx: "14" },
+                            { name: "Australia (Rec)", freq: "915.800", bw: "250.0", sf: "10", cr: "5", tx: "22" },
+                            { name: "Australia (Victoria)", freq: "916.575", bw: "62.5", sf: "7", cr: "8", tx: "22" },
+                            { name: "Australia (NSW/QLD)", freq: "915.800", bw: "62.5", sf: "7", cr: "5", tx: "22" },
+                            { name: "New Zealand (Rec)", freq: "917.375", bw: "250.0", sf: "11", cr: "5", tx: "22" },
+                            { name: "New Zealand (Narrow)", freq: "917.375", bw: "62.5", sf: "7", cr: "5", tx: "22" },
+                            { name: "Czech Rep (Narrow)", freq: "869.432", bw: "62.5", sf: "7", cr: "5", tx: "14" },
+                            { name: "Switzerland", freq: "869.618", bw: "62.5", sf: "8", cr: "8", tx: "14" },
+                            { name: "Portugal 433", freq: "433.375", bw: "62.5", sf: "9", cr: "6", tx: "10" },
+                            { name: "Portugal 868", freq: "869.618", bw: "62.5", sf: "7", cr: "6", tx: "14" },
+                            { name: "Vietnam", freq: "920.250", bw: "250.0", sf: "11", cr: "5", tx: "22" }
+                        ] : Rectangle {
+                            height: 26px; border-radius: 6px;
+                            background: root.lora-preset == p.name ? #1e3a5f : #14223a;
+                            border-width: root.lora-preset == p.name ? 1px : 0px; border-color: Theme.accent;
+                            TouchArea {
+                                clicked => {
+                                    root.lora-preset = p.name;
+                                    root.freq-mhz = p.freq;
+                                    root.bw-khz = p.bw;
+                                    root.sf-val = p.sf;
+                                    root.cr-val = p.cr;
+                                    root.tx-dbm-str = p.tx;
+                                    root.preset-open = false;
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 8px; alignment: space-between;
+                                Text { text: p.name; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                                Text { text: p.freq + " • BW" + p.bw + " • SF" + p.sf; color: Theme.text-secondary; font-size: 7.5px; vertical-alignment: center; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // OVERLAY: LOCATION SHARE WHITELIST (Chosen Contacts)
+    // =========================================================================
+    if root.whitelist-open : Rectangle {
+        x: 0px; y: 0px; width: parent.width; height: parent.height;
+        background: #050a14d8;
+        TouchArea { clicked => { root.whitelist-open = false; } }
+
+        Rectangle {
+            x: 28px; y: 20px; width: 264px; height: 170px;
+            border-radius: 10px; background: #0d1a2e; border-width: 1px; border-color: Theme.accent;
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 8px; spacing: 5px;
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: "Location Share Whitelist"; color: Theme.text-primary; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                    Rectangle {
+                        width: 20px; height: 16px; border-radius: 4px; background: #1c2d4a;
+                        TouchArea { clicked => { root.whitelist-open = false; } }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                Rectangle {
+                    height: 26px; border-radius: 6px; background: #14223a;
+                    TouchArea { clicked => { root.wl-pineridge = !root.wl-pineridge; } }
+                    HorizontalLayout {
+                        padding-left: 8px; padding-right: 8px; alignment: space-between;
+                        Text { text: "🌲 PineRidge"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                        Text { text: root.wl-pineridge ? "✓ Allowed" : "Off"; color: root.wl-pineridge ? Theme.good-green : Theme.text-muted; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                    }
+                }
+                Rectangle {
+                    height: 26px; border-radius: 6px; background: #14223a;
+                    TouchArea { clicked => { root.wl-alexk = !root.wl-alexk; } }
+                    HorizontalLayout {
+                        padding-left: 8px; padding-right: 8px; alignment: space-between;
+                        Text { text: "⚡ AlexK"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                        Text { text: root.wl-alexk ? "✓ Allowed" : "Off"; color: root.wl-alexk ? Theme.good-green : Theme.text-muted; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                    }
+                }
+                Rectangle {
+                    height: 26px; border-radius: 6px; background: #14223a;
+                    TouchArea { clicked => { root.wl-summitr1 = !root.wl-summitr1; } }
+                    HorizontalLayout {
+                        padding-left: 8px; padding-right: 8px; alignment: space-between;
+                        Text { text: "🏔 SummitR1"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                        Text { text: root.wl-summitr1 ? "✓ Allowed" : "Off"; color: root.wl-summitr1 ? Theme.good-green : Theme.text-muted; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                    }
+                }
+                Rectangle {
+                    height: 26px; border-radius: 6px; background: #14223a;
+                    TouchArea { clicked => { root.wl-novamesh = !root.wl-novamesh; } }
+                    HorizontalLayout {
+                        padding-left: 8px; padding-right: 8px; alignment: space-between;
+                        Text { text: "🛰 NovaMesh"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                        Text { text: root.wl-novamesh ? "✓ Allowed" : "Off"; color: root.wl-novamesh ? Theme.good-green : Theme.text-muted; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // OVERLAY: KNOWN REGIONS (Scan or Add #region)
+    // =========================================================================
+    if root.regions-open : Rectangle {
+        x: 0px; y: 0px; width: parent.width; height: parent.height;
+        background: #050a14d8;
+        TouchArea { clicked => { root.regions-open = false; } }
+
+        Rectangle {
+            x: 24px; y: 14px; width: 272px; height: 186px;
+            border-radius: 10px; background: #0d1a2e; border-width: 1px; border-color: Theme.accent;
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 8px; spacing: 5px;
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: "Known Regions"; color: Theme.text-primary; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        Rectangle {
+                            width: 56px; height: 16px; border-radius: 4px; background: #1e3a5f; border-width: 1px; border-color: Theme.accent;
+                            TouchArea { clicked => { root.scanning-regions = !root.scanning-regions; } }
+                            Text { text: root.scanning-regions ? "Scanning…" : "Scan RF"; color: Theme.accent; font-size: 8px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        }
+                        Rectangle {
+                            width: 20px; height: 16px; border-radius: 4px; background: #1c2d4a;
+                            TouchArea { clicked => { root.regions-open = false; } }
+                            Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                        }
+                    }
+                }
+
+                // Add custom #region
+                HorizontalLayout {
+                    height: 22px; spacing: 4px;
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 5px; background: #08101e; border-width: 1px; border-color: Theme.card-border;
+                        TextInput { x: 5px; y: 1px; width: parent.width - 10px; height: parent.height - 2px; text <=> root.new-region-input; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                        if root.new-region-input == "" : Text { x: 5px; text: "Add #region tag…"; color: Theme.text-muted; font-size: 8.5px; vertical-alignment: center; }
+                    }
+                    Rectangle {
+                        width: 42px; border-radius: 5px; background: Theme.good-green;
+                        TouchArea {
+                            clicked => {
+                                if (root.new-region-input != "") {
+                                    root.region-scope = root.new-region-input;
+                                    root.new-region-input = "";
+                                    root.regions-open = false;
+                                }
+                            }
+                        }
+                        Text { text: "+ Add"; color: #051610; font-size: 8.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                for reg in ["#US-West", "#Sierra", "#BayArea", "#NorCal", ""] : Rectangle {
+                    height: 22px; border-radius: 5px;
+                    background: root.region-scope == reg ? #1e3a5f : #14223a;
+                    TouchArea {
+                        clicked => {
+                            root.region-scope = reg;
+                            root.regions-open = false;
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 8px; padding-right: 8px; alignment: space-between;
+                        Text { text: reg == "" ? "(None — Global)" : reg; color: Theme.text-primary; font-size: 9px; font-weight: 600; vertical-alignment: center; }
+                        if root.region-scope == reg : Text { text: "✓ Active"; color: Theme.good-green; font-size: 8px; font-weight: 700; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // OVERLAY: AUTO ADVERT (Send Now + Re-Advertise Interval)
+    // =========================================================================
+    if root.advert-open : Rectangle {
+        x: 0px; y: 0px; width: parent.width; height: parent.height;
+        background: #050a14d8;
+        TouchArea { clicked => { root.advert-open = false; } }
+
+        Rectangle {
+            x: 24px; y: 24px; width: 272px; height: 162px;
+            border-radius: 10px; background: #0d1a2e; border-width: 1px; border-color: Theme.accent;
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 8px; spacing: 6px;
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: "Auto Advert"; color: Theme.text-primary; font-size: 10.5px; font-weight: 700; vertical-alignment: center; }
+                    Rectangle {
+                        width: 20px; height: 16px; border-radius: 4px; background: #1c2d4a;
+                        TouchArea { clicked => { root.advert-open = false; } }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                // Send Advert Now Button
+                Rectangle {
+                    height: 28px; border-radius: 6px;
+                    background: root.advert-sent-flash ? Theme.good-green : Theme.accent;
+                    TouchArea { clicked => { root.advert-sent-flash = true; } }
+                    Text {
+                        text: root.advert-sent-flash ? "✓ Advert Broadcast Sent!" : "📡 Send Advert Now";
+                        color: #090e18; font-size: 9.5px; font-weight: 700;
+                        horizontal-alignment: center; vertical-alignment: center;
+                    }
+                }
+
+                Text { text: "Re-Advertise Interval"; color: Theme.text-secondary; font-size: 8.5px; font-weight: 700; }
+
+                HorizontalLayout {
+                    height: 26px; spacing: 4px;
+                    for iv in ["Off", "15m", "30m", "1h"] : Rectangle {
+                        horizontal-stretch: 1; border-radius: 5px;
+                        background: root.advert-interval == iv ? #1e3a5f : #14223a;
+                        border-width: root.advert-interval == iv ? 1px : 0px; border-color: Theme.accent;
+                        TouchArea { clicked => { root.advert-interval = iv; } }
+                        Text { text: iv; color: root.advert-interval == iv ? Theme.accent : Theme.text-primary; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                HorizontalLayout {
+                    height: 26px; spacing: 4px;
+                    for iv in ["3h", "6h", "12h", "24h"] : Rectangle {
+                        horizontal-stretch: 1; border-radius: 5px;
+                        background: root.advert-interval == iv ? #1e3a5f : #14223a;
+                        border-width: root.advert-interval == iv ? 1px : 0px; border-color: Theme.accent;
+                        TouchArea { clicked => { root.advert-interval = iv; } }
+                        Text { text: iv; color: root.advert-interval == iv ? Theme.accent : Theme.text-primary; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // OVERLAY: WI-FI SCANNER & PASSPHRASE CONNECT
+    // =========================================================================
+    if root.wifi-scan-open : Rectangle {
+        x: 0px; y: 0px; width: parent.width; height: parent.height;
+        background: #050a14d8;
+        TouchArea { clicked => { root.wifi-scan-open = false; } }
+
+        Rectangle {
+            x: 22px; y: 14px; width: 276px; height: 186px;
+            border-radius: 10px; background: #0d1a2e; border-width: 1px; border-color: Theme.accent;
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 8px; spacing: 5px;
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text {
+                        text: root.wifi-selected-ssid == "" ? "Wi-Fi Networks (2.4 GHz)" : ("Connect: " + root.wifi-selected-ssid);
+                        color: Theme.text-primary; font-size: 10px; font-weight: 700; vertical-alignment: center;
+                    }
+                    Rectangle {
+                        width: 20px; height: 16px; border-radius: 4px; background: #1c2d4a;
+                        TouchArea { clicked => { root.wifi-scan-open = false; } }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                // Step 1: Pick a scanned Wi-Fi network
+                if root.wifi-selected-ssid == "" : VerticalLayout {
+                    spacing: 4px;
+                    for ap in [
+                        { ssid: "MeshHome-2.4G", rssi: "-54 dBm" },
+                        { ssid: "Phone-Hotspot", rssi: "-61 dBm" },
+                        { ssid: "TrailCamp-AP", rssi: "-68 dBm" },
+                        { ssid: "Starlink-Mini", rssi: "-72 dBm" }
+                    ] : Rectangle {
+                        height: 28px; border-radius: 6px;
+                        background: root.wifi-ssid == ap.ssid ? #1e3a5f : #14223a;
+                        border-width: root.wifi-ssid == ap.ssid ? 1px : 0px; border-color: Theme.good-green;
+                        TouchArea {
+                            clicked => {
+                                root.wifi-selected-ssid = ap.ssid;
+                                root.wifi-passphrase = "";
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "🔒 " + ap.ssid; color: Theme.text-primary; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: ap.rssi; color: Theme.good-green; font-size: 8px; vertical-alignment: center; }
+                        }
+                    }
+                }
+
+                // Step 2: Enter Wi-Fi Passphrase
+                if root.wifi-selected-ssid != "" : VerticalLayout {
+                    spacing: 8px;
+                    Text { text: "Enter WPA2/WPA3 Passphrase:"; color: Theme.text-secondary; font-size: 8.5px; }
+                    Rectangle {
+                        height: 26px; border-radius: 6px; background: #08101e; border-width: 1px; border-color: Theme.card-border;
+                        TextInput {
+                            x: 6px; y: 2px; width: parent.width - 12px; height: parent.height - 4px;
+                            text <=> root.wifi-passphrase;
+                            input-type: InputType.password;
+                            color: Theme.text-primary; font-size: 10px; vertical-alignment: center;
+                        }
+                        if root.wifi-passphrase == "" : Text { x: 6px; text: "Passphrase…"; color: Theme.text-muted; font-size: 9.5px; vertical-alignment: center; }
+                    }
+                    HorizontalLayout {
+                        height: 26px; spacing: 6px;
+                        Rectangle {
+                            horizontal-stretch: 1; border-radius: 6px; background: #1c2d4a;
+                            TouchArea { clicked => { root.wifi-selected-ssid = ""; } }
+                            Text { text: "Back"; color: Theme.text-secondary; font-size: 9.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1; border-radius: 6px; background: Theme.good-green;
+                            TouchArea {
+                                clicked => {
+                                    root.wifi-ssid = root.wifi-selected-ssid;
+                                    root.wifi-selected-ssid = "";
+                                    root.wifi-passphrase = "";
+                                    root.wifi-scan-open = false;
+                                }
+                            }
+                            Text { text: "Connect"; color: #051610; font-size: 9.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // OVERLAY: BLUETOOTH LE SCANNER & PIN PAIRING
+    // =========================================================================
+    if root.bt-scan-open : Rectangle {
+        x: 0px; y: 0px; width: parent.width; height: parent.height;
+        background: #050a14d8;
+        TouchArea { clicked => { root.bt-scan-open = false; } }
+
+        Rectangle {
+            x: 22px; y: 14px; width: 276px; height: 186px;
+            border-radius: 10px; background: #0d1a2e; border-width: 1px; border-color: Theme.accent;
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 8px; spacing: 5px;
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text {
+                        text: root.bt-selected-device == "" ? "Bluetooth LE Devices" : ("Pair: " + root.bt-selected-device);
+                        color: Theme.text-primary; font-size: 10px; font-weight: 700; vertical-alignment: center;
+                    }
+                    Rectangle {
+                        width: 20px; height: 16px; border-radius: 4px; background: #1c2d4a;
+                        TouchArea { clicked => { root.bt-scan-open = false; } }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                // Step 1: Pick a scanned BLE device
+                if root.bt-selected-device == "" : VerticalLayout {
+                    spacing: 4px;
+                    for dev in [
+                        { name: "iPhone-16 (MeshCore)", rssi: "-49 dBm" },
+                        { name: "Pixel-9 (Companion)", rssi: "-58 dBm" },
+                        { name: "Garmin-inReach", rssi: "-66 dBm" },
+                        { name: "BT-Speaker-Mini", rssi: "-71 dBm" }
+                    ] : Rectangle {
+                        height: 28px; border-radius: 6px;
+                        background: root.bt-paired-device == dev.name ? #1e3a5f : #14223a;
+                        border-width: root.bt-paired-device == dev.name ? 1px : 0px; border-color: Theme.accent;
+                        TouchArea {
+                            clicked => {
+                                root.bt-selected-device = dev.name;
+                                root.bt-pin-input = "";
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: dev.name; color: Theme.text-primary; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: dev.rssi; color: Theme.accent; font-size: 8px; vertical-alignment: center; }
+                        }
+                    }
+                }
+
+                // Step 2: Enter 6-Digit Pairing PIN
+                if root.bt-selected-device != "" : VerticalLayout {
+                    spacing: 8px;
+                    Text { text: "Enter 6-Digit Pairing PIN (default 123456):"; color: Theme.text-secondary; font-size: 8.5px; }
+                    Rectangle {
+                        height: 26px; border-radius: 6px; background: #08101e; border-width: 1px; border-color: Theme.card-border;
+                        TextInput {
+                            x: 6px; y: 2px; width: parent.width - 12px; height: parent.height - 4px;
+                            text <=> root.bt-pin-input;
+                            color: Theme.accent; font-size: 10.5px; font-weight: 700; vertical-alignment: center;
+                        }
+                        if root.bt-pin-input == "" : Text { x: 6px; text: "123456"; color: Theme.text-muted; font-size: 9.5px; vertical-alignment: center; }
+                    }
+                    HorizontalLayout {
+                        height: 26px; spacing: 6px;
+                        Rectangle {
+                            horizontal-stretch: 1; border-radius: 6px; background: #1c2d4a;
+                            TouchArea { clicked => { root.bt-selected-device = ""; } }
+                            Text { text: "Back"; color: Theme.text-secondary; font-size: 9.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1; border-radius: 6px; background: Theme.accent;
+                            TouchArea {
+                                clicked => {
+                                    root.bt-paired-device = root.bt-selected-device;
+                                    root.bt-selected-device = "";
+                                    root.bt-pin-input = "";
+                                    root.bt-scan-open = false;
+                                }
+                            }
+                            Text { text: "Pair"; color: #090e18; font-size: 9.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // OVERLAY: SD CARD WALLPAPER IMAGE PICKER
+    // =========================================================================
+    if root.bg-image-picker-open : Rectangle {
+        x: 0px; y: 0px; width: 320px; height: Theme.full-viewport-h;
+        background: #040812cc;
+        TouchArea { clicked => { root.bg-image-picker-open = false; } }
+
+        Rectangle {
+            x: 16px; y: 12px; width: 288px; height: 192px;
+            border-radius: 10px; background: Theme.drawer-bg;
+            border-width: 1.5px; border-color: Theme.accent;
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 8px; spacing: 5px;
+                HorizontalLayout {
+                    height: 18px; alignment: space-between;
+                    Text { text: "Select Wallpaper (SD Card)"; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; vertical-alignment: center; }
+                    Rectangle {
+                        width: 20px; height: 16px; border-radius: 4px; background: Theme.bg-mid;
+                        TouchArea { clicked => { root.bg-image-picker-open = false; } }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+                Text { text: "/sd/wallpapers/ (320×240 PNG / BMP)"; color: Theme.text-muted; font-size: 7.5px; }
+
+                Flickable {
+                    vertical-stretch: 1;
+                    content-width: 272px;
+                    content-height: max(self.height, sd-img-list.preferred-height + 4px);
+                    sd-img-list := VerticalLayout {
+                        width: 272px; spacing: 4px;
+                        for wp in [
+                            { name: "Topo Ridge",  file: "topo_ridge.png",  size: "42 KB" },
+                            { name: "Alpine Mesh", file: "alpine_mesh.png", size: "58 KB" },
+                            { name: "Deep Orbit",  file: "deep_orbit.png",  size: "39 KB" },
+                            { name: "Sierra Dusk", file: "sierra_dusk.bmp", size: "150 KB" },
+                        ] : Rectangle {
+                            height: 28px; border-radius: 6px;
+                            background: Theme.bg-image-name == wp.name ? Theme.accent-soft : Theme.card-bg;
+                            border-width: 1px;
+                            border-color: Theme.bg-image-name == wp.name ? Theme.accent : Theme.card-border;
+                            TouchArea {
+                                clicked => {
+                                    Theme.bg-mode = "Image";
+                                    Theme.bg-image-name = wp.name;
+                                    root.bg-image-picker-open = false;
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 8px; alignment: space-between;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Text { text: wp.name; color: Theme.bg-image-name == wp.name ? Theme.accent : Theme.text-primary; font-size: 8.5px; font-weight: 700; }
+                                    Text { text: wp.file; color: Theme.text-muted; font-size: 7px; }
+                                }
+                                Text { text: wp.size; color: Theme.text-secondary; font-size: 7.5px; vertical-alignment: center; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // OVERLAY: PIN SETUP TO UNLOCK
+    // =========================================================================
+    if root.pin-setup-open : Rectangle {
+        x: 0px; y: 0px; width: 320px; height: Theme.full-viewport-h;
+        background: #040812cc;
+        TouchArea { clicked => { root.pin-setup-open = false; } }
+
+        Rectangle {
+            x: 24px; y: 18px; width: 272px; height: 180px;
+            border-radius: 10px; background: Theme.drawer-bg;
+            border-width: 1.5px; border-color: Theme.accent;
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 10px; spacing: 6px;
+                HorizontalLayout {
+                    height: 18px; alignment: space-between;
+                    Text { text: "Setup Unlock PIN"; color: Theme.text-primary; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                    Rectangle {
+                        width: 20px; height: 16px; border-radius: 4px; background: Theme.bg-mid;
+                        TouchArea { clicked => { root.pin-setup-open = false; } }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                Text { text: "New PIN (4–6 digits)"; color: Theme.text-secondary; font-size: 8px; font-weight: 600; }
+                Rectangle {
+                    height: 24px; border-radius: 5px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
+                    TextInput {
+                        x: 6px; y: 2px; width: parent.width - 12px; height: parent.height - 4px;
+                        text <=> root.pin-entry-1; input-type: InputType.password;
+                        color: Theme.text-primary; font-size: 10px; vertical-alignment: center;
+                    }
+                    if root.pin-entry-1 == "" : Text { x: 6px; text: "Enter PIN…"; color: Theme.text-muted; font-size: 8.5px; vertical-alignment: center; }
+                }
+
+                Text { text: "Confirm PIN"; color: Theme.text-secondary; font-size: 8px; font-weight: 600; }
+                Rectangle {
+                    height: 24px; border-radius: 5px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
+                    TextInput {
+                        x: 6px; y: 2px; width: parent.width - 12px; height: parent.height - 4px;
+                        text <=> root.pin-entry-2; input-type: InputType.password;
+                        color: Theme.text-primary; font-size: 10px; vertical-alignment: center;
+                    }
+                    if root.pin-entry-2 == "" : Text { x: 6px; text: "Re-enter PIN…"; color: Theme.text-muted; font-size: 8.5px; vertical-alignment: center; }
+                }
+
+                if root.pin-error != "" : Text {
+                    text: root.pin-error;
+                    color: Theme.unread-red;
+                    font-size: 8px;
+                    font-weight: 700;
+                }
+
+                HorizontalLayout {
+                    height: 24px; spacing: 6px;
+                    if root.unlock-pin != "" : Rectangle {
+                        width: 68px; border-radius: 6px; background: #2d141b; border-width: 1px; border-color: Theme.danger-red;
+                        TouchArea {
+                            clicked => {
+                                root.unlock-pin = "";
+                                root.pin-lock-enabled = false;
+                                root.pin-setup-open = false;
+                            }
+                        }
+                        Text { text: "Clear PIN"; color: Theme.unread-red; font-size: 8.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px; background: Theme.accent;
+                        TouchArea {
+                            clicked => {
+                                if (root.pin-entry-1 == "") {
+                                    root.pin-error = "Please enter a PIN.";
+                                } else if (root.pin-entry-1 != root.pin-entry-2) {
+                                    root.pin-error = "PINs do not match.";
+                                } else {
+                                    root.unlock-pin = root.pin-entry-1;
+                                    root.pin-lock-enabled = true;
+                                    root.pin-error = "";
+                                    root.pin-setup-open = false;
+                                }
+                            }
+                        }
+                        Text { text: "Save PIN"; color: #090e18; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // OVERLAY: TIMEZONE PICKER WITH FUZZY SEARCH
+    // =========================================================================
+    if root.tz-picker-open : Rectangle {
+        x: 0px; y: 0px; width: 320px; height: Theme.full-viewport-h;
+        background: #040812cc;
+        TouchArea { clicked => { root.tz-picker-open = false; } }
+
+        Rectangle {
+            x: 12px; y: 8px; width: 296px; height: 200px;
+            border-radius: 10px; background: Theme.drawer-bg;
+            border-width: 1.5px; border-color: Theme.accent;
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 8px; spacing: 5px;
+                HorizontalLayout {
+                    height: 18px; alignment: space-between;
+                    Text { text: "Select Timezone"; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; vertical-alignment: center; }
+                    Rectangle {
+                        width: 20px; height: 16px; border-radius: 4px; background: Theme.bg-mid;
+                        TouchArea { clicked => { root.tz-picker-open = false; } }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                // Fuzzy Search Box
+                Rectangle {
+                    height: 22px; border-radius: 5px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
+                    TextInput {
+                        x: 6px; y: 1px; width: parent.width - 12px; height: parent.height - 2px;
+                        text <=> root.tz-search; color: Theme.text-primary; font-size: 9px; vertical-alignment: center;
+                    }
+                    if root.tz-search == "" : Text { x: 6px; text: "Search timezone (e.g. PST, UTC, Tokyo, NY)…"; color: Theme.text-muted; font-size: 8px; vertical-alignment: center; }
+                }
+
+                Flickable {
+                    vertical-stretch: 1;
+                    content-width: 280px;
+                    content-height: max(self.height, tz-list.preferred-height + 4px);
+                    tz-list := VerticalLayout {
+                        width: 280px; spacing: 3px;
+                        for tz in [
+                            { label: "America/Los_Angeles (UTC-8)", tag: "pst pacific la california los angeles -8" },
+                            { label: "America/Denver (UTC-7)",      tag: "mst mountain denver phoenix -7" },
+                            { label: "America/Chicago (UTC-6)",     tag: "cst central chicago dallas -6" },
+                            { label: "America/New_York (UTC-5)",    tag: "est eastern ny new york miami -5" },
+                            { label: "America/Anchorage (UTC-9)",   tag: "akst alaska anchorage -9" },
+                            { label: "Pacific/Honolulu (UTC-10)",   tag: "hst hawaii honolulu -10" },
+                            { label: "UTC / GMT (UTC+0)",           tag: "utc gmt zulu 0" },
+                            { label: "Europe/London (UTC+0)",       tag: "uk london bst gmt 0" },
+                            { label: "Europe/Berlin (UTC+1)",       tag: "cet berlin paris europe +1" },
+                            { label: "Europe/Athens (UTC+2)",       tag: "eet athens helsinki +2" },
+                            { label: "Asia/Dubai (UTC+4)",          tag: "gst dubai +4" },
+                            { label: "Asia/Kolkata (UTC+5:30)",     tag: "ist india kolkata +5" },
+                            { label: "Asia/Tokyo (UTC+9)",          tag: "jst tokyo japan +9" },
+                            { label: "Australia/Sydney (UTC+10)",   tag: "aest sydney australia +10" },
+                            { label: "Pacific/Auckland (UTC+12)",   tag: "nzst auckland new zealand +12" },
+                        ] : Rectangle {
+                            visible: root.tz-search == ""
+                                || root.tz-matches(tz.label + " " + tz.tag, root.tz-search);
+                            height: self.visible ? 24px : 0px;
+                            border-radius: 5px;
+                            background: root.timezone == tz.label ? Theme.accent-soft : Theme.card-bg;
+                            border-width: self.visible ? 1px : 0px;
+                            border-color: root.timezone == tz.label ? Theme.accent : Theme.card-border;
+                            TouchArea {
+                                clicked => {
+                                    root.timezone = tz.label;
+                                    root.tz-picker-open = false;
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 7px; padding-right: 7px; alignment: space-between;
+                                Text {
+                                    text: tz.label;
+                                    color: root.timezone == tz.label ? Theme.accent : Theme.text-primary;
+                                    font-size: 8.5px; font-weight: root.timezone == tz.label ? 700 : 500;
+                                    vertical-alignment: center;
+                                }
+                                if root.timezone == tz.label : Text { text: "✓"; color: Theme.accent; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // OVERLAY: MANUAL TIME OVERRIDE
+    // =========================================================================
+    if root.manual-time-open : Rectangle {
+        x: 0px; y: 0px; width: 320px; height: Theme.full-viewport-h;
+        background: #040812cc;
+        TouchArea { clicked => { root.manual-time-open = false; } }
+
+        Rectangle {
+            x: 24px; y: 20px; width: 272px; height: 174px;
+            border-radius: 10px; background: Theme.drawer-bg;
+            border-width: 1.5px; border-color: Theme.accent;
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 10px; spacing: 6px;
+                HorizontalLayout {
+                    height: 18px; alignment: space-between;
+                    Text { text: "Manual Time Override"; color: Theme.text-primary; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                    Rectangle {
+                        width: 20px; height: 16px; border-radius: 4px; background: Theme.bg-mid;
+                        TouchArea { clicked => { root.manual-time-open = false; } }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                Text { text: "Date (YYYY-MM-DD)"; color: Theme.text-secondary; font-size: 8px; font-weight: 600; }
+                Rectangle {
+                    height: 24px; border-radius: 5px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
+                    TextInput {
+                        x: 6px; y: 2px; width: parent.width - 12px; height: parent.height - 4px;
+                        text <=> root.manual-date-input;
+                        color: Theme.text-primary; font-size: 9.5px; vertical-alignment: center;
+                    }
+                }
+
+                Text { text: "Time (HH:MM 24h)"; color: Theme.text-secondary; font-size: 8px; font-weight: 600; }
+                Rectangle {
+                    height: 24px; border-radius: 5px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
+                    TextInput {
+                        x: 6px; y: 2px; width: parent.width - 12px; height: parent.height - 4px;
+                        text <=> root.manual-time-input;
+                        color: Theme.text-primary; font-size: 9.5px; vertical-alignment: center;
+                    }
+                }
+
+                HorizontalLayout {
+                    height: 24px; spacing: 6px;
+                    Rectangle {
+                        width: 78px; border-radius: 6px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea {
+                            clicked => {
+                                root.manual-time-active = false;
+                                root.manual-time-open = false;
+                            }
+                        }
+                        Text { text: "Auto Sync"; color: Theme.text-secondary; font-size: 8.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px; background: Theme.accent;
+                        TouchArea {
+                            clicked => {
+                                root.manual-time-active = true;
+                                root.gnss-time-sync = false;
+                                root.manual-time-open = false;
+                            }
+                        }
+                        Text { text: "Apply Override"; color: #090e18; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // OVERLAY: LANGUAGE PICKER (LIVE OS-WIDE LOCALIZATION)
+    // =========================================================================
+    if root.lang-picker-open : Rectangle {
+        x: 0px; y: 0px; width: 320px; height: Theme.full-viewport-h;
+        background: #040812cc;
+        TouchArea { clicked => { root.lang-picker-open = false; } }
+
+        Rectangle {
+            x: 24px; y: 20px; width: 272px; height: 174px;
+            border-radius: 10px; background: Theme.drawer-bg;
+            border-width: 1.5px; border-color: Theme.accent;
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 8px; spacing: 5px;
+                HorizontalLayout {
+                    height: 18px; alignment: space-between;
+                    Text { text: I18n.select-language; color: Theme.text-primary; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                    Rectangle {
+                        width: 20px; height: 16px; border-radius: 4px; background: Theme.bg-mid;
+                        TouchArea { clicked => { root.lang-picker-open = false; } }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                for opt in [
+                    { name: "English (US)", native: "English — United States" },
+                    { name: "Español",      native: "Español — España / LATAM" },
+                    { name: "Deutsch",      native: "Deutsch — Deutschland" },
+                    { name: "Français",     native: "Français — France" },
+                ] : Rectangle {
+                    height: 29px; border-radius: 6px;
+                    background: I18n.lang == opt.name ? Theme.accent-soft : Theme.card-bg;
+                    border-width: 1px;
+                    border-color: I18n.lang == opt.name ? Theme.accent : Theme.card-border;
+                    TouchArea {
+                        clicked => {
+                            I18n.lang = opt.name;
+                            root.language = opt.name;
+                            root.lang-picker-open = false;
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 8px; padding-right: 8px; alignment: space-between;
+                        VerticalLayout {
+                            alignment: center;
+                            Text { text: opt.name; color: I18n.lang == opt.name ? Theme.accent : Theme.text-primary; font-size: 9px; font-weight: 700; }
+                            Text { text: opt.native; color: Theme.text-muted; font-size: 7px; }
+                        }
+                        if I18n.lang == opt.name : Text { text: "✓"; color: Theme.accent; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+    }
+}
