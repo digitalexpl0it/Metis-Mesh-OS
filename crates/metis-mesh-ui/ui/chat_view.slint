@@ -1,7 +1,7 @@
 import { Theme } from "theme.slint";
 import { I18n } from "i18n.slint";
 import { ConversationItem, MessageItem, RxHeardEntry } from "types.slint";
-import { AvatarBadge } from "components.slint";
+import { AvatarBadge, PillToggleCard } from "components.slint";
 
 component ConversationRow inherits Rectangle {
     in property <ConversationItem> item;
@@ -166,6 +166,7 @@ export component ChatView inherits Rectangle {
     in property <string> open-conversation-scope: "";
     in-out property <int> delete-armed-id: -1;
     in-out property <string> composer-text: "";
+    property <int> composer-focus-seq: 0;
     in-out property <bool> auto-scroll: true;
     property <int> last-msg-count: -1;
     property <int> last-conv-id: -1;
@@ -177,6 +178,19 @@ export component ChatView inherits Rectangle {
     property <bool> emoji-picker-open: false;
     property <bool> attach-menu-open: false;
     property <bool> msg-menu-open: false;
+    property <bool> conv-settings-open: false;
+    property <bool> region-scope-open: false;
+    property <bool> share-secret-open: false;
+    property <bool> secret-copied: false;
+    property <bool> mark-read-done: false;
+    property <bool> reset-path-done: false;
+    property <bool> conv-mute-messages: false;
+    property <bool> conv-mute-mentions: false;
+    property <string> conv-selected-region: "Default";
+    property <string> region-tag-input: "";
+    property <bool> known-regions-open: false;
+    in property <[string]> known-regions: ["#sacramento", "#norcal", "#us-west", "#us-east", "#eu-central", "#local"];
+    property <string> conv-status-toast: "";
     property <bool> msg-menu-outgoing: false;
     property <bool> msg-info-mode: false;
     property <int> selected-msg-id: -1;
@@ -196,11 +210,13 @@ export component ChatView inherits Rectangle {
     callback save-shared-contact(int, string);
     callback open-gps-pin(float, float, string);
     callback message-action(int, string);
+    callback conv-action(int, string);
+    callback open-blocked-users();
     callback load-heard-log(int);
     callback back-home();
 
     width: 320px;
-    height: Theme.full-viewport-h;
+    height: Theme.screen-h;
     background: transparent;
 
     // =========================================================================
@@ -367,10 +383,35 @@ export component ChatView inherits Rectangle {
         // Thread Header
         HorizontalLayout {
             height: 24px;
-            spacing: 6px;
+            spacing: 5px;
+
+            // Home button (far left) to jump straight back to Home screen
+            Rectangle {
+                width: 26px;
+                height: 24px;
+                border-radius: 6px;
+                background: Theme.card-bg;
+                border-width: 1px;
+                border-color: Theme.card-border;
+                TouchArea {
+                    clicked => {
+                        root.close-conversation();
+                        root.back-home();
+                    }
+                }
+                Image {
+                    x: 6px;
+                    y: 5px;
+                    width: 14px;
+                    height: 14px;
+                    source: @image-url("../assets/icons/home.svg");
+                    colorize: Theme.text-secondary;
+                    image-fit: contain;
+                }
+            }
 
             Rectangle {
-                width: 34px;
+                width: 28px;
                 border-radius: 6px;
                 background: Theme.card-bg;
                 border-width: 1px;
@@ -382,6 +423,33 @@ export component ChatView inherits Rectangle {
                     font-size: 10px;
                     horizontal-alignment: center;
                     vertical-alignment: center;
+                }
+            }
+
+            // Channel / DM Settings button (top left)
+            Rectangle {
+                width: 24px;
+                height: 24px;
+                border-radius: 6px;
+                background: root.conv-settings-open ? Theme.accent-soft : Theme.card-bg;
+                border-width: 1px;
+                border-color: root.conv-settings-open ? Theme.accent : Theme.card-border;
+                TouchArea {
+                    clicked => {
+                        root.conv-status-toast = "";
+                        root.mark-read-done = false;
+                        root.reset-path-done = false;
+                        root.conv-settings-open = true;
+                    }
+                }
+                Image {
+                    x: 5px;
+                    y: 5px;
+                    width: 14px;
+                    height: 14px;
+                    source: @image-url("../assets/icons/settings.svg");
+                    colorize: root.conv-settings-open ? Theme.accent : Theme.text-secondary;
+                    image-fit: contain;
                 }
             }
 
@@ -566,6 +634,29 @@ export component ChatView inherits Rectangle {
                                     }
                                 }
 
+                                // Mention pill BEFORE body when the @mention was placed at the start
+                                if msg.mention-pill != "" && msg.mention-before-body : HorizontalLayout {
+                                    alignment: start;
+                                    Rectangle {
+                                        height: 15px;
+                                        border-radius: 7px;
+                                        background: msg.has-self-mention ? #f59e0b33 : #10b98133;
+                                        border-width: 1px;
+                                        border-color: msg.has-self-mention ? Theme.mention-gold : Theme.good-green;
+                                        HorizontalLayout {
+                                            padding-left: 6px;
+                                            padding-right: 6px;
+                                            Text {
+                                                text: msg.mention-pill;
+                                                color: msg.has-self-mention ? Theme.mention-gold : Theme.good-green;
+                                                font-size: 8px;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+
                                 // Message Body
                                 Text {
                                     text: msg.body;
@@ -574,25 +665,27 @@ export component ChatView inherits Rectangle {
                                     wrap: word-wrap;
                                 }
 
-                                // Smart Interactive Action Chips (@mention, Contact Share, GPS Pin)
-                                if msg.mention-pill != "" || msg.contact-share != "" || msg.gps-label != "" : HorizontalLayout {
+                                // Smart Interactive Action Chips (trailing @mention, Contact Share, GPS Pin)
+                                if (msg.mention-pill != "" && !msg.mention-before-body) || msg.contact-share != "" || msg.gps-label != "" : HorizontalLayout {
                                     spacing: 4px;
                                     alignment: start;
 
-                                    if msg.mention-pill != "" : Rectangle {
+                                    if msg.mention-pill != "" && !msg.mention-before-body : Rectangle {
                                         height: 15px;
-                                        width: 56px;
                                         border-radius: 7px;
                                         background: msg.has-self-mention ? #f59e0b33 : #10b98133;
                                         border-width: 1px;
                                         border-color: msg.has-self-mention ? Theme.mention-gold : Theme.good-green;
-                                        Text {
-                                            text: msg.mention-pill;
-                                            color: msg.has-self-mention ? Theme.mention-gold : Theme.good-green;
-                                            font-size: 8px;
-                                            font-weight: 700;
-                                            horizontal-alignment: center;
-                                            vertical-alignment: center;
+                                        HorizontalLayout {
+                                            padding-left: 6px;
+                                            padding-right: 6px;
+                                            Text {
+                                                text: msg.mention-pill;
+                                                color: msg.has-self-mention ? Theme.mention-gold : Theme.good-green;
+                                                font-size: 8px;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                            }
                                         }
                                     }
 
@@ -806,24 +899,49 @@ export component ChatView inherits Rectangle {
                 background: Theme.card-bg;
                 border-width: 1px;
                 border-color: Theme.card-border;
+                clip: true;
 
-                TextInput {
+                composer-flick := Flickable {
                     x: 6px;
                     y: 2px;
                     width: parent.width - 12px;
                     height: parent.height - 4px;
-                    text <=> root.composer-text;
-                    color: Theme.text-primary;
-                    font-size: 10px;
-                    vertical-alignment: center;
-                    accepted => {
-                        if (root.composer-text != "") {
-                            root.send-message(root.composer-text);
-                            root.composer-text = "";
-                            root.emoji-picker-open = false;
-                            root.attach-menu-open = false;
-                            if (root.auto-scroll) {
-                                root.pending-scroll-bottom = true;
+                    content-width: max(self.width, composer-input.preferred-width + 8px);
+                    content-height: self.height;
+
+                    composer-input := TextInput {
+                        property <int> focus-seq: root.composer-focus-seq;
+                        changed focus-seq => {
+                            self.focus();
+                            self.set-selection-offsets(9999, 9999);
+                            composer-flick.content-x = min(0px, composer-flick.width - composer-flick.content-width);
+                        }
+                        x: 0px;
+                        y: 0px;
+                        width: max(composer-flick.width, self.preferred-width + 8px);
+                        height: composer-flick.height;
+                        text <=> root.composer-text;
+                        color: Theme.text-primary;
+                        font-size: 10px;
+                        vertical-alignment: center;
+                        single-line: true;
+                        cursor-position-changed(pos) => {
+                            if (pos.x + composer-flick.content-x > composer-flick.width - 6px) {
+                                composer-flick.content-x = composer-flick.width - pos.x - 6px;
+                            } else if (pos.x + composer-flick.content-x < 0px) {
+                                composer-flick.content-x = -pos.x;
+                            }
+                        }
+                        accepted => {
+                            if (root.composer-text != "") {
+                                root.send-message(root.composer-text);
+                                root.composer-text = "";
+                                composer-flick.content-x = 0px;
+                                root.emoji-picker-open = false;
+                                root.attach-menu-open = false;
+                                if (root.auto-scroll) {
+                                    root.pending-scroll-bottom = true;
+                                }
                             }
                         }
                     }
@@ -1160,8 +1278,9 @@ export component ChatView inherits Rectangle {
                         background: Theme.bg-mid;
                         TouchArea {
                             clicked => {
-                                root.composer-text = "> " + root.selected-msg-body + " ";
+                                root.composer-text = "@[" + root.selected-msg-sender + "] > " + root.selected-msg-body + " ";
                                 root.msg-menu-open = false;
+                                root.composer-focus-seq += 1;
                             }
                         }
                         Text { text: "Quote"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
@@ -1172,8 +1291,9 @@ export component ChatView inherits Rectangle {
                         background: Theme.bg-mid;
                         TouchArea {
                             clicked => {
-                                root.composer-text = "@" + root.selected-msg-sender + " " + root.composer-text;
+                                root.composer-text = "@[" + root.selected-msg-sender + "] " + root.composer-text;
                                 root.msg-menu-open = false;
+                                root.composer-focus-seq += 1;
                             }
                         }
                         Text { text: "Reply"; color: Theme.accent; font-size: 9.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
@@ -1202,8 +1322,9 @@ export component ChatView inherits Rectangle {
                         background: Theme.bg-mid;
                         TouchArea {
                             clicked => {
-                                root.composer-text = root.composer-text + "@" + root.selected-msg-sender + " ";
+                                root.composer-text = root.composer-text + "@[" + root.selected-msg-sender + "] ";
                                 root.msg-menu-open = false;
+                                root.composer-focus-seq += 1;
                             }
                         }
                         Text { text: "@" + root.selected-msg-sender; color: Theme.good-green; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
@@ -1294,6 +1415,491 @@ export component ChatView inherits Rectangle {
                 Text { text: "Time: " + root.selected-msg-time; color: Theme.text-secondary; font-size: 9px; }
                 Text { text: "Hops: " + root.selected-msg-hops + "  •  Size: " + root.selected-msg-bytes + " bytes"; color: Theme.text-secondary; font-size: 9px; }
                 Text { text: "RF: " + root.selected-msg-rssi + " dBm  •  SNR " + root.selected-msg-snr; color: Theme.good-green; font-size: 9px; font-weight: 600; }
+            }
+        }
+    }
+
+    // =========================================================================
+    // OVERLAY: CHANNEL / DM SETTINGS
+    // =========================================================================
+    if root.conv-settings-open : Rectangle {
+        x: 0px; y: 0px; width: 320px; height: Theme.screen-h;
+        background: #040812cc;
+        TouchArea { clicked => { root.conv-settings-open = false; } }
+
+        Rectangle {
+            x: 16px; y: 12px; width: 288px; height: 216px;
+            border-radius: 10px;
+            background: Theme.drawer-bg;
+            border-width: 1px; border-color: Theme.accent;
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 8px;
+                spacing: 5px;
+
+                HorizontalLayout {
+                    height: 20px;
+                    alignment: space-between;
+                    Text {
+                        text: (root.active-tab == 0 ? "Channel Settings • " : "DM Settings • ") + root.open-conversation-title;
+                        color: Theme.text-primary; font-size: 10px; font-weight: 700;
+                        vertical-alignment: center; overflow: elide; horizontal-stretch: 1;
+                    }
+                    Rectangle {
+                        width: 22px; height: 18px; border-radius: 5px;
+                        background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.conv-settings-open = false; } }
+                        Text { text: "✕"; color: Theme.text-primary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                if root.conv-status-toast != "" : Text {
+                    text: root.conv-status-toast;
+                    color: Theme.good-green;
+                    font-size: 8px;
+                    font-weight: 600;
+                }
+
+                Flickable {
+                    width: 272px;
+                    vertical-stretch: 1;
+                    content-width: 272px;
+                    content-height: max(self.height, conv-opts.preferred-height + 6px);
+
+                    conv-opts := VerticalLayout {
+                        width: 272px;
+                        spacing: 4px;
+                        alignment: start;
+
+                        // Mark as Read (both) — animated progress fill to green checkmark, resets on reopen
+                        Rectangle {
+                            height: 26px; border-radius: 6px; background: Theme.card-bg;
+                            border-width: 1px;
+                            border-color: root.mark-read-done ? Theme.good-green : Theme.card-border;
+                            clip: true;
+
+                            Rectangle {
+                                x: 0px; y: 0px;
+                                height: parent.height;
+                                width: root.mark-read-done ? parent.width : 0px;
+                                background: Theme.good-green.transparentize(0.68);
+                                animate width { duration: 260ms; easing: ease-out; }
+                            }
+
+                            TouchArea {
+                                clicked => {
+                                    root.conv-action(root.open-conversation-id, "mark_read");
+                                    root.mark-read-done = true;
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 8px; alignment: space-between;
+                                Text {
+                                    text: root.mark-read-done ? "✓ Marked as Read" : "✓ Mark as Read";
+                                    color: root.mark-read-done ? Theme.good-green : Theme.text-primary;
+                                    font-size: 9px; font-weight: 700; vertical-alignment: center;
+                                }
+                                Text {
+                                    text: root.mark-read-done ? "✓" : "›";
+                                    color: root.mark-read-done ? Theme.good-green : Theme.text-muted;
+                                    font-size: 10px; font-weight: 700; vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        // Reset Path (DM only) — animated progress fill to green checkmark, resets on reopen
+                        if root.active-tab == 1 : Rectangle {
+                            height: 26px; border-radius: 6px; background: Theme.card-bg;
+                            border-width: 1px;
+                            border-color: root.reset-path-done ? Theme.good-green : Theme.card-border;
+                            clip: true;
+
+                            Rectangle {
+                                x: 0px; y: 0px;
+                                height: parent.height;
+                                width: root.reset-path-done ? parent.width : 0px;
+                                background: Theme.good-green.transparentize(0.68);
+                                animate width { duration: 260ms; easing: ease-out; }
+                            }
+
+                            TouchArea {
+                                clicked => {
+                                    root.conv-action(root.open-conversation-id, "reset_path");
+                                    root.reset-path-done = true;
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 8px; alignment: space-between;
+                                Text {
+                                    text: root.reset-path-done ? "✓ Path Reset" : "↺ Reset Path";
+                                    color: root.reset-path-done ? Theme.good-green : Theme.text-primary;
+                                    font-size: 9px; font-weight: 700; vertical-alignment: center;
+                                }
+                                Text {
+                                    text: root.reset-path-done ? "✓" : "Auto-discover";
+                                    color: root.reset-path-done ? Theme.good-green : Theme.accent;
+                                    font-size: root.reset-path-done ? 10px : 8px;
+                                    font-weight: 700; vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        // Region & Scope (Channel only -> opens dedicated overlay page)
+                        if root.active-tab == 0 : Rectangle {
+                            height: 26px; border-radius: 6px; background: Theme.card-bg;
+                            border-width: 1px; border-color: Theme.card-border;
+                            TouchArea {
+                                clicked => {
+                                    root.conv-settings-open = false;
+                                    root.known-regions-open = false;
+                                    root.region-tag-input = root.conv-selected-region == "Default" ? "" : root.conv-selected-region;
+                                    root.region-scope-open = true;
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 8px; alignment: space-between;
+                                Text { text: "⚑ Region & Scope"; color: Theme.text-primary; font-size: 9px; font-weight: 600; vertical-alignment: center; }
+                                Text { text: root.conv-selected-region + " ›"; color: Theme.accent; font-size: 8px; font-weight: 700; vertical-alignment: center; }
+                            }
+                        }
+
+                        // Mute Messages & Mute Mentions (Channel only, 2-column pill cards)
+                        if root.active-tab == 0 : HorizontalLayout {
+                            height: 42px;
+                            spacing: 5px;
+                            PillToggleCard {
+                                title: "Mute Messages";
+                                subtitle: "Silence channel alerts";
+                                checked: root.conv-mute-messages;
+                                pill-on-color: Theme.accent;
+                                toggled => { root.conv-mute-messages = !root.conv-mute-messages; }
+                            }
+                            PillToggleCard {
+                                title: "Mute Mentions";
+                                subtitle: "Silence @mentions";
+                                checked: root.conv-mute-mentions;
+                                pill-on-color: Theme.mention-gold;
+                                toggled => { root.conv-mute-mentions = !root.conv-mute-mentions; }
+                            }
+                        }
+
+                        // Share Secret (Channel only)
+                        if root.active-tab == 0 : Rectangle {
+                            height: 26px; border-radius: 6px; background: Theme.card-bg;
+                            border-width: 1px; border-color: Theme.card-border;
+                            TouchArea {
+                                clicked => {
+                                    root.conv-settings-open = false;
+                                    root.secret-copied = false;
+                                    root.share-secret-open = true;
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 8px; alignment: space-between;
+                                Text { text: "🔑 Share Secret"; color: Theme.text-primary; font-size: 9px; font-weight: 600; vertical-alignment: center; }
+                                Text { text: "PSK ›"; color: Theme.accent; font-size: 8px; font-weight: 700; vertical-alignment: center; }
+                            }
+                        }
+
+                        // Blocked Users (both -> jumps straight to Settings -> Contacts)
+                        Rectangle {
+                            height: 26px; border-radius: 6px; background: Theme.card-bg;
+                            border-width: 1px; border-color: Theme.card-border;
+                            TouchArea {
+                                clicked => {
+                                    root.conv-settings-open = false;
+                                    root.open-blocked-users();
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 8px; alignment: space-between;
+                                Text { text: "⊘ Blocked Users"; color: Theme.text-primary; font-size: 9px; font-weight: 600; vertical-alignment: center; }
+                                Text { text: "Settings ›"; color: Theme.accent; font-size: 8px; font-weight: 700; vertical-alignment: center; }
+                            }
+                        }
+
+                        // Delete History (both)
+                        Rectangle {
+                            height: 26px; border-radius: 6px; background: #26141acc;
+                            border-width: 1px; border-color: #ef444488;
+                            TouchArea {
+                                clicked => {
+                                    root.conv-action(root.open-conversation-id, "delete_history");
+                                    root.conv-status-toast = "Chat history cleared";
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 8px; alignment: space-between;
+                                Text { text: "🗑 Delete History"; color: #fca5a5; font-size: 9px; font-weight: 600; vertical-alignment: center; }
+                                Text { text: "Clear"; color: #ef4444; font-size: 8px; font-weight: 700; vertical-alignment: center; }
+                            }
+                        }
+
+                        // Remove Channel (Channel only) / Delete DM Chat (DM only)
+                        Rectangle {
+                            height: 26px; border-radius: 6px; background: #2a0d16cc;
+                            border-width: 1px; border-color: #ef4444;
+                            TouchArea {
+                                clicked => {
+                                    root.conv-settings-open = false;
+                                    root.delete-conversation(root.open-conversation-id);
+                                    root.close-conversation();
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 8px; alignment: space-between;
+                                Text {
+                                    text: root.active-tab == 0 ? "✕ Remove Channel" : "✕ Delete DM Chat";
+                                    color: #fca5a5; font-size: 9px; font-weight: 700; vertical-alignment: center;
+                                }
+                                Text { text: "Delete"; color: #ef4444; font-size: 8px; font-weight: 700; vertical-alignment: center; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // OVERLAY PAGE: REGION & SCOPE (CHANNEL ONLY)
+    // =========================================================================
+    if root.region-scope-open : Rectangle {
+        x: 0px; y: 0px; width: 320px; height: Theme.screen-h;
+        background: #040812d4;
+        TouchArea { clicked => { root.region-scope-open = false; root.known-regions-open = false; } }
+
+        Rectangle {
+            x: 16px; y: 18px; width: 288px; height: 204px;
+            border-radius: 10px;
+            background: Theme.drawer-bg;
+            border-width: 1px; border-color: Theme.accent;
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 8px;
+                spacing: 6px;
+
+                HorizontalLayout {
+                    height: 20px;
+                    spacing: 6px;
+                    Rectangle {
+                        width: 24px; height: 18px; border-radius: 5px;
+                        background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea {
+                            clicked => {
+                                if (root.known-regions-open) {
+                                    root.known-regions-open = false;
+                                } else {
+                                    root.region-scope-open = false;
+                                    root.conv-settings-open = true;
+                                }
+                            }
+                        }
+                        Text { text: "◀"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.known-regions-open
+                            ? "Known Regions (Settings)"
+                            : ("Region & Scope • " + root.open-conversation-title);
+                        color: Theme.text-primary; font-size: 10px; font-weight: 700;
+                        vertical-alignment: center; overflow: elide;
+                    }
+                }
+
+                // Mode A: Region #tag input + Known Regions button
+                if !root.known-regions-open : VerticalLayout {
+                    vertical-stretch: 1;
+                    spacing: 7px;
+
+                    Text {
+                        text: "Enter optional region (#tag). Leave blank for default global flood:";
+                        color: Theme.text-muted; font-size: 8px; wrap: word-wrap;
+                    }
+
+                    // Input box for #tag
+                    Rectangle {
+                        height: 28px; border-radius: 6px;
+                        background: Theme.bg-mid;
+                        border-width: 1px; border-color: Theme.accent;
+                        if root.region-tag-input == "" : Text {
+                            x: 8px; y: 0px; width: parent.width - 16px; height: parent.height;
+                            text: "#region (blank = default)";
+                            color: Theme.text-muted; font-size: 9px; vertical-alignment: center;
+                        }
+                        TextInput {
+                            x: 8px; y: 0px; width: parent.width - 16px; height: parent.height;
+                            text <=> root.region-tag-input;
+                            color: Theme.text-primary; font-size: 9.5px;
+                            vertical-alignment: center; single-line: true;
+                        }
+                    }
+
+                    // Known Regions button (loads from Settings -> Regions list)
+                    Rectangle {
+                        height: 28px; border-radius: 6px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.known-regions-open = true; } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px; alignment: space-between;
+                            Text { text: "⚑ Known Regions"; color: Theme.text-primary; font-size: 9px; font-weight: 600; vertical-alignment: center; }
+                            Text { text: root.known-regions.length + " saved ›"; color: Theme.accent; font-size: 8px; font-weight: 700; vertical-alignment: center; }
+                        }
+                    }
+
+                    Rectangle { vertical-stretch: 1; background: transparent; }
+
+                    HorizontalLayout {
+                        height: 26px; spacing: 8px;
+                        Rectangle {
+                            horizontal-stretch: 1; border-radius: 6px;
+                            background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                            TouchArea {
+                                clicked => {
+                                    root.region-tag-input = "";
+                                    root.conv-selected-region = "Default";
+                                    root.conv-action(root.open-conversation-id, "scope:Default");
+                                    root.region-scope-open = false;
+                                    root.conv-settings-open = true;
+                                }
+                            }
+                            Text { text: "Use Default"; color: Theme.text-secondary; font-size: 8.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1; border-radius: 6px;
+                            background: Theme.accent;
+                            TouchArea {
+                                clicked => {
+                                    root.conv-selected-region = root.region-tag-input == "" ? "Default" : root.region-tag-input;
+                                    root.conv-action(root.open-conversation-id, "scope:" + root.conv-selected-region);
+                                    root.region-scope-open = false;
+                                    root.conv-settings-open = true;
+                                }
+                            }
+                            Text { text: "Save Scope"; color: #090e18; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        }
+                    }
+                }
+
+                // Mode B: Known Regions list (from Settings)
+                if root.known-regions-open : Flickable {
+                    width: 272px;
+                    vertical-stretch: 1;
+                    content-width: 272px;
+                    content-height: max(self.height, kr-list.preferred-height + 6px);
+
+                    kr-list := VerticalLayout {
+                        width: 272px;
+                        spacing: 4px;
+                        alignment: start;
+
+                        for reg in root.known-regions : Rectangle {
+                            height: 26px; border-radius: 6px;
+                            background: root.conv-selected-region == reg ? Theme.accent-soft : Theme.card-bg;
+                            border-width: 1px;
+                            border-color: root.conv-selected-region == reg ? Theme.accent : Theme.card-border;
+                            TouchArea {
+                                clicked => {
+                                    root.region-tag-input = reg;
+                                    root.conv-selected-region = reg;
+                                    root.conv-action(root.open-conversation-id, "scope:" + reg);
+                                    root.known-regions-open = false;
+                                    root.region-scope-open = false;
+                                    root.conv-settings-open = true;
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 8px; alignment: space-between;
+                                Text {
+                                    text: reg;
+                                    color: root.conv-selected-region == reg ? Theme.accent : Theme.text-primary;
+                                    font-size: 9px; font-weight: 600; vertical-alignment: center;
+                                }
+                                if root.conv-selected-region == reg : Text {
+                                    text: "✓"; color: Theme.accent; font-size: 9.5px; font-weight: 700; vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // OVERLAY: SHARE CHANNEL SECRET (CHANNEL ONLY)
+    // =========================================================================
+    if root.share-secret-open : Rectangle {
+        x: 0px; y: 0px; width: 320px; height: Theme.screen-h;
+        background: #040812d4;
+        TouchArea { clicked => { root.share-secret-open = false; } }
+
+        Rectangle {
+            x: 24px; y: 44px; width: 272px; height: 142px;
+            border-radius: 10px;
+            background: Theme.drawer-bg;
+            border-width: 1px; border-color: Theme.accent;
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
+
+                Text {
+                    text: "🔑 Channel Secret • " + root.open-conversation-title;
+                    color: Theme.text-primary; font-size: 10px; font-weight: 700;
+                }
+                Rectangle {
+                    height: 36px; border-radius: 6px;
+                    background: root.secret-copied ? Theme.accent-soft : Theme.bg-mid;
+                    border-width: 1px;
+                    border-color: root.secret-copied ? Theme.good-green : Theme.card-border;
+                    TouchArea { clicked => { root.secret-copied = true; } }
+                    VerticalLayout {
+                        alignment: center;
+                        Text {
+                            text: "izOH6cXN6mrJ5e26oRXNcg==";
+                            color: root.secret-copied ? Theme.good-green : Theme.accent;
+                            font-size: 9.5px; font-weight: 700;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: root.secret-copied ? "✓ Copied to clipboard" : "Tap key to copy";
+                            color: root.secret-copied ? Theme.good-green : Theme.text-muted;
+                            font-size: 7px;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+                Text {
+                    text: "Share this AES-128 PSK with trusted peers to join this channel.";
+                    color: Theme.text-muted; font-size: 8px; wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    height: 26px;
+                    spacing: 8px;
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: root.secret-copied ? Theme.good-green : Theme.accent;
+                        TouchArea { clicked => { root.secret-copied = true; } }
+                        Text {
+                            text: root.secret-copied ? "✓ Copied" : "Copy Key";
+                            color: root.secret-copied ? Theme.good-green : Theme.accent;
+                            font-size: 9px; font-weight: 700;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px;
+                        background: Theme.accent;
+                        TouchArea { clicked => { root.share-secret-open = false; } }
+                        Text { text: "Done"; color: #090e18; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
             }
         }
     }

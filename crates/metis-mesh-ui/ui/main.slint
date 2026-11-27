@@ -25,7 +25,8 @@ export component MetisMeshWindow inherits Window {
     in-out property <float> unlock-progress: 0.0;
     in-out property <bool> shade-open: false;
     in-out property <bool> drawer-open: false;
-    in-out property <string> active-app: "home"; // home, chat, contacts, map, settings, ...
+    in-out property <string> active-app: "home";
+    in-out property <string> settings-active-page: ""; // home, chat, contacts, map, settings, ...
 
     // Top bar & Lock screen properties
     in-out property <string> node-name: "Metis";
@@ -115,6 +116,7 @@ export component MetisMeshWindow inherits Window {
     callback delete-conversation(int);
     callback send-message(string);
     callback message-action(int, string);
+    callback conv-action(int, string);
     callback load-heard-log(int);
     callback save-shared-contact(int, string);
     callback open-gps-pin(float, float, string);
@@ -246,8 +248,8 @@ export component MetisMeshWindow inherits Window {
             width: 320px;
             height: 240px;
 
-            // Zone 1: Top Action Bar (320x24)
-            TopActionBar {
+            // Zone 1: Top Action Bar (320x24) — hidden in Chat so Channels/DMs use full 320x240
+            if root.active-app != "chat" : TopActionBar {
                 x: 0px;
                 y: 0px;
                 title: root.node-name;
@@ -291,7 +293,8 @@ export component MetisMeshWindow inherits Window {
 
             if root.active-app == "chat" : ChatView {
                 x: 0px;
-                y: Theme.top-bar-h;
+                y: 0px;
+                height: Theme.screen-h;
                 channels: root.channels;
                 dms: root.dms;
                 messages: root.messages;
@@ -307,10 +310,37 @@ export component MetisMeshWindow inherits Window {
                 delete-conversation(id) => { root.delete-conversation(id); }
                 send-message(txt) => { root.send-message(txt); }
                 message-action(msg-id, act) => { root.message-action(msg-id, act); }
+                conv-action(conv-id, act) => { root.conv-action(conv-id, act); }
+                open-blocked-users => {
+                    root.settings-active-page = "contacts";
+                    root.active-app = "settings";
+                }
                 load-heard-log(msg-id) => { root.load-heard-log(msg-id); }
                 save-shared-contact(msg-id, name) => { root.save-shared-contact(msg-id, name); }
                 open-gps-pin(lat, lon, label) => { root.open-gps-pin(lat, lon, label); }
                 back-home => { root.active-app = "home"; }
+            }
+
+            // Invisible top-edge pull-down strip in Chat so Quick Settings shade still opens on swipe-down
+            if root.active-app == "chat" && !root.shade-open : Rectangle {
+                x: 0px;
+                y: 0px;
+                width: 320px;
+                height: 10px;
+                background: transparent;
+                TouchArea {
+                    property <length> press-y: 0px;
+                    pointer-event(ev) => {
+                        if (ev.kind == PointerEventKind.down) {
+                            self.press-y = self.mouse-y;
+                        } else if (ev.kind == PointerEventKind.up) {
+                            if (self.mouse-y - self.press-y > 14px) {
+                                root.drawer-open = false;
+                                root.shade-open = true;
+                            }
+                        }
+                    }
+                }
             }
 
             if root.active-app == "contacts" : ContactsView {
@@ -352,6 +382,7 @@ export component MetisMeshWindow inherits Window {
             if root.active-app == "settings" : SettingsView {
                 x: 0px;
                 y: Theme.top-bar-h;
+                active-page <=> root.settings-active-page;
                 node-name <=> root.node-name;
                 use-24h <=> root.use-24h;
                 wifi-on <=> root.wifi-on;

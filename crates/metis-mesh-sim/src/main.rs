@@ -279,12 +279,31 @@ fn to_msg_item(m: &ChatMessage, saved_contacts: &[Contact], use_24h: bool) -> Me
         format!("{snr_val:.1} dB")
     };
 
+    // Strip raw `@[Name]` or `@Name` from the displayed body when shown as a pill,
+    // and track whether it appeared before the message text or after it.
+    let (display_body, mention_before_body) = if let Some(ref pill) = parsed.mention_pill {
+        let trimmed_body = m.body.trim_start();
+        let name = pill.trim_start_matches('@');
+        let bracketed = format!("@[{name}]");
+        let before = trimmed_body.starts_with(&bracketed) || trimmed_body.starts_with(pill.as_str());
+        let stripped = if m.body.contains(&bracketed) {
+            m.body.replacen(&bracketed, "", 1)
+        } else if m.body.contains(pill.as_str()) {
+            m.body.replacen(pill.as_str(), "", 1)
+        } else {
+            m.body.clone()
+        };
+        (stripped.trim().to_string(), before)
+    } else {
+        (m.body.clone(), false)
+    };
+
     MessageItem {
         id: m.id as i32,
         sender_name: SharedString::from(m.sender_name.as_str()),
         avatar: SharedString::from(avatar_glyph(&m.sender_name)),
         accent: rgb_to_color(accent_rgb(m.sender_node_id)),
-        body: SharedString::from(m.body.as_str()),
+        body: SharedString::from(display_body.as_str()),
         timestamp: SharedString::from(format_bubble_timestamp(&m.timestamp, use_24h)),
         status: SharedString::from(m.status.as_str()),
         hops: m.hops as i32,
@@ -295,6 +314,7 @@ fn to_msg_item(m: &ChatMessage, saved_contacts: &[Contact], use_24h: bool) -> Me
         outgoing: m.outgoing,
         has_self_mention: parsed.has_self_mention,
         mention_pill: SharedString::from(parsed.mention_pill.unwrap_or_default()),
+        mention_before_body,
         channel_tag: SharedString::from(parsed.channel_tag.unwrap_or_default()),
         contact_share: SharedString::from(contact_share),
         contact_saved,
@@ -358,28 +378,68 @@ fn build_app_shortcuts(chat_unread: i32, pinned_ids: &[String]) -> Vec<AppShortc
             pinned: is_pinned("map"),
         },
         AppShortcut {
-            id: "nodes".into(),
-            label: "Radar".into(),
-            glyph: "◉".into(),
-            accent: rgb_to_color(0x2DD4BF),
+            id: "mentions".into(),
+            label: "Mentions".into(),
+            glyph: "@".into(),
+            accent: rgb_to_color(0xF59E0B),
             badge: 0,
-            pinned: is_pinned("nodes"),
+            pinned: is_pinned("mentions"),
         },
         AppShortcut {
-            id: "repeaters".into(),
-            label: "Repeaters".into(),
+            id: "advertise".into(),
+            label: "Advertise".into(),
             glyph: "▲".into(),
             accent: rgb_to_color(0xF97316),
             badge: 0,
-            pinned: is_pinned("repeaters"),
+            pinned: is_pinned("advertise"),
         },
         AppShortcut {
-            id: "regions".into(),
-            label: "Regions".into(),
-            glyph: "⚑".into(),
+            id: "signal".into(),
+            label: "Signal".into(),
+            glyph: "▂".into(),
+            accent: rgb_to_color(0x22C55E),
+            badge: 0,
+            pinned: is_pinned("signal"),
+        },
+        AppShortcut {
+            id: "discover".into(),
+            label: "Discover".into(),
+            glyph: "◉".into(),
+            accent: rgb_to_color(0x2DD4BF),
+            badge: 0,
+            pinned: is_pinned("discover"),
+        },
+        AppShortcut {
+            id: "spectrum".into(),
+            label: "Spectrum".into(),
+            glyph: "≋".into(),
+            accent: rgb_to_color(0xEC4899),
+            badge: 0,
+            pinned: is_pinned("spectrum"),
+        },
+        AppShortcut {
+            id: "terminal".into(),
+            label: "Terminal".into(),
+            glyph: ">".into(),
+            accent: rgb_to_color(0x38BDF8),
+            badge: 0,
+            pinned: is_pinned("terminal"),
+        },
+        AppShortcut {
+            id: "airtime".into(),
+            label: "Airtime".into(),
+            glyph: "◷".into(),
             accent: rgb_to_color(0x818CF8),
             badge: 0,
-            pinned: is_pinned("regions"),
+            pinned: is_pinned("airtime"),
+        },
+        AppShortcut {
+            id: "gps".into(),
+            label: "GPS".into(),
+            glyph: "✦".into(),
+            accent: rgb_to_color(0x34D399),
+            badge: 0,
+            pinned: is_pinned("gps"),
         },
         AppShortcut {
             id: "transfer".into(),
@@ -592,7 +652,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "chat".to_string(),
             "contacts".to_string(),
             "map".to_string(),
-            "nodes".to_string(),
+            "mentions".to_string(),
             "files".to_string(),
             "settings".to_string(),
         ],
@@ -1094,6 +1154,34 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
         });
         ui.on_import_backup_sd(|| {
             // Device firmware will restore settings/contacts/chats from /sd/backups/metis-backup.bin
+        });
+    }
+
+    // Channel / DM Settings overlay actions
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_conv_action(move |conv_id, action| {
+            let mut st = state.borrow_mut();
+            let act = action.as_str();
+            if act == "mark_read" {
+                if let Some(c) = st.conversations.iter_mut().find(|c| c.id as i32 == conv_id) {
+                    c.unread = 0;
+                }
+            } else if act == "delete_history" {
+                st.messages.retain(|m| m.conversation_id as i32 != conv_id);
+            } else if let Some(scope) = act.strip_prefix("scope:") {
+                if let Some(c) = st.conversations.iter_mut().find(|c| c.id as i32 == conv_id) {
+                    c.region_scope = scope.to_string();
+                }
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_open_conversation_scope(SharedString::from(scope));
+                }
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                sync_conversations(&ui, &st);
+                sync_open_thread(&ui, &st);
+            }
         });
     }
 

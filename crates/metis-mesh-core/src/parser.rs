@@ -22,19 +22,49 @@ pub fn parse_message(body: &str, local_node_name: &str) -> ParsedMessage {
         gps_coords: None,
     };
 
-    for raw_token in body.split_whitespace() {
+    // 1. Check MeshCore bracketed mentions first: `@[Display Name]` (handles spaces & emojis).
+    if let Some(start) = body.find("@[") {
+        let after = &body[start + 2..];
+        if let Some(end) = after.find(']') {
+            let name = after[..end].trim();
+            if !name.is_empty() {
+                if name.eq_ignore_ascii_case(local_node_name) {
+                    result.has_self_mention = true;
+                }
+                result.mention_pill = Some(alloc::format!("@{}", name));
+            }
+        }
+    }
+
+    let tokens: alloc::vec::Vec<&str> = body.split_whitespace().collect();
+    for (i, raw_token) in tokens.iter().enumerate() {
         let token = raw_token.trim_matches(|c: char| matches!(c, ',' | '.' | '!' | '?' | ';' | ':' | '(' | ')'));
         if token.is_empty() {
             continue;
         }
 
         if let Some(rest) = token.strip_prefix('@') {
-            if !rest.is_empty() && result.mention_pill.is_none() {
-                let pill = alloc::format!("@{}", rest);
-                if rest.eq_ignore_ascii_case(local_node_name) {
+            if !rest.is_empty() && !rest.starts_with('[') && result.mention_pill.is_none() {
+                // If an emoji-only token follows `@` (e.g. `@🌲 PineRidge`), include the next word too.
+                let is_non_ascii_only = !rest.chars().any(|c| c.is_ascii_alphanumeric());
+                let full_name = if is_non_ascii_only {
+                    if let Some(next_raw) = tokens.get(i + 1) {
+                        let next_tok = next_raw.trim_matches(|c: char| matches!(c, ',' | '.' | '!' | '?' | ';' | ':' | '(' | ')'));
+                        if !next_tok.is_empty() {
+                            alloc::format!("{} {}", rest, next_tok)
+                        } else {
+                            String::from(rest)
+                        }
+                    } else {
+                        String::from(rest)
+                    }
+                } else {
+                    String::from(rest)
+                };
+                if full_name.eq_ignore_ascii_case(local_node_name) {
                     result.has_self_mention = true;
                 }
-                result.mention_pill = Some(pill);
+                result.mention_pill = Some(alloc::format!("@{}", full_name));
             }
         } else if let Some(rest) = token.strip_prefix('#') {
             if !rest.is_empty() && result.channel_tag.is_none() {

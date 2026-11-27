@@ -10,13 +10,16 @@ component AppSvgIcon inherits Image {
             app-id == "chat"      ? @image-url("../assets/icons/channels.svg") :
             app-id == "contacts"  ? @image-url("../assets/icons/contacts.svg") :
             app-id == "map"       ? @image-url("../assets/icons/map.svg") :
-            app-id == "nodes"     ? @image-url("../assets/icons/radar.svg") :
-            app-id == "repeaters" ? @image-url("../assets/icons/repeaters.svg") :
-            app-id == "regions"   ? @image-url("../assets/icons/regions.svg") :
-            app-id == "radio"     ? @image-url("../assets/icons/radio.svg") :
+            app-id == "mentions"  ? @image-url("../assets/icons/mention.svg") :
+            app-id == "advertise" ? @image-url("../assets/icons/repeaters.svg") :
+            app-id == "signal"    ? @image-url("../assets/icons/signal_bars.svg") :
+            app-id == "discover"  ? @image-url("../assets/icons/radar.svg") :
+            app-id == "spectrum"  ? @image-url("../assets/icons/spectrum.svg") :
+            app-id == "terminal"  ? @image-url("../assets/icons/terminal.svg") :
+            app-id == "airtime"   ? @image-url("../assets/icons/airtime.svg") :
+            app-id == "gps"       ? @image-url("../assets/icons/satellite.svg") :
             app-id == "transfer"  ? @image-url("../assets/icons/transfer.svg") :
             app-id == "files"     ? @image-url("../assets/icons/files.svg") :
-            app-id == "gps"       ? @image-url("../assets/icons/satellite.svg") :
                                     @image-url("../assets/icons/settings.svg");
     colorize: root.tint;
 }
@@ -260,28 +263,63 @@ export component FullAppDrawer inherits Rectangle {
             }
         }
 
-        // Scrollable 4-column app grid: solid colored SVG icons + text below inside dark-glass cards
-        Flickable {
+        // Horizontally scrollable 4x3 paged app grid (side-by-side pages so swipe-down closes drawer)
+        drawer-flick := Flickable {
             vertical-stretch: 1;
-            content-width: 304px;
-            content-height: 204px;
+            content-width: max(304px, (Math.floor((max(1, root.apps.length) - 1) / 12) + 1) * 304px);
+            content-height: self.height;
+
+            // Background swipe-down detector for empty grid spaces
+            TouchArea {
+                property <length> press-x: 0px;
+                property <length> press-y: 0px;
+                pointer-event(ev) => {
+                    if (ev.kind == PointerEventKind.down) {
+                        self.press-x = self.mouse-x;
+                        self.press-y = self.mouse-y;
+                    } else if (ev.kind == PointerEventKind.up) {
+                        if (self.mouse-y - self.press-y > 28px && abs(self.mouse-y - self.press-y) > abs(self.mouse-x - self.press-x)) {
+                            root.pin-mode = false;
+                            root.close-drawer();
+                        }
+                    }
+                }
+            }
 
             for app[idx] in root.apps : Rectangle {
-                x: Math.mod(idx, 4) * 76px;
-                y: Math.floor(idx / 4) * 64px;
+                x: Math.floor(idx / 12) * 304px + Math.mod(Math.mod(idx, 12), 4) * 76px;
+                y: Math.floor(Math.mod(idx, 12) / 4) * 56px;
                 width: 72px;
-                height: 58px;
+                height: 52px;
                 border-radius: 8px;
                 background: (root.pin-mode && app.pinned) ? Theme.accent-soft : Theme.card-bg;
                 border-width: 1px;
                 border-color: (root.pin-mode && app.pinned) ? Theme.accent : Theme.card-border;
 
                 TouchArea {
+                    property <length> press-x: 0px;
+                    property <length> press-y: 0px;
+                    property <bool> swiped-down: false;
+                    pointer-event(ev) => {
+                        if (ev.kind == PointerEventKind.down) {
+                            self.press-x = self.mouse-x;
+                            self.press-y = self.mouse-y;
+                            self.swiped-down = false;
+                        } else if (ev.kind == PointerEventKind.up) {
+                            if (self.mouse-y - self.press-y > 28px && abs(self.mouse-y - self.press-y) > abs(self.mouse-x - self.press-x)) {
+                                self.swiped-down = true;
+                                root.pin-mode = false;
+                                root.close-drawer();
+                            }
+                        }
+                    }
                     clicked => {
-                        if (root.pin-mode) {
-                            root.toggle-pin(app.id);
-                        } else {
-                            root.select-app(app.id);
+                        if (!self.swiped-down) {
+                            if (root.pin-mode) {
+                                root.toggle-pin(app.id);
+                            } else {
+                                root.select-app(app.id);
+                            }
                         }
                     }
                 }
@@ -301,7 +339,7 @@ export component FullAppDrawer inherits Rectangle {
                 // Unread badge pill
                 if app.badge > 0 && !root.pin-mode : Rectangle {
                     x: 52px;
-                    y: 4px;
+                    y: 3px;
                     width: 15px;
                     height: 13px;
                     border-radius: 6.5px;
@@ -319,7 +357,7 @@ export component FullAppDrawer inherits Rectangle {
                 // Solid colored SVG icon (no circle background)
                 AppSvgIcon {
                     x: 25px;
-                    y: 10px;
+                    y: 7px;
                     width: 22px;
                     height: 22px;
                     app-id: app.id;
@@ -329,7 +367,7 @@ export component FullAppDrawer inherits Rectangle {
                 // App label directly underneath
                 Text {
                     x: 2px;
-                    y: 38px;
+                    y: 33px;
                     width: 68px;
                     height: 14px;
                     text: app.label;
@@ -338,6 +376,23 @@ export component FullAppDrawer inherits Rectangle {
                     font-weight: 600;
                     horizontal-alignment: center;
                     vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+
+        // Page indicator dots for side-by-side pages
+        HorizontalLayout {
+            height: 8px;
+            alignment: center;
+            spacing: 6px;
+            for page in (Math.floor((max(1, root.apps.length) - 1) / 12) + 1) : Rectangle {
+                width: (round(-drawer-flick.content-x / 304px) == page) ? 14px : 5px;
+                height: 5px;
+                border-radius: 2.5px;
+                background: (round(-drawer-flick.content-x / 304px) == page) ? Theme.accent : Theme.card-border;
+                TouchArea {
+                    clicked => { drawer-flick.content-x = -page * 304px; }
                 }
             }
         }
