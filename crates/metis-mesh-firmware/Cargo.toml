@@ -41,7 +41,10 @@ nb = "1.1"
 opt-level = "s"
 
 [profile.release]
-opt-level = "z"
+# Note: opt-level = "z" triggers an Xtensa LLVM backend crash
+# (Cannot select: XtensaISD::PCREL_WRAPPER TargetConstantPool<[2 x float]>)
+# when optimizing float ternaries in Slint bindings.
+opt-level = "s"
 lto = "fat"
 codegen-units = 1
 panic = "abort"
