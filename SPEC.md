@@ -47,8 +47,8 @@ Strictly adhere to the verified LILYGO T-Deck Plus hardware mapping:
   - **Turn On / Step:** From off, drive `HIGH` (starts at step `16` after `30 µs`), then emit `N` short `LOW -> HIGH` pulses (`~2 µs` each) to step down to the desired level (`1..=16`).
   - Track the current step in firmware state (the chip has no readback). Do **not** drive `GPIO42` with LEDC PWM.
 
-### Shared I2C Bus (`I2C0` at `400 kHz`)
-- **Bus Pins:** `SDA = GPIO18`, `SCL = GPIO8`.
+### Shared I2C Bus (`I2C0` at `100 kHz`, `BusCycles(20)` ~26 ms timeout)
+- **Bus Pins:** `SDA = GPIO18`, `SCL = GPIO8` (runs at `100 kHz` with ~26 ms timeout and 9-clock boot recovery so the Q10 keyboard's ESP32-C3 has headroom to clock-stretch SCL alongside the GT911).
 - **GT911 Capacitive Touch:** Address `0x5D` (fallback `0x14`), `TOUCH_INT = GPIO16`.
 - **BlackBerry Q10 Keyboard (ESP32-C3 Coprocessor):** Address `0x55`, `KEY_INT = GPIO46`.
   - Read 1 byte for ASCII key press (`0x0D` Enter, `0x08` Backspace, etc.).
