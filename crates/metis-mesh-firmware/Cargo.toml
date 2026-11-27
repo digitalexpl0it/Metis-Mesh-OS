@@ -1,0 +1,48 @@
+[package]
+name = "metis-mesh-firmware"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Bare-metal ESP32-S3 (LILYGO T-Deck Plus) firmware for Metis Mesh OS"
+
+[dependencies]
+# Core & Shared Slint UI (no_std + alloc)
+metis-mesh-core = { path = "../metis-mesh-core", default-features = false }
+metis-mesh-ui = { path = "../metis-mesh-ui", default-features = false, features = ["embedded"] }
+slint = { version = "1.19", default-features = false, features = [
+    "compat-1-18",
+    "unsafe-single-threaded",
+    "libm",
+    "renderer-software",
+    "software-renderer-path",
+] }
+
+# ESP32-S3 HAL, PSRAM Allocator & Embassy Async Runtime
+esp-hal = { version = "0.23", features = ["esp32s3", "octal-psram"] }
+esp-hal-embassy = { version = "0.6", features = ["esp32s3"] }
+esp-alloc = "0.6"
+esp-backtrace = { version = "0.15", features = ["esp32s3", "exception-handler", "panic-handler", "println"] }
+esp-println = { version = "0.13", default-features = false, features = ["esp32s3", "jtag-serial"] }
+
+embassy-executor = "0.7"
+embassy-time = "0.4"
+embassy-sync = "0.6"
+embassy-embedded-hal = "0.3"
+
+# Display & Graphics
+mipidsi = "0.9"
+display-interface-spi = "0.5"
+embedded-graphics-core = "0.4"
+embedded-hal = "1.0"
+embedded-hal-bus = "0.3"
+nb = "1.1"
+
+[profile.dev]
+opt-level = "s"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

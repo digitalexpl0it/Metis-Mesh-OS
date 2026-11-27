@@ -1,0 +1,3 @@
+cargo:rustc-link-search=/home/drose/Projects/MetisMesh OS/crates/metis-mesh-firmware/target/xtensa-esp32s3-none-elf/release/build/esp32s3-01947047eb646b1e/out
+cargo:rerun-if-changed=device.x
+cargo:rerun-if-changed=build.rs

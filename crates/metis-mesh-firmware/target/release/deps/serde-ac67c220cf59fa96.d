@@ -1,0 +1,14 @@
+/home/drose/Projects/MetisMesh OS/crates/metis-mesh-firmware/target/release/deps/serde-ac67c220cf59fa96.d: /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/lib.rs /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/integer128.rs /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/mod.rs /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/de.rs /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/ser.rs /home/drose/Projects/MetisMesh\ OS/crates/metis-mesh-firmware/target/release/build/serde-07a9cec2a6dcc4e9/out/private.rs
+
+/home/drose/Projects/MetisMesh OS/crates/metis-mesh-firmware/target/release/deps/libserde-ac67c220cf59fa96.rlib: /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/lib.rs /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/integer128.rs /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/mod.rs /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/de.rs /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/ser.rs /home/drose/Projects/MetisMesh\ OS/crates/metis-mesh-firmware/target/release/build/serde-07a9cec2a6dcc4e9/out/private.rs
+
+/home/drose/Projects/MetisMesh OS/crates/metis-mesh-firmware/target/release/deps/libserde-ac67c220cf59fa96.rmeta: /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/lib.rs /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/integer128.rs /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/mod.rs /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/de.rs /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/ser.rs /home/drose/Projects/MetisMesh\ OS/crates/metis-mesh-firmware/target/release/build/serde-07a9cec2a6dcc4e9/out/private.rs
+
+/home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/lib.rs:
+/home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/integer128.rs:
+/home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/mod.rs:
+/home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/de.rs:
+/home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/ser.rs:
+/home/drose/Projects/MetisMesh\ OS/crates/metis-mesh-firmware/target/release/build/serde-07a9cec2a6dcc4e9/out/private.rs:
+
+# env-dep:OUT_DIR=/home/drose/Projects/MetisMesh OS/crates/metis-mesh-firmware/target/release/build/serde-07a9cec2a6dcc4e9/out

@@ -1,0 +1,138 @@
+export component BootScreen inherits Rectangle {
+    width: 320px;
+    height: 240px;
+    background: #080A0F;
+
+    // Choreography Stages:
+    // 0: Initial black
+    // 1: Center cyan dot appears
+    // 2: Horizontal line expands outward from center
+    // 3: Line splits vertically, curtain-revealing "METIS MESH OS"
+    // 4: Lines fade out; bottom 3-dot throbber fades in
+    in-out property <int> stage: 0;
+    in-out property <int> pulse-idx: 0;
+    callback boot-sequence-finished();
+
+    // Master choreography timer
+    Timer {
+        interval: 350ms;
+        running: root.stage < 4;
+        triggered => {
+            root.stage += 1;
+            if (root.stage == 1) { self.interval = 350ms; }
+            else if (root.stage == 2) { self.interval = 550ms; }
+            else if (root.stage == 3) { self.interval = 750ms; }
+            else if (root.stage == 4) { self.interval = 1200ms; }
+        }
+    }
+
+    // Throbber dot animation timer
+    Timer {
+        interval: 220ms;
+        running: root.stage >= 4;
+        triggered => {
+            root.pulse-idx = mod(root.pulse-idx + 1, 3);
+        }
+    }
+
+    // Hold final screen briefly then transition to Lock Screen
+    Timer {
+        interval: 1500ms;
+        running: root.stage == 4;
+        triggered => {
+            self.running = false;
+            root.boot-sequence-finished();
+        }
+    }
+
+    // 1. Center Dot (Stage 1)
+    Rectangle {
+        width: 5px;
+        height: 5px;
+        border-radius: 2.5px;
+        background: #00E5FF;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        opacity: root.stage == 1 ? 1.0 : 0.0;
+        animate opacity { duration: 150ms; }
+    }
+
+    // 2. Curtain-Masked Text Reveal ("METIS MESH OS")
+    Rectangle {
+        width: 248px;
+        height: root.stage >= 3 ? 34px : 0px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        clip: true;
+
+        animate height { duration: 450ms; easing: ease-out; }
+
+        Text {
+            text: "METIS MESH OS";
+            color: #F0F4F8;
+            font-size: 19px;
+            font-weight: 700;
+            letter-spacing: 3px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            width: parent.width;
+            height: 34px;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+
+    // 3A. Top Splitting Line
+    Rectangle {
+        width: root.stage >= 2 ? 230px : 0px;
+        height: 2px;
+        background: #00E5FF;
+        x: (parent.width - self.width) / 2;
+        y: root.stage >= 3 ? (parent.height / 2) - 20px : (parent.height / 2) - 1px;
+        opacity: (root.stage >= 2 && root.stage < 4) ? 1.0 : 0.0;
+
+        animate width { duration: 400ms; easing: ease-out; }
+        animate y { duration: 450ms; easing: ease-out; }
+        animate opacity { duration: 350ms; easing: ease-in-out; }
+    }
+
+    // 3B. Bottom Splitting Line
+    Rectangle {
+        width: root.stage >= 2 ? 230px : 0px;
+        height: 2px;
+        background: #00E5FF;
+        x: (parent.width - self.width) / 2;
+        y: root.stage >= 3 ? (parent.height / 2) + 18px : (parent.height / 2) - 1px;
+        opacity: (root.stage >= 2 && root.stage < 4) ? 1.0 : 0.0;
+
+        animate width { duration: 400ms; easing: ease-out; }
+        animate y { duration: 450ms; easing: ease-out; }
+        animate opacity { duration: 350ms; easing: ease-in-out; }
+    }
+
+    // 4. Zero-Bloat Procedural 3-Dot Throbber (Stage 4)
+    HorizontalLayout {
+        x: (parent.width - 36px) / 2;
+        y: parent.height - 40px;
+        width: 36px;
+        height: 8px;
+        spacing: 6px;
+        opacity: root.stage >= 4 ? 1.0 : 0.0;
+        animate opacity { duration: 400ms; }
+
+        Rectangle {
+            width: 8px; height: 8px; border-radius: 4px;
+            background: root.pulse-idx == 0 ? #00E5FF : #1E293B;
+            animate background { duration: 180ms; }
+        }
+        Rectangle {
+            width: 8px; height: 8px; border-radius: 4px;
+            background: root.pulse-idx == 1 ? #00E5FF : #1E293B;
+            animate background { duration: 180ms; }
+        }
+        Rectangle {
+            width: 8px; height: 8px; border-radius: 4px;
+            background: root.pulse-idx == 2 ? #00E5FF : #1E293B;
+            animate background { duration: 180ms; }
+        }
+    }
+}

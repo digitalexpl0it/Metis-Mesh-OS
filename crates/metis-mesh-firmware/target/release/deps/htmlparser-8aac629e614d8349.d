@@ -1,0 +1,11 @@
+/home/drose/Projects/MetisMesh OS/crates/metis-mesh-firmware/target/release/deps/htmlparser-8aac629e614d8349.d: /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/htmlparser-0.2.1/src/lib.rs /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/htmlparser-0.2.1/src/error.rs /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/htmlparser-0.2.1/src/stream.rs /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/htmlparser-0.2.1/src/strspan.rs /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/htmlparser-0.2.1/src/xmlchar.rs
+
+/home/drose/Projects/MetisMesh OS/crates/metis-mesh-firmware/target/release/deps/libhtmlparser-8aac629e614d8349.rlib: /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/htmlparser-0.2.1/src/lib.rs /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/htmlparser-0.2.1/src/error.rs /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/htmlparser-0.2.1/src/stream.rs /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/htmlparser-0.2.1/src/strspan.rs /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/htmlparser-0.2.1/src/xmlchar.rs
+
+/home/drose/Projects/MetisMesh OS/crates/metis-mesh-firmware/target/release/deps/libhtmlparser-8aac629e614d8349.rmeta: /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/htmlparser-0.2.1/src/lib.rs /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/htmlparser-0.2.1/src/error.rs /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/htmlparser-0.2.1/src/stream.rs /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/htmlparser-0.2.1/src/strspan.rs /home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/htmlparser-0.2.1/src/xmlchar.rs
+
+/home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/htmlparser-0.2.1/src/lib.rs:
+/home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/htmlparser-0.2.1/src/error.rs:
+/home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/htmlparser-0.2.1/src/stream.rs:
+/home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/htmlparser-0.2.1/src/strspan.rs:
+/home/drose/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/htmlparser-0.2.1/src/xmlchar.rs:

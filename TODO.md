@@ -9,7 +9,7 @@
 - [x] Map view with contact pins and fuzzy search
 - [x] SD Files & Internal Flash explorer (used/free bars, auto-updating Quick Folders, Rename, Delete, Format FAT32 + unreadable SD overlay)
 - [x] Full Settings (Profile, Radio & Mesh, Contacts, Connections, Display & Theme, Lock Screen, Sound & Keys, Clock & Language, Battery & Stats graph, System)
-- [ ] Build out remaining All Apps screens in simulator:
+- [x] Build out remaining All Apps screens in simulator:
   - [x] **Mentions** inbox app (swipe-left delete + 1d/7d/30d/all clear overlay)
   - [x] **Advertise** node broadcast app (Flood & Zero-Hop cards + auto-advert settings + OS toast framework)
   - [x] **Signal** live RSSI/SNR, Bars, Heard, Traffic counters & Signal Probe app
@@ -21,10 +21,10 @@
   - [x] **Transfer** BLE (T-Deck ↔ T-Deck) & LAN Web UI upload/download server app
 
 ## Phase 2: ESP32-S3 HAL & Display Bring-Up (`metis-mesh-firmware`)
-- [ ] Scaffold `crates/metis-mesh-firmware` (`esp-hal` + `embassy` dual-core runtime)
-- [ ] 8 MB PSRAM allocator & `GPIO10` (`BOARD_POWERON`) 100 ms power-rail sequencing
-- [ ] `GPIO42` 16-step backlight pulse driver & `GPIO4` battery ADC (1:2 divider + EMA filter)
-- [ ] Shared `SPI2` async mutexes + `mipidsi` (`ST7789`) DMA flush glued to Slint software renderer
+- [x] Scaffold `crates/metis-mesh-firmware` (`esp-hal` + `embassy` dual-core runtime)
+- [x] 8 MB PSRAM allocator & `GPIO10` (`BOARD_POWERON`) 100 ms power-rail sequencing
+- [x] `GPIO42` 16-step backlight pulse driver & `GPIO4` battery ADC (1:2 divider + EMA filter)
+- [x] Shared `SPI2` async mutexes + `mipidsi` (`ST7789`) DMA flush glued to Slint software renderer
 
 ## Phase 3: Hardware Input Subsystem
 - [ ] Hall-effect trackball dual-edge capture, velocity curve, momentum, and click-jitter guard (`GPIO0`)

@@ -18,6 +18,7 @@ import { TerminalView } from "terminal_view.slint";
 import { AirtimeView } from "airtime_view.slint";
 import { GpsView } from "gps_view.slint";
 import { TransferView } from "transfer_view.slint";
+import { BootScreen } from "boot_screen.slint";
 import { ToastOverlay } from "components.slint";
 
 export { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode }
@@ -29,6 +30,7 @@ export component MetisMeshWindow inherits Window {
     background: Theme.bg-deep;
 
     // Shell state
+    in-out property <bool> booting: true;
     in-out property <bool> locked: true;
     in-out property <bool> unlock-holding: false;
     in-out property <int> unlock-secs-left: 3;
@@ -827,6 +829,17 @@ export component MetisMeshWindow inherits Window {
             unlock => {
                 root.unlock-holding = false;
                 root.locked = false;
+            }
+        }
+
+        // =====================================================================
+        // PROCEDURAL BOOT SPLASH SCREEN (320x240)
+        // =====================================================================
+        if root.booting : BootScreen {
+            x: 0px;
+            y: 0px;
+            boot-sequence-finished => {
+                root.booting = false;
             }
         }
     }

@@ -5,6 +5,9 @@ members = [
     "crates/metis-mesh-ui",
     "crates/metis-mesh-sim",
 ]
+exclude = [
+    "crates/metis-mesh-firmware",
+]
 
 [workspace.package]
 edition = "2021"

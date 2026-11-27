@@ -12,6 +12,7 @@ embedded = [
     "slint/unsafe-single-threaded",
     "slint/libm",
     "slint/renderer-software",
+    "slint/software-renderer-path",
 ]
 
 [dependencies]

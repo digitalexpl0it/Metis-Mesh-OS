@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Community Emergency Mesh Messaging — MeshCore</title>
+<style>
+  @page {
+    size: 8.5in 11in;
+    margin: 0;
+  }
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+  body {
+    width: 8.5in;
+    height: 10.95in;
+    overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: #ffffff;
+    color: #0f172a;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .page {
+    width: 8.5in;
+    height: 10.95in;
+    padding: 0.3in 0.45in 0.28in 0.45in;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  /* Header Banner */
+  .header {
+    background: #0f2942;
+    color: #ffffff;
+    border-radius: 14px;
+    padding: 14px 22px;
+    text-align: center;
+  }
+  .badge {
+    display: inline-block;
+    background: #f59e0b;
+    color: #0f172a;
+    font-size: 10pt;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 3px 12px;
+    border-radius: 999px;
+    margin-bottom: 6px;
+  }
+  .header h1 {
+    font-size: 24pt;
+    line-height: 1.12;
+    font-weight: 800;
+    margin-bottom: 5px;
+  }
+  .header p {
+    font-size: 13pt;
+    line-height: 1.3;
+    color: #e2e8f0;
+    font-weight: 500;
+  }
+
+  /* Intro + Device Photo Row */
+  .hero-row {
+    display: flex;
+    gap: 18px;
+    align-items: center;
+    margin-top: 8px;
+  }
+  .hero-text {
+    flex: 1;
+  }
+  .section-title {
+    font-size: 15pt;
+    font-weight: 800;
+    color: #0f2942;
+    margin-bottom: 6px;
+    border-bottom: 3px solid #0284c7;
+    display: inline-block;
+    padding-bottom: 2px;
+  }
+  .lead {
+    font-size: 12.5pt;
+    line-height: 1.38;
+    color: #1e293b;
+    margin-bottom: 8px;
+  }
+  .benefits {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .benefits li {
+    font-size: 12pt;
+    line-height: 1.3;
+    color: #0f172a;
+    font-weight: 600;
+    padding-left: 24px;
+    position: relative;
+  }
+  .benefits li::before {
+    content: "✓";
+    position: absolute;
+    left: 0;
+    top: 0;
+    color: #059669;
+    font-weight: 900;
+    font-size: 13pt;
+  }
+
+  .device-card {
+    width: 2.0in;
+    background: #f8fafc;
+    border: 2px solid #cbd5e1;
+    border-radius: 14px;
+    padding: 10px 8px;
+    text-align: center;
+    flex-shrink: 0;
+  }
+  .device-card img {
+    width: 1.25in;
+    height: auto;
+    display: block;
+    margin: 0 auto 6px auto;
+    border-radius: 8px;
+  }
+  .device-name {
+    font-size: 11pt;
+    font-weight: 800;
+    color: #0f2942;
+  }
+  .device-sub {
+    font-size: 9pt;
+    color: #334155;
+    margin-top: 2px;
+    line-height: 1.25;
+  }
+
+  /* 3-Step How It Works */
+  .steps-box {
+    background: #f1f5f9;
+    border: 2px solid #cbd5e1;
+    border-radius: 14px;
+    padding: 11px 16px;
+    margin-top: 8px;
+  }
+  .steps-grid {
+    display: flex;
+    gap: 12px;
+    margin-top: 6px;
+  }
+  .step {
+    flex: 1;
+    background: #ffffff;
+    border: 1.5px solid #cbd5e1;
+    border-radius: 10px;
+    padding: 8px 10px;
+  }
+  .step-num {
+    display: inline-block;
+    width: 24px;
+    height: 24px;
+    line-height: 24px;
+    text-align: center;
+    border-radius: 50%;
+    background: #0284c7;
+    color: #ffffff;
+    font-weight: 800;
+    font-size: 12pt;
+    margin-bottom: 4px;
+  }
+  .step h3 {
+    font-size: 12pt;
+    font-weight: 800;
+    color: #0f2942;
+    margin-bottom: 2px;
+  }
+  .step p {
+    font-size: 10.5pt;
+    line-height: 1.3;
+    color: #1e293b;
+  }
+
+  /* 911 Notice */
+  .notice {
+    background: #fef3c7;
+    border: 2.5px solid #d97706;
+    border-radius: 12px;
+    padding: 8px 14px;
+    margin-top: 8px;
+    font-size: 11.5pt;
+    line-height: 1.3;
+    color: #451a03;
+    text-align: center;
+  }
+  .notice strong {
+    color: #92400e;
+    font-weight: 800;
+  }
+
+  /* QR Codes Section */
+  .qr-row {
+    display: flex;
+    gap: 16px;
+    margin-top: 8px;
+  }
+  .qr-card {
+    flex: 1;
+    border: 2.5px solid #0f2942;
+    border-radius: 14px;
+    padding: 11px 13px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: #ffffff;
+  }
+  .qr-card img {
+    width: 1.35in;
+    height: 1.35in;
+    flex-shrink: 0;
+  }
+  .qr-info h3 {
+    font-size: 13pt;
+    font-weight: 800;
+    color: #0f2942;
+    margin-bottom: 3px;
+  }
+  .qr-info p {
+    font-size: 10.5pt;
+    line-height: 1.3;
+    color: #1e293b;
+    margin-bottom: 5px;
+  }
+  .qr-url {
+    font-size: 10pt;
+    font-weight: 800;
+    color: #0284c7;
+    word-break: break-all;
+  }
+
+  .footer-tip {
+    text-align: center;
+    font-size: 9.5pt;
+    color: #334155;
+    margin-top: 6px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+  <div class="page">
+    <!-- Top Header -->
+    <div class="header">
+      <div class="badge">Community Emergency Preparedness</div>
+      <h1>Stay Connected When Phones &amp; Internet Go Down</h1>
+      <p>Simple, free neighbor-to-neighbor text messaging using MeshCore radios</p>
+    </div>
+
+    <!-- What is MeshCore + T-Deck Plus Photo -->
+    <div class="hero-row">
+      <div class="hero-text">
+        <div class="section-title">What Is MeshCore?</div>
+        <p class="lead">
+          <strong>MeshCore</strong> lets neighbors send text messages directly from one small handheld radio to another — with <strong>no cell towers, no Wi-Fi, and no monthly bill</strong>.
+        </p>
+        <ul class="benefits">
+          <li>Works during power outages, storms, and cell blackouts</li>
+          <li>Messages hop from neighbor to neighbor to reach farther</li>
+          <li>Easy to type on a built-in keyboard — no smartphone required</li>
+          <li>Free to use once you own a radio (no subscription)</li>
+        </ul>
+      </div>
+
+      <div class="device-card">
+        <img src="flyer_assets/tdeck_plus.png" alt="LILYGO T-Deck Plus handheld radio">
+        <div class="device-name">LILYGO T-Deck Plus</div>
+        <div class="device-sub">All-in-one pocket radio with screen, keyboard &amp; GPS</div>
+      </div>
+    </div>
+
+    <!-- How It Works -->
+    <div class="steps-box">
+      <div class="section-title">How It Works in 3 Easy Steps</div>
+      <div class="steps-grid">
+        <div class="step">
+          <div class="step-num">1</div>
+          <h3>Get a Radio</h3>
+          <p>A handheld radio like the <strong>LILYGO T-Deck Plus</strong> (US 915 MHz version) works right out of your hand.</p>
+        </div>
+        <div class="step">
+          <div class="step-num">2</div>
+          <h3>Turn It On</h3>
+          <p>Switch it on and join our neighborhood channel. Each radio automatically listens for nearby neighbors.</p>
+        </div>
+        <div class="step">
+          <div class="step-num">3</div>
+          <h3>Send a Message</h3>
+          <p>Type a quick check-in or alert. Nearby radios receive it and pass it along across the community.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- 911 Disclaimer -->
+    <div class="notice">
+      <strong>Important: In a life-threatening emergency, always call 911 first.</strong>
+      MeshCore is a community backup tool for neighbor-to-neighbor check-ins when regular phone service is unavailable.
+    </div>
+
+    <!-- QR Codes -->
+    <div class="qr-row">
+      <div class="qr-card">
+        <img src="flyer_assets/qr_meshcore.svg" alt="QR Code for meshcore.io">
+        <div class="qr-info">
+          <h3>Learn About MeshCore</h3>
+          <p>Point your phone camera here to read more and see how the network works.</p>
+          <div class="qr-url">meshcore.io</div>
+        </div>
+      </div>
+
+      <div class="qr-card">
+        <img src="flyer_assets/qr_amazon.svg" alt="QR Code for LILYGO T-Deck Plus on Amazon">
+        <div class="qr-info">
+          <h3>View the Radio</h3>
+          <p>Scan to see the LILYGO T-Deck Plus handheld radio on Amazon.</p>
+          <div class="qr-url">link.amazon/B0egz0uFv</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer-tip">
+      Tip: Open your phone's Camera app and point it at either square code above, then tap the link that pops up.
+    </div>
+  </div>
+</body>
+</html>
