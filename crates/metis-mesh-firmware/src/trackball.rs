@@ -20,7 +20,7 @@
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
-use embassy_time::{Duration, Timer};
+use embassy_time::{Duration, Instant, Timer};
 use esp_hal::gpio::Input;
 
 /// Screen-space direction of one encoder step.
@@ -52,10 +52,29 @@ const AXIS_DEBOUNCE: Duration = Duration::from_millis(15);
 const CLICK_DEBOUNCE: Duration = Duration::from_millis(25);
 const CLICK_POLL: Duration = Duration::from_millis(10);
 
+/// Click-jitter guard (SPEC.md): pressing the ball nudges the Hall rollers, so roll
+/// steps within this window after a confirmed press are discarded. Stops a press
+/// from moving focus or scrolling a list out from under the tap.
+const CLICK_STEP_GUARD_MS: u32 = 80;
+
+/// Embassy time (ms, truncated to 32 bits) of the most recent confirmed press. 0 means
+/// none yet. The ESP32-S3 has no 64-bit atomics, and wrapping arithmetic keeps the
+/// 80 ms window correct across the ~49-day counter wrap.
+static LAST_CLICK_MS: AtomicU32 = AtomicU32::new(0);
+
 fn send(event: TrackballEvent) {
     if TRACKBALL_EVENTS.try_send(event).is_err() {
         DROPPED_EVENTS.fetch_add(1, Ordering::Relaxed);
     }
+}
+
+fn now_ms() -> u32 {
+    Instant::now().as_millis() as u32
+}
+
+fn click_guard_active() -> bool {
+    let pressed_at = LAST_CLICK_MS.load(Ordering::Relaxed);
+    pressed_at != 0 && now_ms().wrapping_sub(pressed_at) < CLICK_STEP_GUARD_MS
 }
 
 /// Watches both edges on a single Hall-sensor direction line and emits `dir`.
@@ -64,7 +83,9 @@ fn send(event: TrackballEvent) {
 pub async fn axis_task(mut pin: Input<'static>, dir: Dir) {
     loop {
         pin.wait_for_any_edge().await;
-        send(TrackballEvent::Step(dir));
+        if !click_guard_active() {
+            send(TrackballEvent::Step(dir));
+        }
         Timer::after(AXIS_DEBOUNCE).await;
     }
 }
@@ -80,6 +101,8 @@ pub async fn click_task(mut click: Input<'static>) {
             // Bounce; the press did not last.
             continue;
         }
+        // Stamp the press before sending so the step guard applies from this moment on.
+        LAST_CLICK_MS.store(now_ms().max(1), Ordering::Relaxed);
         send(TrackballEvent::ClickDown);
 
         // Poll for release rather than waiting on a rising edge, so a release that

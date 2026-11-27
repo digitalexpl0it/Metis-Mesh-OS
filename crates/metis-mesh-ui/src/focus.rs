@@ -13,6 +13,10 @@
 //! * [`FocusController::tick`] runs once per frame: it detects screen changes,
 //!   re-registers targets, hides the ring after idle time, and pushes the focused
 //!   rectangle back to Slint for the `FocusRing` overlay.
+//! * A roll that cannot move focus (no target that way, or an app screen with no
+//!   focus targets at all) becomes a scroll tick. [`FocusController::flush_pointer`]
+//!   turns each frame's ticks into a `PointerScrolled` event at the focused target
+//!   (or the screen centre) so the Flickable under it scrolls, with momentum.
 
 use alloc::rc::Rc;
 use alloc::string::String;
@@ -22,10 +26,17 @@ use core::cell::RefCell;
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition};
 
+use crate::scroll::{self, Momentum, FAST_BURST_TICKS};
 use crate::{FocusRegistry, MetisMeshWindow};
 
 /// The ring disappears after this much time without trackball or key input.
 pub const RING_IDLE_MS: u64 = 3_000;
+
+/// Window size in logical px (matches `Theme.screen-w` / `screen-h`).
+const SCREEN_W: f32 = 320.0;
+const SCREEN_H: f32 = 240.0;
+/// Scroll anchor when nothing is focused: the middle of the app viewport.
+const SCREEN_CENTER: (f32, f32) = (SCREEN_W * 0.5, SCREEN_H * 0.5);
 
 /// Direction of a trackball step or arrow key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +102,9 @@ pub struct FocusModel {
     active: String,
     targets: Vec<Target>,
     focused_id: Option<String>,
+    /// Centre of a focused target that disappeared (scrolled away or unregistered).
+    /// The next step resumes from here instead of jumping back to the top-left.
+    lost_center: Option<(f32, f32)>,
 }
 
 impl FocusModel {
@@ -114,6 +128,7 @@ impl FocusModel {
         self.active.push_str(screen);
         self.targets.retain(|t| t.screen == screen);
         self.focused_id = None;
+        self.lost_center = None;
         true
     }
 
@@ -151,11 +166,21 @@ impl FocusModel {
 
     /// Removes a target. Returns `true` when something was removed.
     pub fn unregister(&mut self, screen: &str, id: &str) -> bool {
+        let was_focused = screen == self.active && self.focused_id.as_deref() == Some(id);
+        let lost = if was_focused {
+            self.targets
+                .iter()
+                .find(|t| t.id == id && t.screen == screen)
+                .map(|t| t.rect.center())
+        } else {
+            None
+        };
         let before = self.targets.len();
         self.targets.retain(|t| !(t.id == id && t.screen == screen));
         let removed = self.targets.len() != before;
-        if removed && self.focused_id.as_deref() == Some(id) && screen == self.active {
+        if removed && was_focused {
             self.focused_id = None;
+            self.lost_center = lost;
         }
         removed
     }
@@ -168,24 +193,46 @@ impl FocusModel {
             return false;
         }
 
-        let current = match self.focused_index() {
-            Some(index) => index,
-            None => {
-                let first = self.top_left_index();
-                match first {
-                    Some(index) => {
-                        self.focused_id = Some(self.targets[index].id.clone());
-                        return true;
-                    }
-                    None => return false,
+        let (origin, current) = match self.focused_index() {
+            Some(index) => (self.targets[index].rect.center(), Some(index)),
+            None => match self.lost_center {
+                // Focus was lost to a scroll or unregister: resume from where it was.
+                // If nothing lies that way, report no move so the caller scrolls.
+                Some(origin) => (origin, None),
+                // No focus at all: the first step picks the top-left target.
+                None => {
+                    return match self.top_left_index() {
+                        Some(index) => {
+                            self.focused_id = Some(self.targets[index].id.clone());
+                            true
+                        }
+                        None => false,
+                    };
                 }
-            }
+            },
         };
 
-        let origin = self.targets[current].rect.center();
+        match self.best_in_direction(origin, dir, current) {
+            Some(index) => {
+                self.focused_id = Some(self.targets[index].id.clone());
+                self.lost_center = None;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Nearest active-screen target strictly ahead of `origin` in `dir`, skipping
+    /// `exclude` (the currently focused target, if any).
+    fn best_in_direction(
+        &self,
+        origin: (f32, f32),
+        dir: Dir,
+        exclude: Option<usize>,
+    ) -> Option<usize> {
         let mut best: Option<(usize, f32)> = None;
         for (index, target) in self.targets.iter().enumerate() {
-            if index == current || target.screen != self.active {
+            if Some(index) == exclude || target.screen != self.active {
                 continue;
             }
             if let Some(score) = directional_score(origin, target.rect.center(), dir) {
@@ -195,14 +242,7 @@ impl FocusModel {
                 }
             }
         }
-
-        match best {
-            Some((index, _)) => {
-                self.focused_id = Some(self.targets[index].id.clone());
-                true
-            }
-            None => false,
-        }
+        best.map(|(index, _)| index)
     }
 
     /// Rectangle of the focused target, if it is still registered on the active screen.
@@ -219,8 +259,11 @@ impl FocusModel {
         self.focused_index().map(|i| self.targets[i].id.as_str())
     }
 
+    /// Drops the focus deliberately (idle timeout, touch). Unlike losing a target to a
+    /// scroll, this forgets the last position so the next step starts at the top-left.
     pub fn clear_focus(&mut self) {
         self.focused_id = None;
+        self.lost_center = None;
     }
 
     /// Number of targets navigable on the active screen.
@@ -295,6 +338,11 @@ struct Inner {
     pending_release: Option<(f32, f32)>,
     // Last values written to the Slint ring so unchanged frames do not touch properties.
     ring_written: Option<(bool, Option<Rect>)>,
+    // Signed raw ticks accumulated this frame from rolls that could not move focus.
+    // Each tick reveals content in the roll's direction: roll Left/Up are positive.
+    scroll_ticks: (i32, i32),
+    mom_x: Momentum,
+    mom_y: Momentum,
 }
 
 impl Inner {
@@ -304,6 +352,51 @@ impl Inner {
 
     fn show_ring(&mut self) {
         self.ring_until_ms = Some(self.now_ms + RING_IDLE_MS);
+    }
+
+    /// Cancels any residual scroll glide (focus moved, touch, screen change).
+    fn stop_momentum(&mut self) {
+        self.mom_x.cancel();
+        self.mom_y.cancel();
+    }
+
+    /// Consumes this frame's scroll ticks and returns the logical-px scroll delta
+    /// (`delta_x`, `delta_y`) in `PointerScrolled` convention, or `None` when idle.
+    /// A positive delta moves content toward the top/left, so roll Down is negative.
+    fn take_scroll_frame(&mut self) -> Option<(f32, f32)> {
+        let (tx, ty) = scroll::dominant_axis(self.scroll_ticks.0, self.scroll_ticks.1);
+        self.scroll_ticks = (0, 0);
+
+        let base_x = scroll::px_for_ticks(tx);
+        let base_y = scroll::px_for_ticks(ty);
+
+        // Glide left over from an earlier fast burst, then let this frame's burst
+        // start a new glide for the frames that follow.
+        let dx = base_x + self.mom_x.step();
+        let dy = base_y + self.mom_y.step();
+        if tx.unsigned_abs() >= FAST_BURST_TICKS {
+            self.mom_x.start(base_x);
+        }
+        if ty.unsigned_abs() >= FAST_BURST_TICKS {
+            self.mom_y.start(base_y);
+        }
+
+        if dx == 0.0 && dy == 0.0 {
+            None
+        } else {
+            Some((dx, dy))
+        }
+    }
+}
+
+/// Scroll-tick contribution of one roll step. Up/Left reveal content above/left,
+/// which is a positive tick on that axis.
+fn scroll_tick(dir: Dir) -> (i32, i32) {
+    match dir {
+        Dir::Up => (0, 1),
+        Dir::Down => (0, -1),
+        Dir::Left => (1, 0),
+        Dir::Right => (-1, 0),
     }
 }
 
@@ -353,7 +446,15 @@ impl FocusController {
                     return;
                 };
                 let mut state = inner.borrow_mut();
-                state.model.navigate(dir);
+                if state.model.navigate(dir) {
+                    // Focus moved: a roll that lands on a target stops any glide.
+                    state.stop_momentum();
+                } else {
+                    // Nothing that way: this roll scrolls the content instead.
+                    let (tx, ty) = state.scroll_ticks;
+                    let (dx, dy) = scroll_tick(dir);
+                    state.scroll_ticks = (tx + dx, ty + dy);
+                }
                 state.show_ring();
             });
         }
@@ -400,7 +501,12 @@ impl FocusController {
         if screen_changed {
             // Hide the ring for the old screen and ask live targets to register again.
             // The borrow above is released first: their register callbacks borrow it.
-            self.inner.borrow_mut().press_at = None;
+            {
+                let mut state = self.inner.borrow_mut();
+                state.press_at = None;
+                state.stop_momentum();
+                state.scroll_ticks = (0, 0);
+            }
             registry.set_ring_visible(false);
             registry.set_focused_id("".into());
             let generation = registry.get_generation().wrapping_add(1);
@@ -442,12 +548,19 @@ impl FocusController {
         }
     }
 
-    /// Dispatches pending synthetic pointer press/release events. Call from the
-    /// frame loop, never from inside a Slint callback.
+    /// Dispatches pending synthetic pointer press/release events and this frame's
+    /// roll-to-scroll events. Call from the frame loop, never from inside a Slint
+    /// callback.
     pub fn flush_pointer(&self, window: &slint::Window) {
-        let (press, release) = {
+        let (press, release, scroll) = {
             let mut state = self.inner.borrow_mut();
-            (state.pending_press.take(), state.pending_release.take())
+            let scroll = state.take_scroll_frame().map(|delta| {
+                // Scroll at the focused target so the Flickable holding it receives the
+                // wheel; with no focus, at the middle of the app viewport.
+                let anchor = state.model.focused_center().unwrap_or(SCREEN_CENTER);
+                (anchor, delta)
+            });
+            (state.pending_press.take(), state.pending_release.take(), scroll)
         };
 
         if let Some((x, y)) = press {
@@ -462,6 +575,13 @@ impl FocusController {
                 button: PointerEventButton::Left,
             });
         }
+        if let Some(((x, y), (delta_x, delta_y))) = scroll {
+            window.dispatch_event(WindowEvent::PointerScrolled {
+                position: LogicalPosition::new(x, y),
+                delta_x,
+                delta_y,
+            });
+        }
     }
 
     /// Clears the current focus and hides the ring (e.g. when the user switches to touch).
@@ -470,6 +590,8 @@ impl FocusController {
         state.model.clear_focus();
         state.ring_until_ms = None;
         state.press_at = None;
+        state.stop_momentum();
+        state.scroll_ticks = (0, 0);
     }
 
     /// Number of targets currently registered for the active screen.
@@ -637,5 +759,92 @@ mod tests {
         assert_eq!(Dir::parse("right"), Some(Dir::Right));
         assert_eq!(Dir::parse("sideways"), None);
         assert_eq!(Dir::parse(""), None);
+    }
+
+    #[test]
+    fn losing_focus_to_unregister_resumes_nearest_in_direction() {
+        let mut m = model_with("home");
+        grid(&mut m, "home");
+        m.navigate(Dir::Down); // -> A
+        m.navigate(Dir::Right); // -> B
+        // B scrolls out of the window: its target unregisters while focused.
+        assert!(m.unregister("home", "B"));
+        assert_eq!(m.focused_id(), None);
+        // Resume from B's old centre (170, 25): down lands on D, not the top-left A.
+        assert!(m.navigate(Dir::Down));
+        assert_eq!(m.focused_id(), Some("D"));
+    }
+
+    #[test]
+    fn lost_focus_with_nothing_that_way_reports_no_move() {
+        let mut m = model_with("home");
+        grid(&mut m, "home");
+        m.navigate(Dir::Down); // -> A
+        m.navigate(Dir::Right); // -> B
+        m.unregister("home", "B");
+        // Nothing is above B's old position, so the roll must scroll instead.
+        assert!(!m.navigate(Dir::Up));
+        assert_eq!(m.focused_id(), None);
+        // The remembered position survives a failed attempt.
+        assert!(m.navigate(Dir::Down));
+        assert_eq!(m.focused_id(), Some("D"));
+    }
+
+    #[test]
+    fn deliberate_clear_forgets_lost_position() {
+        let mut m = model_with("home");
+        grid(&mut m, "home");
+        m.navigate(Dir::Down); // -> A
+        m.navigate(Dir::Right); // -> B
+        m.unregister("home", "B");
+        m.clear_focus();
+        // A fresh start (idle timeout or touch) goes back to the top-left target.
+        assert!(m.navigate(Dir::Down));
+        assert_eq!(m.focused_id(), Some("A"));
+    }
+
+    #[test]
+    fn app_screen_without_targets_never_moves_focus() {
+        let mut m = model_with("");
+        assert!(!m.navigate(Dir::Down));
+        assert_eq!(m.focused_id(), None);
+    }
+
+    #[test]
+    fn scroll_tick_signs_match_pointer_scroll_convention() {
+        // Roll Down reveals content below: content moves up, so the tick is negative.
+        assert_eq!(scroll_tick(Dir::Down), (0, -1));
+        assert_eq!(scroll_tick(Dir::Up), (0, 1));
+        assert_eq!(scroll_tick(Dir::Right), (-1, 0));
+        assert_eq!(scroll_tick(Dir::Left), (1, 0));
+    }
+
+    #[test]
+    fn frame_scroll_applies_curve_and_momentum() {
+        let mut state = Inner::default();
+        // Four ticks down in one frame: 36 px per tick, so 144 px negative now.
+        state.scroll_ticks = (0, -4);
+        assert_eq!(state.take_scroll_frame(), Some((0.0, -144.0)));
+        // The glide continues for three frames at half, quarter, eighth strength.
+        assert_eq!(state.take_scroll_frame(), Some((0.0, -72.0)));
+        assert_eq!(state.take_scroll_frame(), Some((0.0, -36.0)));
+        assert_eq!(state.take_scroll_frame(), Some((0.0, -18.0)));
+        assert_eq!(state.take_scroll_frame(), None);
+    }
+
+    #[test]
+    fn slow_frame_scrolls_without_momentum() {
+        let mut state = Inner::default();
+        state.scroll_ticks = (0, -1);
+        assert_eq!(state.take_scroll_frame(), Some((0.0, -14.0)));
+        assert_eq!(state.take_scroll_frame(), None);
+    }
+
+    #[test]
+    fn dominant_axis_locks_diagonal_scroll() {
+        let mut state = Inner::default();
+        state.scroll_ticks = (1, -3);
+        // |dy| >= 2|dx| so the horizontal tick is dropped.
+        assert_eq!(state.take_scroll_frame(), Some((0.0, -72.0)));
     }
 }

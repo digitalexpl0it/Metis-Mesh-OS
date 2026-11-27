@@ -90,6 +90,10 @@ export component MetisMeshWindow inherits Window {
             ? battery-raw-pct
             : max(0, min(100, round(battery-raw-pct * 100.0 / battery-cal-ref-pct)));
     in property <string> region-label: "US-West";
+    // Screen idle timeout (0=30s, 1=60s, 2=2m, 3=5m, 4=10m, 5=Never) & auto-lock on sleep
+    in-out property <int> screen-timeout-idx: 1;
+    in-out property <bool> lock-when-screen-off: true;
+    in-out property <bool> screen-asleep: false;
 
     // App models
     in property <[AppShortcut]> apps;
@@ -530,6 +534,8 @@ export component MetisMeshWindow inherits Window {
                 blocked-users: root.blocked-users;
                 favorites-count: root.favorites-count;
                 brightness <=> root.brightness-step;
+                screen-timeout-idx <=> root.screen-timeout-idx;
+                lock-when-screen-off <=> root.lock-when-screen-off;
                 kb-light-label: root.kb-light-label;
                 battery-saver <=> root.battery-saver;
                 battery-raw-pct: root.battery-raw-pct;
@@ -872,7 +878,7 @@ export component MetisMeshWindow inherits Window {
         // =====================================================================
         // TRACKBALL FOCUS RING (topmost, purely visual: never takes input)
         // =====================================================================
-        if !root.booting && FocusRegistry.ring-visible : Rectangle {
+        if !root.booting && !root.screen-asleep && FocusRegistry.ring-visible : Rectangle {
             x: FocusRegistry.focus-x * 1px - 6px;
             y: FocusRegistry.focus-y * 1px - 6px;
             width: FocusRegistry.focus-w * 1px + 12px;
@@ -892,6 +898,17 @@ export component MetisMeshWindow inherits Window {
                 border-color: Theme.accent;
                 background: transparent;
             }
+        }
+
+        // =====================================================================
+        // SCREEN TIMEOUT BLACKOUT OVERLAY (above everything; wake on any input)
+        // =====================================================================
+        if !root.booting && root.screen-asleep : Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            background: #000000;
         }
     }
 }

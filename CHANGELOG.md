@@ -13,6 +13,9 @@ All notable changes to **Metis Mesh OS** are documented here.
   - **GT911 Capacitive Touch (`touch.rs`):** Async driver on shared `I2C0` (`SDA=GPIO18`, `SCL=GPIO8`, `100 kHz`, `BusCycles(20)` ~26 ms timeout), 9-clock bus recovery, `0x5D`/`0x14` probe, landscape coordinate mapping, and missed-lift / phantom-press watchdogs.
   - **BlackBerry Q10 I2C Keyboard (`keyboard.rs`):** Shared `I2C0` poller at `0x55` with boot-settle probe retries, ASCII / Backspace / Enter / Esc dispatch to Slint, and Quick Settings **KB Light** backlight policy (`AUTO` 10 s auto-off / `ON` / `OFF`).
 
+- **Trackball Roll-to-Scroll (`scroll.rs`, `focus.rs`, `trackball.rs`):** Rolls that cannot move focus (app screens with no focus targets, or the end of a list) now scroll the content under the focus ring or the viewport centre via `PointerScrolled`. Velocity curve per frame (`14 px` / `24 px` per tick / `36 px` per tick for 4+ ticks), dominant-axis locking, 3-frame momentum glide (`0.5×` decay), and an `80 ms` post-press step guard so pressing the ball does not move focus under the tap. Losing a focused target to a scroll resumes focus from its last position instead of the top-left.
+- **Screen Idle Timeout (`screen_timeout.rs`, `main.slint`, `main.rs`):** Honours the Settings **Screen Timeout** (`30s` / `60s` default / `2m` / `5m` / `10m` / `Never`). After idle the AW9364 backlight goes off, a black blackout overlay covers the UI, and if **Lock when screen off** is on (default) the device returns to the lock screen. Any touch, key, or trackball input restores the last backlight level and is swallowed so the wake tap does not also trigger a control.
+
 ### Fixed
 - **Touch Swipe-Up Gestures (`top_bar.slint`, `dock_drawer.slint`):** Added live `moved` swipe detection on the Quick Settings close handle/shade and Bottom Dock (`Flickable` cancel-safe) so swiping up reliably opens the All Apps drawer and closes Quick Settings.
 

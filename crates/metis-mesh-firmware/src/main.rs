@@ -51,7 +51,7 @@ static ESP_APP_DESC: EspAppDesc = EspAppDesc {
 
 use alloc::{format, rc::Rc};
 use board::{enable_peripheral_power, Aw9364Backlight, BatteryMonitor};
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use display::{DisplayLineBuffer, EspSlintPlatform, LCD_HEIGHT, LCD_WIDTH};
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Instant, Timer};
@@ -69,7 +69,10 @@ use esp_hal::{
     timer::timg::TimerGroup,
 };
 use esp_println::println;
-use metis_mesh_ui::{focus::FocusController, unlock::UnlockController, MetisMeshWindow};
+use metis_mesh_ui::{
+    focus::FocusController, screen_timeout::ScreenTimeout, unlock::UnlockController,
+    MetisMeshWindow,
+};
 use mipidsi::{
     interface::SpiInterface,
     models::ST7789,
@@ -296,10 +299,15 @@ async fn main(spawner: Spawner) {
     let unlock = UnlockController::attach(&ui);
 
     // Wire brightness slider -> AW9364 GPIO42 16-step pulse driver.
+    let saved_brightness = Rc::new(Cell::new(12u8));
     {
         let backlight = backlight.clone();
+        let saved_brightness = saved_brightness.clone();
         ui.on_brightness_changed(move |step| {
             let level = step.clamp(0, 16) as u8;
+            if level > 0 {
+                saved_brightness.set(level);
+            }
             backlight.borrow_mut().set_level(level, &delay);
         });
     }
@@ -356,13 +364,24 @@ async fn main(spawner: Spawner) {
     let mut steps_total: u32 = 0;
     let mut clicks_total: u32 = 0;
     let mut last_tb_report = Instant::now();
+    let mut screen_timeout = ScreenTimeout::new(Instant::now().as_millis());
 
     println!("Metis Mesh OS: Slint UI mounted, entering render loop");
 
     loop {
+        let now_ms = Instant::now().as_millis();
+
         // Drain GT911 touch events into the Slint window. A real touch clears any
         // lingering trackball focus ring so touch and trackball never fight.
         while let Ok(event) = TOUCH_EVENTS.try_receive() {
+            if screen_timeout.record_activity(now_ms) {
+                backlight
+                    .borrow_mut()
+                    .set_level(saved_brightness.get().max(1), &delay);
+                ui.set_screen_asleep(false);
+                println!("Metis Mesh OS: wake from screen timeout (touch)");
+                continue;
+            }
             if matches!(event, TouchEvent::Down(_, _)) {
                 focus.clear_focus();
             }
@@ -371,12 +390,28 @@ async fn main(spawner: Spawner) {
 
         // Drain Q10 keyboard events into the Slint window.
         while let Ok(key) = KEY_EVENTS.try_receive() {
+            if screen_timeout.record_activity(now_ms) {
+                backlight
+                    .borrow_mut()
+                    .set_level(saved_brightness.get().max(1), &delay);
+                ui.set_screen_asleep(false);
+                println!("Metis Mesh OS: wake from screen timeout (keyboard)");
+                continue;
+            }
             dispatch_key(&window, key);
         }
 
         // Drain trackball events into the Slint window. Steps are not logged
         // individually (USB serial output would stall the render loop).
         while let Ok(event) = TRACKBALL_EVENTS.try_receive() {
+            if screen_timeout.record_activity(now_ms) {
+                backlight
+                    .borrow_mut()
+                    .set_level(saved_brightness.get().max(1), &delay);
+                ui.set_screen_asleep(false);
+                println!("Metis Mesh OS: wake from screen timeout (trackball)");
+                continue;
+            }
             match event {
                 TrackballEvent::Step(_) => steps_total = steps_total.wrapping_add(1),
                 TrackballEvent::ClickDown => {
@@ -386,6 +421,23 @@ async fn main(spawner: Spawner) {
                 TrackballEvent::ClickUp => {}
             }
             dispatch_trackball(&window, event);
+        }
+
+        // Screen idle timeout -> blackout backlight + auto-lock if enabled in Settings.
+        if screen_timeout.tick(now_ms, ui.get_screen_timeout_idx(), ui.get_booting()) {
+            backlight.borrow_mut().set_level(0, &delay);
+            ui.set_screen_asleep(true);
+            let auto_lock = ui.get_lock_when_screen_off();
+            if auto_lock {
+                ui.set_locked(true);
+                ui.set_shade_open(false);
+                ui.set_drawer_open(false);
+                focus.clear_focus();
+            }
+            println!(
+                "Metis Mesh OS: screen timeout -> asleep (locked={})",
+                auto_lock
+            );
         }
         if last_tb_report.elapsed() >= Duration::from_secs(5) {
             last_tb_report = Instant::now();

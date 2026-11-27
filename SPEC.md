@@ -93,8 +93,8 @@ All configured as `Input` with `Pull::Up` (after boot for `GPIO0`):
      - `2..=3` ticks → `24 px` / tick.
      - `4+` ticks → `36 px` / tick + decaying residual velocity over the next `3` frames (`0.5×` decay/frame) for smooth list/chat/dock gliding.
 4. **Context-Aware Slint Event Dispatch:**
-   - **Scroll Mode (Chat / Lists / Maps / Horizontal Dock):** Emit `WindowEvent::PointerScrolled { position, delta_x, delta_y }` targeted at the **active viewport's center** (e.g., `(160, 108)` for the middle viewport, `(160, 216)` for the dock, `(160, 132)` for the expanded drawer) — never blind screen coordinates that could hit the top status bar.
-   - **Focus / Navigation Mode (Menus / Grids / Settings):** Emit discrete `KeyPressed`/`KeyReleased` (`UpArrow`, `DownArrow`, `LeftArrow`, `RightArrow`) with a `65 ms` repeat cooldown, and `Return` (or Back/Home on long-press) on `CLICK`.
+   - **Scroll Mode (Chat / Lists / Maps / Horizontal Dock):** Emit `WindowEvent::PointerScrolled { position, delta_x, delta_y }` targeted at the **active viewport's center** (e.g., `(160, 108)` for the middle viewport, `(160, 216)` for the dock, `(160, 132)` for the expanded drawer) — never blind screen coordinates that could hit the top status bar. Implemented as: a roll that cannot move focus (app screens with no focus targets, or the end of a list) becomes a scroll tick; each frame's ticks go through the curve above and are dispatched at the focused target's centre, or `(160, 120)` when nothing is focused. Rolls move focus whenever a target lies that way.
+   - **Focus / Navigation Mode (Menus / Grids / Settings):** Emit discrete `KeyPressed`/`KeyReleased` (`UpArrow`, `DownArrow`, `LeftArrow`, `RightArrow`) with a `65 ms` repeat cooldown, and `Return` (or Back/Home on long-press) on `CLICK`. Implemented per step without the cooldown; the step guard after a press (`80 ms`) is applied in the trackball task.
 
 ### GT911 Capacitive Touch Driver (`src/input/gt911.rs`)
 1. **Boot & Polarity Auto-Detection:**
@@ -117,10 +117,12 @@ All configured as `Input` with `Pull::Up` (after boot for `GPIO0`):
 - **Clock Scaling & Light Sleep:**
   - Run ESP32-S3 at **80 MHz** baseline; boost to **240 MHz** during active UI animations, map blits, or crypto bursts (safely coordinating peripheral clock dividers for SPI/UART).
   - Enter hardware **Light Sleep** between interrupts when idle, waking on SX1262 `DIO1` (`GPIO45`), GT911 `TOUCH_INT` (`GPIO16`), Keyboard `KEY_INT` (`GPIO46`), Trackball `CLICK` (`GPIO0`), or Embassy timers.
-- **2-Stage Display Timeout:**
-  - **Stage 1 (10 s idle):** Step `GPIO42` backlight down to step `2` (~12%); dim keyboard backlight if in `AUTO` mode.
-  - **Stage 2 (25 s idle):** Send ST7789 `SLPIN` (`0x10`), drive `GPIO42` `LOW` for `3 ms` (backlight off), put GT911 into sleep mode (`0x8040 = 0x05`), turn keyboard backlight off.
-  - **Wake:** Trackball click (`GPIO0`), any Q10 key press, or incoming DM / `@mention` alert (unless DND is enabled).
+- **Screen Idle Timeout (implemented):**
+  - User-selected on Settings > Display & Theme (`30 s`, `60 s` default, `2 m`, `5 m`, `10 m`, or `Never`). Idle time counts touch, Q10 key, and trackball input.
+  - On timeout: drive `GPIO42` `LOW` for `>= 3 ms` (AW9364 backlight off), show a full-screen black overlay (`screen-asleep`), and, when the Lock Screen Off toggle ("Auto-lock on sleep", default on) is enabled, return to the lock screen and close Quick Settings and the App Drawer.
+  - Wake: any touch, Q10 key, or trackball input restores the last non-zero backlight step and is swallowed, so the wake tap never also activates a control. Logic lives in `metis-mesh-ui/src/screen_timeout.rs`.
+  - **Not yet implemented:** the planned dim stage (step `GPIO42` to ~12 % at 10 s), ST7789 `SLPIN`, GT911 sleep (`0x8040 = 0x05`), and keyboard backlight off on timeout. These are power-saving follow-ups for Phase 6.
+  - **Wake sources (planned):** Trackball click (`GPIO0`), any Q10 key press, or incoming DM / `@mention` alert (unless DND is enabled).
 - **Radio & Peripheral Gating:**
   - **Wi-Fi & BLE:** Completely uninitialized at boot (zero RAM/power draw) unless explicitly toggled on by the user.
   - **GNSS:** Adaptive power management (active NMEA at 1 Hz when moving, sleep/backup mode when stationary or disabled).
