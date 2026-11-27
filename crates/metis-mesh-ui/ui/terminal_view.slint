@@ -1,0 +1,342 @@
+import { Theme } from "theme.slint";
+
+export component TerminalView inherits Rectangle {
+    in property <[string]> lines;
+    in-out property <string> target-name: "Local (Self)";
+    in-out property <string> cmd-input: "";
+    property <bool> cmd-picker-open: false;
+    property <bool> target-picker-open: false;
+
+    callback back-home();
+    callback run-command(string);
+    callback clear-log();
+    callback select-target(string);
+
+    width: 320px;
+    height: Theme.full-viewport-h;
+    background: transparent;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 5px;
+
+        // Header bar: Back + Target pill + Clear
+        HorizontalLayout {
+            height: 22px;
+            spacing: 5px;
+
+            Rectangle {
+                width: 26px;
+                height: 22px;
+                border-radius: 6px;
+                background: Theme.card-bg;
+                border-width: 1px;
+                border-color: Theme.card-border;
+                TouchArea { clicked => { root.back-home(); } }
+                Text {
+                    text: "◀";
+                    color: Theme.text-secondary;
+                    font-size: 10px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Target selector pill (Local Companion vs Remote Repeater)
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 22px;
+                border-radius: 6px;
+                background: Theme.card-bg;
+                border-width: 1px;
+                border-color: root.target-name == "Local (Self)" ? Theme.accent : Theme.mention-gold;
+                TouchArea { clicked => { root.target-picker-open = true; } }
+                HorizontalLayout {
+                    padding-left: 7px;
+                    padding-right: 7px;
+                    alignment: space-between;
+                    Text {
+                        text: ">_ " + root.target-name;
+                        color: root.target-name == "Local (Self)" ? Theme.accent : Theme.mention-gold;
+                        font-size: 9px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: "▼";
+                        color: Theme.text-muted;
+                        font-size: 7.5px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            Rectangle {
+                width: 34px;
+                height: 22px;
+                border-radius: 6px;
+                background: Theme.card-bg;
+                border-width: 1px;
+                border-color: Theme.card-border;
+                TouchArea { clicked => { root.clear-log(); } }
+                Text {
+                    text: "Clr";
+                    color: Theme.text-muted;
+                    font-size: 8.5px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Scrollable Console Output
+        Rectangle {
+            vertical-stretch: 1;
+            border-radius: 7px;
+            background: #050912e8;
+            border-width: 1px;
+            border-color: Theme.card-border;
+            clip: true;
+
+            Flickable {
+                x: 6px;
+                y: 4px;
+                width: parent.width - 12px;
+                height: parent.height - 8px;
+                content-width: self.width;
+                content-height: max(self.height, term-lines.preferred-height + 8px);
+
+                term-lines := VerticalLayout {
+                    width: parent.width;
+                    spacing: 2px;
+                    alignment: start;
+
+                    for line in root.lines : Text {
+                        text: line;
+                        color: Theme.text-secondary;
+                        font-size: 8.5px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+
+        // Bottom Command Bar: [+] Predefined Commands + Input + [↵] Send
+        HorizontalLayout {
+            height: 24px;
+            spacing: 4px;
+
+            // + Predefined Commands overlay button
+            Rectangle {
+                width: 24px;
+                height: 24px;
+                border-radius: 6px;
+                background: root.cmd-picker-open ? Theme.accent : Theme.card-bg;
+                border-width: 1px;
+                border-color: Theme.accent;
+                TouchArea { clicked => { root.cmd-picker-open = !root.cmd-picker-open; } }
+                Text {
+                    text: "+";
+                    color: root.cmd-picker-open ? #090e18 : Theme.accent;
+                    font-size: 13px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Command TextInput
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 24px;
+                border-radius: 6px;
+                background: Theme.card-bg;
+                border-width: 1px;
+                border-color: Theme.card-border;
+                clip: true;
+
+                if root.cmd-input == "" : Text {
+                    x: 7px; y: 0px; width: parent.width - 14px; height: parent.height;
+                    text: "Type command (e.g. status, ver)…";
+                    color: Theme.text-muted;
+                    font-size: 8.5px;
+                    vertical-alignment: center;
+                }
+
+                TextInput {
+                    x: 7px; y: 0px; width: parent.width - 14px; height: parent.height;
+                    text <=> root.cmd-input;
+                    color: Theme.text-primary;
+                    font-size: 9px;
+                    vertical-alignment: center;
+                    single-line: true;
+                    accepted => {
+                        if (root.cmd-input != "") {
+                            root.run-command(root.cmd-input);
+                            root.cmd-input = "";
+                        }
+                    }
+                }
+            }
+
+            // Run button
+            Rectangle {
+                width: 30px;
+                height: 24px;
+                border-radius: 6px;
+                background: Theme.accent;
+                TouchArea {
+                    clicked => {
+                        if (root.cmd-input != "") {
+                            root.run-command(root.cmd-input);
+                            root.cmd-input = "";
+                        }
+                    }
+                }
+                Text {
+                    text: "↵";
+                    color: #090e18;
+                    font-size: 12px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // OVERLAY: PREDEFINED COMMANDS (+ BUTTON)
+    // =========================================================================
+    if root.cmd-picker-open : Rectangle {
+        x: 0px; y: 0px; width: 320px; height: Theme.full-viewport-h;
+        background: #040812cc;
+        TouchArea { clicked => { root.cmd-picker-open = false; } }
+
+        Rectangle {
+            x: 16px; y: 12px; width: 288px; height: 190px;
+            border-radius: 10px;
+            background: Theme.drawer-bg;
+            border-width: 1px; border-color: Theme.accent;
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 8px;
+                spacing: 5px;
+
+                HorizontalLayout {
+                    height: 18px;
+                    alignment: space-between;
+                    Text { text: "Quick Commands"; color: Theme.text-primary; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                    Rectangle {
+                        width: 22px; height: 18px; border-radius: 5px;
+                        background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.cmd-picker-open = false; } }
+                        Text { text: "✕"; color: Theme.text-primary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                Flickable {
+                    width: 272px;
+                    vertical-stretch: 1;
+                    content-width: 272px;
+                    content-height: max(self.height, cmd-list.preferred-height + 6px);
+
+                    cmd-list := VerticalLayout {
+                        width: 272px;
+                        spacing: 4px;
+                        alignment: start;
+
+                        for item in [
+                            { cmd: "status", desc: "Battery, uptime & RF summary" },
+                            { cmd: "ver", desc: "Firmware & hardware version" },
+                            { cmd: "neighbors", desc: "List direct heard nodes & RSSI" },
+                            { cmd: "get radio", desc: "LoRa freq, BW, SF, CR config" },
+                            { cmd: "stats", desc: "TX/RX flood & direct counters" },
+                            { cmd: "clock", desc: "Current RTC / GNSS timestamp" },
+                            { cmd: "advert", desc: "Broadcast node advert now" },
+                            { cmd: "reboot", desc: "Restart target node" },
+                        ] : Rectangle {
+                            height: 26px;
+                            border-radius: 6px;
+                            background: Theme.card-bg;
+                            border-width: 1px;
+                            border-color: Theme.card-border;
+                            TouchArea {
+                                clicked => {
+                                    root.cmd-picker-open = false;
+                                    root.run-command(item.cmd);
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 8px; alignment: space-between;
+                                Text { text: item.cmd; color: Theme.accent; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                                Text { text: item.desc; color: Theme.text-muted; font-size: 7.5px; vertical-alignment: center; overflow: elide; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // OVERLAY: SELECT TARGET (LOCAL COMPANION VS REMOTE REPEATER)
+    // =========================================================================
+    if root.target-picker-open : Rectangle {
+        x: 0px; y: 0px; width: 320px; height: Theme.full-viewport-h;
+        background: #040812cc;
+        TouchArea { clicked => { root.target-picker-open = false; } }
+
+        Rectangle {
+            x: 24px; y: 24px; width: 272px; height: 156px;
+            border-radius: 10px;
+            background: Theme.drawer-bg;
+            border-width: 1px; border-color: Theme.accent;
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 8px;
+                spacing: 5px;
+
+                HorizontalLayout {
+                    height: 18px;
+                    alignment: space-between;
+                    Text { text: "Connect Target"; color: Theme.text-primary; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                    Rectangle {
+                        width: 22px; height: 18px; border-radius: 5px;
+                        background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.target-picker-open = false; } }
+                        Text { text: "✕"; color: Theme.text-primary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                for tgt in [
+                    { name: "Local (Self)", role: "Companion CLI" },
+                    { name: "📡 FolsomRpt", role: "Repeater Admin" },
+                    { name: "⛰️ TahoeRelay", role: "Repeater Admin" },
+                ] : Rectangle {
+                    height: 28px;
+                    border-radius: 6px;
+                    background: root.target-name == tgt.name ? Theme.accent-soft : Theme.card-bg;
+                    border-width: 1px;
+                    border-color: root.target-name == tgt.name ? Theme.accent : Theme.card-border;
+                    TouchArea {
+                        clicked => {
+                            root.target-name = tgt.name;
+                            root.target-picker-open = false;
+                            root.select-target(tgt.name);
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 8px; padding-right: 8px; alignment: space-between;
+                        Text { text: tgt.name; color: Theme.text-primary; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: tgt.role; color: Theme.accent; font-size: 7.5px; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+    }
+}

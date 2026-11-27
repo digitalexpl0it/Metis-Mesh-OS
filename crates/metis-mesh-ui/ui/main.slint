@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry } from "types.slint";
+import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode } from "types.slint";
 import { LockScreen } from "lock_screen.slint";
 import { TopActionBar, QuickSettingsShade } from "top_bar.slint";
 import { HomeKpiView } from "home_kpi.slint";
@@ -9,8 +9,18 @@ import { ContactsView } from "contacts_view.slint";
 import { MapView } from "map_view.slint";
 import { SettingsView } from "settings_view.slint";
 import { SdFilesView } from "sd_files_view.slint";
+import { AdvertiseView } from "advertise_view.slint";
+import { MentionsView } from "mentions_view.slint";
+import { SignalView } from "signal_view.slint";
+import { DiscoverView } from "discover_view.slint";
+import { SpectrumView } from "spectrum_view.slint";
+import { TerminalView } from "terminal_view.slint";
+import { AirtimeView } from "airtime_view.slint";
+import { GpsView } from "gps_view.slint";
+import { TransferView } from "transfer_view.slint";
+import { ToastOverlay } from "components.slint";
 
-export { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry }
+export { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode }
 
 export component MetisMeshWindow inherits Window {
     title: "Metis Mesh OS — T-Deck Plus (320×240)";
@@ -150,6 +160,105 @@ export component MetisMeshWindow inherits Window {
     callback sd-rename-entry(int, string);
     callback sd-delete-entry(int);
     callback sd-format-card();
+
+    // Advertise app state & callback
+    in-out property <bool> advert-on-boot: false;
+    in-out property <string> advert-flood-interval: "1 day";
+    in-out property <string> advert-zero-hop-interval: "1 day";
+    callback send-advert(string);
+
+    // @Mentions app state & callbacks
+    in property <[MentionItem]> mentions-list;
+    callback delete-mention(int);
+    callback clear-mentions(int);
+
+    // Signal & Traffic app state & callback
+    in property <int> signal-bars: 4;
+    in property <int> traffic-sent-flood: 42;
+    in property <int> traffic-sent-direct: 19;
+    in property <int> traffic-recv-flood: 186;
+    in property <int> traffic-recv-direct: 34;
+    in-out property <bool> signal-auto-discover: false;
+    in-out property <string> signal-poll-interval: "5 min";
+    callback probe-signal-now();
+
+    // Discover app state & callback
+    in property <[DiscoveredNode]> discovered-nodes;
+    in property <int> discover-refresh-secs: 5;
+    callback discover-scan-now();
+    callback discover-add-contact(int);
+
+    // Spectrum Analyzer app state
+    in property <string> spectrum-peak: "-74 dBm";
+    in property <string> spectrum-floor: "-116 dBm";
+    in property <string> spectrum-channel: "910.5 MHz";
+    in property <string> spectrum-busy: "12%";
+    in property <string> spectrum-path: "";
+    in property <[color]> spectrum-waterfall;
+    in-out property <bool> spectrum-paused: false;
+    in-out property <bool> spectrum-band-mode: true;
+    in-out property <string> spectrum-time-window: "Live";
+    callback spectrum-mode-changed();
+
+    // Terminal app state & callbacks
+    in property <[string]> terminal-lines;
+    in-out property <string> terminal-target: "Local (Self)";
+    callback terminal-run-cmd(string);
+    callback terminal-clear();
+    callback terminal-select-target(string);
+
+    // Airtime app live state
+    in property <string> air-avg-str: "4.6%";
+    in property <string> air-peak-str: "9.2%";
+    in property <string> air-tx-str: "18.4 s";
+    in property <string> air-rx-str: "142 s";
+    in property <int> air-rx-split-pct: 78;
+    in property <int> air-tx-split-pct: 22;
+    in property <string> air-budget-str: "95.4%";
+    in property <string> air-budget-tx-str: "142 pkt";
+    in property <string> air-budget-rx-str: "618 pkt";
+    in property <string> air-budget-err-str: "2";
+    in property <bool> air-has-errors: true;
+    in property <bool> air-high-load: false;
+    in property <string> air-graph-path: "";
+
+    // GPS & Compass app live state
+    in property <bool> gps-has-fix: true;
+    in property <string> gps-fix-type: "3D Fix";
+    in property <string> gps-sats-str: "9 / 12";
+    in property <string> gps-hdop-str: "0.9";
+    in property <string> gps-lat-str: "38.6780° N";
+    in property <string> gps-lon-str: "121.1761° W";
+    in property <string> gps-alt-str: "67 m";
+    in property <string> gps-speed-str: "1.4 km/h";
+    in property <string> gps-heading-str: "042° NE";
+    in property <string> gps-needle-north: "M 48 48 L 48 16";
+    in property <string> gps-needle-south: "M 48 48 L 48 76";
+    callback gps-share-location();
+
+    // Transfer app (BLE T-Deck <-> T-Deck + LAN Web UI)
+    in-out property <string> transfer-mode: "ble";
+    in-out property <string> transfer-ble-role: "recv";
+    in-out property <bool> transfer-wifi-running: false;
+    in property <string> transfer-pin: "482-915";
+    in property <string> transfer-selected-file: "backup.json (42 KB)";
+    in property <bool> transfer-active: false;
+    in property <string> transfer-label: "Idle";
+    in property <int> transfer-pct: 0;
+    in property <string> transfer-speed: "";
+    callback transfer-toggle-wifi();
+    callback transfer-regen-pin();
+    callback transfer-cycle-file();
+    callback transfer-ble-send(string);
+    callback transfer-sim-incoming();
+    callback transfer-cancel();
+
+    // OS-wide Toast popup framework
+    in-out property <bool> toast-visible: false;
+    in-out property <string> toast-title: "";
+    in-out property <string> toast-message: "";
+    in-out property <string> toast-kind: "info";
+    callback show-toast(string, string, string);
     callback download-map-tiles();
     callback refresh-map-tiles();
     callback filter-map-contacts(string);
@@ -258,6 +367,7 @@ export component MetisMeshWindow inherits Window {
                 gps-on: root.gps-on;
                 dnd-on: root.dnd-on;
                 battery-pct: root.battery-pct;
+                signal-bars: root.signal-bars;
                 time-str: root.time-str;
                 ampm-str: root.ampm-str;
                 use-24h: root.use-24h;
@@ -440,8 +550,153 @@ export component MetisMeshWindow inherits Window {
                 format-sd-card => { root.sd-format-card(); }
             }
 
-            // Secondary tool screen placeholder (Regions, Repeaters, Transfer, etc.)
-            if root.active-app != "home" && root.active-app != "chat" && root.active-app != "contacts" && root.active-app != "map" && root.active-app != "settings" && root.active-app != "files" : Rectangle {
+            // Advertise app
+            if root.active-app == "advertise" : AdvertiseView {
+                x: 0px;
+                y: Theme.top-bar-h;
+                node-name: root.node-name;
+                advert-on-boot <=> root.advert-on-boot;
+                flood-interval <=> root.advert-flood-interval;
+                zero-hop-interval <=> root.advert-zero-hop-interval;
+                back-home => { root.active-app = "home"; }
+                send-advert(mode) => { root.send-advert(mode); }
+            }
+
+            // @Mentions app
+            if root.active-app == "mentions" : MentionsView {
+                x: 0px;
+                y: Theme.top-bar-h;
+                mentions: root.mentions-list;
+                back-home => { root.active-app = "home"; }
+                open-mention(cid) => {
+                    root.open-conversation(cid);
+                    root.active-app = "chat";
+                }
+                delete-mention(id) => { root.delete-mention(id); }
+                clear-mentions(days) => { root.clear-mentions(days); }
+            }
+
+            // Signal & Traffic app
+            if root.active-app == "signal" : SignalView {
+                x: 0px;
+                y: Theme.top-bar-h;
+                snr-str: root.snr-str;
+                signal-bars: root.signal-bars;
+                rssi-dbm: root.rssi-dbm;
+                heard-count: root.nodes-heard;
+                sent-flood: root.traffic-sent-flood;
+                sent-direct: root.traffic-sent-direct;
+                recv-flood: root.traffic-recv-flood;
+                recv-direct: root.traffic-recv-direct;
+                auto-discover <=> root.signal-auto-discover;
+                poll-interval <=> root.signal-poll-interval;
+                back-home => { root.active-app = "home"; }
+                probe-now => { root.probe-signal-now(); }
+            }
+
+            // Discover app (continuous nearby Direct / 1-hop node scan)
+            if root.active-app == "discover" : DiscoverView {
+                x: 0px;
+                y: Theme.top-bar-h;
+                nodes: root.discovered-nodes;
+                refresh-secs: root.discover-refresh-secs;
+                back-home => { root.active-app = "home"; }
+                scan-now => { root.discover-scan-now(); }
+                add-contact(id) => { root.discover-add-contact(id); }
+            }
+
+            // Spectrum Analyzer app (live LoRa band sweep + waterfall)
+            if root.active-app == "spectrum" : SpectrumView {
+                x: 0px;
+                y: Theme.top-bar-h;
+                peak-str: root.spectrum-peak;
+                floor-str: root.spectrum-floor;
+                channel-str: root.spectrum-channel;
+                busy-str: root.spectrum-busy;
+                spectrum-path: root.spectrum-path;
+                waterfall-cells: root.spectrum-waterfall;
+                paused <=> root.spectrum-paused;
+                band-mode <=> root.spectrum-band-mode;
+                time-window <=> root.spectrum-time-window;
+                back-home => { root.active-app = "home"; }
+                mode-changed => { root.spectrum-mode-changed(); }
+            }
+
+            // Terminal app (Local Companion CLI / Remote Repeater Admin)
+            if root.active-app == "terminal" : TerminalView {
+                x: 0px;
+                y: Theme.top-bar-h;
+                lines: root.terminal-lines;
+                target-name <=> root.terminal-target;
+                back-home => { root.active-app = "home"; }
+                run-command(cmd) => { root.terminal-run-cmd(cmd); }
+                clear-log => { root.terminal-clear(); }
+                select-target(t) => { root.terminal-select-target(t); }
+            }
+
+            // Airtime & Duty Cycle app
+            if root.active-app == "airtime" : AirtimeView {
+                x: 0px;
+                y: Theme.top-bar-h;
+                avg-str: root.air-avg-str;
+                peak-str: root.air-peak-str;
+                tx-time-str: root.air-tx-str;
+                rx-time-str: root.air-rx-str;
+                rx-split-pct: root.air-rx-split-pct;
+                tx-split-pct: root.air-tx-split-pct;
+                budget-str: root.air-budget-str;
+                budget-tx-str: root.air-budget-tx-str;
+                budget-rx-str: root.air-budget-rx-str;
+                budget-err-str: root.air-budget-err-str;
+                has-errors: root.air-has-errors;
+                high-load: root.air-high-load;
+                airtime-path: root.air-graph-path;
+                back-home => { root.active-app = "home"; }
+            }
+
+            // GPS & Compass app
+            if root.active-app == "gps" : GpsView {
+                x: 0px;
+                y: Theme.top-bar-h;
+                has-fix: root.gps-has-fix;
+                fix-type: root.gps-fix-type;
+                sats-str: root.gps-sats-str;
+                hdop-str: root.gps-hdop-str;
+                lat-str: root.gps-lat-str;
+                lon-str: root.gps-lon-str;
+                alt-str: root.gps-alt-str;
+                speed-str: root.gps-speed-str;
+                heading-str: root.gps-heading-str;
+                needle-north-path: root.gps-needle-north;
+                needle-south-path: root.gps-needle-south;
+                back-home => { root.active-app = "home"; }
+                share-location => { root.gps-share-location(); }
+            }
+
+            // Transfer app (BLE T-Deck <-> T-Deck + LAN Web UI)
+            if root.active-app == "transfer" : TransferView {
+                x: 0px;
+                y: Theme.top-bar-h;
+                mode <=> root.transfer-mode;
+                ble-role <=> root.transfer-ble-role;
+                wifi-server-running <=> root.transfer-wifi-running;
+                session-pin: root.transfer-pin;
+                selected-file: root.transfer-selected-file;
+                transfer-active: root.transfer-active;
+                transfer-label: root.transfer-label;
+                transfer-pct: root.transfer-pct;
+                transfer-speed: root.transfer-speed;
+                back-home => { root.active-app = "home"; }
+                toggle-wifi-server => { root.transfer-toggle-wifi(); }
+                regenerate-pin => { root.transfer-regen-pin(); }
+                cycle-file => { root.transfer-cycle-file(); }
+                ble-send-to(peer) => { root.transfer-ble-send(peer); }
+                simulate-incoming => { root.transfer-sim-incoming(); }
+                cancel-transfer => { root.transfer-cancel(); }
+            }
+
+            // Secondary tool screen placeholder
+            if root.active-app != "home" && root.active-app != "chat" && root.active-app != "contacts" && root.active-app != "map" && root.active-app != "settings" && root.active-app != "files" && root.active-app != "advertise" && root.active-app != "mentions" && root.active-app != "signal" && root.active-app != "discover" && root.active-app != "spectrum" && root.active-app != "terminal" && root.active-app != "airtime" && root.active-app != "gps" && root.active-app != "transfer" : Rectangle {
                 x: 0px;
                 y: Theme.top-bar-h;
                 width: 320px;
@@ -535,6 +790,15 @@ export component MetisMeshWindow inherits Window {
                     root.locked = true;
                 }
                 close-shade => { root.shade-open = false; }
+            }
+
+            // OS-wide Toast Popup Overlay (top z-order, slides down & auto-dismisses)
+            ToastOverlay {
+                visible-toast: root.toast-visible;
+                title: root.toast-title;
+                message: root.toast-message;
+                kind: root.toast-kind;
+                dismiss => { root.toast-visible = false; }
             }
         }
 

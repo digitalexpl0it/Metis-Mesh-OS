@@ -1,0 +1,233 @@
+import { Theme } from "theme.slint";
+import { PillToggleCard } from "components.slint";
+
+export component AdvertiseView inherits Rectangle {
+    in property <string> node-name: "Metis";
+    in-out property <bool> advert-on-boot: false;
+    in-out property <string> flood-interval: "1 day";     // "1 day", "2 days", "3 days"
+    in-out property <string> zero-hop-interval: "1 day";  // "1 day", "2 days", "3 days"
+
+    callback back-home();
+    callback send-advert(string); // "flood" or "zero_hop"
+
+    width: 320px;
+    height: Theme.full-viewport-h;
+    background: transparent;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+
+        // Header bar
+        HorizontalLayout {
+            height: 24px;
+            spacing: 6px;
+
+            Rectangle {
+                width: 28px;
+                height: 24px;
+                border-radius: 6px;
+                background: Theme.card-bg;
+                border-width: 1px;
+                border-color: Theme.card-border;
+                TouchArea { clicked => { root.back-home(); } }
+                Text {
+                    text: "◀";
+                    color: Theme.text-secondary;
+                    font-size: 10px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            Text {
+                horizontal-stretch: 1;
+                text: "Advertise";
+                color: Theme.text-primary;
+                font-size: 11px * Theme.font-scale;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+
+            Text {
+                text: root.node-name;
+                color: Theme.text-muted;
+                font-size: 8.5px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+
+        Flickable {
+            width: 304px;
+            vertical-stretch: 1;
+            content-width: 304px;
+            content-height: max(self.height, adv-body.preferred-height + 8px);
+
+            adv-body := VerticalLayout {
+                width: 304px;
+                spacing: 6px;
+                alignment: start;
+
+                // Two primary action card buttons: Flood & Zero-Hop
+                HorizontalLayout {
+                    height: 62px;
+                    spacing: 6px;
+
+                    // Flood Advert card
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        preferred-width: 0px;
+                        border-radius: 8px;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: Theme.accent;
+                        TouchArea { clicked => { root.send-advert("flood"); } }
+
+                        VerticalLayout {
+                            padding: 7px;
+                            alignment: center;
+                            spacing: 2px;
+                            Text {
+                                text: "📡 Flood";
+                                color: Theme.accent;
+                                font-size: 10.5px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: "Relays through mesh\n(multiple hops)";
+                                color: Theme.text-muted;
+                                font-size: 7.2px;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    // Zero-Hop Advert card
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        preferred-width: 0px;
+                        border-radius: 8px;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: Theme.good-green;
+                        TouchArea { clicked => { root.send-advert("zero_hop"); } }
+
+                        VerticalLayout {
+                            padding: 7px;
+                            alignment: center;
+                            spacing: 2px;
+                            Text {
+                                text: "📍 Zero-Hop";
+                                color: Theme.good-green;
+                                font-size: 10.5px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: "Direct neighbors only\n(0 hops)";
+                                color: Theme.text-muted;
+                                font-size: 7.2px;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+
+                // Automatic Adverts section
+                Text {
+                    text: "AUTOMATIC ADVERTS";
+                    color: Theme.text-muted;
+                    font-size: 7.5px;
+                    font-weight: 700;
+                }
+
+                PillToggleCard {
+                    height: 40px;
+                    title: "On Boot";
+                    subtitle: "Broadcast advert automatically at startup";
+                    checked: root.advert-on-boot;
+                    pill-on-color: Theme.good-green;
+                    toggled => { root.advert-on-boot = !root.advert-on-boot; }
+                }
+
+                // Flood Often (1 day, 2 days, 3 days)
+                Rectangle {
+                    border-radius: 7px;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+                    VerticalLayout {
+                        padding: 7px;
+                        spacing: 4px;
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text { text: "Flood Interval"; color: Theme.text-primary; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: root.flood-interval; color: Theme.accent; font-size: 8px; font-weight: 700; vertical-alignment: center; }
+                        }
+                        HorizontalLayout {
+                            height: 22px;
+                            spacing: 4px;
+                            for opt in ["1 day", "2 days", "3 days"] : Rectangle {
+                                horizontal-stretch: 1;
+                                border-radius: 5px;
+                                background: root.flood-interval == opt ? Theme.accent-soft : Theme.bg-mid;
+                                border-width: 1px;
+                                border-color: root.flood-interval == opt ? Theme.accent : Theme.card-border;
+                                TouchArea { clicked => { root.flood-interval = opt; } }
+                                Text {
+                                    text: opt;
+                                    color: root.flood-interval == opt ? Theme.accent : Theme.text-secondary;
+                                    font-size: 8px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Zero-Hop Interval (1 day, 2 days, 3 days)
+                Rectangle {
+                    border-radius: 7px;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+                    VerticalLayout {
+                        padding: 7px;
+                        spacing: 4px;
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text { text: "Zero-Hop Interval"; color: Theme.text-primary; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: root.zero-hop-interval; color: Theme.good-green; font-size: 8px; font-weight: 700; vertical-alignment: center; }
+                        }
+                        HorizontalLayout {
+                            height: 22px;
+                            spacing: 4px;
+                            for opt in ["1 day", "2 days", "3 days"] : Rectangle {
+                                horizontal-stretch: 1;
+                                border-radius: 5px;
+                                background: root.zero-hop-interval == opt ? Theme.accent-soft : Theme.bg-mid;
+                                border-width: 1px;
+                                border-color: root.zero-hop-interval == opt ? Theme.good-green : Theme.card-border;
+                                TouchArea { clicked => { root.zero-hop-interval = opt; } }
+                                Text {
+                                    text: opt;
+                                    color: root.zero-hop-interval == opt ? Theme.good-green : Theme.text-secondary;
+                                    font-size: 8px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

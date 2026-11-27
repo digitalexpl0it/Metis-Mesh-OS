@@ -1,0 +1,193 @@
+import { Theme } from "theme.slint";
+import { PillToggleCard, StatTile } from "components.slint";
+
+export component SignalView inherits Rectangle {
+    // Signal metrics
+    in property <string> snr-str: "+7.2 dB";
+    in property <int> signal-bars: 4; // 0..5
+    in property <int> rssi-dbm: -82;
+    in property <int> heard-count: 18;
+
+    // Traffic counters
+    in property <int> sent-flood: 42;
+    in property <int> sent-direct: 19;
+    in property <int> recv-flood: 186;
+    in property <int> recv-direct: 34;
+
+    // Signal Probe controls
+    in-out property <bool> auto-discover: false;
+    in-out property <string> poll-interval: "5 min"; // 1 min, 5 min, 15 min, 30 min
+
+    callback back-home();
+    callback probe-now();
+
+    width: 320px;
+    height: Theme.full-viewport-h;
+    background: transparent;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+
+        // Header bar
+        HorizontalLayout {
+            height: 24px;
+            spacing: 6px;
+
+            Rectangle {
+                width: 28px;
+                height: 24px;
+                border-radius: 6px;
+                background: Theme.card-bg;
+                border-width: 1px;
+                border-color: Theme.card-border;
+                TouchArea { clicked => { root.back-home(); } }
+                Text {
+                    text: "◀";
+                    color: Theme.text-secondary;
+                    font-size: 10px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            Text {
+                horizontal-stretch: 1;
+                text: "Signal & Traffic";
+                color: Theme.text-primary;
+                font-size: 11px * Theme.font-scale;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+
+            // Live 5-bar RF glyph in header
+            HorizontalLayout {
+                width: 28px;
+                spacing: 2px;
+                alignment: end;
+                for b in 5 : Rectangle {
+                    width: 4px;
+                    height: 5px + b * 3px;
+                    y: (24px - self.height) / 2;
+                    border-radius: 1.5px;
+                    background: b < root.signal-bars
+                        ? (root.signal-bars >= 4 ? Theme.good-green : (root.signal-bars >= 2 ? Theme.mention-gold : #ef4444))
+                        : Theme.card-border;
+                }
+            }
+        }
+
+        Flickable {
+            width: 304px;
+            vertical-stretch: 1;
+            content-width: 304px;
+            content-height: max(self.height, sig-body.preferred-height + 8px);
+
+            sig-body := VerticalLayout {
+                width: 304px;
+                spacing: 6px;
+                alignment: start;
+
+                // SIGNAL section
+                Text { text: "SIGNAL"; color: Theme.text-muted; font-size: 7.5px; font-weight: 700; }
+
+                HorizontalLayout {
+                    height: 44px;
+                    spacing: 5px;
+                    StatTile { label: "SNR"; value: root.snr-str; value-color: Theme.good-green; }
+                    StatTile { label: "Bars"; value: root.signal-bars + " / 5"; value-color: Theme.accent; }
+                }
+
+                HorizontalLayout {
+                    height: 44px;
+                    spacing: 5px;
+                    StatTile { label: "RSSI"; value: root.rssi-dbm + " dBm"; value-color: Theme.mention-gold; }
+                    StatTile { label: "Heard"; value: "" + root.heard-count; value-color: Theme.accent; }
+                }
+
+                // TRAFFIC section
+                Text { text: "TRAFFIC"; color: Theme.text-muted; font-size: 7.5px; font-weight: 700; }
+
+                HorizontalLayout {
+                    height: 42px;
+                    spacing: 5px;
+                    StatTile { label: "Sent Flood"; value: "" + root.sent-flood; value-color: Theme.accent; }
+                    StatTile { label: "Sent Direct"; value: "" + root.sent-direct; value-color: Theme.good-green; }
+                }
+
+                HorizontalLayout {
+                    height: 42px;
+                    spacing: 5px;
+                    StatTile { label: "Recv Flood"; value: "" + root.recv-flood; value-color: Theme.mention-gold; }
+                    StatTile { label: "Recv Direct"; value: "" + root.recv-direct; value-color: Theme.text-primary; }
+                }
+
+                // SIGNAL PROBE section
+                Text { text: "SIGNAL PROBE"; color: Theme.text-muted; font-size: 7.5px; font-weight: 700; }
+
+                PillToggleCard {
+                    height: 42px;
+                    title: "Auto-Discover";
+                    subtitle: "Ping nearby repeaters for live RF";
+                    checked: root.auto-discover;
+                    pill-on-color: Theme.good-green;
+                    toggled => { root.auto-discover = !root.auto-discover; }
+                }
+
+                // Poll interval selector
+                Rectangle {
+                    border-radius: 7px;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+                    VerticalLayout {
+                        padding: 7px;
+                        spacing: 4px;
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text { text: "Poll Interval"; color: Theme.text-primary; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: "Every " + root.poll-interval; color: Theme.accent; font-size: 8px; font-weight: 700; vertical-alignment: center; }
+                        }
+                        HorizontalLayout {
+                            height: 22px;
+                            spacing: 4px;
+                            for opt in ["1 min", "5 min", "15 min", "30 min"] : Rectangle {
+                                horizontal-stretch: 1;
+                                preferred-width: 0px;
+                                border-radius: 5px;
+                                background: root.poll-interval == opt ? Theme.accent-soft : Theme.bg-mid;
+                                border-width: 1px;
+                                border-color: root.poll-interval == opt ? Theme.accent : Theme.card-border;
+                                TouchArea { clicked => { root.poll-interval = opt; } }
+                                Text {
+                                    text: opt;
+                                    color: root.poll-interval == opt ? Theme.accent : Theme.text-secondary;
+                                    font-size: 7.5px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Probe Now button
+                Rectangle {
+                    height: 30px;
+                    border-radius: 7px;
+                    background: Theme.accent;
+                    TouchArea { clicked => { root.probe-now(); } }
+                    Text {
+                        text: "📡 Probe Now";
+                        color: #090e18;
+                        font-size: 9.5px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}

@@ -101,6 +101,63 @@ export component PillToggleCard inherits Rectangle {
     }
 }
 
+export component ToastOverlay inherits Rectangle {
+    in property <bool> visible-toast: false;
+    in property <string> title: "";
+    in property <string> message: "";
+    in property <string> kind: "info"; // "info", "success", "warn", "error"
+    callback dismiss();
+
+    x: 8px;
+    y: root.visible-toast ? 6px : -58px;
+    width: 304px;
+    height: 48px;
+    border-radius: 10px;
+    background: Theme.drawer-bg;
+    border-width: 1.5px;
+    border-color: root.kind == "success" ? Theme.good-green :
+                  root.kind == "warn"    ? Theme.mention-gold :
+                  root.kind == "error"   ? #ef4444 : Theme.accent;
+    opacity: root.visible-toast ? 1.0 : 0.0;
+    clip: true;
+
+    animate y { duration: 220ms; easing: ease-out; }
+    animate opacity { duration: 180ms; }
+
+    TouchArea { clicked => { root.dismiss(); } }
+
+    // Left semantic accent stripe
+    Rectangle {
+        x: 0px; y: 0px; width: 5px; height: parent.height;
+        background: root.kind == "success" ? Theme.good-green :
+                    root.kind == "warn"    ? Theme.mention-gold :
+                    root.kind == "error"   ? #ef4444 : Theme.accent;
+    }
+
+    VerticalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        alignment: center;
+        spacing: 2px;
+
+        Text {
+            text: root.title;
+            color: root.kind == "success" ? Theme.good-green :
+                   root.kind == "warn"    ? Theme.mention-gold :
+                   root.kind == "error"   ? #fca5a5 : Theme.accent;
+            font-size: 11px;
+            font-weight: 700;
+            overflow: elide;
+        }
+        if root.message != "" : Text {
+            text: root.message;
+            color: Theme.text-primary;
+            font-size: 9.5px;
+            wrap: word-wrap;
+        }
+    }
+}
+
 export component StatTile inherits Rectangle {
     in property <string> label;
     in property <string> value;

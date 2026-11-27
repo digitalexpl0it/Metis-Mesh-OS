@@ -10,15 +10,15 @@
 - [x] SD Files & Internal Flash explorer (used/free bars, auto-updating Quick Folders, Rename, Delete, Format FAT32 + unreadable SD overlay)
 - [x] Full Settings (Profile, Radio & Mesh, Contacts, Connections, Display & Theme, Lock Screen, Sound & Keys, Clock & Language, Battery & Stats graph, System)
 - [ ] Build out remaining All Apps screens in simulator:
-  - [ ] **Mentions** inbox app
-  - [ ] **Advertise** node broadcast app
-  - [ ] **Signal** live RSSI/SNR diagnostics app
-  - [ ] **Discover** nearby nodes/repeaters scanner app
-  - [ ] **Spectrum** RF channel noise/waterfall analyzer app
-  - [ ] **Terminal** MeshCore CLI / packet console app
-  - [ ] **Airtime** duty-cycle & TX budget tracker app
-  - [ ] **GPS** satellite status & fix view app
-  - [ ] **Transfer** Wi-Fi HTTP upload server UI
+  - [x] **Mentions** inbox app (swipe-left delete + 1d/7d/30d/all clear overlay)
+  - [x] **Advertise** node broadcast app (Flood & Zero-Hop cards + auto-advert settings + OS toast framework)
+  - [x] **Signal** live RSSI/SNR, Bars, Heard, Traffic counters & Signal Probe app
+  - [x] **Discover** nearby Direct / 1-hop continuous node scanner app
+  - [x] **Spectrum** RF channel noise/waterfall analyzer app (Peak/Floor/Channel/Busy KPIs + live sweep + waterfall)
+  - [x] **Terminal** MeshCore CLI / Repeater Admin console app (target picker + `+` quick commands overlay)
+  - [x] **Airtime** duty-cycle & TX budget tracker app (live KPIs, 60s graph & TX/RX utilization bar)
+  - [x] **GPS** satellite status, coordinates, fix & live compass app
+  - [x] **Transfer** BLE (T-Deck ↔ T-Deck) & LAN Web UI upload/download server app
 
 ## Phase 2: ESP32-S3 HAL & Display Bring-Up (`metis-mesh-firmware`)
 - [ ] Scaffold `crates/metis-mesh-firmware` (`esp-hal` + `embassy` dual-core runtime)

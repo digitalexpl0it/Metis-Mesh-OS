@@ -1,0 +1,226 @@
+import { Theme } from "theme.slint";
+import { DiscoveredNode } from "types.slint";
+import { AvatarBadge } from "components.slint";
+
+export component DiscoverView inherits Rectangle {
+    in property <[DiscoveredNode]> nodes;
+    in property <int> refresh-secs: 5;
+    in property <bool> scanning: true;
+
+    callback back-home();
+    callback scan-now();
+    callback add-contact(int);
+
+    width: 320px;
+    height: Theme.full-viewport-h;
+    background: transparent;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+
+        // Header bar: Back + Discover + live continuous scan countdown pill
+        HorizontalLayout {
+            height: 24px;
+            spacing: 6px;
+
+            Rectangle {
+                width: 28px;
+                height: 24px;
+                border-radius: 6px;
+                background: Theme.card-bg;
+                border-width: 1px;
+                border-color: Theme.card-border;
+                TouchArea { clicked => { root.back-home(); } }
+                Text {
+                    text: "◀";
+                    color: Theme.text-secondary;
+                    font-size: 10px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            Text {
+                horizontal-stretch: 1;
+                text: "Discover (" + root.nodes.length + ")";
+                color: Theme.text-primary;
+                font-size: 11px * Theme.font-scale;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+
+            // Live refresh countdown pill (tap to scan immediately)
+            Rectangle {
+                height: 20px;
+                y: 2px;
+                border-radius: 10px;
+                background: Theme.accent-soft;
+                border-width: 1px;
+                border-color: Theme.good-green;
+                TouchArea { clicked => { root.scan-now(); } }
+                HorizontalLayout {
+                    padding-left: 7px;
+                    padding-right: 7px;
+                    spacing: 4px;
+                    Text {
+                        text: "●";
+                        color: Theme.good-green;
+                        font-size: 8px;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: "Refresh " + root.refresh-secs + "s";
+                        color: Theme.good-green;
+                        font-size: 8px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // Scrollable list of nearby discovered nodes (Direct / 1 hop)
+        Flickable {
+            width: 304px;
+            vertical-stretch: 1;
+            content-width: 304px;
+            content-height: max(self.height, disc-list.preferred-height + 8px);
+
+            disc-list := VerticalLayout {
+                width: 304px;
+                spacing: 4px;
+                alignment: start;
+
+                if root.nodes.length == 0 : Rectangle {
+                    height: 52px;
+                    border-radius: 8px;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 2px;
+                        Text { text: "Scanning nearby mesh…"; color: Theme.text-primary; font-size: 10px; font-weight: 700; horizontal-alignment: center; }
+                        Text { text: "Listening for Direct & 1-hop nodes"; color: Theme.text-muted; font-size: 8px; horizontal-alignment: center; }
+                    }
+                }
+
+                for node in root.nodes : Rectangle {
+                    height: 40px;
+                    border-radius: 7px;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+
+                    HorizontalLayout {
+                        padding-left: 7px;
+                        padding-right: 7px;
+                        spacing: 7px;
+
+                        VerticalLayout {
+                            alignment: center;
+                            AvatarBadge {
+                                glyph: node.avatar;
+                                accent: node.accent;
+                            }
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 2px;
+
+                            HorizontalLayout {
+                                spacing: 5px;
+                                Text {
+                                    text: node.name;
+                                    color: Theme.text-primary;
+                                    font-size: 9.5px;
+                                    font-weight: 700;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                                Text {
+                                    text: node.rssi-dbm + " dBm";
+                                    color: node.rssi-dbm >= -75 ? Theme.good-green : (node.rssi-dbm >= -95 ? Theme.mention-gold : #ef4444);
+                                    font-size: 8.5px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 6px;
+                                // Direct / 1 hop badge
+                                Rectangle {
+                                    height: 13px;
+                                    border-radius: 4px;
+                                    background: Theme.bg-mid;
+                                    border-width: 1px;
+                                    border-color: node.route == "Direct" ? Theme.good-green : Theme.accent;
+                                    HorizontalLayout {
+                                        padding-left: 4px;
+                                        padding-right: 4px;
+                                        Text {
+                                            text: node.route;
+                                            color: node.route == "Direct" ? Theme.good-green : Theme.accent;
+                                            font-size: 7px;
+                                            font-weight: 700;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    text: node.distance;
+                                    color: Theme.text-secondary;
+                                    font-size: 8px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+
+                                Rectangle { horizontal-stretch: 1; background: transparent; }
+
+                                Text {
+                                    text: node.seen-secs + "s ago";
+                                    color: Theme.text-muted;
+                                    font-size: 7.5px;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        // Add to Contacts button
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 38px;
+                                height: 22px;
+                                border-radius: 5px;
+                                background: node.saved ? Theme.accent-soft : Theme.bg-mid;
+                                border-width: 1px;
+                                border-color: node.saved ? Theme.good-green : Theme.accent;
+                                TouchArea {
+                                    clicked => {
+                                        if (!node.saved) {
+                                            root.add-contact(node.id);
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: node.saved ? "✓" : "+ Add";
+                                    color: node.saved ? Theme.good-green : Theme.accent;
+                                    font-size: 8px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -83,3 +83,27 @@ export struct SdEntry {
     size-label: string,
     item-count: int,
 }
+
+export struct MentionItem {
+    id: int,
+    conversation-id: int,
+    channel-name: string,
+    sender-name: string,
+    avatar: string,
+    accent: color,
+    body: string,
+    timestamp: string,
+    age-days: int,
+}
+
+export struct DiscoveredNode {
+    id: int,
+    name: string,
+    avatar: string,
+    accent: color,
+    rssi-dbm: int,
+    distance: string,
+    route: string,
+    seen-secs: int,
+    saved: bool,
+}

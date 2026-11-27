@@ -1,0 +1,360 @@
+import { Theme } from "theme.slint";
+import { MentionItem } from "types.slint";
+import { AvatarBadge } from "components.slint";
+
+component MentionRow inherits Rectangle {
+    in property <MentionItem> item;
+    in property <bool> armed: false;
+    callback open-mention(int);
+    callback arm-delete(int);
+    callback disarm-delete();
+    callback confirm-delete(int);
+
+    height: 48px;
+    border-radius: 8px;
+    background: root.armed ? #2a0d16cc : transparent;
+    border-width: 1px;
+    border-color: root.armed ? #ef4444 : Theme.card-border;
+    clip: true;
+
+    // Revealed crimson Delete action on the right ONLY when swiped left
+    if root.armed : Rectangle {
+        x: parent.width - 56px;
+        y: 0px;
+        width: 56px;
+        height: parent.height;
+        background: #dc2626;
+        TouchArea { clicked => { root.confirm-delete(root.item.id); } }
+        Text {
+            text: "Delete";
+            color: #ffffff;
+            font-size: 9px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    // Foreground mention card (slides left by 56px when armed)
+    Rectangle {
+        x: root.armed ? -56px : 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        border-radius: 8px;
+        background: Theme.card-bg;
+        animate x { duration: 150ms; easing: ease-out; }
+
+        TouchArea {
+            property <length> press-x: 0px;
+            property <bool> dragged: false;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down) {
+                    self.press-x = self.mouse-x;
+                    self.dragged = false;
+                } else if (ev.kind == PointerEventKind.move && self.pressed) {
+                    if (self.press-x - self.mouse-x > 22px) {
+                        self.dragged = true;
+                        root.arm-delete(root.item.id);
+                    } else if (self.mouse-x - self.press-x > 18px && root.armed) {
+                        self.dragged = true;
+                        root.disarm-delete();
+                    }
+                }
+            }
+            clicked => {
+                if (!self.dragged) {
+                    if (root.armed) {
+                        root.disarm-delete();
+                    } else {
+                        root.open-mention(root.item.conversation-id);
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: 7px;
+            padding-right: 7px;
+            spacing: 7px;
+
+            VerticalLayout {
+                alignment: center;
+                AvatarBadge {
+                    glyph: root.item.avatar;
+                    accent: root.item.accent;
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+
+                HorizontalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: root.item.sender-name;
+                        color: Theme.text-primary;
+                        font-size: 9.5px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    Rectangle {
+                        height: 13px;
+                        border-radius: 4px;
+                        background: Theme.accent-soft;
+                        border-width: 1px;
+                        border-color: Theme.mention-gold;
+                        HorizontalLayout {
+                            padding-left: 4px;
+                            padding-right: 4px;
+                            Text {
+                                text: root.item.channel-name;
+                                color: Theme.mention-gold;
+                                font-size: 7px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; background: transparent; }
+                    Text {
+                        text: root.item.timestamp;
+                        color: Theme.text-muted;
+                        font-size: 7.5px;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Text {
+                    text: root.item.body;
+                    color: Theme.text-secondary;
+                    font-size: 8.5px;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}
+
+export component MentionsView inherits Rectangle {
+    in property <[MentionItem]> mentions;
+    in-out property <int> auto-clear-days: 0; // 0 = Off, 1, 7, 30
+    property <int> armed-id: -1;
+    property <bool> settings-open: false;
+
+    callback back-home();
+    callback open-mention(int);
+    callback delete-mention(int);
+    callback clear-mentions(int); // 1, 7, 30 days, or 0 = all
+
+    width: 320px;
+    height: Theme.full-viewport-h;
+    background: transparent;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+
+        // Header bar
+        HorizontalLayout {
+            height: 24px;
+            spacing: 6px;
+
+            Rectangle {
+                width: 28px;
+                height: 24px;
+                border-radius: 6px;
+                background: Theme.card-bg;
+                border-width: 1px;
+                border-color: Theme.card-border;
+                TouchArea { clicked => { root.back-home(); } }
+                Text {
+                    text: "◀";
+                    color: Theme.text-secondary;
+                    font-size: 10px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            Text {
+                horizontal-stretch: 1;
+                text: "@Mentions (" + root.mentions.length + ")";
+                color: Theme.text-primary;
+                font-size: 11px * Theme.font-scale;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+
+            // Settings button (Clear list options)
+            Rectangle {
+                width: 26px;
+                height: 24px;
+                border-radius: 6px;
+                background: root.settings-open ? Theme.accent-soft : Theme.card-bg;
+                border-width: 1px;
+                border-color: root.settings-open ? Theme.accent : Theme.card-border;
+                TouchArea {
+                    clicked => {
+                        root.armed-id = -1;
+                        root.settings-open = true;
+                    }
+                }
+                Image {
+                    x: 6px;
+                    y: 5px;
+                    width: 14px;
+                    height: 14px;
+                    source: @image-url("../assets/icons/settings.svg");
+                    colorize: root.settings-open ? Theme.accent : Theme.text-secondary;
+                    image-fit: contain;
+                }
+            }
+        }
+
+        // Scrollable mentions list
+        Flickable {
+            width: 304px;
+            vertical-stretch: 1;
+            content-width: 304px;
+            content-height: max(self.height, m-list.preferred-height + 8px);
+
+            m-list := VerticalLayout {
+                width: 304px;
+                spacing: 5px;
+                alignment: start;
+
+                if root.mentions.length == 0 : Rectangle {
+                    height: 54px;
+                    border-radius: 8px;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 2px;
+                        Text { text: "No @mentions"; color: Theme.text-primary; font-size: 10px; font-weight: 700; horizontal-alignment: center; }
+                        Text { text: "Messages mentioning you will appear here"; color: Theme.text-muted; font-size: 8px; horizontal-alignment: center; }
+                    }
+                }
+
+                for item in root.mentions : MentionRow {
+                    item: item;
+                    armed: root.armed-id == item.id;
+                    open-mention(cid) => { root.open-mention(cid); }
+                    arm-delete(id) => { root.armed-id = id; }
+                    disarm-delete => { root.armed-id = -1; }
+                    confirm-delete(id) => {
+                        root.armed-id = -1;
+                        root.delete-mention(id);
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // OVERLAY: CLEAR MENTIONS SETTINGS (1 DAY, 7 DAYS, 30 DAYS, ALL)
+    // =========================================================================
+    if root.settings-open : Rectangle {
+        x: 0px; y: 0px; width: 320px; height: Theme.full-viewport-h;
+        background: #040812cc;
+        TouchArea { clicked => { root.settings-open = false; } }
+
+        Rectangle {
+            x: 20px; y: 18px; width: 280px; height: 180px;
+            border-radius: 10px;
+            background: Theme.drawer-bg;
+            border-width: 1px; border-color: Theme.accent;
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 9px;
+                spacing: 6px;
+
+                HorizontalLayout {
+                    height: 20px;
+                    alignment: space-between;
+                    Text { text: "@Mentions Settings"; color: Theme.text-primary; font-size: 10.5px; font-weight: 700; vertical-alignment: center; }
+                    Rectangle {
+                        width: 22px; height: 18px; border-radius: 5px;
+                        background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.settings-open = false; } }
+                        Text { text: "✕"; color: Theme.text-primary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                Text {
+                    text: "AUTO-CLEAR MENTIONS OLDER THAN";
+                    color: Theme.text-muted; font-size: 7.5px; font-weight: 700;
+                }
+
+                HorizontalLayout {
+                    height: 30px;
+                    spacing: 4px;
+                    for opt in [
+                        { label: "Off", days: 0 },
+                        { label: "1 Day", days: 1 },
+                        { label: "7 Days", days: 7 },
+                        { label: "30 Days", days: 30 },
+                    ] : Rectangle {
+                        horizontal-stretch: 1;
+                        preferred-width: 0px;
+                        border-radius: 6px;
+                        background: root.auto-clear-days == opt.days ? Theme.accent-soft : Theme.card-bg;
+                        border-width: 1px;
+                        border-color: root.auto-clear-days == opt.days ? Theme.accent : Theme.card-border;
+                        TouchArea {
+                            clicked => {
+                                root.auto-clear-days = opt.days;
+                                root.settings-open = false;
+                                if (opt.days > 0) {
+                                    root.clear-mentions(opt.days);
+                                }
+                            }
+                        }
+                        Text {
+                            text: opt.label;
+                            color: root.auto-clear-days == opt.days ? Theme.accent : Theme.text-secondary;
+                            font-size: 8.5px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 28px;
+                    border-radius: 6px;
+                    background: #2a0d16cc;
+                    border-width: 1px;
+                    border-color: #ef4444;
+                    TouchArea {
+                        clicked => {
+                            root.settings-open = false;
+                            root.clear-mentions(0);
+                        }
+                    }
+                    Text {
+                        text: "🗑 Clear All Mentions";
+                        color: #fca5a5;
+                        font-size: 9px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Text {
+                    text: "Tip: Swipe left on any mention to delete it individually.";
+                    color: Theme.text-muted;
+                    font-size: 7.5px;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+}

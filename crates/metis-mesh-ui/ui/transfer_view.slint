@@ -1,0 +1,469 @@
+import { Theme } from "theme.slint";
+
+export component TransferView inherits Rectangle {
+    // Mode: "ble" (T-Deck <-> T-Deck) or "wifi" (LAN Web UI for phones/PCs)
+    in-out property <string> mode: "ble";
+    // BLE role: "recv" or "send"
+    in-out property <string> ble-role: "recv";
+
+    // Server / BLE state
+    in-out property <bool> wifi-server-running: false;
+    in property <string> wifi-url: "http://192.168.1.42:8080";
+    in property <string> session-pin: "482-915";
+    in property <string> ble-device-name: "Metis-TDeck";
+    in property <string> selected-file: "backup.json (42 KB)";
+
+    // Live transfer progress
+    in property <bool> transfer-active: false;
+    in property <string> transfer-label: "Idle";
+    in property <int> transfer-pct: 0;
+    in property <string> transfer-speed: "";
+
+    callback back-home();
+    callback toggle-wifi-server();
+    callback regenerate-pin();
+    callback cycle-file();
+    callback ble-send-to(string);
+    callback simulate-incoming();
+    callback cancel-transfer();
+
+    width: 320px;
+    height: Theme.full-viewport-h;
+    background: transparent;
+
+    VerticalLayout {
+        padding: 6px;
+        spacing: 5px;
+
+        // Header bar
+        HorizontalLayout {
+            height: 20px;
+            spacing: 5px;
+
+            Rectangle {
+                width: 24px;
+                height: 20px;
+                border-radius: 6px;
+                background: Theme.card-bg;
+                border-width: 1px;
+                border-color: Theme.card-border;
+                TouchArea { clicked => { root.back-home(); } }
+                Text {
+                    text: "◀";
+                    color: Theme.text-secondary;
+                    font-size: 9.5px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            Text {
+                horizontal-stretch: 1;
+                text: "Transfer";
+                color: Theme.text-primary;
+                font-size: 10.5px * Theme.font-scale;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+
+            // Mode switcher: BLE (T-Deck) | Wi-Fi Web
+            Rectangle {
+                width: 126px;
+                height: 20px;
+                border-radius: 6px;
+                background: Theme.bg-mid;
+                border-width: 1px;
+                border-color: Theme.card-border;
+
+                HorizontalLayout {
+                    padding: 2px;
+                    spacing: 2px;
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 4px;
+                        background: root.mode == "ble" ? Theme.accent-soft : transparent;
+                        border-width: root.mode == "ble" ? 1px : 0px;
+                        border-color: Theme.accent;
+                        TouchArea { clicked => { root.mode = "ble"; } }
+                        Text {
+                            text: "BLE";
+                            color: root.mode == "ble" ? Theme.accent : Theme.text-muted;
+                            font-size: 7.5px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 4px;
+                        background: root.mode == "wifi" ? Theme.accent-soft : transparent;
+                        border-width: root.mode == "wifi" ? 1px : 0px;
+                        border-color: Theme.accent;
+                        TouchArea { clicked => { root.mode = "wifi"; } }
+                        Text {
+                            text: "Wi-Fi Web";
+                            color: root.mode == "wifi" ? Theme.accent : Theme.text-muted;
+                            font-size: 7.5px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        // ==================== BLE MODE (T-Deck <-> T-Deck) ====================
+        if root.mode == "ble" : VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 5px;
+
+            // Role switch: Receive | Send
+            HorizontalLayout {
+                height: 22px;
+                spacing: 5px;
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: 6px;
+                    background: root.ble-role == "recv" ? Theme.accent-soft : Theme.card-bg;
+                    border-width: 1px;
+                    border-color: root.ble-role == "recv" ? Theme.accent : Theme.card-border;
+                    TouchArea { clicked => { root.ble-role = "recv"; } }
+                    Text {
+                        text: "⬇ Receive (T-Deck)";
+                        color: root.ble-role == "recv" ? Theme.accent : Theme.text-secondary;
+                        font-size: 8px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: 6px;
+                    background: root.ble-role == "send" ? Theme.accent-soft : Theme.card-bg;
+                    border-width: 1px;
+                    border-color: root.ble-role == "send" ? Theme.accent : Theme.card-border;
+                    TouchArea { clicked => { root.ble-role = "send"; } }
+                    Text {
+                        text: "⬆ Send (T-Deck)";
+                        color: root.ble-role == "send" ? Theme.accent : Theme.text-secondary;
+                        font-size: 8px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // BLE Receive Panel
+            if root.ble-role == "recv" : Rectangle {
+                vertical-stretch: 1;
+                border-radius: 8px;
+                background: Theme.card-bg;
+                border-width: 1px;
+                border-color: Theme.card-border;
+
+                VerticalLayout {
+                    padding: 8px;
+                    spacing: 5px;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: "BLE GATT Receiver"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
+                        Text { text: "● Advertising"; color: Theme.good-green; font-size: 7.5px; font-weight: 700; }
+                    }
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: "Device Name"; color: Theme.text-muted; font-size: 7.5px; }
+                        Text { text: root.ble-device-name; color: Theme.text-primary; font-size: 8px; font-weight: 700; }
+                    }
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: "Pairing PIN"; color: Theme.text-muted; font-size: 7.5px; }
+                        Text { text: root.session-pin; color: Theme.accent; font-size: 9px; font-weight: 800; }
+                    }
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: "Save To"; color: Theme.text-muted; font-size: 7.5px; }
+                        Text { text: "/sd/transfers/"; color: Theme.text-secondary; font-size: 7.5px; }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 5px;
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 22px;
+                            border-radius: 6px;
+                            background: Theme.accent-soft;
+                            border-width: 1px;
+                            border-color: Theme.accent;
+                            TouchArea { clicked => { root.simulate-incoming(); } }
+                            Text {
+                                text: "Test Receive";
+                                color: Theme.accent;
+                                font-size: 8px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Rectangle {
+                            width: 72px;
+                            height: 22px;
+                            border-radius: 6px;
+                            background: Theme.bg-mid;
+                            border-width: 1px;
+                            border-color: Theme.card-border;
+                            TouchArea { clicked => { root.regenerate-pin(); } }
+                            Text {
+                                text: "New PIN";
+                                color: Theme.text-secondary;
+                                font-size: 7.5px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // BLE Send Panel
+            if root.ble-role == "send" : Rectangle {
+                vertical-stretch: 1;
+                border-radius: 8px;
+                background: Theme.card-bg;
+                border-width: 1px;
+                border-color: Theme.card-border;
+
+                VerticalLayout {
+                    padding: 7px;
+                    spacing: 5px;
+
+                    // File picker row
+                    HorizontalLayout {
+                        height: 22px;
+                        spacing: 5px;
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            border-radius: 5px;
+                            background: Theme.bg-mid;
+                            border-width: 1px;
+                            border-color: Theme.card-border;
+                            TouchArea { clicked => { root.cycle-file(); } }
+                            HorizontalLayout {
+                                padding-left: 6px; padding-right: 6px;
+                                alignment: space-between;
+                                Text { text: "File: " + root.selected-file; color: Theme.text-primary; font-size: 7.5px; font-weight: 700; vertical-alignment: center; overflow: elide; }
+                                Text { text: "Change"; color: Theme.accent; font-size: 7px; font-weight: 700; vertical-alignment: center; }
+                            }
+                        }
+                    }
+
+                    Text { text: "NEARBY METIS T-DECKS (BLE)"; color: Theme.text-muted; font-size: 6.8px; font-weight: 700; }
+
+                    // Peer 1
+                    Rectangle {
+                        height: 26px;
+                        border-radius: 6px;
+                        background: Theme.bg-mid;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        HorizontalLayout {
+                            padding-left: 7px; padding-right: 5px;
+                            spacing: 6px;
+                            Text { horizontal-stretch: 1; text: "T-Deck-K6DR  •  -58 dBm"; color: Theme.text-primary; font-size: 7.8px; font-weight: 700; vertical-alignment: center; }
+                            Rectangle {
+                                width: 46px; height: 18px; y: 4px;
+                                border-radius: 5px;
+                                background: Theme.accent-soft;
+                                border-width: 1px;
+                                border-color: Theme.accent;
+                                TouchArea { clicked => { root.ble-send-to("T-Deck-K6DR"); } }
+                                Text { text: "Send"; color: Theme.accent; font-size: 7.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                        }
+                    }
+
+                    // Peer 2
+                    Rectangle {
+                        height: 26px;
+                        border-radius: 6px;
+                        background: Theme.bg-mid;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        HorizontalLayout {
+                            padding-left: 7px; padding-right: 5px;
+                            spacing: 6px;
+                            Text { horizontal-stretch: 1; text: "T-Deck-Trail2  •  -72 dBm"; color: Theme.text-primary; font-size: 7.8px; font-weight: 700; vertical-alignment: center; }
+                            Rectangle {
+                                width: 46px; height: 18px; y: 4px;
+                                border-radius: 5px;
+                                background: Theme.accent-soft;
+                                border-width: 1px;
+                                border-color: Theme.accent;
+                                TouchArea { clicked => { root.ble-send-to("T-Deck-Trail2"); } }
+                                Text { text: "Send"; color: Theme.accent; font-size: 7.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ==================== WI-FI WEB UI MODE (Phones / PCs) ====================
+        if root.mode == "wifi" : Rectangle {
+            vertical-stretch: 1;
+            border-radius: 8px;
+            background: Theme.card-bg;
+            border-width: 1px;
+            border-color: Theme.card-border;
+
+            VerticalLayout {
+                padding: 8px;
+                spacing: 5px;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: "LAN Web Transfer Server"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
+                    Text {
+                        text: root.wifi-server-running ? "● Listening" : "● Stopped";
+                        color: root.wifi-server-running ? Theme.good-green : Theme.text-muted;
+                        font-size: 7.5px;
+                        font-weight: 700;
+                    }
+                }
+
+                Text {
+                    text: "Open URL in any phone or PC browser to upload/download files.";
+                    color: Theme.text-muted;
+                    font-size: 7px;
+                    wrap: word-wrap;
+                }
+
+                Rectangle {
+                    height: 36px;
+                    border-radius: 6px;
+                    background: Theme.bg-mid;
+                    border-width: 1px;
+                    border-color: root.wifi-server-running ? Theme.good-green : Theme.card-border;
+                    VerticalLayout {
+                        padding: 5px;
+                        spacing: 2px;
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text { text: "URL"; color: Theme.text-muted; font-size: 7px; }
+                            Text { text: root.wifi-server-running ? root.wifi-url : "Server offline"; color: root.wifi-server-running ? Theme.accent : Theme.text-muted; font-size: 8px; font-weight: 700; }
+                        }
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text { text: "Session PIN"; color: Theme.text-muted; font-size: 7px; }
+                            Text { text: root.session-pin; color: Theme.mention-gold; font-size: 8.5px; font-weight: 800; }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 5px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 24px;
+                        border-radius: 6px;
+                        background: root.wifi-server-running ? #3f1d24 : Theme.accent-soft;
+                        border-width: 1px;
+                        border-color: root.wifi-server-running ? #f87171 : Theme.accent;
+                        TouchArea { clicked => { root.toggle-wifi-server(); } }
+                        Text {
+                            text: root.wifi-server-running ? "Stop Web Server" : "Start Web Server";
+                            color: root.wifi-server-running ? #f87171 : Theme.accent;
+                            font-size: 8px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    if root.wifi-server-running : Rectangle {
+                        width: 78px;
+                        height: 24px;
+                        border-radius: 6px;
+                        background: Theme.bg-mid;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        TouchArea { clicked => { root.simulate-incoming(); } }
+                        Text {
+                            text: "Test Upload";
+                            color: Theme.good-green;
+                            font-size: 7.5px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        // ==================== LIVE TRANSFER PROGRESS BAR ====================
+        Rectangle {
+            height: 36px;
+            border-radius: 7px;
+            background: Theme.card-bg;
+            border-width: 1px;
+            border-color: root.transfer-active ? Theme.accent : Theme.card-border;
+
+            VerticalLayout {
+                padding: 6px;
+                spacing: 4px;
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.transfer-active ? (root.transfer-label + " (" + root.transfer-pct + "%)") : "Ready — No active transfer";
+                        color: root.transfer-active ? Theme.text-primary : Theme.text-muted;
+                        font-size: 7.5px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    if root.transfer-active : Text {
+                        text: root.transfer-speed;
+                        color: Theme.good-green;
+                        font-size: 7px;
+                        font-weight: 700;
+                    }
+                    if root.transfer-active : Rectangle {
+                        width: 36px;
+                        height: 13px;
+                        border-radius: 4px;
+                        background: #3f1d24;
+                        TouchArea { clicked => { root.cancel-transfer(); } }
+                        Text { text: "Stop"; color: #f87171; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                Rectangle {
+                    height: 7px;
+                    border-radius: 3.5px;
+                    background: Theme.bg-mid;
+                    clip: true;
+
+                    Rectangle {
+                        x: 0px; y: 0px; height: parent.height;
+                        width: parent.width * clamp(root.transfer-pct, 0, 100) / 100;
+                        background: Theme.accent;
+                    }
+                }
+            }
+        }
+    }
+}

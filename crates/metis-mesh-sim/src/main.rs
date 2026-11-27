@@ -15,8 +15,8 @@ use metis_mesh_core::models::{
 };
 use metis_mesh_core::parser::{format_coords, parse_message};
 use metis_mesh_ui::{
-    AppShortcut, ContactItem, ConversationItem, MessageItem, MetisMeshWindow, RxHeardEntry,
-    SdEntry, SparkBar,
+    AppShortcut, ContactItem, ConversationItem, DiscoveredNode, MentionItem, MessageItem,
+    MetisMeshWindow, RxHeardEntry, SdEntry, SparkBar,
 };
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
@@ -161,10 +161,130 @@ fn sync_sd_files(ui: &MetisMeshWindow, state: &SimState) {
     ui.set_sd_entries(ModelRc::new(VecModel::from(entries)));
 }
 
+struct SimMention {
+    id: i32,
+    conversation_id: i32,
+    channel_name: String,
+    sender_name: String,
+    sender_node_id: u32,
+    body: String,
+    timestamp: String,
+    age_days: i32,
+}
+
+fn initial_mentions() -> Vec<SimMention> {
+    vec![
+        SimMention {
+            id: 1,
+            conversation_id: 1,
+            channel_name: "#Public".into(),
+            sender_name: "🌲 PineRidge".into(),
+            sender_node_id: 101,
+            body: "@Metis signal is +9dB here! Drop pin 38.7521, -121.2880".into(),
+            timestamp: "11:14 AM".into(),
+            age_days: 0,
+        },
+        SimMention {
+            id: 2,
+            conversation_id: 2,
+            channel_name: "#TrailOps".into(),
+            sender_name: "🧭 SierraBase".into(),
+            sender_node_id: 102,
+            body: "@Metis check-in confirmed on Summit repeater".into(),
+            timestamp: "2d ago".into(),
+            age_days: 2,
+        },
+        SimMention {
+            id: 3,
+            conversation_id: 1,
+            channel_name: "#Public".into(),
+            sender_name: "⛰️ TahoeRelay".into(),
+            sender_node_id: 103,
+            body: "@Metis new US-West preset pushed for weekend net".into(),
+            timestamp: "9d ago".into(),
+            age_days: 9,
+        },
+        SimMention {
+            id: 4,
+            conversation_id: 2,
+            channel_name: "#TrailOps".into(),
+            sender_name: "📡 FolsomRpt".into(),
+            sender_node_id: 104,
+            body: "@Metis battery telemetry looking solid at 4.12V".into(),
+            timestamp: "34d ago".into(),
+            age_days: 34,
+        },
+    ]
+}
+
+fn sync_mentions(ui: &MetisMeshWindow, state: &SimState) {
+    let items: Vec<MentionItem> = state
+        .mentions
+        .iter()
+        .map(|m| MentionItem {
+            id: m.id,
+            conversation_id: m.conversation_id,
+            channel_name: SharedString::from(m.channel_name.as_str()),
+            sender_name: SharedString::from(m.sender_name.as_str()),
+            avatar: SharedString::from(avatar_glyph(&m.sender_name)),
+            accent: rgb_to_color(accent_rgb(m.sender_node_id)),
+            body: SharedString::from(m.body.as_str()),
+            timestamp: SharedString::from(m.timestamp.as_str()),
+            age_days: m.age_days,
+        })
+        .collect();
+    ui.set_mentions_list(ModelRc::new(VecModel::from(items)));
+}
+
+struct SimDiscoveredNode {
+    id: i32,
+    name: String,
+    node_id: u32,
+    rssi_dbm: i32,
+    distance: String,
+    route: String,
+    seen_secs: i32,
+}
+
+fn initial_discovered_nodes() -> Vec<SimDiscoveredNode> {
+    vec![
+        SimDiscoveredNode { id: 1, name: "🌲 PineRidge".into(), node_id: 101, rssi_dbm: -55, distance: "0.4 mi".into(), route: "Direct".into(), seen_secs: 1 },
+        SimDiscoveredNode { id: 2, name: "📡 FolsomRpt".into(), node_id: 104, rssi_dbm: -68, distance: "1.6 mi".into(), route: "Direct".into(), seen_secs: 3 },
+        SimDiscoveredNode { id: 3, name: "🧭 SierraBase".into(), node_id: 102, rssi_dbm: -81, distance: "3.2 mi".into(), route: "1 hop".into(), seen_secs: 4 },
+        SimDiscoveredNode { id: 4, name: "⛰️ TahoeRelay".into(), node_id: 103, rssi_dbm: -94, distance: "7.8 mi".into(), route: "1 hop".into(), seen_secs: 6 },
+        SimDiscoveredNode { id: 5, name: "🛰️ RosevilleNet".into(), node_id: 105, rssi_dbm: -72, distance: "2.1 mi".into(), route: "Direct".into(), seen_secs: 2 },
+    ]
+}
+
+fn sync_discovered_nodes(ui: &MetisMeshWindow, state: &SimState) {
+    let mut items: Vec<DiscoveredNode> = state
+        .discovered_nodes
+        .iter()
+        .map(|n| DiscoveredNode {
+            id: n.id,
+            name: SharedString::from(n.name.as_str()),
+            avatar: SharedString::from(avatar_glyph(&n.name)),
+            accent: rgb_to_color(accent_rgb(n.node_id)),
+            rssi_dbm: n.rssi_dbm,
+            distance: SharedString::from(n.distance.as_str()),
+            route: SharedString::from(n.route.as_str()),
+            seen_secs: n.seen_secs,
+            saved: state.contacts.iter().any(|c| c.name == n.name),
+        })
+        .collect();
+    // Strongest signal first
+    items.sort_by(|a, b| b.rssi_dbm.cmp(&a.rssi_dbm));
+    ui.set_discovered_nodes(ModelRc::new(VecModel::from(items)));
+    ui.set_discover_refresh_secs(state.discover_countdown);
+}
+
 struct SimState {
     conversations: Vec<Conversation>,
     messages: Vec<ChatMessage>,
     contacts: Vec<Contact>,
+    mentions: Vec<SimMention>,
+    discovered_nodes: Vec<SimDiscoveredNode>,
+    discover_countdown: i32,
     sd_nodes: Vec<SimSdNode>,
     sd_cur_volume: StorageVolume,
     sd_cur_dir: Option<i32>,
@@ -645,6 +765,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         conversations: initial_conversations(),
         messages: initial_messages(),
         contacts: initial_contacts(),
+        mentions: initial_mentions(),
+        discovered_nodes: initial_discovered_nodes(),
+        discover_countdown: 5,
         sd_nodes: initial_sd_nodes(),
         sd_cur_volume: StorageVolume::Sd,
         sd_cur_dir: None,
@@ -1154,6 +1277,725 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
         });
         ui.on_import_backup_sd(|| {
             // Device firmware will restore settings/contacts/chats from /sd/backups/metis-backup.bin
+        });
+    }
+
+    // OS-wide Toast framework (auto-dismisses after 3 seconds)
+    let toast_timer = Rc::new(Timer::default());
+    let trigger_toast = {
+        let ui_weak = ui.as_weak();
+        let toast_timer = toast_timer.clone();
+        move |title: &str, message: &str, kind: &str| {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_toast_title(SharedString::from(title));
+                ui.set_toast_message(SharedString::from(message));
+                ui.set_toast_kind(SharedString::from(kind));
+                ui.set_toast_visible(true);
+                let ui_weak2 = ui_weak.clone();
+                toast_timer.start(TimerMode::SingleShot, Duration::from_secs(3), move || {
+                    if let Some(ui) = ui_weak2.upgrade() {
+                        ui.set_toast_visible(false);
+                    }
+                });
+            }
+        }
+    };
+    {
+        let trigger_toast = trigger_toast.clone();
+        ui.on_show_toast(move |title, message, kind| {
+            trigger_toast(title.as_str(), message.as_str(), kind.as_str());
+        });
+    }
+    {
+        let trigger_toast = trigger_toast.clone();
+        ui.on_send_advert(move |mode| {
+            if mode.as_str() == "flood" {
+                trigger_toast(
+                    "📡 Flood Advert Sent",
+                    "Relaying node advert across mesh (multi-hop)",
+                    "success",
+                );
+            } else {
+                trigger_toast(
+                    "📍 Zero-Hop Advert Sent",
+                    "Broadcast to direct neighbors (0 hops)",
+                    "info",
+                );
+            }
+        });
+    }
+
+    // @Mentions app: initial sync, swipe-delete, and clear by age (1/7/30 days or all)
+    sync_mentions(&ui, &state.borrow());
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let trigger_toast = trigger_toast.clone();
+        ui.on_delete_mention(move |mention_id| {
+            let mut st = state.borrow_mut();
+            st.mentions.retain(|m| m.id != mention_id);
+            if let Some(ui) = ui_weak.upgrade() {
+                sync_mentions(&ui, &st);
+            }
+            trigger_toast("Mention Deleted", "Removed from @Mentions list", "info");
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let trigger_toast = trigger_toast.clone();
+        ui.on_clear_mentions(move |days| {
+            let mut st = state.borrow_mut();
+            let before = st.mentions.len();
+            if days <= 0 {
+                st.mentions.clear();
+            } else {
+                st.mentions.retain(|m| m.age_days < days);
+            }
+            let removed = before.saturating_sub(st.mentions.len());
+            if let Some(ui) = ui_weak.upgrade() {
+                sync_mentions(&ui, &st);
+            }
+            let msg = if days <= 0 {
+                format!("Cleared all {removed} mentions")
+            } else {
+                format!("Removed {removed} mentions older than {days}d")
+            };
+            trigger_toast("@Mentions Cleared", &msg, "success");
+        });
+    }
+
+    // Airtime app: live 1s rolling utilization history (24 samples) + KPIs
+    let air_samples: Rc<RefCell<Vec<f32>>> = Rc::new(RefCell::new(vec![
+        3.2, 4.0, 3.8, 5.1, 6.4, 4.9, 4.1, 3.5, 4.2, 7.8, 6.2, 4.5,
+        3.9, 4.4, 5.2, 4.8, 3.7, 4.1, 6.0, 5.5, 4.3, 3.8, 4.2, 4.6,
+    ]));
+    let air_tx_secs: Rc<RefCell<f32>> = Rc::new(RefCell::new(18.4));
+    let air_rx_secs: Rc<RefCell<f32>> = Rc::new(RefCell::new(142.0));
+    let air_tx_pkts: Rc<RefCell<u32>> = Rc::new(RefCell::new(142));
+    let air_rx_pkts: Rc<RefCell<u32>> = Rc::new(RefCell::new(618));
+    let air_err_pkts: Rc<RefCell<u32>> = Rc::new(RefCell::new(2));
+    let air_tick: Rc<RefCell<u32>> = Rc::new(RefCell::new(0));
+
+    let sync_airtime = {
+        let air_samples = air_samples.clone();
+        let air_tx_secs = air_tx_secs.clone();
+        let air_rx_secs = air_rx_secs.clone();
+        let air_tx_pkts = air_tx_pkts.clone();
+        let air_rx_pkts = air_rx_pkts.clone();
+        let air_err_pkts = air_err_pkts.clone();
+        move |ui: &MetisMeshWindow| {
+            let samples = air_samples.borrow();
+            let mut path = String::new();
+            let n = samples.len().max(2);
+            let mut sum = 0.0_f32;
+            let mut peak = 0.0_f32;
+            for (i, &pct) in samples.iter().enumerate() {
+                sum += pct;
+                if pct > peak {
+                    peak = pct;
+                }
+                let x = (i as f32) * (266.0 / (n - 1) as f32);
+                let y = 42.0 - (pct.clamp(0.0, 25.0) / 25.0) * 42.0;
+                let cmd = if i == 0 { 'M' } else { 'L' };
+                use std::fmt::Write as _;
+                let _ = write!(path, "{cmd} {x:.1} {y:.1} ");
+            }
+            let avg = if samples.is_empty() { 0.0 } else { sum / samples.len() as f32 };
+            let tx_s = *air_tx_secs.borrow();
+            let rx_s = *air_rx_secs.borrow();
+            let total_s = (tx_s + rx_s).max(0.1);
+            let rx_split = ((rx_s / total_s) * 100.0).round().clamp(0.0, 100.0) as i32;
+            let tx_split = (100 - rx_split).max(0);
+            let budget = (100.0 - avg).clamp(0.0, 100.0);
+            let errs = *air_err_pkts.borrow();
+
+            ui.set_air_avg_str(SharedString::from(format!("{avg:.1}%")));
+            ui.set_air_peak_str(SharedString::from(format!("{peak:.1}%")));
+            ui.set_air_tx_str(SharedString::from(format!("{tx_s:.1} s")));
+            ui.set_air_rx_str(SharedString::from(format!("{rx_s:.0} s")));
+            ui.set_air_rx_split_pct(rx_split);
+            ui.set_air_tx_split_pct(tx_split);
+            ui.set_air_budget_str(SharedString::from(format!("{budget:.1}%")));
+            ui.set_air_budget_tx_str(SharedString::from(format!("{} pkt", *air_tx_pkts.borrow())));
+            ui.set_air_budget_rx_str(SharedString::from(format!("{} pkt", *air_rx_pkts.borrow())));
+            ui.set_air_budget_err_str(SharedString::from(format!("{errs}")));
+            ui.set_air_has_errors(errs > 0);
+            ui.set_air_high_load(avg >= 10.0);
+            ui.set_air_graph_path(SharedString::from(path));
+        }
+    };
+    sync_airtime(&ui);
+    let airtime_timer = Timer::default();
+    {
+        let ui_weak = ui.as_weak();
+        let air_samples = air_samples.clone();
+        let air_tx_secs = air_tx_secs.clone();
+        let air_rx_secs = air_rx_secs.clone();
+        let air_tx_pkts = air_tx_pkts.clone();
+        let air_rx_pkts = air_rx_pkts.clone();
+        let air_err_pkts = air_err_pkts.clone();
+        let air_tick = air_tick.clone();
+        airtime_timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                if ui.get_active_app().as_str() != "airtime" {
+                    return;
+                }
+                let mut t = air_tick.borrow_mut();
+                *t = t.wrapping_add(1);
+                let burst = if *t % 5 == 0 { 4.5 } else { 0.0 };
+                let next_val = (3.4 + ((*t * 7) % 5) as f32 * 0.6 + burst).clamp(1.5, 22.0);
+                {
+                    let mut s = air_samples.borrow_mut();
+                    s.remove(0);
+                    s.push(next_val);
+                }
+                if *t % 5 == 0 {
+                    *air_tx_secs.borrow_mut() += 0.4;
+                    *air_tx_pkts.borrow_mut() += 1;
+                } else {
+                    *air_tx_secs.borrow_mut() += 0.1;
+                }
+                *air_rx_secs.borrow_mut() += 0.6;
+                if *t % 2 == 0 {
+                    *air_rx_pkts.borrow_mut() += 1;
+                }
+                if *t % 25 == 0 {
+                    *air_err_pkts.borrow_mut() += 1;
+                }
+                sync_airtime(&ui);
+            }
+        });
+    }
+
+    // GPS & Compass app: live heading needle, fix status, coordinates & Share Fix
+    let gps_heading_deg: Rc<RefCell<f32>> = Rc::new(RefCell::new(42.0));
+    let gps_tick: Rc<RefCell<u32>> = Rc::new(RefCell::new(0));
+    let sync_gps = {
+        let gps_heading_deg = gps_heading_deg.clone();
+        let gps_tick = gps_tick.clone();
+        move |ui: &MetisMeshWindow| {
+            let deg = (*gps_heading_deg.borrow()).rem_euclid(360.0);
+            let dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+            let dir = dirs[((deg + 22.5) / 45.0).floor() as usize % 8];
+            let rad = deg.to_radians();
+            // 96x96 compass dial centered at (48, 48)
+            let nx = 48.0 + 30.0 * rad.sin();
+            let ny = 48.0 - 30.0 * rad.cos();
+            let sx = 48.0 - 24.0 * rad.sin();
+            let sy = 48.0 + 24.0 * rad.cos();
+
+            let t = *gps_tick.borrow();
+            let lat = 38.6780 + ((t % 10) as f32 - 5.0) * 0.0001;
+            let lon = 121.1761 + (((t + 3) % 10) as f32 - 5.0) * 0.0001;
+            let sats = 8 + (t % 4);
+            let alt = 67 + ((t % 3) as i32 - 1);
+            let spd = 1.2 + ((t % 5) as f32) * 0.3;
+
+            ui.set_gps_has_fix(true);
+            ui.set_gps_fix_type(SharedString::from("3D Fix"));
+            ui.set_gps_sats_str(SharedString::from(format!("{sats} / 12")));
+            ui.set_gps_hdop_str(SharedString::from("0.9"));
+            ui.set_gps_lat_str(SharedString::from(format!("{lat:.4}° N")));
+            ui.set_gps_lon_str(SharedString::from(format!("{lon:.4}° W")));
+            ui.set_gps_alt_str(SharedString::from(format!("{alt} m")));
+            ui.set_gps_speed_str(SharedString::from(format!("{spd:.1} km/h")));
+            ui.set_gps_heading_str(SharedString::from(format!("{:03.0}° {dir}", deg)));
+            ui.set_gps_needle_north(SharedString::from(format!("M 48 48 L {nx:.1} {ny:.1}")));
+            ui.set_gps_needle_south(SharedString::from(format!("M 48 48 L {sx:.1} {sy:.1}")));
+        }
+    };
+    sync_gps(&ui);
+    let gps_timer = Timer::default();
+    {
+        let ui_weak = ui.as_weak();
+        let gps_heading_deg = gps_heading_deg.clone();
+        let gps_tick = gps_tick.clone();
+        gps_timer.start(TimerMode::Repeated, Duration::from_millis(500), move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                if ui.get_active_app().as_str() != "gps" {
+                    return;
+                }
+                {
+                    let mut t = gps_tick.borrow_mut();
+                    *t = t.wrapping_add(1);
+                }
+                let mut h = gps_heading_deg.borrow_mut();
+                *h = (*h + 6.0).rem_euclid(360.0);
+                drop(h);
+                sync_gps(&ui);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_gps_share_location(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let lat = ui.get_gps_lat_str();
+                let lon = ui.get_gps_lon_str();
+                ui.invoke_show_toast(
+                    SharedString::from("Location Shared"),
+                    SharedString::from(format!("Broadcasted {lat}, {lon} to mesh.")),
+                    SharedString::from("success"),
+                );
+            }
+        });
+    }
+
+    // Transfer app: BLE (T-Deck <-> T-Deck) + LAN Web UI server
+    let transfer_files = [
+        "backup.json (42 KB)",
+        "foothills.mbtiles (4.2 MB)",
+        "track_2026.gpx (18 KB)",
+        "mesh_log.txt (96 KB)",
+    ];
+    let transfer_file_idx: Rc<RefCell<usize>> = Rc::new(RefCell::new(0));
+    let transfer_pin_seed: Rc<RefCell<u32>> = Rc::new(RefCell::new(482915));
+    let transfer_progress: Rc<RefCell<Option<(String, String, i32)>>> = Rc::new(RefCell::new(None));
+
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_transfer_toggle_wifi(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let next = !ui.get_transfer_wifi_running();
+                ui.set_transfer_wifi_running(next);
+                if next {
+                    ui.invoke_show_toast(
+                        SharedString::from("Web Server Started"),
+                        SharedString::from("Listening at http://192.168.1.42:8080"),
+                        SharedString::from("success"),
+                    );
+                } else {
+                    ui.invoke_show_toast(
+                        SharedString::from("Web Server Stopped"),
+                        SharedString::from("LAN file transfer server offline."),
+                        SharedString::from("info"),
+                    );
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let transfer_pin_seed = transfer_pin_seed.clone();
+        ui.on_transfer_regen_pin(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let next_pin = {
+                    let mut s = transfer_pin_seed.borrow_mut();
+                    *s = (*s * 1664525 + 1013904223) % 900000 + 100000;
+                    *s
+                };
+                let pin_str = format!("{:03}-{:03}", next_pin / 1000, next_pin % 1000);
+                ui.set_transfer_pin(SharedString::from(pin_str.clone()));
+                ui.invoke_show_toast(
+                    SharedString::from("Session PIN Updated"),
+                    SharedString::from(format!("New PIN: {pin_str}")),
+                    SharedString::from("info"),
+                );
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let transfer_file_idx = transfer_file_idx.clone();
+        ui.on_transfer_cycle_file(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let idx = {
+                    let mut i = transfer_file_idx.borrow_mut();
+                    *i = (*i + 1) % transfer_files.len();
+                    *i
+                };
+                ui.set_transfer_selected_file(SharedString::from(transfer_files[idx]));
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let transfer_progress = transfer_progress.clone();
+        ui.on_transfer_ble_send(move |peer| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let file = ui.get_transfer_selected_file();
+                let label = format!("BLE -> {peer}: {file}");
+                *transfer_progress.borrow_mut() = Some((label.clone(), "54 KB/s".into(), 5));
+                ui.set_transfer_active(true);
+                ui.set_transfer_label(SharedString::from(label));
+                ui.set_transfer_speed(SharedString::from("54 KB/s"));
+                ui.set_transfer_pct(5);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let transfer_progress = transfer_progress.clone();
+        ui.on_transfer_sim_incoming(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let is_wifi = ui.get_transfer_mode().as_str() == "wifi";
+                let (label, speed) = if is_wifi {
+                    ("Web Upload: map_pack.mbtiles".to_string(), "1.4 MB/s".to_string())
+                } else {
+                    ("BLE <- T-Deck-K6DR: route.gpx".to_string(), "62 KB/s".to_string())
+                };
+                *transfer_progress.borrow_mut() = Some((label.clone(), speed.clone(), 8));
+                ui.set_transfer_active(true);
+                ui.set_transfer_label(SharedString::from(label));
+                ui.set_transfer_speed(SharedString::from(speed));
+                ui.set_transfer_pct(8);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let transfer_progress = transfer_progress.clone();
+        ui.on_transfer_cancel(move || {
+            *transfer_progress.borrow_mut() = None;
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_transfer_active(false);
+                ui.set_transfer_pct(0);
+                ui.set_transfer_label(SharedString::from("Idle"));
+                ui.invoke_show_toast(
+                    SharedString::from("Transfer Cancelled"),
+                    SharedString::from("Active file transfer was stopped."),
+                    SharedString::from("warning"),
+                );
+            }
+        });
+    }
+    let transfer_timer = Timer::default();
+    {
+        let ui_weak = ui.as_weak();
+        let transfer_progress = transfer_progress.clone();
+        transfer_timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
+            let done_label = {
+                let mut prog = transfer_progress.borrow_mut();
+                if let Some((label, _speed, pct)) = prog.as_mut() {
+                    *pct += 12;
+                    if *pct >= 100 {
+                        let finished = label.clone();
+                        *prog = None;
+                        Some((finished, 100))
+                    } else {
+                        Some((label.clone(), *pct))
+                    }
+                } else {
+                    None
+                }
+            };
+            if let (Some((label, pct)), Some(ui)) = (done_label, ui_weak.upgrade()) {
+                if pct >= 100 {
+                    ui.set_transfer_active(false);
+                    ui.set_transfer_pct(0);
+                    ui.set_transfer_label(SharedString::from("Idle"));
+                    ui.invoke_show_toast(
+                        SharedString::from("Transfer Complete"),
+                        SharedString::from(format!("Saved: {label}")),
+                        SharedString::from("success"),
+                    );
+                } else {
+                    ui.set_transfer_pct(pct);
+                }
+            }
+        });
+    }
+
+    // Terminal app: Local Companion CLI & Remote Repeater Admin
+    let term_lines: Rc<RefCell<Vec<SharedString>>> = Rc::new(RefCell::new(vec![
+        SharedString::from("Metis Mesh OS CLI v0.1.0 (Local Companion)"),
+        SharedString::from("Tap '+' for quick commands or type 'help'."),
+    ]));
+    ui.set_terminal_lines(ModelRc::new(VecModel::from(term_lines.borrow().clone())));
+    {
+        let ui_weak = ui.as_weak();
+        let term_lines = term_lines.clone();
+        ui.on_terminal_clear(move || {
+            term_lines.borrow_mut().clear();
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_terminal_lines(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let term_lines = term_lines.clone();
+        ui.on_terminal_select_target(move |target| {
+            let mut lines = term_lines.borrow_mut();
+            lines.push(SharedString::from(format!("--- Connected to {target} ---")));
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_terminal_lines(ModelRc::new(VecModel::from(lines.clone())));
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let term_lines = term_lines.clone();
+        ui.on_terminal_run_cmd(move |cmd| {
+            let c = cmd.as_str().trim();
+            let mut lines = term_lines.borrow_mut();
+            lines.push(SharedString::from(format!("> {c}")));
+            let target = ui_weak
+                .upgrade()
+                .map(|u| u.get_terminal_target().to_string())
+                .unwrap_or_else(|| "Local (Self)".to_string());
+            let reply: String = match c.to_lowercase().as_str() {
+                "help" => "Commands: status, ver, neighbors, get radio, stats, clock, advert, reboot".into(),
+                "ver" => format!("{target}: Metis Mesh OS v0.1.0 • ESP32-S3 • SX1262 TCXO"),
+                "status" => format!("{target}: Batt 4.04V (84%) • Up 14h 22m • RSSI -82dBm • SNR +7.2dB"),
+                "neighbors" => "3 direct: PineRidge (-55dBm), FolsomRpt (-68dBm), RosevilleNet (-72dBm)".into(),
+                "get radio" => "910.525 MHz • BW 62.5 kHz • SF7 • CR5 • TX 22 dBm".into(),
+                "stats" => "TX: 42 flood / 19 direct • RX: 186 flood / 34 direct • Airtime 4%".into(),
+                "clock" => "2026-11-27 09:42:18 UTC-8 (GNSS locked)".into(),
+                "advert" => format!("{target}: Node advert broadcast queued."),
+                "reboot" => format!("{target}: Rebooting node…"),
+                _ => format!("Unknown command '{c}'. Type 'help' or tap '+'."),
+            };
+            lines.push(SharedString::from(reply));
+            if lines.len() > 60 {
+                let drain = lines.len() - 60;
+                lines.drain(0..drain);
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_terminal_lines(ModelRc::new(VecModel::from(lines.clone())));
+            }
+        });
+    }
+
+    // Spectrum Analyzer: live 400ms sweep + 24x8 waterfall history
+    const WF_COLS: usize = 24;
+    const WF_ROWS: usize = 8;
+    let wf_history: Rc<RefCell<Vec<[i32; WF_COLS]>>> =
+        Rc::new(RefCell::new(vec![[-118; WF_COLS]; WF_ROWS]));
+    let wf_step: Rc<RefCell<u32>> = Rc::new(RefCell::new(0));
+
+    let dbm_to_color = |dbm: i32| -> Color {
+        // Map -125..-60 dBm to thermal RF waterfall palette
+        if dbm >= -75 {
+            Color::from_rgb_u8(244, 63, 94) // hot crimson peak
+        } else if dbm >= -88 {
+            Color::from_rgb_u8(245, 158, 11) // amber
+        } else if dbm >= -100 {
+            Color::from_rgb_u8(34, 197, 94) // emerald
+        } else if dbm >= -110 {
+            Color::from_rgb_u8(14, 116, 144) // deep cyan
+        } else {
+            Color::from_rgb_u8(11, 22, 42) // quiet noise floor
+        }
+    };
+
+    let run_spectrum_sweep = {
+        let wf_history = wf_history.clone();
+        let wf_step = wf_step.clone();
+        move |ui: &MetisMeshWindow| {
+            let mut step = wf_step.borrow_mut();
+            *step = step.wrapping_add(1);
+            let s = *step as usize;
+
+            let band_mode = ui.get_spectrum_band_mode();
+            let window = ui.get_spectrum_time_window();
+            let smooth_bias: i32 = match window.as_str() {
+                "1m" => -3,
+                "10m" => -6,
+                _ => 0,
+            };
+
+            let mut row = [-117i32; WF_COLS];
+            let mut peak = -125i32;
+            let mut floor_sum = 0i32;
+            let mut busy_bins = 0i32;
+
+            for (i, slot) in row.iter_mut().enumerate() {
+                let noise = -117 + (((s * 7 + i * 13) % 5) as i32 - 2);
+                let signal_bump = if band_mode {
+                    // Wideband 902..928 MHz: LoRa peak around bin 8 + drifting burst
+                    let lora = if i == 8 {
+                        28 + ((s * 5) % 14) as i32
+                    } else if i == 7 || i == 9 {
+                        12 + ((s * 3) % 8) as i32
+                    } else {
+                        0
+                    };
+                    let burst_bin = (s / 3 + 15) % WF_COLS;
+                    let burst = if i == burst_bin && (s % 4 != 0) { 24 } else { 0 };
+                    lora + burst
+                } else {
+                    // Channel zoom (910.2..910.8 MHz): centered LoRa chirp envelope across bins 9..14
+                    let dist = (i as i32 - 11).abs();
+                    if dist <= 2 {
+                        36 - dist * 6 + ((s * 5) % 10) as i32
+                    } else if dist <= 4 {
+                        16 - dist * 2
+                    } else {
+                        0
+                    }
+                };
+                let val = (noise + signal_bump + smooth_bias).clamp(-125, -60);
+                *slot = val;
+                if val > peak {
+                    peak = val;
+                }
+                floor_sum += val;
+                if val > -102 {
+                    busy_bins += 1;
+                }
+            }
+
+            let floor = (floor_sum / WF_COLS as i32).min(-108);
+            let busy_pct = (busy_bins * 100) / WF_COLS as i32;
+
+            // Build SVG polyline in 264x48 plot box (-60 dBm -> y=0, -125 dBm -> y=48)
+            let mut path = String::new();
+            for (i, &val) in row.iter().enumerate() {
+                let x = (i as f32) * (264.0 / (WF_COLS - 1) as f32);
+                let norm = ((val - (-125)) as f32 / 65.0).clamp(0.0, 1.0);
+                let y = 48.0 - norm * 48.0;
+                let cmd = if i == 0 { 'M' } else { 'L' };
+                use std::fmt::Write as _;
+                let _ = write!(path, "{cmd} {x:.1} {y:.1} ");
+            }
+
+            let mut hist = wf_history.borrow_mut();
+            hist.pop();
+            hist.insert(0, row);
+
+            let mut cells = Vec::with_capacity(WF_COLS * WF_ROWS);
+            for r in hist.iter() {
+                for &val in r.iter() {
+                    cells.push(dbm_to_color(val));
+                }
+            }
+
+            ui.set_spectrum_peak(SharedString::from(format!("{peak} dBm")));
+            ui.set_spectrum_floor(SharedString::from(format!("{floor} dBm")));
+            ui.set_spectrum_channel(SharedString::from(if band_mode { "910.5 MHz" } else { "Ch 910.525" }));
+            ui.set_spectrum_busy(SharedString::from(format!("{busy_pct}%")));
+            ui.set_spectrum_path(SharedString::from(path));
+            ui.set_spectrum_waterfall(ModelRc::new(VecModel::from(cells)));
+        }
+    };
+
+    run_spectrum_sweep(&ui);
+    let spectrum_timer = Timer::default();
+    {
+        let ui_weak = ui.as_weak();
+        let run_sweep = run_spectrum_sweep.clone();
+        ui.on_spectrum_mode_changed(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                run_sweep(&ui);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        spectrum_timer.start(TimerMode::Repeated, Duration::from_millis(400), move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                if ui.get_active_app().as_str() == "spectrum" && !ui.get_spectrum_paused() {
+                    run_spectrum_sweep(&ui);
+                }
+            }
+        });
+    }
+
+    // Discover app: continuous 1s countdown & 5s scan refresh
+    sync_discovered_nodes(&ui, &state.borrow());
+    let discover_timer = Timer::default();
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_discover_scan_now(move || {
+            let mut st = state.borrow_mut();
+            st.discover_countdown = 5;
+            for (i, n) in st.discovered_nodes.iter_mut().enumerate() {
+                n.seen_secs = (i as i32) % 3;
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                sync_discovered_nodes(&ui, &st);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let contacts_model = contacts_model.clone();
+        let trigger_toast = trigger_toast.clone();
+        ui.on_discover_add_contact(move |disc_id| {
+            let mut st = state.borrow_mut();
+            let found = st
+                .discovered_nodes
+                .iter()
+                .find(|n| n.id == disc_id)
+                .map(|n| (n.name.clone(), n.node_id, n.rssi_dbm, n.route.clone()));
+            if let Some((name, node_id, rssi_dbm, route)) = found {
+                if !st.contacts.iter().any(|c| c.name == name) {
+                    st.contacts.push(Contact {
+                        node_id,
+                        name: name.clone(),
+                        kind: if name.contains("Rpt") || name.contains("Relay") {
+                            NodeKind::Repeater
+                        } else {
+                            NodeKind::Companion
+                        },
+                        favorite: false,
+                        saved: true,
+                        rssi_dbm: rssi_dbm as i16,
+                        snr_db: 7.5,
+                        hops: if route == "Direct" { 0 } else { 1 },
+                        last_heard: "Just now".into(),
+                        lat: Some(38.7521),
+                        lon: Some(-121.2880),
+                    });
+                }
+                if let Some(ui) = ui_weak.upgrade() {
+                    sync_contacts(&ui, &contacts_model, &st);
+                    sync_discovered_nodes(&ui, &st);
+                }
+                let msg = format!("Added {name} to Contacts");
+                trigger_toast("Contact Saved", &msg, "success");
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        discover_timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                if ui.get_active_app().as_str() != "discover" {
+                    return;
+                }
+                let mut st = state.borrow_mut();
+                st.discover_countdown -= 1;
+                if st.discover_countdown <= 0 {
+                    st.discover_countdown = 5;
+                    let tick = st.tick as i32;
+                    for (i, n) in st.discovered_nodes.iter_mut().enumerate() {
+                        let delta = ((tick + i as i32) % 3) - 1; // -1, 0, +1 dBm jitter
+                        n.rssi_dbm = (n.rssi_dbm + delta).clamp(-115, -48);
+                        n.seen_secs = (i as i32) % 3;
+                    }
+                } else {
+                    for n in st.discovered_nodes.iter_mut() {
+                        n.seen_secs += 1;
+                    }
+                }
+                sync_discovered_nodes(&ui, &st);
+            }
+        });
+    }
+
+    // Signal & Traffic app: Probe Now handler
+    {
+        let ui_weak = ui.as_weak();
+        let trigger_toast = trigger_toast.clone();
+        ui.on_probe_signal_now(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let sf = ui.get_traffic_sent_flood() + 1;
+                let rf = ui.get_traffic_recv_flood() + 2;
+                let rssi = ui.get_rssi_dbm();
+                let heard = ui.get_nodes_heard();
+                ui.set_traffic_sent_flood(sf);
+                ui.set_traffic_recv_flood(rf);
+                let bars = if rssi >= -85 { 5 } else if rssi >= -95 { 4 } else if rssi >= -105 { 3 } else if rssi >= -115 { 2 } else { 1 };
+                ui.set_signal_bars(bars);
+                let msg = format!("Heard {heard} nodes • RSSI {rssi} dBm ({bars}/5 bars)");
+                trigger_toast("📡 Signal Probe Complete", &msg, "success");
+            }
         });
     }
 

@@ -48,6 +48,7 @@ export component TopActionBar inherits Rectangle {
     in property <bool> gps-on: true;
     in property <bool> dnd-on: false;
     in property <int> battery-pct: 84;
+    in property <int> signal-bars: 4;
     in property <string> time-str: "11:16";
     in property <string> ampm-str: "AM";
     in property <bool> use-24h: false;
@@ -156,6 +157,25 @@ export component TopActionBar inherits Rectangle {
                     vertical-alignment: center;
                 }
             }
+
+            // Always-on 5-bar LoRa mesh signal indicator
+            Rectangle {
+                width: 17px;
+                height: 12px;
+                y: 6px;
+                background: transparent;
+                for b in 5 : Rectangle {
+                    x: b * 3.5px;
+                    width: 2.5px;
+                    height: 3px + b * 2px;
+                    y: 12px - self.height;
+                    border-radius: 1px;
+                    background: b < root.signal-bars
+                        ? (root.signal-bars >= 4 ? Theme.good-green : (root.signal-bars >= 2 ? Theme.mention-gold : Theme.unread-red))
+                        : Theme.card-border;
+                }
+            }
+
             Text {
                 text: root.use-24h ? root.time-str : (root.time-str + " " + root.ampm-str);
                 color: Theme.text-primary;

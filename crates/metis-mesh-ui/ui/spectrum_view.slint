@@ -1,0 +1,218 @@
+import { Theme } from "theme.slint";
+import { StatTile } from "components.slint";
+
+export component SpectrumView inherits Rectangle {
+    in property <string> peak-str: "-74 dBm";
+    in property <string> floor-str: "-116 dBm";
+    in property <string> channel-str: "910.5 MHz";
+    in property <string> busy-str: "12%";
+    in property <string> spectrum-path: "";
+    in property <[color]> waterfall-cells; // 24 cols x 8 rows = 192 cells
+    in-out property <bool> paused: false;
+    in-out property <bool> band-mode: true;         // true = Band (902-928), false = Channel (910.2-910.8)
+    in-out property <string> time-window: "Live";   // "Live", "1m", "10m"
+
+    callback back-home();
+    callback mode-changed();
+
+    width: 320px;
+    height: Theme.full-viewport-h;
+    background: transparent;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 5px;
+
+        // Header bar
+        HorizontalLayout {
+            height: 22px;
+            spacing: 6px;
+
+            Rectangle {
+                width: 26px;
+                height: 22px;
+                border-radius: 6px;
+                background: Theme.card-bg;
+                border-width: 1px;
+                border-color: Theme.card-border;
+                TouchArea { clicked => { root.back-home(); } }
+                Text {
+                    text: "◀";
+                    color: Theme.text-secondary;
+                    font-size: 10px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            Text {
+                horizontal-stretch: 1;
+                text: root.band-mode ? "Spectrum (902–928 MHz)" : "Spectrum (910.5 MHz Ch)";
+                color: Theme.text-primary;
+                font-size: 10.5px * Theme.font-scale;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            Rectangle {
+                height: 20px;
+                y: 1px;
+                border-radius: 10px;
+                background: root.paused ? Theme.card-bg : Theme.accent-soft;
+                border-width: 1px;
+                border-color: root.paused ? Theme.card-border : Theme.good-green;
+                TouchArea { clicked => { root.paused = !root.paused; } }
+                HorizontalLayout {
+                    padding-left: 7px;
+                    padding-right: 7px;
+                    Text {
+                        text: root.paused ? "❚❚ Paused" : "● Live";
+                        color: root.paused ? Theme.text-muted : Theme.good-green;
+                        font-size: 8px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // 4 KPI cards: Peak, Floor, Channel, Busy
+        HorizontalLayout {
+            height: 36px;
+            spacing: 4px;
+            StatTile { label: "Peak"; value: root.peak-str; value-color: #fb7185; }
+            StatTile { label: "Floor"; value: root.floor-str; value-color: Theme.good-green; }
+            StatTile { label: "Channel"; value: root.channel-str; value-color: Theme.accent; }
+            StatTile { label: "Busy"; value: root.busy-str; value-color: Theme.mention-gold; }
+        }
+
+        // Live RF Spectrum Line Graph (plot box: 264x48 px)
+        Rectangle {
+            height: 64px;
+            border-radius: 7px;
+            background: Theme.card-bg;
+            border-width: 1px;
+            border-color: Theme.card-border;
+            clip: true;
+
+            // Horizontal dBm gridlines (-60, -90, -120)
+            Rectangle { x: 32px; y: 5px; width: 264px; height: 1px; background: Theme.card-border; }
+            Rectangle { x: 32px; y: 29px; width: 264px; height: 1px; background: Theme.card-border; }
+            Rectangle { x: 32px; y: 53px; width: 264px; height: 1px; background: Theme.card-border; }
+
+            // Active LoRa channel vertical marker (~910.5 MHz = 32.7% across 902..928)
+            Rectangle { x: 32px + 86px; y: 5px; width: 1px; height: 48px; background: Theme.accent.transparentize(0.45); }
+
+            Text { x: 0px; y: 1px; width: 28px; height: 8px; text: "-60"; color: Theme.text-muted; font-size: 6.5px; horizontal-alignment: right; vertical-alignment: center; }
+            Text { x: 0px; y: 25px; width: 28px; height: 8px; text: "-90"; color: Theme.text-muted; font-size: 6.5px; horizontal-alignment: right; vertical-alignment: center; }
+            Text { x: 0px; y: 49px; width: 28px; height: 8px; text: "-120"; color: Theme.text-muted; font-size: 6.5px; horizontal-alignment: right; vertical-alignment: center; }
+
+            Path {
+                x: 32px;
+                y: 5px;
+                width: 264px;
+                height: 48px;
+                viewbox-x: 0;
+                viewbox-y: 0;
+                viewbox-width: 264;
+                viewbox-height: 48;
+                commands: root.spectrum-path;
+                stroke: Theme.accent;
+                stroke-width: 1.5px;
+                fill: transparent;
+            }
+
+            // Frequency axis labels (Band vs Channel zoom)
+            Text { x: 32px; y: 54px; width: 44px; height: 9px; text: root.band-mode ? "902" : "910.2"; color: Theme.text-muted; font-size: 6.5px; horizontal-alignment: left; }
+            Text { x: 100px; y: 54px; width: 44px; height: 9px; text: "910.5"; color: Theme.accent; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; }
+            Text { x: 174px; y: 54px; width: 44px; height: 9px; text: root.band-mode ? "918" : "910.65"; color: Theme.text-muted; font-size: 6.5px; horizontal-alignment: center; }
+            Text { x: 252px; y: 54px; width: 44px; height: 9px; text: root.band-mode ? "928 MHz" : "910.8 MHz"; color: Theme.text-muted; font-size: 6.5px; horizontal-alignment: right; }
+        }
+
+        // Waterfall Display (24 frequency bins x 8 time rows) with Band/Channel & Live/1m/10m overlay buttons
+        Rectangle {
+            vertical-stretch: 1;
+            border-radius: 7px;
+            background: #050912;
+            border-width: 1px;
+            border-color: Theme.card-border;
+            clip: true;
+
+            Rectangle {
+                x: 32px;
+                y: 3px;
+                width: 264px;
+                height: 56px;
+                background: #050912;
+                clip: true;
+
+                for cell[i] in root.waterfall-cells : Rectangle {
+                    x: Math.mod(i, 24) * 11px;
+                    y: Math.floor(i / 24) * 7px;
+                    width: 11px;
+                    height: 7px;
+                    background: cell;
+                }
+            }
+
+            // Upper-left button: Band / Channel toggle
+            Rectangle {
+                x: 4px;
+                y: 4px;
+                width: 52px;
+                height: 16px;
+                border-radius: 4px;
+                background: #090e18dd;
+                border-width: 1px;
+                border-color: Theme.accent;
+                TouchArea {
+                    clicked => {
+                        root.band-mode = !root.band-mode;
+                        root.mode-changed();
+                    }
+                }
+                Text {
+                    text: root.band-mode ? "Band" : "Channel";
+                    color: Theme.accent;
+                    font-size: 7.5px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Upper-right button: Live -> 1m -> 10m -> Live
+            Rectangle {
+                x: parent.width - 46px;
+                y: 4px;
+                width: 42px;
+                height: 16px;
+                border-radius: 4px;
+                background: #090e18dd;
+                border-width: 1px;
+                border-color: root.time-window == "Live" ? Theme.good-green : Theme.mention-gold;
+                TouchArea {
+                    clicked => {
+                        if (root.time-window == "Live") {
+                            root.time-window = "1m";
+                        } else if (root.time-window == "1m") {
+                            root.time-window = "10m";
+                        } else {
+                            root.time-window = "Live";
+                        }
+                        root.mode-changed();
+                    }
+                }
+                Text {
+                    text: root.time-window;
+                    color: root.time-window == "Live" ? Theme.good-green : Theme.mention-gold;
+                    font-size: 7.5px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}

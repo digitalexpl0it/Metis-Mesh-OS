@@ -1,0 +1,285 @@
+import { Theme } from "theme.slint";
+
+export component GpsView inherits Rectangle {
+    in property <bool> has-fix: true;
+    in property <string> fix-type: "3D Fix";
+    in property <string> sats-str: "9 / 12";
+    in property <string> hdop-str: "0.9";
+    in property <string> lat-str: "38.6780° N";
+    in property <string> lon-str: "121.1761° W";
+    in property <string> alt-str: "67 m";
+    in property <string> speed-str: "1.4 km/h";
+    in property <string> heading-str: "042° NE";
+    // Fixed 96x96 viewbox SVG paths for live compass needle (north red tip + south tail)
+    in property <string> needle-north-path: "M 48 48 L 48 16";
+    in property <string> needle-south-path: "M 48 48 L 48 76";
+
+    callback back-home();
+    callback share-location();
+
+    width: 320px;
+    height: Theme.full-viewport-h;
+    background: transparent;
+
+    VerticalLayout {
+        padding: 6px;
+        spacing: 5px;
+
+        // Header bar
+        HorizontalLayout {
+            height: 20px;
+            spacing: 6px;
+
+            Rectangle {
+                width: 24px;
+                height: 20px;
+                border-radius: 6px;
+                background: Theme.card-bg;
+                border-width: 1px;
+                border-color: Theme.card-border;
+                TouchArea { clicked => { root.back-home(); } }
+                Text {
+                    text: "◀";
+                    color: Theme.text-secondary;
+                    font-size: 9.5px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            Text {
+                horizontal-stretch: 1;
+                text: "GPS & Compass";
+                color: Theme.text-primary;
+                font-size: 10.5px * Theme.font-scale;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+
+            Rectangle {
+                height: 17px;
+                y: 1px;
+                border-radius: 8px;
+                background: Theme.accent-soft;
+                border-width: 1px;
+                border-color: root.has-fix ? Theme.good-green : Theme.mention-gold;
+                HorizontalLayout {
+                    padding-left: 7px;
+                    padding-right: 7px;
+                    Text {
+                        text: root.has-fix ? ("● " + root.fix-type) : "● Searching";
+                        color: root.has-fix ? Theme.good-green : Theme.mention-gold;
+                        font-size: 7.5px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // Main 2-column content: Live Compass Dial (left) + GPS Fix & Coords (right)
+        HorizontalLayout {
+            height: 136px;
+            spacing: 5px;
+
+            // Live Compass Card
+            Rectangle {
+                width: 126px;
+                border-radius: 8px;
+                background: Theme.card-bg;
+                border-width: 1px;
+                border-color: Theme.card-border;
+                clip: true;
+
+                // Compass ring (96x96 centered horizontally, y: 8px)
+                Rectangle {
+                    x: 15px;
+                    y: 6px;
+                    width: 96px;
+                    height: 96px;
+                    border-radius: 48px;
+                    background: Theme.bg-mid;
+                    border-width: 1.5px;
+                    border-color: Theme.card-border;
+
+                    // Inner ring
+                    Rectangle {
+                        x: 16px;
+                        y: 16px;
+                        width: 64px;
+                        height: 64px;
+                        border-radius: 32px;
+                        background: transparent;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                    }
+
+                    // Cardinal markers
+                    Text { x: 40px; y: 3px; width: 16px; height: 11px; text: "N"; color: #f87171; font-size: 8.5px; font-weight: 800; horizontal-alignment: center; }
+                    Text { x: 40px; y: 82px; width: 16px; height: 11px; text: "S"; color: Theme.text-muted; font-size: 8px; font-weight: 700; horizontal-alignment: center; }
+                    Text { x: 83px; y: 42px; width: 11px; height: 12px; text: "E"; color: Theme.text-muted; font-size: 8px; font-weight: 700; horizontal-alignment: center; }
+                    Text { x: 2px; y: 42px; width: 11px; height: 12px; text: "W"; color: Theme.text-muted; font-size: 8px; font-weight: 700; horizontal-alignment: center; }
+
+                    // South tail needle
+                    Path {
+                        x: 0px;
+                        y: 0px;
+                        width: 96px;
+                        height: 96px;
+                        viewbox-x: 0;
+                        viewbox-y: 0;
+                        viewbox-width: 96;
+                        viewbox-height: 96;
+                        commands: root.needle-south-path;
+                        stroke: Theme.text-muted;
+                        stroke-width: 2.2px;
+                        fill: transparent;
+                    }
+
+                    // North heading needle
+                    Path {
+                        x: 0px;
+                        y: 0px;
+                        width: 96px;
+                        height: 96px;
+                        viewbox-x: 0;
+                        viewbox-y: 0;
+                        viewbox-width: 96;
+                        viewbox-height: 96;
+                        commands: root.needle-north-path;
+                        stroke: #f87171;
+                        stroke-width: 2.8px;
+                        fill: transparent;
+                    }
+
+                    // Center pivot dot
+                    Rectangle {
+                        x: 44px;
+                        y: 44px;
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: Theme.accent;
+                        border-width: 1px;
+                        border-color: Theme.bg-mid;
+                    }
+                }
+
+                // Heading readout pill at bottom of compass card
+                Rectangle {
+                    x: 12px;
+                    y: 108px;
+                    width: 102px;
+                    height: 20px;
+                    border-radius: 6px;
+                    background: Theme.bg-mid;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+                    Text {
+                        text: root.heading-str;
+                        color: Theme.accent;
+                        font-size: 9px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // GPS Status & Coordinates Card
+            Rectangle {
+                horizontal-stretch: 1;
+                preferred-width: 0px;
+                border-radius: 8px;
+                background: Theme.card-bg;
+                border-width: 1px;
+                border-color: Theme.card-border;
+                clip: true;
+
+                VerticalLayout {
+                    padding: 7px;
+                    spacing: 4px;
+
+                    Text { text: "COORDINATES & FIX"; color: Theme.text-muted; font-size: 7px; font-weight: 700; }
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: "Latitude"; color: Theme.text-muted; font-size: 7.5px; }
+                        Text { text: root.lat-str; color: Theme.text-primary; font-size: 8px; font-weight: 700; }
+                    }
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: "Longitude"; color: Theme.text-muted; font-size: 7.5px; }
+                        Text { text: root.lon-str; color: Theme.text-primary; font-size: 8px; font-weight: 700; }
+                    }
+
+                    Rectangle { height: 1px; background: Theme.card-border; }
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: "Satellites"; color: Theme.text-muted; font-size: 7.5px; }
+                        Text { text: root.sats-str; color: Theme.accent; font-size: 8px; font-weight: 700; }
+                    }
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: "Altitude"; color: Theme.text-muted; font-size: 7.5px; }
+                        Text { text: root.alt-str; color: Theme.text-primary; font-size: 8px; font-weight: 700; }
+                    }
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: "Speed"; color: Theme.text-muted; font-size: 7.5px; }
+                        Text { text: root.speed-str; color: Theme.good-green; font-size: 8px; font-weight: 700; }
+                    }
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: "HDOP"; color: Theme.text-muted; font-size: 7.5px; }
+                        Text { text: root.hdop-str; color: Theme.good-green; font-size: 8px; font-weight: 700; }
+                    }
+                }
+            }
+        }
+
+        // Bottom Action Bar: Share GPS Fix to Mesh
+        Rectangle {
+            height: 34px;
+            border-radius: 7px;
+            background: Theme.card-bg;
+            border-width: 1px;
+            border-color: Theme.card-border;
+
+            HorizontalLayout {
+                padding: 5px;
+                spacing: 6px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    Text { text: "GNSS: MIA-M10Q • Active"; color: Theme.text-primary; font-size: 8px; font-weight: 700; }
+                    Text { text: "Broadcast current fix to mesh"; color: Theme.text-muted; font-size: 7px; }
+                }
+
+                Rectangle {
+                    width: 84px;
+                    height: 24px;
+                    border-radius: 6px;
+                    background: Theme.accent-soft;
+                    border-width: 1px;
+                    border-color: Theme.accent;
+                    TouchArea { clicked => { root.share-location(); } }
+                    Text {
+                        text: "📍 Share Fix";
+                        color: Theme.accent;
+                        font-size: 8px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}
