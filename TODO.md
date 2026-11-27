@@ -29,8 +29,8 @@
 
 ## Phase 3: Hardware Input Subsystem
 - [ ] Hall-effect trackball dual-edge capture, velocity curve, momentum, and click-jitter guard (`GPIO0`) — partial: async dual-edge capture (`wait_for_any_edge`, 4 independent axis tasks) on GPIO15/3/2/1, device-calibrated screen mapping, debounced click on GPIO0 → Slint arrow/Enter key events, 3 s hold-to-unlock, spatial focus navigation with 3 s idle unselect verified on hardware. Still TODO: velocity curve, momentum.
-- [ ] GT911 capacitive touch driver (`0x814E` clear, `7 px` slop, lift debounce) — implemented (`src/touch.rs`, I2C0 SDA 18 / SCL 8 @ 400 kHz, 9-clock bus recovery, `0x5D`/`0x14` probe, landscape mapping, missed-lift + phantom-press watchdogs → Slint pointer events), pending on-device verification.
-- [ ] BlackBerry Q10 I2C keyboard (`0x55`) + backlight policy (`OFF` / `ON` / `AUTO`)
+- [x] GT911 capacitive touch driver (`0x814E` clear, `7 px` slop, lift debounce) — verified on T-Deck Plus (`src/touch.rs`, shared I2C0 SDA 18 / SCL 8 @ 100 kHz with `BusCycles(20)` timeout, 9-clock bus recovery, `0x5D`/`0x14` probe, landscape mapping, missed-lift + phantom-press watchdogs → Slint pointer events).
+- [x] BlackBerry Q10 I2C keyboard (`0x55`) + backlight policy (`OFF` / `ON` / `AUTO`) — verified on T-Deck Plus (`src/keyboard.rs`, shared I2C0 task with GT911, retry probe for C3 boot settle, ASCII + Backspace/Enter/Esc → Slint key events, Quick Settings `KB Light` tile wired to `AUTO`/`ON`/`OFF` with 10 s auto-off).
 
 ## Phase 4: Persistence & Audio
 - [ ] Atomic flash (`NVS`/littlefs) & microSD (`embedded-sdmmc`) persistence for settings, contacts, channels, messages, and battery history

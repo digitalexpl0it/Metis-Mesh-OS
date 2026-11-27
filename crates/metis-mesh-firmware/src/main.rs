@@ -7,6 +7,7 @@ extern crate alloc;
 
 mod board;
 mod display;
+mod keyboard;
 mod touch;
 mod trackball;
 
@@ -62,7 +63,7 @@ use esp_hal::{
     dma::{DmaRxBuf, DmaTxBuf},
     dma_buffers,
     gpio::{Input, Level, Output, Pin, Pull},
-    i2c::master::{Config as I2cConfig, I2c},
+    i2c::master::{BusTimeout, Config as I2cConfig, I2c},
     spi::master::{Config as SpiConfig, Spi},
     time::RateExtU32,
     timer::timg::TimerGroup,
@@ -82,6 +83,7 @@ use slint::{
     },
     ComponentHandle, LogicalPosition, PhysicalSize, SharedString,
 };
+use keyboard::{cycle_backlight_mode, KEY_EVENTS};
 use touch::{prepare_i2c_pins, touch_task, TouchEvent, TOUCH_EVENTS};
 use trackball::{axis_task, click_task, Dir, TrackballEvent, TRACKBALL_EVENTS};
 
@@ -132,6 +134,22 @@ fn dispatch_touch(window: &MinimalSoftwareWindow, event: TouchEvent) {
             window.dispatch_event(WindowEvent::PointerExited);
         }
     }
+}
+
+/// Translates a decoded Q10 keyboard byte into Slint key press/release events.
+fn dispatch_key(window: &MinimalSoftwareWindow, byte: u8) {
+    let text: SharedString = match byte {
+        0x08 | 0x7F => Key::Backspace.into(),
+        0x0D | 0x0A => Key::Return.into(),
+        0x1B => Key::Escape.into(),
+        0x20..=0x7E => {
+            let mut buf = [0u8; 4];
+            SharedString::from((byte as char).encode_utf8(&mut buf) as &str)
+        }
+        _ => return,
+    };
+    window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    window.dispatch_event(WindowEvent::KeyReleased { text });
 }
 
 #[esp_hal_embassy::main]
@@ -286,6 +304,17 @@ async fn main(spawner: Spawner) {
         });
     }
 
+    // Wire Quick Settings KB Light tile -> Q10 keyboard backlight policy (AUTO / ON / OFF).
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_cycle_kb_light(move || {
+            let mode = cycle_backlight_mode();
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_kb_light_label(SharedString::from(mode.label()));
+            }
+        });
+    }
+
     // Trackball: four direction lines (active-low, pull-ups) and the centre click.
     // Device-calibrated screen mapping (inverted on both axes, WADAMESH ROT_270).
     let tb_axes = [
@@ -304,12 +333,14 @@ async fn main(spawner: Spawner) {
         println!("Metis Mesh OS: trackball click task spawn failed");
     }
 
-    // Shared I2C0 bus (SDA = GPIO18, SCL = GPIO8, 400 kHz) for GT911 touch (and future Q10 keyboard).
+    // Shared I2C0 bus (SDA = GPIO18, SCL = GPIO8, 100 kHz) for GT911 touch + T-Deck keyboard.
+    // BusCycles(20) (~26 ms on ESP32-S3) gives the keyboard's ESP32-C3 room to clock-stretch.
     let mut i2c_sda = peripherals.GPIO18.degrade();
     let mut i2c_scl = peripherals.GPIO8.degrade();
     prepare_i2c_pins(&mut i2c_sda, &mut i2c_scl, &delay);
     let mut i2c_cfg = I2cConfig::default();
-    i2c_cfg.frequency = 400u32.kHz();
+    i2c_cfg.frequency = 100u32.kHz();
+    i2c_cfg.timeout = BusTimeout::BusCycles(20);
     match I2c::new(peripherals.I2C0, i2c_cfg) {
         Ok(i2c) => {
             let i2c = i2c.with_sda(i2c_sda).with_scl(i2c_scl).into_async();
@@ -336,6 +367,11 @@ async fn main(spawner: Spawner) {
                 focus.clear_focus();
             }
             dispatch_touch(&window, event);
+        }
+
+        // Drain Q10 keyboard events into the Slint window.
+        while let Ok(key) = KEY_EVENTS.try_receive() {
+            dispatch_key(&window, key);
         }
 
         // Drain trackball events into the Slint window. Steps are not logged

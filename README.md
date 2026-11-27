@@ -9,7 +9,7 @@ Built as a shared Cargo workspace so the **exact same `no_std` core logic and `3
 - `crates/metis-mesh-core` (`no_std` + `alloc`): Models, smart message parser (`@mentions`, `#channels`, GPS pins, contact shares), deterministic avatars, battery history/stats, and demo dataset (`demo` feature).
 - `crates/metis-mesh-ui`: Shared `320×240` Slint 1.19 UI (Q10 Lock Screen, Ripe Desktop, Quick Settings shade, Home KPIs, Dock & paged All Apps drawer, Channels/DMs Chat, Contacts, Offline Map, SD Files, and full Settings).
 - `crates/metis-mesh-sim`: Native desktop simulator with live simulated MeshCore traffic, interactive touch/scroll/keyboard controls, in-memory `/flash` + `/sd` filesystem, and live theme/language switching.
-- `crates/metis-mesh-firmware` *(planned — Phase 2)*: Bare-metal ESP32-S3 firmware (`esp-hal` + `embassy`).
+- `crates/metis-mesh-firmware`: Bare-metal ESP32-S3 firmware (`esp-hal` + `embassy`) for LILYGO T-Deck Plus — display, 8 MB octal PSRAM, AW9364 backlight, battery ADC, Hall-effect trackball + spatial focus, GT911 capacitive touch, and BlackBerry Q10 I2C keyboard + backlight.
 
 ## Running the Desktop Simulator
 
@@ -21,6 +21,16 @@ Run workspace unit tests:
 
 ```bash
 cargo test --workspace
+```
+
+## Building & Flashing Firmware (T-Deck Plus)
+
+Requires the ESP Rust toolchain (`espup` + `espflash`):
+
+```bash
+cd crates/metis-mesh-firmware
+source ~/export-esp.sh
+cargo +esp run --release
 ```
 
 ## Key Features Implemented (Simulator)

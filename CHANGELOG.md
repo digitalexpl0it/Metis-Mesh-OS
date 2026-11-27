@@ -2,6 +2,20 @@
 
 All notable changes to **Metis Mesh OS** are documented here.
 
+## [Unreleased] — Phase 2 & Phase 3 Hardware Bring-Up (T-Deck Plus)
+
+### Added
+- **Bare-Metal ESP32-S3 Firmware (`crates/metis-mesh-firmware`):**
+  - `esp-hal 0.23` + `embassy` async runtime targeting LILYGO T-Deck Plus (`QIO 80 MHz`, `16 MB` flash).
+  - **8 MB Octal PSRAM** support with bootloader MMU scratch-page cleanup (`_rodata_end`..512) and `72 KB` internal SRAM + `8 MB` PSRAM heap allocators.
+  - **Display & Board Power:** `GPIO10` (`BOARD_POWERON`) rail sequencing, `40 MHz` DMA-backed `SPI2` + `mipidsi` (`ST7789`, `320×240` landscape) glued to Slint `MinimalSoftwareWindow`, `GPIO42` AW9364 16-step backlight pulse driver, and `GPIO4` battery ADC with EMA filtering.
+  - **Hall-Effect Trackball & Spatial Focus (`trackball.rs`, `focus.rs`, `unlock.rs`):** 4 independent dual-edge (`wait_for_any_edge`) axis tasks on `GPIO15/3/2/1` + debounced click on `GPIO0`, 3-second hold-to-unlock, nearest-in-direction spatial focus ring with 3-second idle unselect, and desktop simulator arrow-key parity + headless integration tests.
+  - **GT911 Capacitive Touch (`touch.rs`):** Async driver on shared `I2C0` (`SDA=GPIO18`, `SCL=GPIO8`, `100 kHz`, `BusCycles(20)` ~26 ms timeout), 9-clock bus recovery, `0x5D`/`0x14` probe, landscape coordinate mapping, and missed-lift / phantom-press watchdogs.
+  - **BlackBerry Q10 I2C Keyboard (`keyboard.rs`):** Shared `I2C0` poller at `0x55` with boot-settle probe retries, ASCII / Backspace / Enter / Esc dispatch to Slint, and Quick Settings **KB Light** backlight policy (`AUTO` 10 s auto-off / `ON` / `OFF`).
+
+### Fixed
+- **Touch Swipe-Up Gestures (`top_bar.slint`, `dock_drawer.slint`):** Added live `moved` swipe detection on the Quick Settings close handle/shade and Bottom Dock (`Flickable` cancel-safe) so swiping up reliably opens the All Apps drawer and closes Quick Settings.
+
 ## [0.1.0] — 2026-11-26 (Desktop Simulator Milestone)
 
 ### Added

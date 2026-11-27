@@ -29,6 +29,7 @@ use esp_hal::{
 use esp_println::println;
 
 use crate::display::{LCD_HEIGHT, LCD_WIDTH};
+use crate::keyboard::KeyboardPoller;
 
 const GT911_ADDRS: [u8; 2] = [0x5D, 0x14];
 const REG_PRODUCT_ID: u16 = 0x8140;
@@ -139,18 +140,21 @@ async fn probe_gt911(i2c: &mut I2c<'static, Async>) -> Option<u8> {
     None
 }
 
-/// Async task that owns the shared I2C0 bus and polls the GT911 touch controller.
-/// (Future Q10 keyboard polling at `0x55` can share this task without bus contention.)
+/// Async task that owns the shared I2C0 bus and polls both the GT911 touch
+/// controller and the BlackBerry Q10 keyboard (`0x55`) with zero bus contention.
 #[embassy_executor::task]
 pub async fn touch_task(mut i2c: I2c<'static, Async>) {
-    let Some(addr) = probe_gt911(&mut i2c).await else {
-        return;
-    };
+    let gt_addr = probe_gt911(&mut i2c).await;
+
+    let mut kb = KeyboardPoller::new();
+    kb.try_probe(&mut i2c).await;
+    kb.flush_backlight(&mut i2c).await;
 
     let mut pressed = false;
     let mut last_xy: (u16, u16) = (0, 0);
     let mut fail_streak: u8 = 0;
     let mut last_frame_at = Instant::now();
+    let mut kb_div: u8 = 0;
 
     // Phantom-press watchdog state.
     let mut press_started_at = Instant::now();
@@ -159,6 +163,21 @@ pub async fn touch_task(mut i2c: I2c<'static, Async>) {
     let mut phantom_raw: Option<(u16, u16)> = None;
 
     loop {
+        // Keyboard: keep retrying probe while its ESP32-C3 finishes booting,
+        // flush backlight every tick (~12 ms), poll key every 3rd tick (~36 ms).
+        kb.try_probe(&mut i2c).await;
+        kb.flush_backlight(&mut i2c).await;
+        kb_div = kb_div.wrapping_add(1);
+        if kb_div >= 3 {
+            kb_div = 0;
+            kb.poll_key(&mut i2c).await;
+        }
+
+        let Some(addr) = gt_addr else {
+            Timer::after(POLL_INTERVAL).await;
+            continue;
+        };
+
         let now = Instant::now();
         let mut status = [0u8; 1];
 
