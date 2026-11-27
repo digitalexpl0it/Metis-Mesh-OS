@@ -20,3 +20,6 @@ slint = { workspace = true }
 
 [build-dependencies]
 slint-build = { workspace = true }
+
+[dev-dependencies]
+i-slint-backend-testing = "=1.19.1"

@@ -1,6 +1,7 @@
 import { Theme } from "theme.slint";
 import { I18n } from "i18n.slint";
 import { QuickToggleTile, GrabHandle } from "components.slint";
+import { FocusTarget } from "focus_target.slint";
 
 component TopBatteryGlyph inherits Rectangle {
     in property <int> pct: 84;
@@ -80,6 +81,7 @@ export component TopActionBar inherits Rectangle {
         }
         clicked => { root.open-shade(); }
     }
+    FocusTarget { width: parent.width; height: parent.height; screen-id: "home"; target-id: "topbar"; }
 
     HorizontalLayout {
         padding-left: 8px;
@@ -205,16 +207,21 @@ export component QuickSettingsShade inherits Rectangle {
     height: 240px;
     background: Theme.drawer-bg;
 
-    // Catch clicks outside controls so underlying screen doesn't receive them
+    // Catch clicks/swipes outside controls so underlying screen doesn't receive them
     TouchArea {
         property <length> press-y: 0px;
         pointer-event(ev) => {
             if (ev.kind == PointerEventKind.down) {
                 self.press-y = self.mouse-y;
             } else if (ev.kind == PointerEventKind.up) {
-                if (self.press-y - self.mouse-y > 24px) {
+                if (self.press-y - self.mouse-y > 20px) {
                     root.close-shade();
                 }
+            }
+        }
+        moved => {
+            if (self.pressed && self.press-y - self.mouse-y > 20px) {
+                root.close-shade();
             }
         }
     }
@@ -355,10 +362,25 @@ export component QuickSettingsShade inherits Rectangle {
             }
         }
 
-        // Close handle
+        // Close handle (tap or swipe up)
         Rectangle {
             height: 22px;
             TouchArea {
+                property <length> press-y: 0px;
+                pointer-event(ev) => {
+                    if (ev.kind == PointerEventKind.down) {
+                        self.press-y = self.mouse-y;
+                    } else if (ev.kind == PointerEventKind.up) {
+                        if (self.press-y - self.mouse-y > 12px) {
+                            root.close-shade();
+                        }
+                    }
+                }
+                moved => {
+                    if (self.pressed && self.press-y - self.mouse-y > 12px) {
+                        root.close-shade();
+                    }
+                }
                 clicked => { root.close-shade(); }
             }
             VerticalLayout {

@@ -4,19 +4,21 @@
 //! calibrated on the device):
 //!   - Four Hall-sensor direction lines: UP = GPIO15, DOWN = GPIO3,
 //!     LEFT = GPIO2, RIGHT = GPIO1. Active-low with internal pull-ups.
-//!     Each falling edge is one encoder step.
+//!     Each magnet flip toggles the line (rising or falling), so we watch
+//!     **both edges** (`wait_for_any_edge`) for 2x resolution and much crisper
+//!     side-to-side response.
 //!   - Centre click on GPIO0 (BOOT), active-low.
 //!
 //! Screen mapping: the trackball axes are inverted on both axes relative to the
 //! landscape screen (a 180 degree rotation), so the physical UP line produces a
 //! screen-DOWN step, and so on. This is WADAMESH's ROT_270 calibration.
 //!
-//! Events are pushed into [`TRACKBALL_EVENTS`] and drained by the render loop in
-//! `main.rs`, so no UI state is touched from the tasks.
+//! Each direction axis runs in its own task so edges on one axis never cancel or
+//! mask edges on another axis. Events are pushed into [`TRACKBALL_EVENTS`] and
+//! drained by the render loop in `main.rs`, so no UI state is touched from the tasks.
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use embassy_futures::select::{select4, Either4};
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use embassy_time::{Duration, Timer};
 use esp_hal::gpio::Input;
@@ -44,6 +46,9 @@ pub static TRACKBALL_EVENTS: Channel<CriticalSectionRawMutex, TrackballEvent, 32
 /// Events dropped because the channel was full. Diagnostic counter.
 pub static DROPPED_EVENTS: AtomicU32 = AtomicU32::new(0);
 
+/// Short per-axis blanking window after an edge to reject Hall-sensor bounce
+/// without eating deliberate fast rolls.
+const AXIS_DEBOUNCE: Duration = Duration::from_millis(15);
 const CLICK_DEBOUNCE: Duration = Duration::from_millis(25);
 const CLICK_POLL: Duration = Duration::from_millis(10);
 
@@ -53,31 +58,14 @@ fn send(event: TrackballEvent) {
     }
 }
 
-/// Waits for falling edges on the four direction lines and emits one step per edge.
-#[embassy_executor::task]
-pub async fn direction_task(
-    mut up: Input<'static>,
-    mut down: Input<'static>,
-    mut left: Input<'static>,
-    mut right: Input<'static>,
-) {
+/// Watches both edges on a single Hall-sensor direction line and emits `dir`.
+/// Spawned 4 times (once per axis) so no axis can cancel or starve another.
+#[embassy_executor::task(pool_size = 4)]
+pub async fn axis_task(mut pin: Input<'static>, dir: Dir) {
     loop {
-        let edge = select4(
-            up.wait_for_falling_edge(),
-            down.wait_for_falling_edge(),
-            left.wait_for_falling_edge(),
-            right.wait_for_falling_edge(),
-        )
-        .await;
-
-        // Device-calibrated screen mapping (inverted on both axes).
-        let dir = match edge {
-            Either4::First(()) => Dir::Down,  // UP line
-            Either4::Second(()) => Dir::Up,   // DOWN line
-            Either4::Third(()) => Dir::Right, // LEFT line
-            Either4::Fourth(()) => Dir::Left, // RIGHT line
-        };
+        pin.wait_for_any_edge().await;
         send(TrackballEvent::Step(dir));
+        Timer::after(AXIS_DEBOUNCE).await;
     }
 }
 

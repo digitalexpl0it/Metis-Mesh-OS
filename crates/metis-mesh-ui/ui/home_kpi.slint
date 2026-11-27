@@ -1,17 +1,21 @@
 import { Theme } from "theme.slint";
 import { I18n } from "i18n.slint";
 import { GlassCard } from "components.slint";
+import { FocusRegistry, FocusTarget } from "focus_target.slint";
 
 component UnreadKpiCard inherits GlassCard {
     in property <image> icon;
     in property <string> label;
     in property <int> count;
     in property <color> accent-color: Theme.accent;
+    in property <string> focus-id;
+    in property <bool> focus-enabled: true;
     callback clicked();
 
     TouchArea {
         clicked => { root.clicked(); }
     }
+    FocusTarget { width: parent.width; height: parent.height; screen-id: "home"; target-id: root.focus-id; target-enabled: root.focus-enabled; }
 
     VerticalLayout {
         padding: 8px;
@@ -56,6 +60,7 @@ component UnreadKpiCard inherits GlassCard {
 component CardToggleRow inherits Rectangle {
     in property <string> label;
     in-out property <bool> checked;
+    in property <string> focus-id;
 
     height: 24px;
     border-radius: 5px;
@@ -66,6 +71,7 @@ component CardToggleRow inherits Rectangle {
     TouchArea {
         clicked => { root.checked = !root.checked; }
     }
+    FocusTarget { width: parent.width; height: parent.height; screen-id: "home"; target-id: root.focus-id; }
 
     HorizontalLayout {
         padding-left: 8px;
@@ -112,6 +118,15 @@ export component HomeKpiView inherits Rectangle {
 
     callback open-app(string);
     callback open-chat-tab(int);
+
+    // Cards and the customize overlay are conditional subtrees: when they appear or
+    // disappear, refresh the trackball registry so stale targets are dropped.
+    changed customize-open => { FocusRegistry.refresh(); }
+    changed show-rf-card => { FocusRegistry.refresh(); }
+    changed show-nodes-card => { FocusRegistry.refresh(); }
+    changed show-channels-card => { FocusRegistry.refresh(); }
+    changed show-dms-card => { FocusRegistry.refresh(); }
+    changed show-mentions-card => { FocusRegistry.refresh(); }
 
     width: 320px;
     height: Theme.viewport-h;
@@ -164,6 +179,7 @@ export component HomeKpiView inherits Rectangle {
                     border-radius: 6px;
                     background: Theme.accent;
                     TouchArea { clicked => { root.customize-open = true; } }
+                    FocusTarget { width: parent.width; height: parent.height; screen-id: "home"; target-id: "kpi-add"; target-enabled: !root.customize-open; }
                     Text {
                         text: "+ Add KPI Cards";
                         color: #090e18;
@@ -218,6 +234,7 @@ export component HomeKpiView inherits Rectangle {
                                 border-radius: 3px;
                                 background: #1e293b;
                                 TouchArea { clicked => { root.customize-open = true; } }
+                                FocusTarget { width: parent.width; height: parent.height; screen-id: "home"; target-id: "kpi-edit-rf"; target-enabled: !root.customize-open; }
                                 Text {
                                     text: "✎";
                                     color: Theme.text-secondary;
@@ -267,6 +284,7 @@ export component HomeKpiView inherits Rectangle {
                 TouchArea {
                     clicked => { root.open-app("contacts"); }
                 }
+                FocusTarget { width: parent.width; height: parent.height; screen-id: "home"; target-id: "kpi-nodes"; target-enabled: !root.customize-open; }
                 VerticalLayout {
                     padding: 7px;
                     spacing: 3px;
@@ -285,6 +303,7 @@ export component HomeKpiView inherits Rectangle {
                             border-radius: 3px;
                             background: #1e293b;
                             TouchArea { clicked => { root.customize-open = true; } }
+                            FocusTarget { width: parent.width; height: parent.height; screen-id: "home"; target-id: "kpi-edit-nodes"; target-enabled: !root.customize-open; }
                             Text {
                                 text: "✎";
                                 color: Theme.text-secondary;
@@ -340,6 +359,8 @@ export component HomeKpiView inherits Rectangle {
                 label: I18n.channels;
                 count: root.unread-channels;
                 accent-color: Theme.accent;
+                focus-id: "kpi-channels";
+                focus-enabled: !root.customize-open;
                 clicked => { root.open-chat-tab(0); }
             }
 
@@ -349,6 +370,8 @@ export component HomeKpiView inherits Rectangle {
                 label: "Direct Msgs";
                 count: root.unread-dms;
                 accent-color: Theme.good-green;
+                focus-id: "kpi-dms";
+                focus-enabled: !root.customize-open;
                 clicked => { root.open-chat-tab(1); }
             }
 
@@ -358,6 +381,8 @@ export component HomeKpiView inherits Rectangle {
                 label: I18n.mentions;
                 count: root.unread-mentions;
                 accent-color: Theme.mention-gold;
+                focus-id: "kpi-mentions";
+                focus-enabled: !root.customize-open;
                 clicked => { root.open-chat-tab(0); }
             }
         }
@@ -390,6 +415,7 @@ export component HomeKpiView inherits Rectangle {
                     border-radius: 5px;
                     background: Theme.accent;
                     TouchArea { clicked => { root.customize-open = false; } }
+                    FocusTarget { width: parent.width; height: parent.height; screen-id: "home"; target-id: "customize-done"; }
                     Text {
                         text: "Done";
                         color: #090e18;
@@ -401,11 +427,11 @@ export component HomeKpiView inherits Rectangle {
                 }
             }
 
-            CardToggleRow { label: "RF Signal (RSSI / SNR)"; checked <=> root.show-rf-card; }
-            CardToggleRow { label: "Mesh Nodes & Battery"; checked <=> root.show-nodes-card; }
-            CardToggleRow { label: "Unread Channels"; checked <=> root.show-channels-card; }
-            CardToggleRow { label: "Unread Direct Messages"; checked <=> root.show-dms-card; }
-            CardToggleRow { label: "Mentions"; checked <=> root.show-mentions-card; }
+            CardToggleRow { label: "RF Signal (RSSI / SNR)"; checked <=> root.show-rf-card; focus-id: "cust-rf"; }
+            CardToggleRow { label: "Mesh Nodes & Battery"; checked <=> root.show-nodes-card; focus-id: "cust-nodes"; }
+            CardToggleRow { label: "Unread Channels"; checked <=> root.show-channels-card; focus-id: "cust-channels"; }
+            CardToggleRow { label: "Unread Direct Messages"; checked <=> root.show-dms-card; focus-id: "cust-dms"; }
+            CardToggleRow { label: "Mentions"; checked <=> root.show-mentions-card; focus-id: "cust-mentions"; }
         }
     }
 }

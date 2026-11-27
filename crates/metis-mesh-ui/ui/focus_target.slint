@@ -1,0 +1,99 @@
+// Spatial focus for trackball navigation.
+//
+// Every control that should be reachable with the trackball wraps its TouchArea
+// with a `FocusTarget` child. The target reports its on-screen rectangle (clipped
+// to the 320x240 window) to the `FocusRegistry` global whenever it is created,
+// resized, moved, or when a refresh asks every live target to register again.
+//
+// Rust side (`src/focus.rs`) owns the registry model, picks the nearest target in
+// a direction, and writes the focused rectangle back here for the `FocusRing`
+// overlay in main.slint.
+
+import { Theme } from "theme.slint";
+
+export global FocusRegistry {
+    // ---- Target -> Rust -------------------------------------------------------
+    // (screen-id, target-id, x, y, width, height) in logical pixels.
+    callback register(string, string, float, float, float, float);
+    // (screen-id, target-id) removed from navigation (disabled or off-window).
+    callback unregister(string, string);
+    // Drops every stored target but keeps the active screen and current focus.
+    callback clear-targets();
+
+    // ---- Input -> Rust ---------------------------------------------------------
+    // "up" | "down" | "left" | "right" from trackball steps or arrow keys.
+    callback step(string);
+    // Enter / trackball click pressed or released while unlocked.
+    callback activate-pressed();
+    callback activate-released();
+
+    // ---- Shell state ----------------------------------------------------------
+    // Bumped after a refresh so that every live target registers again.
+    in-out property <int> generation: 0;
+
+    // ---- Rust -> ring ---------------------------------------------------------
+    in-out property <bool> ring-visible: false;
+    in-out property <string> focused-id: "";
+    in-out property <float> focus-x: 0;
+    in-out property <float> focus-y: 0;
+    in-out property <float> focus-w: 0;
+    in-out property <float> focus-h: 0;
+
+    // Call whenever a set of focus targets may have been created or destroyed
+    // without a screen change (e.g. a customize overlay opening, a card hidden).
+    // Stale entries for destroyed targets are dropped and live targets re-register.
+    public function refresh() {
+        root.clear-targets();
+        root.generation += 1;
+    }
+}
+
+// Wrap a TouchArea-bearing control with this to make it trackball-focusable.
+// Give it the same size as the control it guards (`width: parent.width; height: parent.height;`).
+// It never takes pointer input itself.
+//
+//     Rectangle {
+//         FocusTarget { screen-id: "home"; target-id: "kpi-unread"; }
+//         TouchArea { clicked => { ... } }
+//     }
+export component FocusTarget inherits Rectangle {
+    in property <string> screen-id;
+    in property <string> target-id;
+    // Disable to remove a target from navigation without destroying the control.
+    in property <bool> target-enabled: true;
+
+    background: transparent;
+    border-width: 0px;
+
+    // Visible part of the target, clipped to the window.
+    property <length> left: max(root.absolute-position.x, 0px);
+    property <length> top: max(root.absolute-position.y, 0px);
+    property <length> right: min(root.absolute-position.x + root.width, Theme.screen-w);
+    property <length> bottom: min(root.absolute-position.y + root.height, Theme.screen-h);
+
+    // Mirrors the registry generation so that a new generation forces re-registration.
+    property <int> generation: FocusRegistry.generation;
+
+    function report() {
+        if (root.target-enabled && root.right > root.left && root.bottom > root.top) {
+            FocusRegistry.register(
+                root.screen-id,
+                root.target-id,
+                root.left / 1px,
+                root.top / 1px,
+                (root.right - root.left) / 1px,
+                (root.bottom - root.top) / 1px
+            );
+        } else {
+            FocusRegistry.unregister(root.screen-id, root.target-id);
+        }
+    }
+
+    init => { root.report(); }
+    changed absolute-position => { root.report(); }
+    changed width => { root.report(); }
+    changed height => { root.report(); }
+    changed target-enabled => { root.report(); }
+    changed screen-id => { root.report(); }
+    changed generation => { root.report(); }
+}

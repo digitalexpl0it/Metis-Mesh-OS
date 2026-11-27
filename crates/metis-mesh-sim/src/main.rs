@@ -727,6 +727,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let ui = MetisMeshWindow::new()?;
+
+    // Trackball spatial focus. Arrow keys drive it on the desktop exactly like the
+    // T-Deck trackball steps; Enter taps the focused control while unlocked. The
+    // timer runs the same per-frame tick and pointer flush the firmware loop uses.
+    let focus = metis_mesh_ui::focus::FocusController::attach(&ui);
+    // Hold Enter/Space on the lock screen for 3 s to unlock (same logic as the T-Deck).
+    let unlock = metis_mesh_ui::unlock::UnlockController::attach(&ui);
+    let focus_timer = Timer::default();
+    {
+        let ui_weak = ui.as_weak();
+        let focus = focus.clone();
+        let unlock = unlock.clone();
+        let started = Instant::now();
+        focus_timer.start(TimerMode::Repeated, Duration::from_millis(16), move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let now_ms = started.elapsed().as_millis() as u64;
+                focus.flush_pointer(ui.window());
+                unlock.tick(&ui, now_ms);
+                focus.tick(&ui, now_ms);
+            }
+        });
+    }
+
     let telemetry = initial_telemetry();
 
     let spark_model = Rc::new(VecModel::from(
@@ -2281,60 +2304,6 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
                     }
                     sync_conversations(&ui, &st);
                 }
-            }
-        });
-    }
-
-    // 3-second Trackball Hold-to-Unlock countdown (hold Enter or Space in simulator)
-    let hold_start: Rc<RefCell<Option<Instant>>> = Rc::new(RefCell::new(None));
-    let hold_timer = Rc::new(Timer::default());
-    {
-        let ui_weak = ui.as_weak();
-        let hold_start = hold_start.clone();
-        let hold_timer_cb = hold_timer.clone();
-        ui.on_trackball_hold_start(move || {
-            *hold_start.borrow_mut() = Some(Instant::now());
-            if let Some(ui) = ui_weak.upgrade() {
-                ui.set_unlock_holding(true);
-                ui.set_unlock_secs_left(3);
-                ui.set_unlock_progress(0.0);
-            }
-            let ui_weak_t = ui_weak.clone();
-            let hold_start_t = hold_start.clone();
-            let hold_timer_inner = hold_timer_cb.clone();
-            hold_timer_cb.start(TimerMode::Repeated, Duration::from_millis(50), move || {
-                let Some(started) = *hold_start_t.borrow() else {
-                    hold_timer_inner.stop();
-                    return;
-                };
-                let elapsed = started.elapsed().as_secs_f32();
-                let progress = (elapsed / 3.0).clamp(0.0, 1.0);
-                let secs_left = (3.0 - elapsed).ceil().max(1.0) as i32;
-                if let Some(ui) = ui_weak_t.upgrade() {
-                    if elapsed >= 3.0 {
-                        *hold_start_t.borrow_mut() = None;
-                        hold_timer_inner.stop();
-                        ui.set_unlock_holding(false);
-                        ui.set_unlock_progress(0.0);
-                        ui.set_locked(false);
-                    } else {
-                        ui.set_unlock_secs_left(secs_left);
-                        ui.set_unlock_progress(progress);
-                    }
-                }
-            });
-        });
-    }
-    {
-        let ui_weak = ui.as_weak();
-        let hold_start = hold_start.clone();
-        let hold_timer = hold_timer.clone();
-        ui.on_trackball_hold_end(move || {
-            *hold_start.borrow_mut() = None;
-            hold_timer.stop();
-            if let Some(ui) = ui_weak.upgrade() {
-                ui.set_unlock_holding(false);
-                ui.set_unlock_progress(0.0);
             }
         });
     }

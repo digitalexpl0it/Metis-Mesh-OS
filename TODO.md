@@ -28,8 +28,8 @@
 - [x] Flash & verify on T-Deck Plus: boot splash renders, transitions to lock screen (8 MB Octal PSRAM + QIO 80 MHz)
 
 ## Phase 3: Hardware Input Subsystem
-- [ ] Hall-effect trackball dual-edge capture, velocity curve, momentum, and click-jitter guard (`GPIO0`) — partial: async falling-edge capture on GPIO15/3/2/1, device-calibrated screen mapping, debounced click on GPIO0 → Slint arrow/Enter key events. Still TODO: velocity curve, momentum, UI focus navigation for arrow keys.
-- [ ] GT911 capacitive touch driver (`0x814E` clear, `7 px` slop, lift debounce)
+- [ ] Hall-effect trackball dual-edge capture, velocity curve, momentum, and click-jitter guard (`GPIO0`) — partial: async dual-edge capture (`wait_for_any_edge`, 4 independent axis tasks) on GPIO15/3/2/1, device-calibrated screen mapping, debounced click on GPIO0 → Slint arrow/Enter key events, 3 s hold-to-unlock, spatial focus navigation with 3 s idle unselect verified on hardware. Still TODO: velocity curve, momentum.
+- [ ] GT911 capacitive touch driver (`0x814E` clear, `7 px` slop, lift debounce) — implemented (`src/touch.rs`, I2C0 SDA 18 / SCL 8 @ 400 kHz, 9-clock bus recovery, `0x5D`/`0x14` probe, landscape mapping, missed-lift + phantom-press watchdogs → Slint pointer events), pending on-device verification.
 - [ ] BlackBerry Q10 I2C keyboard (`0x55`) + backlight policy (`OFF` / `ON` / `AUTO`)
 
 ## Phase 4: Persistence & Audio

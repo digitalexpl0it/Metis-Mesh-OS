@@ -20,10 +20,13 @@ import { GpsView } from "gps_view.slint";
 import { TransferView } from "transfer_view.slint";
 import { BootScreen } from "boot_screen.slint";
 import { ToastOverlay } from "components.slint";
+import { FocusRegistry, FocusTarget } from "focus_target.slint";
+export { FocusRegistry }
 
 export { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode }
 
 export component MetisMeshWindow inherits Window {
+    forward-focus: key-scope;
     title: "Metis Mesh OS — T-Deck Plus (320×240)";
     width: Theme.screen-w;
     height: Theme.screen-h;
@@ -116,6 +119,18 @@ export component MetisMeshWindow inherits Window {
     in property <int> favorites-count: 0;
     in-out property <string> map-pin-label: "Roseville, CA";
     in-out property <string> map-coords-label: "38.7521, -121.2880";
+
+    // Dock and drawer tiles come and go with the app lists: re-collect focus targets.
+    changed apps => { FocusRegistry.refresh(); }
+    changed pinned-apps => { FocusRegistry.refresh(); }
+
+    // Screen that owns trackball focus targets. "" = no navigable targets.
+    // Changing it makes the Rust FocusController clear and re-collect targets.
+    out property <string> active-screen:
+        root.locked ? "lock" :
+        root.shade-open ? "shade" :
+        root.drawer-open ? "drawer" :
+        root.active-app == "home" ? "home" : "";
 
     // Callbacks wired to Rust core
     callback trackball-hold-start();
@@ -267,8 +282,8 @@ export component MetisMeshWindow inherits Window {
     callback open-contact-dm(int);
     pure callback tz-matches(string, string) -> bool;
 
-    // Hardware key handling (Trackball Click / Enter / Esc)
-    FocusScope {
+    // Hardware key handling (Trackball steps / Click / Enter / Esc)
+    key-scope := FocusScope {
         width: 320px;
         height: 240px;
 
@@ -278,6 +293,13 @@ export component MetisMeshWindow inherits Window {
                     root.trackball-hold-start();
                 }
                 return accept;
+            }
+            if (!root.locked && !ev.repeat) {
+                if (ev.text == Key.UpArrow) { FocusRegistry.step("up"); return accept; }
+                if (ev.text == Key.DownArrow) { FocusRegistry.step("down"); return accept; }
+                if (ev.text == Key.LeftArrow) { FocusRegistry.step("left"); return accept; }
+                if (ev.text == Key.RightArrow) { FocusRegistry.step("right"); return accept; }
+                if (ev.text == Key.Return) { FocusRegistry.activate-pressed(); return accept; }
             }
             if (!root.locked && ev.text == Key.Escape) {
                 if (root.shade-open) {
@@ -297,6 +319,10 @@ export component MetisMeshWindow inherits Window {
         key-released(ev) => {
             if (root.locked && (ev.text == Key.Return || ev.text == " ")) {
                 root.trackball-hold-end();
+                return accept;
+            }
+            if (!root.locked && ev.text == Key.Return) {
+                FocusRegistry.activate-released();
                 return accept;
             }
             reject
@@ -840,6 +866,31 @@ export component MetisMeshWindow inherits Window {
             y: 0px;
             boot-sequence-finished => {
                 root.booting = false;
+            }
+        }
+
+        // =====================================================================
+        // TRACKBALL FOCUS RING (topmost, purely visual: never takes input)
+        // =====================================================================
+        if !root.booting && FocusRegistry.ring-visible : Rectangle {
+            x: FocusRegistry.focus-x * 1px - 6px;
+            y: FocusRegistry.focus-y * 1px - 6px;
+            width: FocusRegistry.focus-w * 1px + 12px;
+            height: FocusRegistry.focus-h * 1px + 12px;
+            border-radius: 10px;
+            border-width: 4px;
+            border-color: Theme.accent.transparentize(0.72);
+            background: transparent;
+
+            Rectangle {
+                x: 4px;
+                y: 4px;
+                width: parent.width - 8px;
+                height: parent.height - 8px;
+                border-radius: 7px;
+                border-width: 2px;
+                border-color: Theme.accent;
+                background: transparent;
             }
         }
     }

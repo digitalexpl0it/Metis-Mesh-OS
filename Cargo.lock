@@ -2292,6 +2292,7 @@ dependencies = [
 name = "metis-mesh-ui"
 version = "0.1.0"
 dependencies = [
+ "i-slint-backend-testing",
  "slint",
  "slint-build",
 ]

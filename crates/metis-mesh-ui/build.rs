@@ -6,6 +6,12 @@ fn main() {
             .embed_resources(slint_build::EmbedResourcesKind::EmbedForSoftwareRenderer);
     }
 
+    // Host builds (simulator and tests) keep element debug info so the headless Slint
+    // testing backend can query the element tree. The embedded firmware stays lean.
+    if std::env::var_os("CARGO_FEATURE_EMBEDDED").is_none() {
+        config = config.with_debug_info(true);
+    }
+
     slint_build::compile_with_config("ui/main.slint", config)
         .expect("Failed to compile Metis Mesh OS Slint UI");
 }

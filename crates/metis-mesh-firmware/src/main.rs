@@ -7,6 +7,7 @@ extern crate alloc;
 
 mod board;
 mod display;
+mod touch;
 mod trackball;
 
 /// Standard 256-byte ESP-IDF App Descriptor required by espflash v4 / ESP-IDF 2nd-stage bootloader.
@@ -61,12 +62,13 @@ use esp_hal::{
     dma::{DmaRxBuf, DmaTxBuf},
     dma_buffers,
     gpio::{Input, Level, Output, Pin, Pull},
+    i2c::master::{Config as I2cConfig, I2c},
     spi::master::{Config as SpiConfig, Spi},
     time::RateExtU32,
     timer::timg::TimerGroup,
 };
 use esp_println::println;
-use metis_mesh_ui::MetisMeshWindow;
+use metis_mesh_ui::{focus::FocusController, unlock::UnlockController, MetisMeshWindow};
 use mipidsi::{
     interface::SpiInterface,
     models::ST7789,
@@ -76,14 +78,19 @@ use mipidsi::{
 use slint::{
     platform::{
         software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
-        Key, WindowEvent,
+        Key, PointerEventButton, WindowEvent,
     },
-    PhysicalSize, SharedString,
+    ComponentHandle, LogicalPosition, PhysicalSize, SharedString,
 };
-use trackball::{click_task, direction_task, Dir, TrackballEvent, TRACKBALL_EVENTS};
+use touch::{prepare_i2c_pins, touch_task, TouchEvent, TOUCH_EVENTS};
+use trackball::{axis_task, click_task, Dir, TrackballEvent, TRACKBALL_EVENTS};
 
-/// Translates a trackball event into Slint key events. Arrow steps emit a press and
-/// release pair; click maps to Enter so the UI's existing hold-to-unlock handler works.
+/// Translates a trackball event into Slint key events, which the UI's root key scope
+/// turns into focus actions (see `ui/main.slint`):
+///
+/// * Steps emit arrow press/release pairs -> spatial focus navigation (unlocked only).
+/// * Click emits Enter press/release -> hold-to-unlock while locked; while unlocked,
+///   a tap on the focused control (dispatched by `FocusController::flush_pointer`).
 fn dispatch_trackball(window: &MinimalSoftwareWindow, event: TrackballEvent) {
     let key = match event {
         TrackballEvent::Step(Dir::Up) => Key::UpArrow,
@@ -100,6 +107,30 @@ fn dispatch_trackball(window: &MinimalSoftwareWindow, event: TrackballEvent) {
         }
         TrackballEvent::ClickDown => window.dispatch_event(WindowEvent::KeyPressed { text }),
         TrackballEvent::ClickUp => window.dispatch_event(WindowEvent::KeyReleased { text }),
+    }
+}
+
+/// Translates a GT911 touch event into Slint pointer events.
+fn dispatch_touch(window: &MinimalSoftwareWindow, event: TouchEvent) {
+    match event {
+        TouchEvent::Down(x, y) => {
+            window.dispatch_event(WindowEvent::PointerPressed {
+                position: LogicalPosition::new(x as f32, y as f32),
+                button: PointerEventButton::Left,
+            });
+        }
+        TouchEvent::Move(x, y) => {
+            window.dispatch_event(WindowEvent::PointerMoved {
+                position: LogicalPosition::new(x as f32, y as f32),
+            });
+        }
+        TouchEvent::Up(x, y) => {
+            window.dispatch_event(WindowEvent::PointerReleased {
+                position: LogicalPosition::new(x as f32, y as f32),
+                button: PointerEventButton::Left,
+            });
+            window.dispatch_event(WindowEvent::PointerExited);
+        }
     }
 }
 
@@ -243,6 +274,8 @@ async fn main(spawner: Spawner) {
         .expect("Slint platform set failed");
 
     let ui = MetisMeshWindow::new().expect("MetisMeshWindow init failed");
+    let focus = FocusController::attach(&ui);
+    let unlock = UnlockController::attach(&ui);
 
     // Wire brightness slider -> AW9364 GPIO42 16-step pulse driver.
     {
@@ -254,19 +287,37 @@ async fn main(spawner: Spawner) {
     }
 
     // Trackball: four direction lines (active-low, pull-ups) and the centre click.
-    let tb_up = Input::new(peripherals.GPIO15.degrade(), Pull::Up);
-    let tb_down = Input::new(peripherals.GPIO3.degrade(), Pull::Up);
-    let tb_left = Input::new(peripherals.GPIO2.degrade(), Pull::Up);
-    let tb_right = Input::new(peripherals.GPIO1.degrade(), Pull::Up);
-    let tb_click = Input::new(peripherals.GPIO0.degrade(), Pull::Up);
-    if spawner
-        .spawn(direction_task(tb_up, tb_down, tb_left, tb_right))
-        .is_err()
-    {
-        println!("Metis Mesh OS: trackball direction task spawn failed");
+    // Device-calibrated screen mapping (inverted on both axes, WADAMESH ROT_270).
+    let tb_axes = [
+        (Input::new(peripherals.GPIO15.degrade(), Pull::Up), Dir::Down),  // UP line
+        (Input::new(peripherals.GPIO3.degrade(), Pull::Up), Dir::Up),     // DOWN line
+        (Input::new(peripherals.GPIO2.degrade(), Pull::Up), Dir::Right),  // LEFT line
+        (Input::new(peripherals.GPIO1.degrade(), Pull::Up), Dir::Left),   // RIGHT line
+    ];
+    for (pin, dir) in tb_axes {
+        if spawner.spawn(axis_task(pin, dir)).is_err() {
+            println!("Metis Mesh OS: trackball axis {:?} task spawn failed", dir);
+        }
     }
+    let tb_click = Input::new(peripherals.GPIO0.degrade(), Pull::Up);
     if spawner.spawn(click_task(tb_click)).is_err() {
         println!("Metis Mesh OS: trackball click task spawn failed");
+    }
+
+    // Shared I2C0 bus (SDA = GPIO18, SCL = GPIO8, 400 kHz) for GT911 touch (and future Q10 keyboard).
+    let mut i2c_sda = peripherals.GPIO18.degrade();
+    let mut i2c_scl = peripherals.GPIO8.degrade();
+    prepare_i2c_pins(&mut i2c_sda, &mut i2c_scl, &delay);
+    let mut i2c_cfg = I2cConfig::default();
+    i2c_cfg.frequency = 400u32.kHz();
+    match I2c::new(peripherals.I2C0, i2c_cfg) {
+        Ok(i2c) => {
+            let i2c = i2c.with_sda(i2c_sda).with_scl(i2c_scl).into_async();
+            if spawner.spawn(touch_task(i2c)).is_err() {
+                println!("Metis Mesh OS: GT911 touch task spawn failed");
+            }
+        }
+        Err(e) => println!("Metis Mesh OS: I2C0 init failed: {:?}", e),
     }
 
     let mut line_buffer = DisplayLineBuffer::new(&mut lcd);
@@ -278,6 +329,15 @@ async fn main(spawner: Spawner) {
     println!("Metis Mesh OS: Slint UI mounted, entering render loop");
 
     loop {
+        // Drain GT911 touch events into the Slint window. A real touch clears any
+        // lingering trackball focus ring so touch and trackball never fight.
+        while let Ok(event) = TOUCH_EVENTS.try_receive() {
+            if matches!(event, TouchEvent::Down(_, _)) {
+                focus.clear_focus();
+            }
+            dispatch_touch(&window, event);
+        }
+
         // Drain trackball events into the Slint window. Steps are not logged
         // individually (USB serial output would stall the render loop).
         while let Ok(event) = TRACKBALL_EVENTS.try_receive() {
@@ -315,6 +375,12 @@ async fn main(spawner: Spawner) {
                 )));
             }
         }
+
+        // Synthetic focus taps go through dispatch here, outside any Slint callback.
+        focus.flush_pointer(ui.window());
+        let now_ms = Instant::now().as_millis();
+        unlock.tick(&ui, now_ms);
+        focus.tick(&ui, now_ms);
 
         slint::platform::update_timers_and_animations();
         window.draw_if_needed(|renderer| {
