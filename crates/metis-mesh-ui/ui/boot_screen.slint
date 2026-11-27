@@ -11,6 +11,11 @@ export component BootScreen inherits Rectangle {
     // 4: Lines fade out; bottom 3-dot throbber fades in
     in-out property <int> stage: 0;
     in-out property <int> pulse-idx: 0;
+    // Explicit float properties updated on stage transitions (avoids an Xtensa
+    // LLVM backend crash on `cond ? 1.0 : 0.0` constant-pool lookup tables).
+    private property <float> dot-opacity: 0.0;
+    private property <float> line-opacity: 0.0;
+    private property <float> throbber-opacity: 0.0;
     callback boot-sequence-finished();
 
     // Master choreography timer
@@ -19,10 +24,20 @@ export component BootScreen inherits Rectangle {
         running: root.stage < 4;
         triggered => {
             root.stage += 1;
-            if (root.stage == 1) { self.interval = 350ms; }
-            else if (root.stage == 2) { self.interval = 550ms; }
-            else if (root.stage == 3) { self.interval = 750ms; }
-            else if (root.stage == 4) { self.interval = 1200ms; }
+            if (root.stage == 1) {
+                self.interval = 350ms;
+                root.dot-opacity = 1.0;
+            } else if (root.stage == 2) {
+                self.interval = 550ms;
+                root.dot-opacity = 0.0;
+                root.line-opacity = 1.0;
+            } else if (root.stage == 3) {
+                self.interval = 750ms;
+            } else if (root.stage == 4) {
+                self.interval = 1200ms;
+                root.line-opacity = 0.0;
+                root.throbber-opacity = 1.0;
+            }
         }
     }
 
@@ -53,7 +68,7 @@ export component BootScreen inherits Rectangle {
         background: #00E5FF;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        opacity: root.stage == 1 ? 1.0 : 0.0;
+        opacity: root.dot-opacity;
         animate opacity { duration: 150ms; }
     }
 
@@ -88,7 +103,7 @@ export component BootScreen inherits Rectangle {
         background: #00E5FF;
         x: (parent.width - self.width) / 2;
         y: root.stage >= 3 ? (parent.height / 2) - 20px : (parent.height / 2) - 1px;
-        opacity: (root.stage >= 2 && root.stage < 4) ? 1.0 : 0.0;
+        opacity: root.line-opacity;
 
         animate width { duration: 400ms; easing: ease-out; }
         animate y { duration: 450ms; easing: ease-out; }
@@ -102,7 +117,7 @@ export component BootScreen inherits Rectangle {
         background: #00E5FF;
         x: (parent.width - self.width) / 2;
         y: root.stage >= 3 ? (parent.height / 2) + 18px : (parent.height / 2) - 1px;
-        opacity: (root.stage >= 2 && root.stage < 4) ? 1.0 : 0.0;
+        opacity: root.line-opacity;
 
         animate width { duration: 400ms; easing: ease-out; }
         animate y { duration: 450ms; easing: ease-out; }
@@ -116,7 +131,7 @@ export component BootScreen inherits Rectangle {
         width: 36px;
         height: 8px;
         spacing: 6px;
-        opacity: root.stage >= 4 ? 1.0 : 0.0;
+        opacity: root.throbber-opacity;
         animate opacity { duration: 400ms; }
 
         Rectangle {

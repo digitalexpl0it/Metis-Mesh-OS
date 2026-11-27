@@ -22,9 +22,10 @@
 
 ## Phase 2: ESP32-S3 HAL & Display Bring-Up (`metis-mesh-firmware`)
 - [x] Scaffold `crates/metis-mesh-firmware` (`esp-hal` + `embassy` dual-core runtime)
-- [x] 8 MB PSRAM allocator & `GPIO10` (`BOARD_POWERON`) 100 ms power-rail sequencing
+- [x] 8 MB PSRAM allocator (AP Memory Gen 3 Octal PSRAM verified on hardware with bootloader MMU cleanup) & `GPIO10` (`BOARD_POWERON`) 100 ms power-rail sequencing
 - [x] `GPIO42` 16-step backlight pulse driver & `GPIO4` battery ADC (1:2 divider + EMA filter)
 - [x] Shared `SPI2` async mutexes + `mipidsi` (`ST7789`) DMA flush glued to Slint software renderer
+- [x] Flash & verify on T-Deck Plus: boot splash renders, transitions to lock screen (8 MB Octal PSRAM + QIO 80 MHz)
 
 ## Phase 3: Hardware Input Subsystem
 - [ ] Hall-effect trackball dual-edge capture, velocity curve, momentum, and click-jitter guard (`GPIO0`)
@@ -33,6 +34,7 @@
 
 ## Phase 4: Persistence & Audio
 - [ ] Atomic flash (`NVS`/littlefs) & microSD (`embedded-sdmmc`) persistence for settings, contacts, channels, messages, and battery history
+- [ ] SD card firmware installation / Launcher-compatible app image export (`.bin` for M5Launcher / T-Deck Launcher)
 - [ ] Export / Import encrypted backups to `/sd/backups/`
 - [ ] MAX98357A I2S alert chimes & key-click audio
 

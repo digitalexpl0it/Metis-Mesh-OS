@@ -5,6 +5,12 @@ edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Bare-metal ESP32-S3 (LILYGO T-Deck Plus) firmware for Metis Mesh OS"
 
+[features]
+default = ["psram"]
+# Enables the T-Deck's 8 MB octal PSRAM (AP Memory Gen 3, 64 Mbit).
+# Verified on hardware with the bootloader MMU scratch-page cleanup in main.rs.
+psram = ["esp-hal/octal-psram"]
+
 [dependencies]
 # Core & Shared Slint UI (no_std + alloc)
 metis-mesh-core = { path = "../metis-mesh-core", default-features = false }
@@ -17,8 +23,8 @@ slint = { version = "1.19", default-features = false, features = [
     "software-renderer-path",
 ] }
 
-# ESP32-S3 HAL, PSRAM Allocator & Embassy Async Runtime
-esp-hal = { version = "0.23", features = ["esp32s3", "octal-psram"] }
+# ESP32-S3 HAL & Embassy Async Runtime.
+esp-hal = { version = "0.23", features = ["esp32s3"] }
 esp-hal-embassy = { version = "0.6", features = ["esp32s3"] }
 esp-alloc = "0.6"
 esp-backtrace = { version = "0.15", features = ["esp32s3", "exception-handler", "panic-handler", "println"] }

@@ -79,12 +79,73 @@ use slint::{
 
 #[esp_hal_embassy::main]
 async fn main(_spawner: Spawner) {
-    let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
-    let peripherals = esp_hal::init(config);
+    // Printed before any HAL init so we know the image is running and can see the
+    // hardware reset reason immediately.
+    println!(
+        "Metis Mesh OS: boot start (last reset reason: {:?})",
+        esp_hal::reset::reset_reason()
+    );
 
-    // 1. Initialize internal SRAM heap + 8 MB Octal PSRAM heap for Slint & tile cache.
-    esp_alloc::heap_allocator!(72 * 1024);
-    esp_alloc::psram_allocator!(peripherals.PSRAM, esp_hal::psram);
+    #[allow(unused_mut)]
+    let mut config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
+    // With the `psram` feature, esp_hal::init() brings up the octal PSRAM first.
+    // Workaround for esp-hal 0.23.1 + ESP-IDF v6.1's 2nd-stage bootloader:
+    // The bootloader leaves a leftover scratch mapping at the top of the MMU table
+    // (e.g. MMU[511] = 0x00000001). esp-hal 0.23.1 scans backward from entry 511
+    // to find the last mapped page, hits entry 511, computes start = 0x3E000000
+    // (past the 32 MB EXTMEM window), and crashes in cache_dbus_mmu_set().
+    // Invalidating all MMU entries strictly above our app's `_rodata_end` clears
+    // the bootloader scratch slots so esp-hal maps PSRAM right after our DROM.
+    #[cfg(feature = "psram")]
+    {
+        extern "C" {
+            static _rodata_end: u8;
+        }
+        const EXTMEM_ORIGIN: u32 = 0x3C00_0000;
+        const MMU_PAGE_SIZE: u32 = 0x1_0000;
+        const DR_REG_MMU_TABLE: *mut u32 = 0x600C_5000 as *mut u32;
+        const MMU_TABLE_LEN: usize = 512;
+        const MMU_INVALID: u32 = 1 << 14;
+
+        let rodata_end = core::ptr::addr_of!(_rodata_end) as u32;
+        let first_free_page = ((rodata_end.saturating_sub(EXTMEM_ORIGIN) + MMU_PAGE_SIZE - 1)
+            / MMU_PAGE_SIZE) as usize;
+        let cleared = unsafe {
+            let mut cleared = 0u32;
+            for i in first_free_page..MMU_TABLE_LEN {
+                let entry = DR_REG_MMU_TABLE.add(i).read_volatile();
+                if entry != MMU_INVALID {
+                    DR_REG_MMU_TABLE.add(i).write_volatile(MMU_INVALID);
+                    cleared += 1;
+                }
+            }
+            cleared
+        };
+        println!(
+            "Metis Mesh OS: cleared {} leftover bootloader MMU entries (pages {}..512, _rodata_end=0x{:08x})",
+            cleared, first_free_page, rodata_end
+        );
+
+        config.psram = esp_hal::psram::PsramConfig {
+            size: esp_hal::psram::PsramSize::Size(8 * 1024 * 1024),
+            ..Default::default()
+        };
+    }
+    let peripherals = esp_hal::init(config);
+    println!("Metis Mesh OS: esp_hal init OK");
+
+    // 1. Heap for Slint + allocations. Without PSRAM the internal SRAM heap is enlarged.
+    #[cfg(feature = "psram")]
+    {
+        esp_alloc::heap_allocator!(72 * 1024);
+        esp_alloc::psram_allocator!(peripherals.PSRAM, esp_hal::psram);
+        println!("Metis Mesh OS: heap ready (72 KB internal SRAM + 8 MB PSRAM)");
+    }
+    #[cfg(not(feature = "psram"))]
+    {
+        esp_alloc::heap_allocator!(128 * 1024);
+        println!("Metis Mesh OS: heap ready (128 KB internal SRAM, PSRAM off)");
+    }
 
     let delay = Delay::new();
 
