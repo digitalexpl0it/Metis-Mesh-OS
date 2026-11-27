@@ -2889,6 +2889,7 @@ dependencies = [
  "display-interface-spi",
  "embassy-embedded-hal 0.3.2",
  "embassy-executor",
+ "embassy-futures",
  "embassy-sync 0.6.2",
  "embassy-time",
  "embedded-graphics-core",

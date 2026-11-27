@@ -34,6 +34,7 @@ embassy-executor = "0.7"
 embassy-time = "0.4"
 embassy-sync = "0.6"
 embassy-embedded-hal = "0.3"
+embassy-futures = "0.1"
 
 # Display & Graphics
 mipidsi = "0.9"

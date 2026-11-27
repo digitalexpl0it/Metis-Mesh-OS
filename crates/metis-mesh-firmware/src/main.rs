@@ -7,6 +7,7 @@ extern crate alloc;
 
 mod board;
 mod display;
+mod trackball;
 
 /// Standard 256-byte ESP-IDF App Descriptor required by espflash v4 / ESP-IDF 2nd-stage bootloader.
 #[repr(C)]
@@ -59,7 +60,7 @@ use esp_hal::{
     delay::Delay,
     dma::{DmaRxBuf, DmaTxBuf},
     dma_buffers,
-    gpio::{Level, Output},
+    gpio::{Input, Level, Output, Pin, Pull},
     spi::master::{Config as SpiConfig, Spi},
     time::RateExtU32,
     timer::timg::TimerGroup,
@@ -73,12 +74,37 @@ use mipidsi::{
     Builder,
 };
 use slint::{
-    platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
+    platform::{
+        software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
+        Key, WindowEvent,
+    },
     PhysicalSize, SharedString,
 };
+use trackball::{click_task, direction_task, Dir, TrackballEvent, TRACKBALL_EVENTS};
+
+/// Translates a trackball event into Slint key events. Arrow steps emit a press and
+/// release pair; click maps to Enter so the UI's existing hold-to-unlock handler works.
+fn dispatch_trackball(window: &MinimalSoftwareWindow, event: TrackballEvent) {
+    let key = match event {
+        TrackballEvent::Step(Dir::Up) => Key::UpArrow,
+        TrackballEvent::Step(Dir::Down) => Key::DownArrow,
+        TrackballEvent::Step(Dir::Left) => Key::LeftArrow,
+        TrackballEvent::Step(Dir::Right) => Key::RightArrow,
+        TrackballEvent::ClickDown | TrackballEvent::ClickUp => Key::Return,
+    };
+    let text: SharedString = key.into();
+    match event {
+        TrackballEvent::Step(_) => {
+            window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            window.dispatch_event(WindowEvent::KeyReleased { text });
+        }
+        TrackballEvent::ClickDown => window.dispatch_event(WindowEvent::KeyPressed { text }),
+        TrackballEvent::ClickUp => window.dispatch_event(WindowEvent::KeyReleased { text }),
+    }
+}
 
 #[esp_hal_embassy::main]
-async fn main(_spawner: Spawner) {
+async fn main(spawner: Spawner) {
     // Printed before any HAL init so we know the image is running and can see the
     // hardware reset reason immediately.
     println!(
@@ -227,12 +253,53 @@ async fn main(_spawner: Spawner) {
         });
     }
 
+    // Trackball: four direction lines (active-low, pull-ups) and the centre click.
+    let tb_up = Input::new(peripherals.GPIO15.degrade(), Pull::Up);
+    let tb_down = Input::new(peripherals.GPIO3.degrade(), Pull::Up);
+    let tb_left = Input::new(peripherals.GPIO2.degrade(), Pull::Up);
+    let tb_right = Input::new(peripherals.GPIO1.degrade(), Pull::Up);
+    let tb_click = Input::new(peripherals.GPIO0.degrade(), Pull::Up);
+    if spawner
+        .spawn(direction_task(tb_up, tb_down, tb_left, tb_right))
+        .is_err()
+    {
+        println!("Metis Mesh OS: trackball direction task spawn failed");
+    }
+    if spawner.spawn(click_task(tb_click)).is_err() {
+        println!("Metis Mesh OS: trackball click task spawn failed");
+    }
+
     let mut line_buffer = DisplayLineBuffer::new(&mut lcd);
     let mut last_bat_poll = Instant::now();
+    let mut steps_total: u32 = 0;
+    let mut clicks_total: u32 = 0;
+    let mut last_tb_report = Instant::now();
 
     println!("Metis Mesh OS: Slint UI mounted, entering render loop");
 
     loop {
+        // Drain trackball events into the Slint window. Steps are not logged
+        // individually (USB serial output would stall the render loop).
+        while let Ok(event) = TRACKBALL_EVENTS.try_receive() {
+            match event {
+                TrackballEvent::Step(_) => steps_total = steps_total.wrapping_add(1),
+                TrackballEvent::ClickDown => {
+                    clicks_total = clicks_total.wrapping_add(1);
+                    println!("Metis Mesh OS: trackball click #{}", clicks_total);
+                }
+                TrackballEvent::ClickUp => {}
+            }
+            dispatch_trackball(&window, event);
+        }
+        if last_tb_report.elapsed() >= Duration::from_secs(5) {
+            last_tb_report = Instant::now();
+            let dropped = trackball::DROPPED_EVENTS.load(core::sync::atomic::Ordering::Relaxed);
+            println!(
+                "Metis Mesh OS: trackball steps={} clicks={} dropped={}",
+                steps_total, clicks_total, dropped
+            );
+        }
+
         // Poll GPIO4 Battery ADC every 5 seconds (12-bit raw -> approx mV at 11 dB).
         if last_bat_poll.elapsed() >= Duration::from_secs(5) {
             last_bat_poll = Instant::now();
