@@ -1,3 +1,14 @@
-/target
+# Rust build output (root and every crate, e.g. crates/metis-mesh-firmware/target)
+target/
 **/*.rs.bk
+
+# Flash / SD backups may contain device identity keys - never commit them
+*.bin
+!crates/**/assets/**/*.bin
+
+# macOS
 .DS_Store
+
+# Editor / IDE caches and Cursor workspace metadata
+.cache/
+.cursor/

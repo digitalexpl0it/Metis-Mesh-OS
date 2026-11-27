@@ -1,1 +1,0 @@
-{"rustc":5626795828873304171,"features":"[\"std\"]","declared_features":"[\"default\", \"std\"]","target":6165884447290141869,"profile":14337590600271281718,"path":5924269025518983395,"deps":[],"local":[{"CheckDepInfo":{"dep_info":"release/.fingerprint/anstyle-577335edc716f055/dep-lib-anstyle","checksum":false}}],"rustflags":[],"config":9396254390672932401,"compile_kind":0}

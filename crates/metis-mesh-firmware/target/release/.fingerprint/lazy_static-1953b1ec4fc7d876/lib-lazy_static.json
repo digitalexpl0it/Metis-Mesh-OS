@@ -1,1 +1,0 @@
-{"rustc":5626795828873304171,"features":"[]","declared_features":"[\"spin\", \"spin_no_std\"]","target":16165296167809558508,"profile":9719146384424564959,"path":3884710581076671670,"deps":[],"local":[{"CheckDepInfo":{"dep_info":"release/.fingerprint/lazy_static-1953b1ec4fc7d876/dep-lib-lazy_static","checksum":false}}],"rustflags":[],"config":9396254390672932401,"compile_kind":0}

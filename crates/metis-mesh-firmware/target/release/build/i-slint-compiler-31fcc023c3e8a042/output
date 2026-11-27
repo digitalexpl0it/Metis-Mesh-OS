@@ -1,3 +1,0 @@
-cargo:rustc-check-cfg=cfg(slint_debug_property)
-cargo:rerun-if-changed=widgets
-cargo:rustc-env=SLINT_WIDGETS_LIBRARY=/home/drose/Projects/MetisMesh OS/crates/metis-mesh-firmware/target/release/build/i-slint-compiler-31fcc023c3e8a042/out/included_library.rs

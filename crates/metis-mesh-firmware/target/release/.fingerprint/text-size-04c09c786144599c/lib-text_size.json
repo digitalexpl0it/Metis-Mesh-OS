@@ -1,1 +1,0 @@
-{"rustc":5626795828873304171,"features":"[]","declared_features":"[\"serde\"]","target":10045503218205056071,"profile":9719146384424564959,"path":13375017769701033126,"deps":[],"local":[{"CheckDepInfo":{"dep_info":"release/.fingerprint/text-size-04c09c786144599c/dep-lib-text_size","checksum":false}}],"rustflags":[],"config":9396254390672932401,"compile_kind":0}

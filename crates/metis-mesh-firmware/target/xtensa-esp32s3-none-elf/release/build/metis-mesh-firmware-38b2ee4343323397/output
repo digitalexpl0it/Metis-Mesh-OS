@@ -1,2 +1,0 @@
-cargo:rerun-if-changed=rodata_desc.x
-cargo:rustc-link-search=/home/drose/Projects/MetisMesh OS/crates/metis-mesh-firmware
