@@ -199,9 +199,9 @@ pub fn scan_records(data: &[u8]) -> Scan<'_> {
 
 /// Segment header: magic + generation number. Lets the log tell which segment is newest.
 const SEG_MAGIC: [u8; 4] = *b"MMSG";
-const SEG_HEADER: usize = 8;
+pub const SEG_HEADER: usize = 8;
 
-fn segment_header(gen: u32) -> [u8; SEG_HEADER] {
+pub fn segment_header(gen: u32) -> [u8; SEG_HEADER] {
     let mut h = [0u8; SEG_HEADER];
     h[..4].copy_from_slice(&SEG_MAGIC);
     h[4..].copy_from_slice(&gen.to_le_bytes());
@@ -209,7 +209,7 @@ fn segment_header(gen: u32) -> [u8; SEG_HEADER] {
 }
 
 /// Returns `(gen, body)` if the segment starts with a valid header.
-fn parse_segment(bytes: &[u8]) -> Option<(u32, &[u8])> {
+pub fn parse_segment(bytes: &[u8]) -> Option<(u32, &[u8])> {
     if bytes.len() < SEG_HEADER || bytes[..4] != SEG_MAGIC {
         return None;
     }

@@ -47,6 +47,12 @@ impl Writer {
     fn i16(&mut self, v: i16) {
         self.buf.extend_from_slice(&v.to_le_bytes());
     }
+    fn i32(&mut self, v: i32) {
+        self.buf.extend_from_slice(&v.to_le_bytes());
+    }
+    fn bytes(&mut self, b: &[u8]) {
+        self.buf.extend_from_slice(b);
+    }
     fn f32(&mut self, v: f32) {
         self.u32(v.to_bits());
     }
@@ -109,6 +115,16 @@ impl<'a> Reader<'a> {
         let b = self.take(2)?;
         Ok(i16::from_le_bytes([b[0], b[1]]))
     }
+    fn i32(&mut self) -> Result<i32, RecordError> {
+        let b = self.take(4)?;
+        Ok(i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+    fn array32(&mut self) -> Result<[u8; 32], RecordError> {
+        let b = self.take(32)?;
+        let mut arr = [0u8; 32];
+        arr.copy_from_slice(b);
+        Ok(arr)
+    }
     fn f32(&mut self) -> Result<f32, RecordError> {
         Ok(f32::from_bits(self.u32()?))
     }
@@ -134,6 +150,8 @@ const KIND_CONTACT: u8 = 1;
 const KIND_MESSAGE: u8 = 2;
 const KIND_CONVERSATION: u8 = 3;
 const KIND_BATTERY: u8 = 4;
+const KIND_STORED_MESSAGE: u8 = 5;
+const KIND_STORED_CONTACT: u8 = 6;
 
 fn node_kind_to_u8(k: NodeKind) -> u8 {
     match k {
@@ -292,6 +310,160 @@ pub fn decode_battery(bytes: &[u8]) -> Result<BatterySample, RecordError> {
     })
 }
 
+/// Persisted MeshCore chat message stored in the internal `storage` ring log and optional
+/// microSD archive. Stores the raw UTF-8 `body` (preserving original emoji scalars) so UI
+/// rendering updates automatically benefit historical messages too.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredMessage {
+    pub id: u32,
+    pub conversation_id: u32,
+    pub timestamp_s: u32,
+    pub outgoing: bool,
+    pub tx_ok: bool,
+    pub has_self_mention: bool,
+    pub hops: u8,
+    pub byte_len: u16,
+    pub rssi_dbm: i16,
+    pub snr_x10: i16,
+    pub sender_name: String,
+    pub body: String,
+    pub channel_tag: String,
+    pub time_label: String,
+}
+
+pub fn encode_stored_message(m: &StoredMessage) -> Vec<u8> {
+    let mut w = Writer::new(KIND_STORED_MESSAGE);
+    w.u32(m.id);
+    w.u32(m.conversation_id);
+    w.u32(m.timestamp_s);
+    let flags = u8::from(m.outgoing)
+        | (u8::from(m.tx_ok) << 1)
+        | (u8::from(m.has_self_mention) << 2);
+    w.u8(flags);
+    w.u8(m.hops);
+    w.u16(m.byte_len);
+    w.i16(m.rssi_dbm);
+    w.i16(m.snr_x10);
+    w.str(&m.sender_name);
+    w.str(&m.body);
+    w.str(&m.channel_tag);
+    w.str(&m.time_label);
+    w.finish()
+}
+
+pub fn decode_stored_message(bytes: &[u8]) -> Result<StoredMessage, RecordError> {
+    let mut r = Reader::new(bytes, KIND_STORED_MESSAGE)?;
+    let id = r.u32()?;
+    let conversation_id = r.u32()?;
+    let timestamp_s = r.u32()?;
+    let flags = r.u8()?;
+    let hops = r.u8()?;
+    let byte_len = r.u16()?;
+    let rssi_dbm = r.i16()?;
+    let snr_x10 = r.i16()?;
+    let sender_name = r.str()?;
+    let body = r.str()?;
+    let channel_tag = r.str()?;
+    let time_label = r.str()?;
+    Ok(StoredMessage {
+        id,
+        conversation_id,
+        timestamp_s,
+        outgoing: flags & 0b001 != 0,
+        tx_ok: flags & 0b010 != 0,
+        has_self_mention: flags & 0b100 != 0,
+        hops,
+        byte_len,
+        rssi_dbm,
+        snr_x10,
+        sender_name,
+        body,
+        channel_tag,
+        time_label,
+    })
+}
+
+/// Persisted MeshCore contact/node record keyed by its 32-byte Ed25519 public key.
+/// Setting `deleted = true` appends a power-cut-safe tombstone to the log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredContact {
+    pub public_key: [u8; 32],
+    pub name: String,
+    /// `0 = Companion/Chat`, `1 = Repeater`, `2 = RoomServer`.
+    pub role: u8,
+    pub favorite: bool,
+    pub saved: bool,
+    pub deleted: bool,
+    pub rssi_dbm: i16,
+    pub snr_x10: i16,
+    pub hops: u8,
+    pub last_seen_ts: u32,
+    pub location_e6: Option<(i32, i32)>,
+}
+
+impl StoredContact {
+    /// Deterministic positive `node_id` derived from the first 4 bytes of the public key,
+    /// matching the UI's `ContactItem.node_id`.
+    pub fn node_id(&self) -> i32 {
+        i32::from_le_bytes([
+            self.public_key[0],
+            self.public_key[1],
+            self.public_key[2],
+            self.public_key[3],
+        ])
+        .wrapping_abs()
+    }
+}
+
+pub fn encode_stored_contact(c: &StoredContact) -> Vec<u8> {
+    let mut w = Writer::new(KIND_STORED_CONTACT);
+    w.bytes(&c.public_key);
+    w.u8(c.role);
+    let has_pos = c.location_e6.is_some();
+    let flags = u8::from(c.favorite)
+        | (u8::from(c.saved) << 1)
+        | (u8::from(has_pos) << 2)
+        | (u8::from(c.deleted) << 3);
+    w.u8(flags);
+    w.i16(c.rssi_dbm);
+    w.i16(c.snr_x10);
+    w.u8(c.hops);
+    w.u32(c.last_seen_ts);
+    let (lat, lon) = c.location_e6.unwrap_or((0, 0));
+    w.i32(lat);
+    w.i32(lon);
+    w.str(&c.name);
+    w.finish()
+}
+
+pub fn decode_stored_contact(bytes: &[u8]) -> Result<StoredContact, RecordError> {
+    let mut r = Reader::new(bytes, KIND_STORED_CONTACT)?;
+    let public_key = r.array32()?;
+    let role = r.u8()?;
+    let flags = r.u8()?;
+    let rssi_dbm = r.i16()?;
+    let snr_x10 = r.i16()?;
+    let hops = r.u8()?;
+    let last_seen_ts = r.u32()?;
+    let lat = r.i32()?;
+    let lon = r.i32()?;
+    let name = r.str()?;
+    let has_pos = flags & 0b0100 != 0;
+    Ok(StoredContact {
+        public_key,
+        name,
+        role,
+        favorite: flags & 0b0001 != 0,
+        saved: flags & 0b0010 != 0,
+        deleted: flags & 0b1000 != 0,
+        rssi_dbm,
+        snr_x10,
+        hops,
+        last_seen_ts,
+        location_e6: has_pos.then_some((lat, lon)),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -423,5 +595,60 @@ mod tests {
         let body_start = 2 + 12 + 2 + 2 + 1 + 2;
         bytes[body_start] = 0xFF;
         assert_eq!(decode_message(&bytes).unwrap_err(), RecordError::BadUtf8);
+    }
+
+    #[test]
+    fn stored_message_round_trips_with_emoji_and_rf_meta() {
+        let m = StoredMessage {
+            id: 77,
+            conversation_id: 0,
+            timestamp_s: 1_700_000_123,
+            outgoing: false,
+            tx_ok: true,
+            has_self_mention: true,
+            hops: 3,
+            byte_len: 142,
+            rssi_dbm: -104,
+            snr_x10: -25,
+            sender_name: "TrailNode".to_string(),
+            body: "Copy loud and clear! 🔥📡👍".to_string(),
+            channel_tag: "#Public".to_string(),
+            time_label: "14:22".to_string(),
+        };
+        let enc = encode_stored_message(&m);
+        assert_eq!(decode_stored_message(&enc).unwrap(), m);
+        for cut in 0..enc.len() {
+            assert!(decode_stored_message(&enc[..cut]).is_err(), "cut {cut}");
+        }
+    }
+
+    #[test]
+    fn stored_contact_round_trips_with_gps_and_tombstone() {
+        let mut pk = [0u8; 32];
+        pk[0] = 0x42;
+        pk[31] = 0x99;
+        let c = StoredContact {
+            public_key: pk,
+            name: "SoCal-RPT-1".to_string(),
+            role: 1,
+            favorite: true,
+            saved: true,
+            deleted: false,
+            rssi_dbm: -88,
+            snr_x10: 85,
+            hops: 1,
+            last_seen_ts: 9999,
+            location_e6: Some((34_052_200, -118_243_700)),
+        };
+        let enc = encode_stored_contact(&c);
+        assert_eq!(decode_stored_contact(&enc).unwrap(), c);
+
+        let mut tomb = c.clone();
+        tomb.deleted = true;
+        tomb.location_e6 = None;
+        let enc_tomb = encode_stored_contact(&tomb);
+        let dec_tomb = decode_stored_contact(&enc_tomb).unwrap();
+        assert!(dec_tomb.deleted);
+        assert_eq!(dec_tomb.location_e6, None);
     }
 }

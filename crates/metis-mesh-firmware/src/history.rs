@@ -12,8 +12,15 @@ use alloc::vec::Vec;
 
 use embassy_time::Duration;
 use metis_mesh_core::battery::{compute_stats, graph_path, BatterySample, BatteryStats};
-use metis_mesh_core::records::{decode_battery, encode_battery};
-use metis_mesh_core::store::{SegmentedLog, StoreError};
+use metis_mesh_core::flash_kv::seq_is_newer;
+use metis_mesh_core::records::{
+    decode_battery, encode_battery, encode_stored_contact, encode_stored_message, StoredContact,
+    StoredMessage,
+};
+use metis_mesh_core::store::{
+    frame_record, parse_segment, scan_records, segment_header, BlobStore, SegmentedLog,
+    StoreError, FRAME_HEADER, SEG_HEADER,
+};
 
 use crate::sd::SdService;
 
@@ -59,5 +66,151 @@ pub fn summarize(samples: &[BatterySample]) -> HistorySummary {
         samples: samples.len(),
         stats: compute_stats(samples),
         graph: graph_path(samples, GRAPH_W, GRAPH_H),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Optional microSD archive mirroring for chat messages & contacts (when `save_to_sd` is enabled)
+// ---------------------------------------------------------------------------------------------
+
+const MSG_SEG_A: &str = "DATA/MSGSA.LOG";
+const MSG_SEG_B: &str = "DATA/MSGSB.LOG";
+const MSG_SEG_BYTES: usize = 256 * 1024;
+
+const CONTACT_SEG_A: &str = "DATA/CNTCA.LOG";
+const CONTACT_SEG_B: &str = "DATA/CNTCB.LOG";
+const CONTACT_SEG_BYTES: usize = 128 * 1024;
+
+/// Lightweight cursor for a two-file `SegmentedLog` on microSD.
+///
+/// Unlike `SegmentedLog`, this does not hold a borrow of `SdService` or keep all historical
+/// records in RAM. It scans the two segment files once on SD mount, then appends each new
+/// framed record in a single `append_file` call (~1 ms) to avoid SPI2 bus contention.
+pub struct SdAppendCursor {
+    names: [&'static str; 2],
+    max_segment_bytes: usize,
+    active: Option<(usize, u32, usize)>,
+    dirty: bool,
+    ready: bool,
+}
+
+impl SdAppendCursor {
+    pub const fn messages() -> Self {
+        Self {
+            names: [MSG_SEG_A, MSG_SEG_B],
+            max_segment_bytes: MSG_SEG_BYTES,
+            active: None,
+            dirty: false,
+            ready: false,
+        }
+    }
+
+    pub const fn contacts() -> Self {
+        Self {
+            names: [CONTACT_SEG_A, CONTACT_SEG_B],
+            max_segment_bytes: CONTACT_SEG_BYTES,
+            active: None,
+            dirty: false,
+            ready: false,
+        }
+    }
+
+    /// Resets cursor state when the microSD card is removed.
+    pub fn reset(&mut self) {
+        self.active = None;
+        self.dirty = false;
+        self.ready = false;
+    }
+
+    /// Inspects both segment files on a newly mounted card so future appends continue cleanly
+    /// (or rotate immediately if the newest segment ended with a torn tail).
+    pub fn sync_mount(&mut self, sd: &mut SdService<'_, '_>) -> Result<usize, StoreError> {
+        self.reset();
+        let mut best: Option<(usize, u32, usize, bool)> = None;
+        let mut total_records = 0usize;
+        for idx in 0..2usize {
+            let Some(bytes) = sd.read(self.names[idx])? else {
+                continue;
+            };
+            let Some((gen, body)) = parse_segment(&bytes) else {
+                continue;
+            };
+            let scan = scan_records(body);
+            total_records += scan.records.len();
+            let valid_len = SEG_HEADER + (body.len() - scan.discarded_bytes);
+            let torn = scan.discarded_bytes > 0;
+            let newer = best.map_or(true, |(_, g, _, _)| seq_is_newer(gen, g));
+            if newer {
+                best = Some((idx, gen, valid_len, torn));
+            }
+        }
+        match best {
+            Some((idx, gen, len, false)) => {
+                self.active = Some((idx, gen, len));
+                self.dirty = false;
+            }
+            Some((idx, gen, len, true)) => {
+                self.active = Some((idx, gen, len));
+                self.dirty = true;
+            }
+            None => {
+                self.active = None;
+                self.dirty = false;
+            }
+        }
+        self.ready = true;
+        Ok(total_records)
+    }
+
+    fn append_payload(
+        &mut self,
+        sd: &mut SdService<'_, '_>,
+        payload: &[u8],
+    ) -> Result<(), StoreError> {
+        if !self.ready {
+            let _ = self.sync_mount(sd)?;
+        }
+        let mut frame = Vec::with_capacity(FRAME_HEADER + payload.len());
+        frame_record(payload, &mut frame);
+
+        let needs_rotate = match self.active {
+            None => true,
+            Some((_, _, len)) => self.dirty || len + frame.len() > self.max_segment_bytes,
+        };
+        if needs_rotate {
+            let (next_idx, next_gen) = match self.active {
+                Some((idx, gen, _)) => (1 - idx, gen.wrapping_add(1)),
+                None => (0, 1),
+            };
+            sd.write(self.names[next_idx], &segment_header(next_gen))?;
+            self.active = Some((next_idx, next_gen, SEG_HEADER));
+            self.dirty = false;
+        }
+
+        let (idx, _, _) = self.active.ok_or(StoreError::Io)?;
+        if let Err(e) = sd.append(self.names[idx], &frame) {
+            self.dirty = true;
+            return Err(e);
+        }
+        if let Some((_, _, len)) = self.active.as_mut() {
+            *len += frame.len();
+        }
+        Ok(())
+    }
+
+    pub fn append_message(
+        &mut self,
+        sd: &mut SdService<'_, '_>,
+        msg: &StoredMessage,
+    ) -> Result<(), StoreError> {
+        self.append_payload(sd, &encode_stored_message(msg))
+    }
+
+    pub fn append_contact(
+        &mut self,
+        sd: &mut SdService<'_, '_>,
+        contact: &StoredContact,
+    ) -> Result<(), StoreError> {
+        self.append_payload(sd, &encode_stored_contact(contact))
     }
 }

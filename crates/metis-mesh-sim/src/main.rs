@@ -425,12 +425,16 @@ fn to_msg_item(m: &ChatMessage, saved_contacts: &[Contact], use_24h: bool) -> Me
         (m.body.clone(), false)
     };
 
+    let split = metis_mesh_core::emoji::split_emoji_keys(&display_body);
+    let emoji_items: Vec<slint::Image> = Vec::new();
+
     MessageItem {
         id: m.id as i32,
         sender_name: SharedString::from(m.sender_name.as_str()),
         avatar: SharedString::from(avatar_glyph(&m.sender_name)),
         accent: rgb_to_color(accent_rgb(m.sender_node_id)),
-        body: SharedString::from(display_body.as_str()),
+        body: SharedString::from(split.text.as_str()),
+        emoji_images: ModelRc::new(VecModel::from(emoji_items)),
         timestamp: SharedString::from(format_bubble_timestamp(&m.timestamp, use_24h)),
         status: SharedString::from(m.status.as_str()),
         hops: m.hops as i32,

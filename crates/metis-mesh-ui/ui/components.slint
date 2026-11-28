@@ -162,9 +162,9 @@ export component ToastOverlay inherits Rectangle {
     callback dismiss();
 
     x: 8px;
-    y: root.visible-toast ? 6px : -58px;
+    y: root.visible-toast ? 6px : -64px;
     width: 304px;
-    height: 48px;
+    height: 54px;
     border-radius: 10px;
     background: Theme.drawer-bg;
     border-width: 1.5px;
@@ -176,6 +176,12 @@ export component ToastOverlay inherits Rectangle {
 
     animate y { duration: 220ms; easing: ease-out; }
     animate opacity { duration: 180ms; }
+
+    Timer {
+        interval: 3000ms;
+        running: root.visible-toast;
+        triggered => { root.dismiss(); }
+    }
 
     TouchArea { clicked => { root.dismiss(); } }
 

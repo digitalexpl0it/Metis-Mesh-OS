@@ -341,6 +341,7 @@ struct Inner {
     // Signed raw ticks accumulated this frame from rolls that could not move focus.
     // Each tick reveals content in the roll's direction: roll Left/Up are positive.
     scroll_ticks: (i32, i32),
+    scroll_speed_scale: f32,
     mom_x: Momentum,
     mom_y: Momentum,
 }
@@ -554,11 +555,20 @@ impl FocusController {
     pub fn flush_pointer(&self, window: &slint::Window) {
         let (press, release, scroll) = {
             let mut state = self.inner.borrow_mut();
-            let scroll = state.take_scroll_frame().map(|delta| {
-                // Scroll at the focused target so the Flickable holding it receives the
-                // wheel; with no focus, at the middle of the app viewport.
-                let anchor = state.model.focused_center().unwrap_or(SCREEN_CENTER);
-                (anchor, delta)
+            let scroll = state.take_scroll_frame().map(|(dx, dy)| {
+                // Scroll at the focused target when it lies inside the scrollable content area;
+                // if focus is in the top bar/header (< 52px) or bottom dock/composer (> 195px),
+                // anchor at SCREEN_CENTER so the active Flickable in Settings or Chat/DM scrolls.
+                let anchor = match state.model.focused_center() {
+                    Some((x, y)) if (52.0..=195.0).contains(&y) => (x, y),
+                    _ => SCREEN_CENTER,
+                };
+                let scale = if state.scroll_speed_scale <= 0.0 {
+                    1.5
+                } else {
+                    state.scroll_speed_scale
+                };
+                (anchor, (dx * scale, dy * scale))
             });
             (state.pending_press.take(), state.pending_release.take(), scroll)
         };
@@ -582,6 +592,18 @@ impl FocusController {
                 delta_y,
             });
         }
+    }
+
+    /// Sets the trackball scroll speed multiplier from the Settings level (`1..=5`).
+    pub fn set_scroll_speed(&self, level: u8) {
+        let scale = match level {
+            1 => 0.75,
+            2 => 1.0,
+            3 => 1.5,
+            4 => 2.1,
+            _ => 2.8,
+        };
+        self.inner.borrow_mut().scroll_speed_scale = scale;
     }
 
     /// Clears the current focus and hides the ring (e.g. when the user switches to touch).

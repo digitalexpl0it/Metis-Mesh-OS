@@ -72,6 +72,14 @@ pub fn read_settings(ui: &MetisMeshWindow, kb_backlight: KeyboardBacklightMode) 
         show_channels_card: ui.get_show_channels_card(),
         show_dms_card: ui.get_show_dms_card(),
         show_mentions_card: ui.get_show_mentions_card(),
+        trackball_scroll_speed: ui.get_trackball_scroll_speed().clamp(1, 5) as u8,
+        lora_preset: ui.get_lora_preset().to_string(),
+        freq_mhz: ui.get_freq_mhz().to_string(),
+        bw_khz: ui.get_bw_khz().to_string(),
+        sf_val: ui.get_sf_val().to_string(),
+        cr_val: ui.get_cr_val().to_string(),
+        tx_dbm_str: ui.get_tx_dbm_str().to_string(),
+        lora_preset_locked: ui.get_lora_preset_locked(),
     }
 }
 
@@ -126,4 +134,12 @@ pub fn apply_settings(ui: &MetisMeshWindow, s: &Settings) {
     ui.set_show_channels_card(s.show_channels_card);
     ui.set_show_dms_card(s.show_dms_card);
     ui.set_show_mentions_card(s.show_mentions_card);
+    ui.set_trackball_scroll_speed(i32::from(s.trackball_scroll_speed.clamp(1, 5)));
+    ui.set_lora_preset(SharedString::from(s.lora_preset.as_str()));
+    ui.set_freq_mhz(SharedString::from(s.freq_mhz.as_str()));
+    ui.set_bw_khz(SharedString::from(s.bw_khz.as_str()));
+    ui.set_sf_val(SharedString::from(s.sf_val.as_str()));
+    ui.set_cr_val(SharedString::from(s.cr_val.as_str()));
+    ui.set_tx_dbm_str(SharedString::from(s.tx_dbm_str.as_str()));
+    ui.set_lora_preset_locked(s.lora_preset_locked);
 }

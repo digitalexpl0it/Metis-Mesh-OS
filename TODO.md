@@ -50,3 +50,9 @@
 - [ ] MIA-M10Q / L76K GNSS NMEA parser & Offline City Locator (`cities.bin`)
 - [ ] Wi-Fi Transfer local HTTP server & NVS-preserving HTTP OTA
 - [ ] 80 MHz / 240 MHz clock scaling, light sleep, and SX1262 duty-cycle RX
+
+## Phase 7: Metis Market (SD-Card App & Pack Store)
+- [ ] **Market App** to browse, install, update, and remove add-on apps and asset packs (including the full WADAMESH-compatible `emoji.pack` ~1,350-emoji Noto pack).
+  - **microSD required:** All installed apps and packs live on the microSD card (e.g. `APPS/`, `EMOJI/EMOJI.PACK`); if no microSD card is mounted, Market shows a clear "microSD card required" notice and disables installs.
+  - **Wi-Fi + GitHub catalog:** Uses Wi-Fi to fetch a JSON catalog manifest and signed/checksummed app & pack bundles directly from our GitHub repository so new apps and packs can be published and installed over-the-air without reflashing firmware.
+

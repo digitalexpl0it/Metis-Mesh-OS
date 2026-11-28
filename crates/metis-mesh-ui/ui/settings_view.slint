@@ -59,6 +59,7 @@ export component SettingsView inherits Rectangle {
     in-out property <bool> sound-mention: true;
     in-out property <bool> sound-dm: true;
     in-out property <bool> kb-key-click: false;
+    in-out property <int> trackball-scroll-speed: 3; // 1=Slow .. 5=Max
     in-out property <string> language: "English (US)";
     property <bool> lang-picker-open: false;
     in-out property <bool> gnss-time-sync: true;
@@ -79,6 +80,8 @@ export component SettingsView inherits Rectangle {
     in-out property <int> auto-delete-days: 30; // 0=Off, 7, 14, 30, 60, 90
     // Radio & Mesh Settings
     in-out property <string> lora-preset: "USA/Canada (Rec)";
+    in-out property <bool> lora-preset-locked: false;
+    callback gps-detect-preset();
     in-out property <string> freq-mhz: "910.525";
     in-out property <string> bw-khz: "62.5";
     in-out property <string> sf-val: "7";
@@ -1661,6 +1664,42 @@ export component SettingsView inherits Rectangle {
                         pill-on-color: Theme.accent;
                         toggled => { root.kb-key-click = !root.kb-key-click; }
                     }
+
+                    // Trackball Scroll Speed (1..=5, persisted in internal flash)
+                    Rectangle {
+                        border-radius: 7px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        VerticalLayout {
+                            padding: 8px; spacing: 5px;
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text { text: "Trackball Scroll Speed"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
+                                Text {
+                                    text: root.trackball-scroll-speed == 1 ? "Slow" :
+                                          root.trackball-scroll-speed == 2 ? "Normal" :
+                                          root.trackball-scroll-speed == 3 ? "Fast" :
+                                          root.trackball-scroll-speed == 4 ? "Faster" : "Max";
+                                    color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center;
+                                }
+                            }
+                            HorizontalLayout {
+                                height: 28px; spacing: 4px;
+                                for lvl in [1, 2, 3, 4, 5] : Rectangle {
+                                    horizontal-stretch: 1; border-radius: 5px;
+                                    background: root.trackball-scroll-speed == lvl ? Theme.accent-soft : Theme.bg-mid;
+                                    border-width: 1px;
+                                    border-color: root.trackball-scroll-speed == lvl ? Theme.accent : Theme.card-border;
+                                    TouchArea { clicked => { root.trackball-scroll-speed = lvl; } }
+                                    Text {
+                                        text: lvl + "×";
+                                        color: root.trackball-scroll-speed == lvl ? Theme.accent : Theme.text-secondary;
+                                        font-size: 10.5px * Theme.font-scale; font-weight: 700;
+                                        horizontal-alignment: center; vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // =============================================================
@@ -2268,6 +2307,24 @@ export component SettingsView inherits Rectangle {
                         spacing: 4px;
                         alignment: start;
 
+                        // One-tap GPS auto-detect button
+                        Rectangle {
+                            height: 28px; border-radius: 6px;
+                            background: Theme.accent-soft;
+                            border-width: 1px; border-color: Theme.accent;
+                            TouchArea {
+                                clicked => {
+                                    root.preset-open = false;
+                                    root.gps-detect-preset();
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 8px; alignment: space-between;
+                                Text { text: "✦ Auto-Detect via GPS"; color: Theme.accent; font-size: 11px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
+                                Text { text: "Detect ›"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; vertical-alignment: center; }
+                            }
+                        }
+
                         for p in [
                             { name: "USA/Canada (Rec)", freq: "910.525", bw: "62.5", sf: "7", cr: "5", tx: "22" },
                             { name: "SoCal (927.875)", freq: "927.875", bw: "62.5", sf: "7", cr: "5", tx: "22" },
@@ -2299,6 +2356,7 @@ export component SettingsView inherits Rectangle {
                                     root.sf-val = p.sf;
                                     root.cr-val = p.cr;
                                     root.tx-dbm-str = p.tx;
+                                    root.lora-preset-locked = true;
                                     root.preset-open = false;
                                 }
                             }

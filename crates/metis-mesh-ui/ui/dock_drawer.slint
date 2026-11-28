@@ -229,7 +229,7 @@ export component FullAppDrawer inherits Rectangle {
 
         // Header: All Apps + Pin mode toggle + Close
         Rectangle {
-            height: 22px;
+            height: 26px;
             TouchArea {
                 property <length> press-y: 0px;
                 pointer-event(ev) => {
@@ -255,15 +255,15 @@ export component FullAppDrawer inherits Rectangle {
                 }
 
                 HorizontalLayout {
-                    spacing: 6px;
+                    spacing: 8px;
                     alignment: end;
 
                     // Pin / Done toggle pill
                     Rectangle {
-                        width: root.pin-mode ? 42px : 52px;
-                        height: 18px;
+                        width: root.pin-mode ? 56px : 68px;
+                        height: 22px;
                         y: 2px;
-                        border-radius: 5px;
+                        border-radius: 6px;
                         background: root.pin-mode ? Theme.accent : Theme.card-bg;
                         border-width: 1px;
                         border-color: root.pin-mode ? Theme.accent : Theme.card-border;
@@ -274,7 +274,7 @@ export component FullAppDrawer inherits Rectangle {
                         Text {
                             text: root.pin-mode ? "Done" : "★ Pin";
                             color: root.pin-mode ? #090e18 : Theme.text-secondary;
-                            font-size: 12px * Theme.font-scale;
+                            font-size: 11px * Theme.font-scale;
                             font-weight: 700;
                             horizontal-alignment: center;
                             vertical-alignment: center;
@@ -283,10 +283,10 @@ export component FullAppDrawer inherits Rectangle {
 
                     // Close button
                     Rectangle {
-                        width: 44px;
-                        height: 18px;
+                        width: 66px;
+                        height: 22px;
                         y: 2px;
-                        border-radius: 5px;
+                        border-radius: 6px;
                         background: Theme.card-bg;
                         border-width: 1px;
                         border-color: Theme.card-border;
@@ -299,8 +299,8 @@ export component FullAppDrawer inherits Rectangle {
                         FocusTarget { width: parent.width; height: parent.height; screen-id: "drawer"; target-id: "drawer-close"; }
                         Text {
                             text: "Close ▼";
-                            color: Theme.text-muted;
-                            font-size: 11.5px * Theme.font-scale;
+                            color: Theme.text-secondary;
+                            font-size: 11px * Theme.font-scale;
                             font-weight: 600;
                             horizontal-alignment: center;
                             vertical-alignment: center;

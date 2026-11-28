@@ -112,7 +112,7 @@ impl DualSlot {
 }
 
 /// Sequence comparison that tolerates `u32` wrap-around (serial-number arithmetic).
-pub(crate) fn seq_is_newer(a: u32, b: u32) -> bool {
+pub fn seq_is_newer(a: u32, b: u32) -> bool {
     a.wrapping_sub(b) != 0 && a.wrapping_sub(b) < 0x8000_0000
 }
 

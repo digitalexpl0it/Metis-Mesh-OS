@@ -4,13 +4,20 @@
 //! OTA slot table the bootloader reads. The bulk data (chat history, battery log, backups)
 //! lives on the microSD card instead.
 
+use alloc::vec::Vec;
 use embedded_storage::nor_flash::{NorFlash, ReadNorFlash};
 use esp_println::println;
 use esp_storage::{FlashStorage, FlashStorageError};
 use metis_mesh_core::flash_kv::{DualSlot, FlashIo, KvError};
+use metis_mesh_core::flash_log::FlashRingLog;
+use metis_mesh_core::identity::{IdentityError, NodeIdentity};
 use metis_mesh_core::ota::{
     encode_entry, parse_entry, select_boot, BootChoice, BootRecord, BootRecordError, OtaEntry,
     OTA_ENTRY_LEN,
+};
+use metis_mesh_core::records::{
+    decode_stored_contact, decode_stored_message, encode_stored_contact, encode_stored_message,
+    StoredContact, StoredMessage,
 };
 use metis_mesh_core::settings::{Settings, SettingsError};
 
@@ -23,6 +30,8 @@ pub const KV_SIZE: u32 = 0x40000;
 const SETTINGS_SLOT: DualSlot = DualSlot::new(KV_OFFSET);
 /// Firmware install boot record (pending trial, attempts, notice). Second pair in `kv`.
 const BOOT_RECORD_SLOT: DualSlot = DualSlot::new(KV_OFFSET + 2 * FlashStorage::SECTOR_SIZE);
+/// Persistent Ed25519 node identity keypair. Third pair in `kv`.
+const IDENTITY_SLOT: DualSlot = DualSlot::new(KV_OFFSET + 4 * FlashStorage::SECTOR_SIZE);
 
 /// Absolute offset of the `otadata` partition (two 4 KiB sectors). Must match `partitions.csv`.
 pub const OTADATA_OFFSET: u32 = 0x9000;
@@ -31,9 +40,9 @@ pub const OTADATA_SECTOR: u32 = 0x1000;
 /// Absolute offsets of the two app slots. Must match `partitions.csv`.
 pub const OTA_SLOT_OFFSETS: [u32; 2] = [0x60000, 0x560000];
 
-// The settings pair and the boot-record pair must both fit inside the kv partition, and the
+// The settings, boot-record, and identity pairs must all fit inside the kv partition, and the
 // otadata partition must start on a sector boundary.
-const _: () = assert!(KV_SIZE >= 4 * FlashStorage::SECTOR_SIZE);
+const _: () = assert!(KV_SIZE >= 6 * FlashStorage::SECTOR_SIZE);
 const _: () = assert!(OTADATA_OFFSET % FlashStorage::SECTOR_SIZE == 0);
 
 /// Adapts `esp-storage` (absolute offsets, 4-byte writes, 4 KiB erase) to [`FlashIo`].
@@ -199,4 +208,250 @@ pub fn save_boot_record(
     record: &BootRecord,
 ) -> Result<(), KvError<FlashStorageError>> {
     BOOT_RECORD_SLOT.save(flash, &record.encode()).map(|_seq| ())
+}
+
+/// Loads the node's persistent Ed25519 identity from internal flash, or returns `None` on
+/// first boot / damaged record so the caller can generate and save a fresh one.
+pub fn load_identity(flash: &mut InternalFlash) -> Option<NodeIdentity> {
+    match IDENTITY_SLOT.load(flash) {
+        Ok(Some(bytes)) => match NodeIdentity::decode(&bytes) {
+            Ok(id) => Some(id),
+            Err(IdentityError::TooNew(v)) => {
+                println!("identity: record from newer image v{v}");
+                None
+            }
+            Err(e) => {
+                println!("identity: stored record rejected ({e:?}), regenerating");
+                None
+            }
+        },
+        Ok(None) => None,
+        Err(e) => {
+            println!("identity: flash read failed ({e:?})");
+            None
+        }
+    }
+}
+
+pub fn save_identity(
+    flash: &mut InternalFlash,
+    id: &NodeIdentity,
+) -> Result<(), KvError<FlashStorageError>> {
+    IDENTITY_SLOT.save(flash, &id.encode()).map(|_seq| ())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Internal `storage` partition (0xA60000, 5.625 MiB): wear-leveled message & contact ring logs
+// ---------------------------------------------------------------------------------------------
+
+/// Absolute flash offset of the `storage` partition. Must match `partitions.csv`.
+pub const STORAGE_OFFSET: u32 = 0xA60000;
+/// Size of the `storage` partition (5.625 MiB = 1440 sectors). Must match `partitions.csv`.
+pub const STORAGE_SIZE: u32 = 0x5A0000;
+
+/// Messages ring: 64 × 4 KiB = 256 KiB (~2,000+ chat messages, 64× wear leveling).
+const MSG_LOG_SECTORS: u32 = 64;
+const MSG_LOG_OFFSET: u32 = STORAGE_OFFSET;
+
+/// Contacts ring: 32 × 4 KiB = 128 KiB (append-only upserts + tombstones + look-ahead GC).
+const CONTACT_LOG_SECTORS: u32 = 32;
+const CONTACT_LOG_OFFSET: u32 = MSG_LOG_OFFSET + MSG_LOG_SECTORS * FlashStorage::SECTOR_SIZE;
+
+const _: () = assert!(
+    (MSG_LOG_SECTORS + CONTACT_LOG_SECTORS) * FlashStorage::SECTOR_SIZE <= STORAGE_SIZE
+);
+
+/// Power-cut-safe, wear-leveled chat message store backed by internal NOR flash.
+pub struct MessageStore {
+    log: FlashRingLog,
+}
+
+impl MessageStore {
+    pub const fn new() -> Self {
+        Self {
+            log: FlashRingLog::new(MSG_LOG_OFFSET, MSG_LOG_SECTORS),
+        }
+    }
+
+    /// Scans internal flash at boot and returns up to the newest `max_keep` messages in
+    /// chronological order (oldest first). Never panics: corrupt records are skipped.
+    pub fn load(&mut self, flash: &mut InternalFlash, max_keep: usize) -> Vec<StoredMessage> {
+        let mut msgs: Vec<StoredMessage> = Vec::new();
+        match self.log.scan(flash, |_sec, payload| {
+            if let Ok(m) = decode_stored_message(payload) {
+                if max_keep > 0 && msgs.len() >= max_keep {
+                    msgs.remove(0);
+                }
+                msgs.push(m);
+            }
+        }) {
+            Ok(report) => {
+                println!(
+                    "storage: restored {} messages ({} total records across {} sectors, {} torn)",
+                    msgs.len(),
+                    report.records,
+                    report.valid_sectors,
+                    report.torn_sectors
+                );
+            }
+            Err(e) => {
+                println!("storage: message ring scan failed ({e:?}); starting empty");
+                msgs.clear();
+            }
+        }
+        msgs
+    }
+
+    /// Appends one message durably to internal flash (single 4-byte-aligned write in place;
+    /// erases a sector only once every ~35 messages).
+    pub fn append(
+        &mut self,
+        flash: &mut InternalFlash,
+        msg: &StoredMessage,
+    ) -> Result<(), KvError<FlashStorageError>> {
+        let encoded = encode_stored_message(msg);
+        let res = self.log.append(flash, &encoded);
+        if let Err(ref e) = res {
+            println!("storage: message append failed ({e:?})");
+        }
+        res.map(|_| ())
+    }
+
+    /// Erases all persisted messages in internal flash.
+    pub fn clear(
+        &mut self,
+        flash: &mut InternalFlash,
+    ) -> Result<(), KvError<FlashStorageError>> {
+        let res = self.log.clear(flash);
+        if let Err(ref e) = res {
+            println!("storage: message ring clear failed ({e:?})");
+        }
+        res
+    }
+}
+
+/// Power-cut-safe, wear-leveled contact store backed by internal NOR flash.
+///
+/// Tracks which flash sector holds the newest record for each live contact so that before
+/// wrap-around ever erases a sector, every live contact in the next victim sector is safely
+/// copied forward into the freshly opened sector first. Favorites and long-unheard saved
+/// contacts are never evicted by noisy repeater adverts.
+pub struct ContactStore {
+    log: FlashRingLog,
+    live: Vec<(StoredContact, u32)>,
+}
+
+impl ContactStore {
+    pub const fn new() -> Self {
+        Self {
+            log: FlashRingLog::new(CONTACT_LOG_OFFSET, CONTACT_LOG_SECTORS),
+            live: Vec::new(),
+        }
+    }
+
+    /// Replays the contact ring oldest-to-newest, applying upserts and delete tombstones,
+    /// and returns up to `max_contacts` live contacts.
+    pub fn load(&mut self, flash: &mut InternalFlash, max_contacts: usize) -> Vec<StoredContact> {
+        self.live.clear();
+        match self.log.scan(flash, |sec, payload| {
+            if let Ok(c) = decode_stored_contact(payload) {
+                if c.deleted {
+                    self.live.retain(|(k, _)| k.public_key != c.public_key);
+                } else if let Some(slot) = self
+                    .live
+                    .iter_mut()
+                    .find(|(k, _)| k.public_key == c.public_key)
+                {
+                    *slot = (c, sec);
+                } else if self.live.len() < max_contacts {
+                    self.live.push((c, sec));
+                }
+            }
+        }) {
+            Ok(report) => {
+                println!(
+                    "storage: restored {} contacts ({} log records across {} sectors, {} torn)",
+                    self.live.len(),
+                    report.records,
+                    report.valid_sectors,
+                    report.torn_sectors
+                );
+            }
+            Err(e) => {
+                println!("storage: contact ring scan failed ({e:?}); starting empty");
+                self.live.clear();
+            }
+        }
+        self.live.iter().map(|(c, _)| c.clone()).collect()
+    }
+
+    /// Rotates if needed and performs power-cut-safe look-ahead migration of any live
+    /// contacts residing in the sector that would be erased on the *next* rotation.
+    fn prepare_for_write(
+        &mut self,
+        flash: &mut InternalFlash,
+        payload_len: usize,
+    ) -> Result<(), KvError<FlashStorageError>> {
+        if self.log.will_rotate(payload_len) {
+            let (_new_sec, lookahead_victim) = self.log.rotate_sector(flash)?;
+            // Copy every live contact still anchored in `lookahead_victim` into `new_sec`.
+            // Since all of them originally fit in one 4 KiB sector, they fit in `new_sec`
+            // without touching `lookahead_victim`.
+            for (contact, sector) in self.live.iter_mut() {
+                if *sector == lookahead_victim {
+                    let bytes = encode_stored_contact(contact);
+                    let moved_to = self.log.append_in_place(flash, &bytes)?;
+                    *sector = moved_to;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Durably upserts a contact (keyed by 32-byte Ed25519 public key).
+    pub fn upsert(
+        &mut self,
+        flash: &mut InternalFlash,
+        contact: &StoredContact,
+    ) -> Result<(), KvError<FlashStorageError>> {
+        let encoded = encode_stored_contact(contact);
+        self.prepare_for_write(flash, encoded.len())?;
+        let sec = self.log.append(flash, &encoded)?;
+        if let Some(slot) = self
+            .live
+            .iter_mut()
+            .find(|(k, _)| k.public_key == contact.public_key)
+        {
+            *slot = (contact.clone(), sec);
+        } else {
+            self.live.push((contact.clone(), sec));
+        }
+        Ok(())
+    }
+
+    /// Durably deletes a contact by appending a power-cut-safe tombstone record.
+    pub fn delete(
+        &mut self,
+        flash: &mut InternalFlash,
+        public_key: [u8; 32],
+    ) -> Result<(), KvError<FlashStorageError>> {
+        let tombstone = StoredContact {
+            public_key,
+            name: alloc::string::String::new(),
+            role: 0,
+            favorite: false,
+            saved: false,
+            deleted: true,
+            rssi_dbm: 0,
+            snr_x10: 0,
+            hops: 0,
+            last_seen_ts: 0,
+            location_e6: None,
+        };
+        let encoded = encode_stored_contact(&tombstone);
+        self.prepare_for_write(flash, encoded.len())?;
+        self.log.append(flash, &encoded)?;
+        self.live.retain(|(k, _)| k.public_key != public_key);
+        Ok(())
+    }
 }

@@ -42,6 +42,12 @@ export struct MessageItem {
     gps-lat: float,
     gps-lon: float,
     reaction: string,
+    emoji-images: [image],
+}
+
+export struct EmojiPickerEntry {
+    ch: string,
+    icon: image,
 }
 
 export struct ContactItem {

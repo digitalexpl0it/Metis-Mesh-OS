@@ -19,6 +19,17 @@ pub const fn accent_rgb(node_id: u32) -> u32 {
     AVATAR_PALETTE[(node_id as usize) & 7]
 }
 
+/// Deterministic RGB accent color hashed from a sender/channel name so every user
+/// gets a distinct, consistent avatar and bubble accent color.
+pub fn accent_rgb_for_name(name: &str) -> u32 {
+    let mut h: u32 = 2166136261;
+    for b in name.bytes() {
+        h ^= u32::from(b);
+        h = h.wrapping_mul(16777619);
+    }
+    accent_rgb(h)
+}
+
 /// Extract the first emoji-like codepoint (or fallback first uppercase ASCII letter)
 /// from a sender/node display name. Pure `no_std`, zero regex overhead.
 pub fn avatar_glyph(name: &str) -> String {

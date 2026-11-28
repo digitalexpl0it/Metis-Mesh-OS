@@ -320,6 +320,37 @@ impl<'b, 'a> SdService<'b, 'a> {
         })
     }
 
+    /// Locates and loads a WADAMESH-compatible `emoji.pack` from `/emoji/` or `/` on the
+    /// microSD card (matching FAT32 8.3 aliases such as `EMOJI~1.PAC`, `EMOJI.PAC`, `EMOJI.PCK`).
+    pub fn load_emoji_pack(&mut self) -> Option<Vec<u8>> {
+        let max_bytes = metis_mesh_core::emoji_pack::MAX_PACK_BYTES as u32;
+        for dir in ["EMOJI", ""] {
+            let Ok(files) = self.list_dir(dir) else {
+                continue;
+            };
+            for f in files {
+                if f.size < 32 || f.size > max_bytes {
+                    continue;
+                }
+                let upper = f.name.to_ascii_uppercase();
+                let is_pack = upper.starts_with("EMOJI")
+                    && (upper.ends_with(".PAC") || upper.ends_with(".PCK"));
+                if !is_pack {
+                    continue;
+                }
+                let path = if dir.is_empty() {
+                    f.name.clone()
+                } else {
+                    format!("{}/{}", dir, f.name)
+                };
+                if let Ok(Some(bytes)) = self.read_file(&path) {
+                    return Some(bytes);
+                }
+            }
+        }
+        None
+    }
+
     /// Deletes a file. Missing files are not an error.
     pub fn remove_file(&mut self, path: &str) -> Result<(), SdError> {
         let (dirs, name) = split_path(path)?;

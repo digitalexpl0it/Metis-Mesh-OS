@@ -80,6 +80,16 @@ pub struct Settings {
     pub show_channels_card: bool,
     pub show_dms_card: bool,
     pub show_mentions_card: bool,
+    /// Trackball scroll speed level (`1..=5`, default `3` = 1.5x).
+    pub trackball_scroll_speed: u8,
+    pub lora_preset: String,
+    pub freq_mhz: String,
+    pub bw_khz: String,
+    pub sf_val: String,
+    pub cr_val: String,
+    pub tx_dbm_str: String,
+    /// `true` once a LoRa preset has been auto-detected via GPS or manually chosen by the user.
+    pub lora_preset_locked: bool,
 }
 
 impl Default for Settings {
@@ -133,6 +143,14 @@ impl Default for Settings {
             show_channels_card: true,
             show_dms_card: true,
             show_mentions_card: true,
+            trackball_scroll_speed: 3,
+            lora_preset: String::from("USA/Canada (Rec)"),
+            freq_mhz: String::from("910.525"),
+            bw_khz: String::from("62.5"),
+            sf_val: String::from("7"),
+            cr_val: String::from("5"),
+            tx_dbm_str: String::from("22"),
+            lora_preset_locked: false,
         }
     }
 }
@@ -248,6 +266,14 @@ mod tag {
     pub const SHOW_CHANNELS_CARD: u8 = 40;
     pub const SHOW_DMS_CARD: u8 = 41;
     pub const SHOW_MENTIONS_CARD: u8 = 42;
+    pub const TRACKBALL_SCROLL_SPEED: u8 = 43;
+    pub const LORA_PRESET: u8 = 44;
+    pub const FREQ_MHZ: u8 = 45;
+    pub const BW_KHZ: u8 = 46;
+    pub const SF_VAL: u8 = 47;
+    pub const CR_VAL: u8 = 48;
+    pub const TX_DBM_STR: u8 = 49;
+    pub const LORA_PRESET_LOCKED: u8 = 50;
 }
 
 impl Settings {
@@ -300,6 +326,14 @@ impl Settings {
         put_bool(&mut out, tag::SHOW_CHANNELS_CARD, self.show_channels_card);
         put_bool(&mut out, tag::SHOW_DMS_CARD, self.show_dms_card);
         put_bool(&mut out, tag::SHOW_MENTIONS_CARD, self.show_mentions_card);
+        put_u8(&mut out, tag::TRACKBALL_SCROLL_SPEED, self.trackball_scroll_speed.clamp(1, 5));
+        put_str(&mut out, tag::LORA_PRESET, &self.lora_preset, MAX_TIMEZONE);
+        put_str(&mut out, tag::FREQ_MHZ, &self.freq_mhz, MAX_HISTORY);
+        put_str(&mut out, tag::BW_KHZ, &self.bw_khz, MAX_HISTORY);
+        put_str(&mut out, tag::SF_VAL, &self.sf_val, MAX_HISTORY);
+        put_str(&mut out, tag::CR_VAL, &self.cr_val, MAX_HISTORY);
+        put_str(&mut out, tag::TX_DBM_STR, &self.tx_dbm_str, MAX_HISTORY);
+        put_bool(&mut out, tag::LORA_PRESET_LOCKED, self.lora_preset_locked);
 
         let crc = crc32(&out);
         out.extend_from_slice(&crc.to_le_bytes());
@@ -416,6 +450,20 @@ impl Settings {
             tag::SHOW_CHANNELS_CARD => set_bool(&mut self.show_channels_card, v),
             tag::SHOW_DMS_CARD => set_bool(&mut self.show_dms_card, v),
             tag::SHOW_MENTIONS_CARD => set_bool(&mut self.show_mentions_card, v),
+            tag::TRACKBALL_SCROLL_SPEED => {
+                if let Some(b) = one_byte(v) {
+                    if (1..=5).contains(&b) {
+                        self.trackball_scroll_speed = b;
+                    }
+                }
+            }
+            tag::LORA_PRESET => set_str(&mut self.lora_preset, v, MAX_TIMEZONE),
+            tag::FREQ_MHZ => set_str(&mut self.freq_mhz, v, MAX_HISTORY),
+            tag::BW_KHZ => set_str(&mut self.bw_khz, v, MAX_HISTORY),
+            tag::SF_VAL => set_str(&mut self.sf_val, v, MAX_HISTORY),
+            tag::CR_VAL => set_str(&mut self.cr_val, v, MAX_HISTORY),
+            tag::TX_DBM_STR => set_str(&mut self.tx_dbm_str, v, MAX_HISTORY),
+            tag::LORA_PRESET_LOCKED => set_bool(&mut self.lora_preset_locked, v),
             _ => {} // Unknown tag from a newer image: skip.
         }
     }
