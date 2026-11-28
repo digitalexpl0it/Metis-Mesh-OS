@@ -286,8 +286,8 @@ export component SdFilesView inherits Rectangle {
 
                 // Auto-updating Quick Folders: follow sd-mounted and save-to-sd live
                 HorizontalLayout {
-                    height: 36px;
-                    spacing: 5px;
+                    height: 50px;
+                    spacing: 6px;
                     Rectangle {
                         horizontal-stretch: 1; preferred-width: 0px; clip: true;
                         border-radius: 7px; background: Theme.card-bg;
@@ -299,8 +299,8 @@ export component SdFilesView inherits Rectangle {
                             }
                         }
                         VerticalLayout {
-                            padding: 6px; alignment: center; spacing: 1px;
-                            Text { text: "💬 Metis Data"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
+                            padding: 8px; alignment: center; spacing: 2px;
+                            Text { text: "▤ Metis Data"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
                             Text { text: (root.sd-mounted && root.save-to-sd) ? "/sd/metis" : "/flash/metis"; color: Theme.accent; font-size: 10px * Theme.font-scale; overflow: elide; }
                         }
                     }
@@ -315,16 +315,16 @@ export component SdFilesView inherits Rectangle {
                             }
                         }
                         VerticalLayout {
-                            padding: 6px; alignment: center; spacing: 1px;
-                            Text { text: "📦 Backups"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
+                            padding: 8px; alignment: center; spacing: 2px;
+                            Text { text: "◈ Backups"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
                             Text { text: root.sd-mounted ? "/sd/backups" : "/flash/backups"; color: Theme.accent; font-size: 10px * Theme.font-scale; overflow: elide; }
                         }
                     }
                 }
 
                 if root.sd-mounted : HorizontalLayout {
-                    height: 36px;
-                    spacing: 5px;
+                    height: 50px;
+                    spacing: 6px;
                     Rectangle {
                         horizontal-stretch: 1; preferred-width: 0px; clip: true;
                         border-radius: 7px; background: Theme.card-bg;
@@ -336,8 +336,8 @@ export component SdFilesView inherits Rectangle {
                             }
                         }
                         VerticalLayout {
-                            padding: 6px; alignment: center; spacing: 1px;
-                            Text { text: "🗺 Maps"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
+                            padding: 8px; alignment: center; spacing: 2px;
+                            Text { text: "◎ Maps"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
                             Text { text: "/sd/maps"; color: Theme.accent; font-size: 10px * Theme.font-scale; overflow: elide; }
                         }
                     }
@@ -352,8 +352,8 @@ export component SdFilesView inherits Rectangle {
                             }
                         }
                         VerticalLayout {
-                            padding: 6px; alignment: center; spacing: 1px;
-                            Text { text: "🖼 Wallpapers"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
+                            padding: 8px; alignment: center; spacing: 2px;
+                            Text { text: "☀ Wallpapers"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
                             Text { text: "/sd/wallpapers"; color: Theme.accent; font-size: 10px * Theme.font-scale; overflow: elide; }
                         }
                     }
@@ -361,7 +361,7 @@ export component SdFilesView inherits Rectangle {
 
                 // Format SD Card button (visible whenever an SD card is present or unreadable)
                 if root.sd-mounted || root.sd-needs-format : Rectangle {
-                    height: 30px;
+                    height: 38px;
                     border-radius: 7px;
                     background: #2a0d16cc;
                     border-width: 1px;

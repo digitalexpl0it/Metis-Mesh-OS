@@ -915,6 +915,7 @@ fn restart() -> ! {
 }
 
 fn populate_app_shortcuts(ui: &MetisMeshWindow) {
+    const MAX_PINNED_APPS: usize = 8;
     let rgb = |hex: u32| {
         Color::from_rgb_u8(
             ((hex >> 16) & 0xFF) as u8,
@@ -922,7 +923,7 @@ fn populate_app_shortcuts(ui: &MetisMeshWindow) {
             (hex & 0xFF) as u8,
         )
     };
-    let all = alloc::vec![
+    let all = Rc::new(RefCell::new(alloc::vec![
         AppShortcut { id: "chat".into(), label: "Chat".into(), glyph: "✉".into(), accent: rgb(0x34D399), badge: 0, pinned: true },
         AppShortcut { id: "contacts".into(), label: "Contacts".into(), glyph: "☺".into(), accent: rgb(0xA78BFA), badge: 0, pinned: true },
         AppShortcut { id: "map".into(), label: "Map".into(), glyph: "◎".into(), accent: rgb(0xFBBF24), badge: 0, pinned: true },
@@ -937,11 +938,45 @@ fn populate_app_shortcuts(ui: &MetisMeshWindow) {
         AppShortcut { id: "transfer".into(), label: "Transfer".into(), glyph: "⇅".into(), accent: rgb(0x38BDF8), badge: 0, pinned: false },
         AppShortcut { id: "files".into(), label: "SD Files".into(), glyph: "▤".into(), accent: rgb(0xFBBF24), badge: 0, pinned: false },
         AppShortcut { id: "settings".into(), label: "Settings".into(), glyph: "⚙".into(), accent: rgb(0x94A3B8), badge: 0, pinned: true },
-    ];
-    let pinned: alloc::vec::Vec<AppShortcut> = all.iter().filter(|a| a.pinned).cloned().collect();
-    ui.set_pinned_count(pinned.len() as i32);
-    ui.set_pinned_apps(ModelRc::new(VecModel::from(pinned)));
-    ui.set_apps(ModelRc::new(VecModel::from(all)));
+    ]));
+
+    let sync = |ui: &MetisMeshWindow, apps: &[AppShortcut]| {
+        let pinned: alloc::vec::Vec<AppShortcut> = apps
+            .iter()
+            .filter(|a| a.pinned)
+            .take(MAX_PINNED_APPS)
+            .cloned()
+            .collect();
+        ui.set_pinned_count(pinned.len() as i32);
+        ui.set_pinned_apps(ModelRc::new(VecModel::from(pinned)));
+        ui.set_apps(ModelRc::new(VecModel::from(apps.to_vec())));
+    };
+
+    sync(ui, &all.borrow());
+
+    let ui_weak = ui.as_weak();
+    let all_cb = all.clone();
+    ui.on_toggle_pin_app(move |id| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let mut apps = all_cb.borrow_mut();
+        let current_pinned = apps.iter().filter(|a| a.pinned).count();
+        if let Some(app) = apps.iter_mut().find(|a| a.id == id) {
+            if app.pinned {
+                app.pinned = false;
+            } else if current_pinned < MAX_PINNED_APPS {
+                app.pinned = true;
+            }
+        }
+        let pinned: alloc::vec::Vec<AppShortcut> = apps
+            .iter()
+            .filter(|a| a.pinned)
+            .take(MAX_PINNED_APPS)
+            .cloned()
+            .collect();
+        ui.set_pinned_count(pinned.len() as i32);
+        ui.set_pinned_apps(ModelRc::new(VecModel::from(pinned)));
+        ui.set_apps(ModelRc::new(VecModel::from(apps.clone())));
+    });
 }
 
 /// Shows a message in the standard toast overlay.
