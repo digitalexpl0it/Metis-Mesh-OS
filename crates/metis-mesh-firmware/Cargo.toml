@@ -44,15 +44,28 @@ embedded-hal = "1.0"
 embedded-hal-bus = "0.3"
 nb = "1.1"
 
+# Internal flash (settings, OTA metadata) and microSD (bulk data, backups, firmware).
+esp-storage = { version = "0.4", features = ["esp32s3", "nor-flash"] }
+embedded-storage = "0.3"
+embedded-sdmmc = { version = "0.8", default-features = false }
+
 [profile.dev]
 opt-level = "s"
 
 [profile.release]
 # Note: opt-level = "z" triggers an Xtensa LLVM backend crash
 # (Cannot select: XtensaISD::PCREL_WRAPPER TargetConstantPool<[2 x float]>)
-# when optimizing float ternaries in Slint bindings.
+# when optimizing float ternaries in Slint bindings. The crash is in the generated UI code,
+# so only the firmware's own crates stay at "s"; dependencies are optimised for size.
+#
+# Size budget: esp-hal's linker script caps text and rodata together at ~4 MB (the DROM
+# window reserves a copy of .text). Keep the image under that with margin for audio and the
+# installer, see SPEC section 4 and the firmware README.
 opt-level = "s"
 lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
+
+[profile.release.package."*"]
+opt-level = "z"

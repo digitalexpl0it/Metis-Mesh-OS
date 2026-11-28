@@ -1,0 +1,14 @@
+# Partition table for the 16 MB ESP32-S3 on the LILYGO T-Deck Plus (Metis Mesh OS).
+# Flash with: espflash flash --flash-size 16mb --partition-table partitions.csv ...
+#
+# The firmware locates partitions by these absolute offsets (storage.rs, installer.rs), so
+# change them together. The `kv` and `storage` partitions use the ESP-IDF "undefined" data
+# subtype: espflash's parser only accepts named data subtypes, and "undefined" is the ESP-IDF
+# value for a private format. The bootloader and IDF tools never read these partitions.
+#
+# Name,     Type, SubType,   Offset,    Size
+otadata,    data, ota,       0x9000,    0x2000
+kv,         data, undefined, 0x10000,   0x40000
+ota_0,      app,  ota_0,     0x60000,   0x500000
+ota_1,      app,  ota_1,     0x560000,  0x500000
+storage,    data, undefined, 0xA60000,  0x5A0000

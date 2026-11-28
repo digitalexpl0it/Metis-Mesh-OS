@@ -95,6 +95,21 @@ export component MetisMeshWindow inherits Window {
     in-out property <bool> lock-when-screen-off: true;
     in-out property <bool> screen-asleep: false;
 
+    // Persisted settings that only the Settings app edits. They live on the root so the
+    // values survive the SettingsView being destroyed when its app closes. Each one is
+    // snapshotted to flash by settings_bridge.rs (see Phase 4 persistence).
+    in-out property <int> speaker-volume: 75;
+    in-out property <bool> sound-dm: true;
+    in-out property <bool> sound-mention: true;
+    in-out property <bool> kb-key-click: false;
+    in-out property <bool> audio-chime: true;
+    in-out property <string> language: "English (US)";
+    in-out property <string> timezone: "America/Los_Angeles (UTC-8)";
+    in-out property <string> theme-accent: "Cyan Steel";
+    in-out property <bool> distance-miles: true;
+    in-out property <bool> temp-fahrenheit: true;
+    in-out property <string> keep-chat-history: "Forever";
+
     // App models
     in property <[AppShortcut]> apps;
     in property <[AppShortcut]> pinned-apps;
@@ -160,6 +175,25 @@ export component MetisMeshWindow inherits Window {
     callback factory-reset-requested();
     callback export-backup-sd();
     callback import-backup-sd();
+
+    // Firmware install from the microSD card (Rust drives progress; see installer.rs).
+    in-out property <string> firmware-status: "";
+    in-out property <float> firmware-progress: -1; // -1 idle, 0..100 while installing
+    in-out property <bool> firmware-installable: true;
+    callback install-firmware();
+
+    // Encrypted backups: status line in Settings, and the passphrase overlay. The Rust
+    // side owns the passphrase text; these properties only mirror what to draw.
+    in-out property <string> backup-status: "";
+    in-out property <bool> passphrase-open: false;
+    in property <string> passphrase-title: "Backup passphrase";
+    in property <string> passphrase-hint: "";
+    in property <string> passphrase-dots: "";
+    in property <bool> passphrase-busy: false;
+    callback passphrase-char(string);
+    callback passphrase-backspace();
+    callback passphrase-submit();
+    callback passphrase-cancel();
 
     // SD Files & Local Flash app state & callbacks
     in-out property <bool> sd-card-mounted: true;
@@ -292,6 +326,15 @@ export component MetisMeshWindow inherits Window {
         height: 240px;
 
         key-pressed(ev) => {
+            // The passphrase overlay owns the keyboard while open (typing, Enter, Esc).
+            if (root.passphrase-open) {
+                if (ev.repeat) { return accept; }
+                if (ev.text == Key.Escape) { root.passphrase-cancel(); return accept; }
+                if (ev.text == Key.Return) { root.passphrase-submit(); return accept; }
+                if (ev.text == Key.Backspace) { root.passphrase-backspace(); return accept; }
+                root.passphrase-char(ev.text);
+                return accept;
+            }
             if (root.locked && (ev.text == Key.Return || ev.text == " ")) {
                 if (!ev.repeat) {
                     root.trackball-hold-start();
@@ -321,6 +364,7 @@ export component MetisMeshWindow inherits Window {
         }
 
         key-released(ev) => {
+            if (root.passphrase-open) { return accept; }
             if (root.locked && (ev.text == Key.Return || ev.text == " ")) {
                 root.trackball-hold-end();
                 return accept;
@@ -546,6 +590,22 @@ export component MetisMeshWindow inherits Window {
                 battery-sleep-pct: root.battery-sleep-pct;
                 sd-card-mounted <=> root.sd-card-mounted;
                 save-to-sd <=> root.save-to-sd;
+                speaker-volume <=> root.speaker-volume;
+                sound-dm <=> root.sound-dm;
+                sound-mention <=> root.sound-mention;
+                kb-key-click <=> root.kb-key-click;
+                audio-chime <=> root.audio-chime;
+                language <=> root.language;
+                timezone <=> root.timezone;
+                theme-accent <=> root.theme-accent;
+                distance-miles <=> root.distance-miles;
+                temp-fahrenheit <=> root.temp-fahrenheit;
+                keep-chat-history <=> root.keep-chat-history;
+                backup-status <=> root.backup-status;
+                firmware-status <=> root.firmware-status;
+                firmware-progress <=> root.firmware-progress;
+                firmware-installable <=> root.firmware-installable;
+                install-firmware => { root.install-firmware(); }
                 clock-format-changed(v) => { root.clock-format-changed(v); }
                 factory-reset-requested => { root.factory-reset-requested(); }
                 export-backup-sd => { root.export-backup-sd(); }
@@ -833,6 +893,103 @@ export component MetisMeshWindow inherits Window {
                 message: root.toast-message;
                 kind: root.toast-kind;
                 dismiss => { root.toast-visible = false; }
+            }
+
+            // PASSPHRASE OVERLAY for encrypted backups (Q10 keys or touch)
+            if root.passphrase-open : Rectangle {
+                x: 0px; y: 0px; width: 320px; height: 240px;
+                background: #040812e6;
+                TouchArea { }
+
+                Rectangle {
+                    x: 16px; y: 22px; width: 288px; height: 196px;
+                    border-radius: 12px;
+                    background: Theme.drawer-bg;
+                    border-width: 1.5px; border-color: Theme.accent;
+                    TouchArea { }
+
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 8px;
+
+                        Text {
+                            text: "🔒 " + root.passphrase-title;
+                            color: Theme.text-primary;
+                            font-size: 11px;
+                            font-weight: 700;
+                        }
+
+                        // Masked input: one dot per character, never the text itself.
+                        Rectangle {
+                            height: 34px;
+                            border-radius: 8px;
+                            background: Theme.card-bg;
+                            border-width: 1px;
+                            border-color: Theme.accent;
+                            Text {
+                                x: 10px;
+                                width: parent.width - 20px;
+                                height: parent.height;
+                                text: root.passphrase-dots == "" ? "…" : root.passphrase-dots + "|";
+                                color: root.passphrase-dots == "" ? Theme.text-muted : Theme.text-primary;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+
+                        Text {
+                            text: root.passphrase-hint;
+                            color: root.passphrase-busy ? Theme.accent : Theme.text-secondary;
+                            font-size: 8px;
+                            wrap: word-wrap;
+                            vertical-stretch: 1;
+                        }
+
+                        HorizontalLayout {
+                            height: 28px;
+                            spacing: 8px;
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                border-radius: 6px;
+                                background: Theme.card-bg;
+                                border-width: 1px;
+                                border-color: Theme.card-border;
+                                TouchArea {
+                                    enabled: !root.passphrase-busy;
+                                    clicked => { root.passphrase-cancel(); }
+                                }
+                                Text {
+                                    text: "Cancel  Esc";
+                                    color: Theme.text-primary;
+                                    font-size: 9px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                border-radius: 6px;
+                                background: root.passphrase-busy ? Theme.card-bg : Theme.accent;
+                                border-width: 1px;
+                                border-color: Theme.accent;
+                                TouchArea {
+                                    enabled: !root.passphrase-busy;
+                                    clicked => { root.passphrase-submit(); }
+                                }
+                                Text {
+                                    text: root.passphrase-busy ? "Working…" : "Continue  Enter";
+                                    color: root.passphrase-busy ? Theme.text-muted : #0b1220;
+                                    font-size: 9px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 

@@ -1,3 +1,5 @@
+mod backup_file;
+mod settings_file;
 mod tiles;
 
 use std::cell::RefCell;
@@ -14,6 +16,11 @@ use metis_mesh_core::models::{
     ChatMessage, Contact, Conversation, ConversationKind, KeyboardBacklightMode, NodeKind,
 };
 use metis_mesh_core::parser::{format_coords, parse_message};
+use metis_mesh_core::settings::{Settings, SettingsDebouncer};
+use metis_mesh_ui::passphrase::{
+    self as passphrase_ui, EntrySlot, PendingPassphrase, Purpose, QueueSlot,
+};
+use metis_mesh_ui::settings_bridge::{apply_settings, read_settings};
 use metis_mesh_ui::{
     AppShortcut, ContactItem, ConversationItem, DiscoveredNode, MentionItem, MessageItem,
     MetisMeshWindow, RxHeardEntry, SdEntry, SparkBar,
@@ -720,6 +727,38 @@ fn sync_contacts(
     ui.set_blocked_users(ModelRc::new(VecModel::from(blocked)));
 }
 
+/// Runs a finished passphrase operation and reports the outcome in the Settings status line.
+/// Mirrors the firmware loop: a failure leaves the device's settings untouched.
+fn run_passphrase_work(
+    ui: &MetisMeshWindow,
+    state: &Rc<RefCell<SimState>>,
+    work: PendingPassphrase,
+) {
+    let status = match work.purpose() {
+        Purpose::Export => {
+            let kb = state.borrow().kb_mode;
+            let snapshot = read_settings(ui, kb);
+            match backup_file::export(&snapshot, work.passphrase()) {
+                Ok(name) => format!("Backup saved as {name}."),
+                Err(message) => message,
+            }
+        }
+        Purpose::Import => match backup_file::import(work.passphrase()) {
+            Ok((name, restored)) => {
+                apply_settings(ui, &restored);
+                {
+                    let mut st = state.borrow_mut();
+                    st.kb_mode = restored.kb_backlight;
+                    st.use_24h = restored.use_24h;
+                }
+                format!("Restored settings from {name}.")
+            }
+            Err(message) => message,
+        },
+    };
+    passphrase_ui::finish(ui, work, &status);
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Default to 2.5x scale on desktop so 320x240 renders as a crisp 800x600 window
     if std::env::var_os("SLINT_SCALE_FACTOR").is_none() {
@@ -727,6 +766,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let ui = MetisMeshWindow::new()?;
+
+    // Restore persisted settings before the first frame (mirrors the firmware boot path).
+    // A corrupt file is replaced with defaults on the first save, as on the device.
+    let (loaded_settings, rewrite_on_start) = match settings_file::load() {
+        Ok(Some(s)) => (s, false),
+        Ok(None) => (Settings::default(), false),
+        Err(e) => {
+            eprintln!("[SIM] settings file unreadable ({e}); restoring defaults");
+            (Settings::default(), true)
+        }
+    };
+    apply_settings(&ui, &loaded_settings);
 
     // Trackball spatial focus. Arrow keys drive it on the desktop exactly like the
     // T-Deck trackball steps; Enter taps the focused control while unlocked. The
@@ -803,17 +854,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "settings".to_string(),
         ],
         open_conv_id: -1,
-        kb_mode: KeyboardBacklightMode::Auto,
+        kb_mode: loaded_settings.kb_backlight,
         contact_cat_filter: 0,
         contact_sort: 0,
         contact_search: String::new(),
-        use_24h: false,
+        use_24h: loaded_settings.use_24h,
         blocked_users: Vec::new(),
         map_lat: 38.7521,
         map_lon: -121.2880,
         next_msg_id: 100,
         tick: 0,
     }));
+
+    // Debounced settings persistence (same policy as the firmware loop).
+    let settings_timer = Timer::default();
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let started = Instant::now();
+        let mut debouncer = SettingsDebouncer::new(loaded_settings.clone(), 1000);
+        if rewrite_on_start {
+            if settings_file::save(&loaded_settings).is_ok() {
+                debouncer.on_saved();
+            }
+        }
+        settings_timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let kb = state.borrow().kb_mode;
+                let snapshot = read_settings(&ui, kb);
+                let now = started.elapsed().as_millis() as u64;
+                if let Some(to_save) = debouncer.observe(now, &snapshot) {
+                    match settings_file::save(&to_save) {
+                        Ok(()) => debouncer.on_saved(),
+                        Err(e) => eprintln!("[SIM] settings save failed (will retry): {e}"),
+                    }
+                }
+            }
+        });
+    }
 
     let contacts_model = Rc::new(VecModel::<ContactItem>::default());
     ui.set_contacts(ModelRc::from(contacts_model.clone()));
@@ -1277,13 +1355,19 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
     // System: Factory Reset, Export/Import SD Backups
     {
         let ui_weak = ui.as_weak();
+        let backup_state = state.clone();
         let state = state.clone();
         ui.on_factory_reset_requested(move || {
             let mut st = state.borrow_mut();
             st.conversations.clear();
             st.contacts.clear();
             st.messages.clear();
+            // Factory reset also restores every persisted setting to its default.
+            st.kb_mode = KeyboardBacklightMode::Auto;
+            st.use_24h = false;
             if let Some(ui) = ui_weak.upgrade() {
+                apply_settings(&ui, &Settings::default());
+                ui.set_backup_status(SharedString::from("Factory defaults restored."));
                 ui.set_channels(ModelRc::new(VecModel::from(Vec::<ConversationItem>::new())));
                 ui.set_dms(ModelRc::new(VecModel::from(Vec::<ConversationItem>::new())));
                 ui.set_contacts(ModelRc::new(VecModel::from(Vec::<ContactItem>::new())));
@@ -1295,11 +1379,88 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
                 ui.set_battery_cal_ref_pct(0);
             }
         });
-        ui.on_export_backup_sd(|| {
-            // Device firmware will serialize settings/contacts/chats to /sd/backups/metis-backup.bin
+        // Encrypted backups: the same passphrase overlay and rules as the device. The work
+        // runs from a short single-shot timer so the "Working" frame is painted first.
+        let entry_slot: Rc<EntrySlot> = Rc::new(RefCell::new(None));
+        let queue: Rc<QueueSlot> = Rc::new(RefCell::new(None));
+        ui.on_export_backup_sd({
+            let ui_weak = ui.as_weak();
+            let slot = entry_slot.clone();
+            move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    passphrase_ui::open(&ui, &slot, Purpose::Export);
+                }
+            }
         });
-        ui.on_import_backup_sd(|| {
-            // Device firmware will restore settings/contacts/chats from /sd/backups/metis-backup.bin
+        // Firmware install only exists on the device (it flashes the OTA partitions).
+        ui.on_install_firmware({
+            let ui_weak = ui.as_weak();
+            move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_firmware_status(SharedString::from(
+                        "Firmware install runs on the device only.",
+                    ));
+                }
+            }
+        });
+        ui.on_import_backup_sd({
+            let ui_weak = ui.as_weak();
+            let slot = entry_slot.clone();
+            move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    passphrase_ui::open(&ui, &slot, Purpose::Import);
+                }
+            }
+        });
+        ui.on_passphrase_char({
+            let ui_weak = ui.as_weak();
+            let slot = entry_slot.clone();
+            move |text| {
+                if let Some(ui) = ui_weak.upgrade() {
+                    passphrase_ui::type_text(&ui, &slot, text.as_str());
+                }
+            }
+        });
+        ui.on_passphrase_backspace({
+            let ui_weak = ui.as_weak();
+            let slot = entry_slot.clone();
+            move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    passphrase_ui::backspace(&ui, &slot);
+                }
+            }
+        });
+        ui.on_passphrase_cancel({
+            let ui_weak = ui.as_weak();
+            let slot = entry_slot.clone();
+            move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    passphrase_ui::close(&ui, &slot);
+                    ui.set_backup_status(SharedString::from("Backup cancelled."));
+                }
+            }
+        });
+        ui.on_passphrase_submit({
+            let ui_weak = ui.as_weak();
+            let slot = entry_slot.clone();
+            let queue = queue.clone();
+            let state = backup_state;
+            move || {
+                let Some(ui) = ui_weak.upgrade() else { return };
+                passphrase_ui::submit(&ui, &slot, &queue);
+                if queue.borrow().is_some() {
+                    let ui_weak = ui_weak.clone();
+                    let queue = queue.clone();
+                    let state = state.clone();
+                    Timer::single_shot(Duration::from_millis(80), move || {
+                        let Some(ui) = ui_weak.upgrade() else { return };
+                        let work = queue.borrow_mut().take();
+                        if let Some(work) = work {
+                            run_passphrase_work(&ui, &state, work);
+                        }
+                    });
+                }
+            }
         });
     }
 

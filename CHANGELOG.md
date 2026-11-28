@@ -2,6 +2,28 @@
 
 All notable changes to **Metis Mesh OS** are documented here.
 
+## [Unreleased] — Phase 4 Persistence, Audio & SD Installer
+
+### Added
+- **Internal-flash settings (`storage.rs`, `metis-mesh-core/src/flash_kv.rs`, `settings.rs`):** Settings persist in the `kv` partition as a dual-sector ping-pong record with a versioned, CRC-checked TLV payload. Unknown tags are skipped and newer versions are refused and left in place. Saves are debounced (250 ms observe, 1 s quiet). A corrupt record is rewritten with defaults on boot.
+- **microSD driver (`sd.rs`):** `embedded-sdmmc` 0.8 on the shared SPI2 bus (CS `GPIO39`), with a 400 kHz init, 20 MHz data clock, and LCD clock restore. Polled hot-swap (no card-detect pin), read-at for streaming, and a shared `BlobStore` contract.
+- **Bulk store (`store.rs`, `history.rs`):** Contacts, channels, history, and battery samples as CRC-framed segment logs that rotate between two files. Small state uses two generation files, since FAT rename is not atomic here. A torn append starts a fresh segment at boot.
+- **Battery history:** the 10-minute battery sample ring persists to the card and reloads into the Battery Stats graph at mount.
+- **Encrypted settings backups (`backup.rs`, `passphrase.rs`):** Export / Import under Settings > System, writing `BACKUPS/BKPnnnnn.MBK`. PBKDF2-HMAC-SHA256 (120 000 iterations by default) with ChaCha20-Poly1305 and a header bound as associated data. The passphrase (8–64 characters) is typed on the Q10 in a masked overlay. Export reads back and compares before reporting success. Import applies settings only after the file authenticates.
+- **Audio (`audio.rs` in core and firmware):** `esp-hal` I2S0 + DMA on GPIO5/7/6 at 16 kHz for the MAX98357A. Software-generated chimes and a key click (off by default), with DND mute.
+- **Firmware installer (`ota.rs` in core, `installer.rs` in firmware, `metis-mesh-tools`):** Installs `FIRMWARE/UPDATE.BIN` from the microSD card after an Ed25519 signature check over a fixed context, the image length, and the SHA-256 digest. The image is verified before any flash write, written into the inactive OTA slot in 4 KB frames, read back, and committed through otadata. The new image runs on trial; it is confirmed at the lock screen, and it rolls back to the previous slot after three failed boots, with a notice. Installs stay off until the firmware signing key is provisioned.
+- **`sign-firmware` host tool (`crates/metis-mesh-tools`):** `keygen`, `pubkey`, `sign`, and `verify`. Secret keys are written mode 0600, and the tool refuses to use a key inside a git repository.
+
+### Changed
+- **Partition table (`partitions.csv`):** `otadata` (`0x9000`), `kv` (`0x10000`, 256 KB), `ota_0` / `ota_1` (5 MB each), and `storage`. Flashing this build needs a one-time USB reflash, because the layout changed.
+- **Firmware profile:** dependencies build with `opt-level = "z"` so the image fits the 4 MB window that `esp-hal` allows for code and read-only data.
+- **Factory reset** now restores the firmware defaults for backlight, keyboard light, and brightness, and reports the result from Rust.
+
+### Known limits (see `crates/metis-mesh-firmware/README.md` hardware checklist)
+- Rollback, otadata CRC, flash timing, PBKDF2 duration on the S3, speaker output, and RNG entropy are host-tested or reasoned about, but not yet verified on hardware.
+- No charger-detect input, so charging is never reported.
+- No DM or `@mention` chime trigger until the Phase 5 radio exists.
+
 ## [Unreleased] — Phase 2 & Phase 3 Hardware Bring-Up (T-Deck Plus)
 
 ### Added

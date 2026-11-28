@@ -1,0 +1,475 @@
+//! `sign-firmware`: key generation, signing, and verification for firmware images that the
+//! device installs from the microSD card.
+//!
+//! The secret key is a 32-byte Ed25519 seed stored as hex with mode 0600. It must live
+//! outside any git repository; `keygen` and `sign` refuse to use a key inside one.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use ed25519_compact::{KeyPair, Seed};
+use metis_mesh_core::ota::{
+    self, ImageHasher, ImageLenError, SigFileError, ESP_IMAGE_MAGIC, SIG_FILE_LEN,
+};
+
+const USAGE: &str = "\
+sign-firmware: MetisMesh OS firmware signing
+
+USAGE:
+  sign-firmware keygen --secret <FILE> [--public <FILE>]
+  sign-firmware pubkey --secret <FILE>
+  sign-firmware sign   --secret <FILE> --image <BIN> --out <SIG> [--force]
+  sign-firmware verify --public <HEX-OR-FILE> --image <BIN> --sig <SIG>
+
+The secret key file is created with mode 0600 and must stay outside the repository.
+Do not commit firmware .bin files or secret keys.
+";
+
+fn main() -> ExitCode {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    match run(&argv) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("error: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(argv: &[String]) -> Result<(), String> {
+    let Some((command, rest)) = argv.split_first() else {
+        print!("{USAGE}");
+        return Err("missing command".into());
+    };
+    match command.as_str() {
+        "-h" | "--help" | "help" => {
+            print!("{USAGE}");
+            Ok(())
+        }
+        "keygen" => keygen(&Args::parse(rest)?),
+        "pubkey" => pubkey(&Args::parse(rest)?),
+        "sign" => sign(&Args::parse(rest)?),
+        "verify" => verify(&Args::parse(rest)?),
+        other => Err(format!("unknown command `{other}`\n\n{USAGE}")),
+    }
+}
+
+#[derive(Default)]
+struct Args {
+    values: Vec<(String, String)>,
+    force: bool,
+}
+
+impl Args {
+    fn parse(rest: &[String]) -> Result<Self, String> {
+        let mut out = Self::default();
+        let mut i = 0;
+        while i < rest.len() {
+            let arg = &rest[i];
+            let Some(name) = arg.strip_prefix("--") else {
+                return Err(format!("unexpected argument `{arg}`"));
+            };
+            if name == "force" {
+                out.force = true;
+                i += 1;
+                continue;
+            }
+            match rest.get(i + 1) {
+                Some(value) if !value.starts_with("--") => {
+                    out.values.push((name.to_string(), value.clone()));
+                    i += 2;
+                }
+                _ => return Err(format!("--{name} needs a value")),
+            }
+        }
+        Ok(out)
+    }
+
+    fn value(&self, name: &str) -> Option<&str> {
+        self.values
+            .iter()
+            .rev()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    }
+
+    fn require(&self, name: &str) -> Result<&str, String> {
+        self.value(name)
+            .ok_or_else(|| format!("missing --{name}"))
+    }
+}
+
+fn keygen(args: &Args) -> Result<(), String> {
+    let secret_path = PathBuf::from(args.require("secret")?);
+    refuse_if_in_repo(&secret_path)?;
+    let seed = random_seed()?;
+    write_new_secret(&secret_path, &seed)?;
+
+    let kp = KeyPair::from_seed(Seed::new(seed));
+    let public_hex = hex_encode(&*kp.pk);
+    if let Some(public_path) = args.value("public") {
+        write_new_file(Path::new(public_path), format!("{public_hex}\n").as_bytes())?;
+        println!("public key written to {public_path}");
+    }
+    println!("secret key written to {} (mode 0600)", secret_path.display());
+    println!("public key: {public_hex}");
+    print_firmware_snippet(&public_hex);
+    Ok(())
+}
+
+fn pubkey(args: &Args) -> Result<(), String> {
+    let seed = read_secret(Path::new(args.require("secret")?))?;
+    let kp = KeyPair::from_seed(Seed::new(seed));
+    let public_hex = hex_encode(&*kp.pk);
+    println!("public key: {public_hex}");
+    print_firmware_snippet(&public_hex);
+    Ok(())
+}
+
+fn sign(args: &Args) -> Result<(), String> {
+    let secret_path = PathBuf::from(args.require("secret")?);
+    let image_path = PathBuf::from(args.require("image")?);
+    let out_path = PathBuf::from(args.require("out")?);
+
+    let seed = read_secret(&secret_path)?;
+    let kp = KeyPair::from_seed(Seed::new(seed));
+    let (file, digest, len) = sign_image_file(&kp, &image_path)?;
+
+    write_output(&out_path, &file, args.force)?;
+    println!("signed {} ({len} bytes)", image_path.display());
+    println!("sha256: {}", hex_encode(&digest));
+    println!("wrote {}", out_path.display());
+    Ok(())
+}
+
+fn verify(args: &Args) -> Result<(), String> {
+    let public = parse_public(args.require("public")?)?;
+    let image_path = PathBuf::from(args.require("image")?);
+    let sig_path = PathBuf::from(args.require("sig")?);
+    let sig_bytes = fs::read(&sig_path).map_err(|e| format!("read {}: {e}", sig_path.display()))?;
+    let (digest, len) = hash_path(&image_path)?;
+    verify_parts(&public, len, &digest, &sig_bytes)?;
+    println!("OK: {} matches {}", image_path.display(), sig_path.display());
+    println!("sha256: {}", hex_encode(&digest));
+    Ok(())
+}
+
+/// Hashes the image and signs it, then checks the result with the matching public key.
+/// Returns the signature file bytes, the image digest, and the image length.
+fn sign_image_file(
+    kp: &KeyPair,
+    image_path: &Path,
+) -> Result<([u8; SIG_FILE_LEN], [u8; 32], u32), String> {
+    let (digest, len) = hash_path(image_path)?;
+    let signature = kp.sk.sign(ota::signing_message(len, &digest), None);
+    let mut raw = [0u8; 64];
+    raw.copy_from_slice(signature.as_ref());
+    if !ota::verify_firmware(&*kp.pk, len, &digest, &raw) {
+        return Err("self-check failed after signing; nothing was written".into());
+    }
+    Ok((ota::encode_sig_file(&raw), digest, len))
+}
+
+/// Verifies a `update.sig` file (bytes) against a public key and an image digest and length.
+fn verify_parts(
+    public: &[u8; 32],
+    len: u32,
+    digest: &[u8; 32],
+    sig_bytes: &[u8],
+) -> Result<(), String> {
+    let raw = ota::parse_sig_file(sig_bytes).map_err(describe_sig_error)?;
+    if ota::verify_firmware(public, len, digest, &raw) {
+        Ok(())
+    } else {
+        Err("signature does NOT match this image and key".into())
+    }
+}
+
+fn describe_sig_error(e: SigFileError) -> String {
+    match e {
+        SigFileError::Truncated => "signature file is truncated".into(),
+        SigFileError::BadMagic => "signature file has the wrong magic".into(),
+        SigFileError::UnsupportedVersion(v) => format!("signature file version {v} is not supported"),
+    }
+}
+
+/// Streams an image from disk through SHA-256, checking its size and ESP image magic.
+fn hash_path(path: &Path) -> Result<([u8; 32], u32), String> {
+    let meta = fs::metadata(path).map_err(|e| format!("stat {}: {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("{} is not a file", path.display()));
+    }
+    let size = meta.len();
+    if size > u64::from(u32::MAX) {
+        return Err("image is too large to be firmware".into());
+    }
+    let file = File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
+    hash_stream(file, size as u32)
+}
+
+/// Hashes exactly `expected_len` bytes from `reader`. Used for files and in tests.
+fn hash_stream(mut reader: impl Read, expected_len: u32) -> Result<([u8; 32], u32), String> {
+    ota::check_image_len(expected_len).map_err(|e| match e {
+        ImageLenError::TooSmall => "image is too small to be firmware".to_string(),
+        ImageLenError::TooLarge => "image is larger than the 5 MiB app slot".to_string(),
+    })?;
+    let mut hasher = ImageHasher::new();
+    let mut buf = vec![0u8; 4096];
+    loop {
+        let n = reader.read(&mut buf).map_err(|e| format!("read image: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        if hasher.is_empty() && buf[0] != ESP_IMAGE_MAGIC {
+            return Err("image does not start with the ESP image magic (0xE9)".into());
+        }
+        hasher.update(&buf[..n]);
+    }
+    let (digest, len) = hasher.finish();
+    if len != expected_len {
+        return Err(format!(
+            "image changed while reading (expected {expected_len} bytes, read {len})"
+        ));
+    }
+    Ok((digest, len))
+}
+
+/// Keys inside a git work tree are too easy to commit. Refuse them outright.
+fn refuse_if_in_repo(path: &Path) -> Result<(), String> {
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    let parent = fs::canonicalize(&parent)
+        .map_err(|e| format!("resolve {}: {e}", parent.display()))?;
+    if let Some(repo) = parent.ancestors().find(|a| a.join(".git").exists()) {
+        return Err(format!(
+            "refusing to use a secret key inside the git repository at {}; choose a path outside it",
+            repo.display()
+        ));
+    }
+    Ok(())
+}
+
+fn random_seed() -> Result<[u8; 32], String> {
+    let mut seed = [0u8; 32];
+    let mut urandom = File::open("/dev/urandom").map_err(|e| format!("open /dev/urandom: {e}"))?;
+    urandom
+        .read_exact(&mut seed)
+        .map_err(|e| format!("read /dev/urandom: {e}"))?;
+    Ok(seed)
+}
+
+fn write_new_secret(path: &Path, seed: &[u8; 32]) -> Result<(), String> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => {
+                format!("{} already exists; refusing to overwrite a key", path.display())
+            }
+            _ => format!("create {}: {e}", path.display()),
+        })?;
+    let result = file
+        .write_all(format!("{}\n", hex_encode(seed)).as_bytes())
+        .and_then(|_| file.sync_all());
+    if let Err(e) = result {
+        // Do not leave a truncated key behind: it would block a fresh keygen and fail signing.
+        drop(file);
+        let _ = fs::remove_file(path);
+        return Err(format!("write {}: {e}", path.display()));
+    }
+    Ok(())
+}
+
+fn read_secret(path: &Path) -> Result<[u8; 32], String> {
+    refuse_if_in_repo(path)?;
+    let meta = fs::metadata(path).map_err(|e| format!("stat {}: {e}", path.display()))?;
+    if meta.permissions().mode() & 0o077 != 0 {
+        return Err(format!(
+            "{} is readable by other users; run `chmod 600 {}`",
+            path.display(),
+            path.display()
+        ));
+    }
+    let text = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let bytes = hex_decode(text.trim())?;
+    <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| "secret key must be 32 bytes".to_string())
+}
+
+fn parse_public(arg: &str) -> Result<[u8; 32], String> {
+    let text = if Path::new(arg).is_file() {
+        fs::read_to_string(arg).map_err(|e| format!("read {arg}: {e}"))?
+    } else if arg.len() == 64 {
+        arg.to_string()
+    } else {
+        return Err(format!(
+            "--public must be a 64-character hex key or a file containing one (got `{arg}`)"
+        ));
+    };
+    let bytes = hex_decode(text.trim())?;
+    <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| "public key must be 32 bytes".to_string())
+}
+
+/// Writes the signature atomically, refusing to replace an existing file unless `--force`.
+fn write_output(path: &Path, bytes: &[u8], force: bool) -> Result<(), String> {
+    if path.exists() && !force {
+        return Err(format!("{} exists; pass --force to replace it", path.display()));
+    }
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, bytes).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("rename to {}: {e}", path.display())
+    })
+}
+
+fn write_new_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| format!("create {}: {e}", path.display()))?;
+    file.write_all(bytes)
+        .map_err(|e| format!("write {}: {e}", path.display()))
+}
+
+fn print_firmware_snippet(public_hex: &str) {
+    let bytes = hex_decode(public_hex).unwrap_or_default();
+    let list = bytes
+        .iter()
+        .map(|b| format!("0x{b:02x}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    println!();
+    println!("To trust this key, set in crates/metis-mesh-firmware/src/installer.rs:");
+    println!("pub const FIRMWARE_PUBLIC_KEY: Option<[u8; 32]> = Some([{list}]);");
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        out.push(DIGITS[(b >> 4) as usize] as char);
+        out.push(DIGITS[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn hex_decode(text: &str) -> Result<Vec<u8>, String> {
+    if text.len() % 2 != 0 {
+        return Err("hex text has an odd length".into());
+    }
+    text.as_bytes()
+        .chunks(2)
+        .map(|pair| {
+            let hi = hex_nibble(pair[0])?;
+            let lo = hex_nibble(pair[1])?;
+            Ok((hi << 4) | lo)
+        })
+        .collect()
+}
+
+fn hex_nibble(c: u8) -> Result<u8, String> {
+    match c {
+        b'0'..=b'9' => Ok(c - b'0'),
+        b'a'..=b'f' => Ok(c - b'a' + 10),
+        b'A'..=b'F' => Ok(c - b'A' + 10),
+        _ => Err(format!("invalid hex character `{}`", c as char)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fake_image(len: usize) -> Vec<u8> {
+        let mut image: Vec<u8> = (0..len).map(|i| (i * 31 % 251) as u8).collect();
+        image[0] = ESP_IMAGE_MAGIC;
+        image
+    }
+
+    fn keypair(seed_byte: u8) -> KeyPair {
+        KeyPair::from_seed(Seed::new([seed_byte; 32]))
+    }
+
+    #[test]
+    fn hex_round_trips() {
+        let bytes = [0x00u8, 0x7f, 0x80, 0xff, 0x12];
+        assert_eq!(hex_encode(&bytes), "007f80ff12");
+        assert_eq!(hex_decode("007F80ff12").unwrap(), bytes.to_vec());
+        assert!(hex_decode("abc").is_err());
+        assert!(hex_decode("zz").is_err());
+    }
+
+    #[test]
+    fn signed_image_verifies_and_tampering_is_detected() {
+        let kp = keypair(3);
+        let public = *kp.pk;
+        let image = fake_image(8192);
+
+        let (digest, len) = hash_stream(&image[..], image.len() as u32).unwrap();
+        let file = {
+            let signature = kp.sk.sign(ota::signing_message(len, &digest), None);
+            let mut raw = [0u8; 64];
+            raw.copy_from_slice(signature.as_ref());
+            ota::encode_sig_file(&raw)
+        };
+        assert!(verify_parts(&public, len, &digest, &file).is_ok());
+
+        let mut tampered = image.clone();
+        tampered[4000] ^= 1;
+        let (bad_digest, bad_len) = hash_stream(&tampered[..], tampered.len() as u32).unwrap();
+        assert!(verify_parts(&public, bad_len, &bad_digest, &file).is_err());
+
+        let other = keypair(4);
+        assert!(verify_parts(&*other.pk, len, &digest, &file).is_err());
+    }
+
+    #[test]
+    fn sign_image_file_self_checks() {
+        let dir = std::env::temp_dir().join(format!("sign-firmware-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let image_path = dir.join("update.bin");
+        fs::write(&image_path, fake_image(4096)).unwrap();
+        let kp = keypair(5);
+        let (file, digest, len) = sign_image_file(&kp, &image_path).unwrap();
+        assert!(verify_parts(&*kp.pk, len, &digest, &file).is_ok());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn images_without_esp_magic_or_with_bad_sizes_are_refused() {
+        let mut not_esp = fake_image(4096);
+        not_esp[0] = 0x00;
+        assert!(hash_stream(&not_esp[..], 4096).is_err());
+        assert!(hash_stream(&fake_image(16)[..], 16).is_err(), "too small");
+        assert!(hash_stream(&[][..], 0).is_err(), "empty");
+    }
+
+    #[test]
+    fn length_mismatch_while_reading_is_refused() {
+        let image = fake_image(4096);
+        assert!(hash_stream(&image[..], 4000).is_err());
+    }
+
+    #[test]
+    fn args_parse_values_and_switches() {
+        let rest: Vec<String> = ["--secret", "k", "--force", "--image", "i.bin"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let args = Args::parse(&rest).unwrap();
+        assert_eq!(args.require("secret").unwrap(), "k");
+        assert_eq!(args.require("image").unwrap(), "i.bin");
+        assert!(args.force);
+        assert!(args.require("out").is_err());
+        assert!(Args::parse(&["--secret".to_string()]).is_err());
+        assert!(Args::parse(&["stray".to_string()]).is_err());
+    }
+}

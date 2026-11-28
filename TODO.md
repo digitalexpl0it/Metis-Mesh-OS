@@ -34,10 +34,10 @@
 - [x] BlackBerry Q10 I2C keyboard (`0x55`) + backlight policy (`OFF` / `ON` / `AUTO`) — verified on T-Deck Plus (`src/keyboard.rs`, shared I2C0 task with GT911, retry probe for C3 boot settle, ASCII + Backspace/Enter/Esc → Slint key events, Quick Settings `KB Light` tile wired to `AUTO`/`ON`/`OFF` with 10 s auto-off).
 
 ## Phase 4: Persistence & Audio
-- [ ] Atomic flash (`NVS`/littlefs) & microSD (`embedded-sdmmc`) persistence for settings, contacts, channels, messages, and battery history
-- [ ] SD card firmware installation / Launcher-compatible app image export (`.bin` for M5Launcher / T-Deck Launcher)
-- [ ] Export / Import encrypted backups to `/sd/backups/`
-- [ ] MAX98357A I2S alert chimes & key-click audio
+- [x] Persistence: settings in internal flash (dual-slot KV in the `kv` partition, CRC-checked TLV record, 1 s debounced save) and bulk data on microSD (`embedded-sdmmc`; contacts, channels, history, and battery log as CRC-framed segment logs; small state in two generation files, since FAT rename is not atomic here). Host-tested; awaiting hardware check. Not done: message and contact producers wait on the Phase 5 radio, and identity keys have no store yet.
+- [x] SD card firmware installation: `FIRMWARE/UPDATE.BIN` + `UPDATE.SIG` (Ed25519 over context, length, and SHA-256), verified before any flash write, written to the inactive OTA slot with read-back, committed through otadata, then trialled with rollback after 3 failed boots. Host-tested for the signature and slot logic; the flash path awaits hardware check. Installs stay off until `FIRMWARE_PUBLIC_KEY` is provisioned. Not done: Launcher-compatible `.bin` export (M5Launcher / T-Deck Launcher).
+- [x] Export / Import encrypted backups to the microSD `BACKUPS/` folder (`BKPnnnnn.MBK`): PBKDF2-HMAC-SHA256 + ChaCha20-Poly1305, passphrase typed on the Q10, read-back check on export. Host-tested; awaiting hardware check.
+- [x] MAX98357A I2S alert chimes & key-click audio: `esp-hal` I2S0 + DMA on GPIO5/7/6 at 16 kHz, software-generated chimes, key click (off by default), DND mute. Host-tested; awaiting speaker check. DM and `@mention` chimes have no trigger until the Phase 5 radio exists.
 
 ## Phase 5: MeshCore Radio & Protocol
 - [ ] `lora-phy` SX1262 + 1.8 V TCXO integration

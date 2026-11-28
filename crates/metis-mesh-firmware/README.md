@@ -32,3 +32,74 @@ cargo +esp run --release
 ```
 
 Connect the T-Deck Plus over USB-C (native USB Serial/JTAG on `GPIO19`/`GPIO20`). `espflash` flashes with `--flash-size 16mb --flash-mode qio --flash-freq 80mhz` and opens the serial monitor automatically.
+
+## Partition Table & One-Time Reflash (Phase 4)
+
+`partitions.csv` adds `otadata`, a `kv` partition for settings and the install record, two 5 MB OTA app slots, and a `storage` partition. The layout changed, so **this build must be flashed once over USB with the new table**. Later installs go through the SD installer below and do not touch the table:
+
+```bash
+cd crates/metis-mesh-firmware
+cargo +esp build --release
+espflash flash --flash-size 16mb --flash-mode qio --flash-freq 80mhz --partition-table partitions.csv target/xtensa-esp32s3-none-elf/release/metis-mesh-firmware
+```
+
+The `esp-hal` linker window allows about 4 MB for code plus read-only data. Dependencies are built with `opt-level = "z"` in `Cargo.toml` to fit it; the firmware crates stay at `"s"` because of an Xtensa LLVM crash in Slint-generated code. Check the `region` lines the linker prints after a release build and keep headroom for the next phase.
+
+## microSD Layout
+
+| Path | Contents |
+| --- | --- |
+| `BACKUPS/BKPnnnnn.MBK` | Encrypted settings backups, keyed by the passphrase typed on the Q10. |
+| `DATA/BATTA.LOG`, `DATA/BATTB.LOG` | Battery history segments (append-only, CRC per record). |
+| `FIRMWARE/UPDATE.BIN` | Firmware image (ESP app format, first byte `0xE9`), at most 5 MB. |
+| `FIRMWARE/UPDATE.SIG` | 72-byte signature file (`MMFS` v1) for `UPDATE.BIN`. |
+
+FAT 8.3 names only. Backups and firmware images must never be committed to git. `*.bin` and `*.MBK` are git-ignored; see the root `.gitignore`.
+
+## Firmware Installer
+
+1. Build the new image and convert it to an ESP app image:
+
+   ```bash
+   cd crates/metis-mesh-firmware
+   cargo +esp build --release
+   espflash save-image --chip esp32s3 target/xtensa-esp32s3-none-elf/release/metis-mesh-firmware update.bin
+   ```
+
+2. Sign it on a computer that holds the secret key:
+
+   ```bash
+   cargo run -p metis-mesh-tools --bin sign-firmware -- sign --secret ~/keys/metis.mmkey --image update.bin --out update.sig
+   ```
+
+3. Copy both files to `FIRMWARE/` on the microSD card (or use the Wi-Fi Transfer app once it exists).
+4. On the device, open **Settings > System > Install firmware from SD** and confirm.
+
+The device verifies the signature before writing anything, writes the inactive slot, reads it back, and restarts. If the new image does not reach the lock screen within three boots, the next boot restores the previous slot and shows a notice.
+
+### Signing key setup (one time)
+
+```bash
+cargo run -p metis-mesh-tools --bin sign-firmware -- keygen --secret ~/keys/metis.mmkey --public ~/keys/metis.pub
+```
+
+- The secret key is mode 0600 and must stay **outside** this repository. The tool refuses to create or use a key inside a git work tree.
+- The printed `FIRMWARE_PUBLIC_KEY` line goes into `src/installer.rs`. Until it is set, every install is refused with a clear message.
+- Losing the secret key means no further updates can be signed for devices built with that public key.
+
+## Hardware Checklist (Phase 4 — awaiting verification on T-Deck Plus)
+
+Each item needs a pass on hardware before the Phase 4 checkboxes in `TODO.md` can be ticked as verified.
+
+- **Settings persistence:** change brightness, keyboard light, and a Sound & Keys toggle; power-cycle; the values return. Pull power during a change; the previous value survives.
+- **Factory reset:** Settings > System > Factory Reset restores defaults and survives a power cycle.
+- **SD hot-swap:** insert and remove the card with the device on; the Files and Settings badges update within about 3 s, and nothing hangs. Insert a card with no `BACKUPS/` folder and export; the folder is created.
+- **Backup round trip:** export with a passphrase, change settings, import with the same passphrase, and the exported values return. A wrong passphrase is refused and changes nothing. A tampered file is refused as damaged and changes nothing.
+- **Backup passphrase input:** typing on the Q10 shows masked dots, Backspace works, Esc cancels, and Enter submits only at 8 or more characters. The screen shows "Encrypting backup..." while the KDF runs, and the device stays responsive afterwards (record the time it takes).
+- **Audio:** chime on the speaker when Key click is on; silence with DND on; no speaker crackle at idle. Record the PBKDF2 and chime timings.
+- **Firmware install (signed):** a correctly signed image installs, restarts, and reaches the lock screen; the Settings line then reads "New firmware confirmed." Confirm the otadata CRC and boot selection match `metis-mesh-core/src/ota.rs` by reading the boot log (`ota: running slot ...`).
+- **Firmware install (rejected):** an image with one bit flipped, a wrong key, a truncated signature file, and a non-ESP file each stop before any flash write, with the matching message. The running firmware is unchanged.
+- **Rollback:** use a test image that resets before the lock screen (build one with a deliberate panic; never ship it). After three failed boots the next boot runs the previous slot and shows "Update rolled back". Check the boot log for ESP-IDF bootloader rollback messages: if the bootloader switches slots by itself, the app-level counter and the bootloader interact and this checklist item fails until that is resolved.
+- **Power loss during install:** cut power during the flash write and during the commit; the device boots the previous firmware and clears any stale install record.
+
+Open items that only hardware can settle: the otadata CRC covers the sequence number only (matches the ESP-IDF bootloader as we read it), flash erase and write time for a full 1.5 MB image, PBKDF2 duration on the S3 with the watchdog, plain RNG entropy with the battery ADC enabled, and speaker output through the MAX98357A with no enable pin.

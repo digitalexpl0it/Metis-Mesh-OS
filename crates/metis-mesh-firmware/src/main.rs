@@ -5,9 +5,15 @@
 
 extern crate alloc;
 
+mod audio;
+mod backup;
 mod board;
 mod display;
+mod history;
+mod installer;
 mod keyboard;
+mod sd;
+mod storage;
 mod touch;
 mod trackball;
 
@@ -64,6 +70,8 @@ use esp_hal::{
     dma_buffers,
     gpio::{Input, Level, Output, Pin, Pull},
     i2c::master::{BusTimeout, Config as I2cConfig, I2c},
+    i2s::master::{DataFormat, I2s, Standard},
+    rng::Rng,
     spi::master::{Config as SpiConfig, Spi},
     time::RateExtU32,
     timer::timg::TimerGroup,
@@ -86,7 +94,15 @@ use slint::{
     },
     ComponentHandle, LogicalPosition, PhysicalSize, SharedString,
 };
-use keyboard::{cycle_backlight_mode, KEY_EVENTS};
+use keyboard::{backlight_mode, cycle_backlight_mode, set_backlight_mode, KEY_EVENTS};
+use backup::BackupFailure;
+use installer::{BootAction, Install, InstallFailure, Step};
+use metis_mesh_core::audio::{AudioPrefs, Cue, SAMPLE_RATE_HZ};
+use metis_mesh_core::ota::Notice;
+use metis_mesh_core::settings::{Settings, SettingsDebouncer};
+use metis_mesh_ui::passphrase::{self as passphrase_ui, EntrySlot, Purpose, QueueSlot};
+use metis_mesh_ui::settings_bridge::{apply_settings, read_settings};
+use storage::{load_settings, save_settings, InternalFlash, SettingsLoad};
 use touch::{prepare_i2c_pins, touch_task, TouchEvent, TOUCH_EVENTS};
 use trackball::{axis_task, click_task, Dir, TrackballEvent, TRACKBALL_EVENTS};
 
@@ -139,8 +155,9 @@ fn dispatch_touch(window: &MinimalSoftwareWindow, event: TouchEvent) {
     }
 }
 
-/// Translates a decoded Q10 keyboard byte into Slint key press/release events.
-fn dispatch_key(window: &MinimalSoftwareWindow, byte: u8) {
+/// Translates a decoded Q10 keyboard byte into Slint key press/release events. Returns
+/// `false` for bytes that map to no key, so the caller does not click for them.
+fn dispatch_key(window: &MinimalSoftwareWindow, byte: u8) -> bool {
     let text: SharedString = match byte {
         0x08 | 0x7F => Key::Backspace.into(),
         0x0D | 0x0A => Key::Return.into(),
@@ -149,10 +166,11 @@ fn dispatch_key(window: &MinimalSoftwareWindow, byte: u8) {
             let mut buf = [0u8; 4];
             SharedString::from((byte as char).encode_utf8(&mut buf) as &str)
         }
-        _ => return,
+        _ => return false,
     };
     window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
     window.dispatch_event(WindowEvent::KeyReleased { text });
+    true
 }
 
 #[esp_hal_embassy::main]
@@ -239,7 +257,7 @@ async fn main(spawner: Spawner) {
 
     // 4. Keep all inactive SPI2 CS lines HIGH before initializing the bus.
     let _lora_cs = Output::new(peripherals.GPIO9, Level::High);
-    let _sd_cs = Output::new(peripherals.GPIO39, Level::High);
+    let sd_cs = Output::new(peripherals.GPIO39, Level::High);
     let lcd_cs = Output::new(peripherals.GPIO12, Level::High);
     let lcd_dc = Output::new(peripherals.GPIO11, Level::Low);
 
@@ -298,8 +316,63 @@ async fn main(spawner: Spawner) {
     let focus = FocusController::attach(&ui);
     let unlock = UnlockController::attach(&ui);
 
+    // 8b. Restore persisted settings before the first frame so the boot screen never
+    //     flashes default values. Corrupt records are rewritten; newer-image records are
+    //     left alone (see storage::SettingsLoad).
+    let mut kv = InternalFlash::new();
+    let load = load_settings(&mut kv);
+    let rewrite_defaults = matches!(load, SettingsLoad::Recovered(_));
+    match &load {
+        SettingsLoad::Loaded(_) => println!("Metis Mesh OS: settings restored from flash"),
+        SettingsLoad::FirstBoot(_) => println!("Metis Mesh OS: no saved settings, using defaults"),
+        SettingsLoad::Recovered(_) => println!("Metis Mesh OS: settings recovered to defaults"),
+        SettingsLoad::NewerImage { version, .. } => println!(
+            "Metis Mesh OS: settings are from image v{version}, using defaults (not overwritten)"
+        ),
+    }
+    let loaded = load.into_settings();
+    apply_settings(&ui, &loaded);
+    set_backlight_mode(loaded.kb_backlight.into());
+    backlight.borrow_mut().set_level(loaded.brightness, &delay);
+
+    audio::set_prefs(AudioPrefs::from_settings(&loaded));
+
+    // Debounced writer: UI changes are snapshotted every 250 ms and written once they
+    // settle for 1 s, so a slider drag costs one flash erase instead of dozens.
+    let mut settings_debouncer = SettingsDebouncer::new(loaded.clone(), 1000);
+    if rewrite_defaults {
+        match save_settings(&mut kv, &loaded) {
+            Ok(()) => settings_debouncer.on_saved(),
+            Err(_) => println!("Metis Mesh OS: could not rewrite recovered settings; will retry"),
+        }
+    }
+    let mut last_settings_check = Instant::now();
+
+    // 8c. Firmware boot check: starts or cancels a trial, and rolls back a firmware that keeps
+    //     failing to reach the lock screen. Runs before the first frame (see installer.rs).
+    let mut boot_state = match installer::evaluate_boot(&mut kv) {
+        BootAction::Continue(state) => state,
+        BootAction::RebootAfterRollback => {
+            println!("Metis Mesh OS: restarting into the previous firmware");
+            restart();
+        }
+    };
+    if installer::FIRMWARE_PUBLIC_KEY.is_none() {
+        ui.set_firmware_installable(false);
+        ui.set_firmware_status(SharedString::from(
+            "This build has no firmware signing key, so installs are off.",
+        ));
+    } else if boot_state.trial_seq.is_some() {
+        ui.set_firmware_status(SharedString::from(
+            "New firmware is starting. It is confirmed once the lock screen appears.",
+        ));
+    }
+    if let Some(blocker) = boot_state.install_blocker {
+        println!("Metis Mesh OS: installs are off this boot ({blocker:?})");
+    }
+
     // Wire brightness slider -> AW9364 GPIO42 16-step pulse driver.
-    let saved_brightness = Rc::new(Cell::new(12u8));
+    let saved_brightness = Rc::new(Cell::new(loaded.brightness));
     {
         let backlight = backlight.clone();
         let saved_brightness = saved_brightness.clone();
@@ -320,6 +393,83 @@ async fn main(spawner: Spawner) {
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_kb_light_label(SharedString::from(mode.label()));
             }
+        });
+    }
+
+    // Encrypted backups. The callbacks only open the passphrase overlay and collect keys;
+    // the PBKDF2 work runs later in the render loop (see `pending_backup` below), so a
+    // slow derivation never happens inside a Slint callback.
+    let passphrase: Rc<EntrySlot> = Rc::new(RefCell::new(None));
+    let pending_backup: Rc<QueueSlot> = Rc::new(RefCell::new(None));
+    {
+        let ui_weak = ui.as_weak();
+        let slot = passphrase.clone();
+        ui.on_export_backup_sd(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                passphrase_ui::open(&ui, &slot, Purpose::Export);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let slot = passphrase.clone();
+        ui.on_import_backup_sd(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                passphrase_ui::open(&ui, &slot, Purpose::Import);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let slot = passphrase.clone();
+        ui.on_passphrase_char(move |text| {
+            if let Some(ui) = ui_weak.upgrade() {
+                passphrase_ui::type_text(&ui, &slot, text.as_str());
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let slot = passphrase.clone();
+        ui.on_passphrase_backspace(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                passphrase_ui::backspace(&ui, &slot);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let slot = passphrase.clone();
+        ui.on_passphrase_cancel(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                passphrase_ui::close(&ui, &slot);
+                ui.set_backup_status(SharedString::from("Backup cancelled."));
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let slot = passphrase.clone();
+        let queue = pending_backup.clone();
+        ui.on_passphrase_submit(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                passphrase_ui::submit(&ui, &slot, &queue);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let saved_brightness = saved_brightness.clone();
+        let backlight = backlight.clone();
+        ui.on_factory_reset_requested(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let defaults = Settings::default();
+            apply_settings(&ui, &defaults);
+            set_backlight_mode(defaults.kb_backlight.into());
+            saved_brightness.set(defaults.brightness);
+            backlight.borrow_mut().set_level(defaults.brightness, &delay);
+            // The debounced writer persists the defaults within about a second.
+            ui.set_backup_status(SharedString::from("Factory defaults restored."));
         });
     }
 
@@ -358,6 +508,57 @@ async fn main(spawner: Spawner) {
         }
         Err(e) => println!("Metis Mesh OS: I2C0 init failed: {:?}", e),
     }
+
+    // Speaker: I2S0 on the MAX98357A (WS = GPIO5, BCK = GPIO7, DOUT = GPIO6), 16 kHz stereo
+    // 16-bit, DMA channel 1 (SPI2 uses channel 0). Chimes and key clicks are queued by
+    // `audio::play` and streamed by `audio_task`. A failed init only silences the speaker.
+    {
+        let (rx_descriptors, tx_descriptors) = esp_hal::dma_descriptors!(64, 4096);
+        let i2s = I2s::new(
+            peripherals.I2S0,
+            Standard::Philips,
+            DataFormat::Data16Channel16,
+            SAMPLE_RATE_HZ.Hz(),
+            peripherals.DMA_CH1,
+            rx_descriptors,
+            tx_descriptors,
+        )
+        .into_async();
+        let i2s_tx = i2s
+            .i2s_tx
+            .with_bclk(peripherals.GPIO7)
+            .with_ws(peripherals.GPIO5)
+            .with_dout(peripherals.GPIO6)
+            .build();
+        if spawner.spawn(audio::audio_task(i2s_tx)).is_err() {
+            println!("Metis Mesh OS: audio task spawn failed (speaker silent)");
+        }
+    }
+
+    // microSD on the shared SPI2 bus. A missing or failing card is not fatal: the device
+    // runs from internal flash and the UI reports the card as absent.
+    let mut sd = match sd::SdService::new(&shared_spi, sd_cs) {
+        Ok(service) => Some(service),
+        Err(e) => {
+            println!("Metis Mesh OS: microSD service unavailable ({:?})", e);
+            None
+        }
+    };
+    ui.set_sd_card_mounted(false);
+    // Salt and nonce source for backups. Plain RNG (not TRNG): see backup::export.
+    let mut rng = Rng::new(peripherals.RNG);
+
+    // Firmware install: the Settings button only raises a flag. The job itself runs in the
+    // main loop, where the SD card and flash are owned.
+    let install_requested = Rc::new(Cell::new(false));
+    {
+        let install_requested = install_requested.clone();
+        ui.on_install_firmware(move || install_requested.set(true));
+    }
+    let mut installer_job: Option<Install> = None;
+    let mut confirm_retry_at_ms: u64 = 0;
+    let mut last_sd_poll = Instant::now();
+    let mut last_history_write = Instant::now();
 
     let mut line_buffer = DisplayLineBuffer::new(&mut lcd);
     let mut last_bat_poll = Instant::now();
@@ -398,7 +599,10 @@ async fn main(spawner: Spawner) {
                 println!("Metis Mesh OS: wake from screen timeout (keyboard)");
                 continue;
             }
-            dispatch_key(&window, key);
+            if dispatch_key(&window, key) {
+                // Non-blocking and gated by settings (DND, volume, key click toggle).
+                audio::play(Cue::KeyClick);
+            }
         }
 
         // Drain trackball events into the Slint window. Steps are not logged
@@ -464,6 +668,77 @@ async fn main(spawner: Spawner) {
             }
         }
 
+        // microSD heartbeat: mounts a newly inserted card, drops a removed one.
+        if last_sd_poll.elapsed() >= Duration::from_secs(3) {
+            last_sd_poll = Instant::now();
+            if let Some(service) = sd.as_mut() {
+                match service.poll() {
+                    sd::SdEvent::Mounted => {
+                        println!(
+                            "Metis Mesh OS: microSD mounted ({} MB)",
+                            service.capacity_bytes() / (1024 * 1024)
+                        );
+                        ui.set_sd_card_mounted(true);
+                        // Fill the Battery Stats overlay from the card's history.
+                        match history::load(service) {
+                            Ok(samples) => {
+                                let summary = history::summarize(&samples);
+                                ui.set_battery_line_path(SharedString::from(summary.graph));
+                                ui.set_battery_awake_cycles(summary.stats.awake_cycles as i32);
+                                ui.set_battery_screen_on_pct(i32::from(summary.stats.screen_on_pct));
+                                ui.set_battery_sleep_pct(i32::from(summary.stats.sleep_pct));
+                                println!(
+                                    "Metis Mesh OS: battery history loaded ({} samples)",
+                                    summary.samples
+                                );
+                            }
+                            Err(e) => println!("Metis Mesh OS: battery history unreadable ({:?})", e),
+                        }
+                    }
+                    sd::SdEvent::Removed => {
+                        println!("Metis Mesh OS: microSD removed");
+                        ui.set_sd_card_mounted(false);
+                    }
+                    sd::SdEvent::NoChange => {}
+                }
+            }
+        }
+
+        // Battery history: one sample every 10 minutes while a card is mounted.
+        if last_history_write.elapsed() >= history::SAMPLE_INTERVAL {
+            if let Some(service) = sd.as_mut().filter(|s| s.is_mounted()) {
+                last_history_write = Instant::now();
+                let sample = metis_mesh_core::battery::BatterySample {
+                    pct: ui.get_battery_pct().clamp(0, 100) as u8,
+                    // No charger-detect input is wired in this build; see SPEC section 4.
+                    charging: false,
+                    // The firmware does not enter deep sleep, so it is always awake here.
+                    awake: true,
+                    screen_on: !ui.get_screen_asleep(),
+                };
+                match history::record(service, sample) {
+                    Ok(discarded) if discarded > 0 => println!(
+                        "Metis Mesh OS: battery history appended (recovered {discarded} torn bytes)"
+                    ),
+                    Ok(_) => {}
+                    Err(e) => println!("Metis Mesh OS: battery history write failed ({:?})", e),
+                }
+            }
+        }
+
+        // Persist settings changes (debounced, see SettingsDebouncer above).
+        if last_settings_check.elapsed() >= Duration::from_millis(250) {
+            last_settings_check = Instant::now();
+            let snapshot = read_settings(&ui, backlight_mode().into());
+            audio::set_prefs(AudioPrefs::from_settings(&snapshot));
+            let now = Instant::now().as_millis();
+            if let Some(to_save) = settings_debouncer.observe(now, &snapshot) {
+                if save_settings(&mut kv, &to_save).is_ok() {
+                    settings_debouncer.on_saved();
+                }
+            }
+        }
+
         // Synthetic focus taps go through dispatch here, outside any Slint callback.
         focus.flush_pointer(ui.window());
         let now_ms = Instant::now().as_millis();
@@ -474,6 +749,145 @@ async fn main(spawner: Spawner) {
         window.draw_if_needed(|renderer| {
             renderer.render_by_line(&mut line_buffer);
         });
+
+        // Passphrase-protected backup work. It starts one frame after the "Working" state
+        // was queued, so the user sees it before the device blocks for the KDF.
+        if let Some(op) = passphrase_ui::take_ready(&pending_backup) {
+            let status = match op.purpose() {
+                Purpose::Export => match sd.as_mut() {
+                    Some(service) => {
+                        let snapshot = read_settings(&ui, backlight_mode().into());
+                        match backup::export(service, &snapshot, op.passphrase(), &mut rng) {
+                            Ok(name) => {
+                                println!("Metis Mesh OS: settings backup written ({name})");
+                                format!("Backup saved as {name}.")
+                            }
+                            Err(e) => {
+                                println!("Metis Mesh OS: settings backup failed ({:?})", e);
+                                e.message()
+                            }
+                        }
+                    }
+                    None => BackupFailure::NoCard.message(),
+                },
+                Purpose::Import => match sd.as_mut() {
+                    Some(service) => match backup::import(service, op.passphrase()) {
+                        Ok((name, restored)) => {
+                            // Apply only after the file has authenticated and decoded.
+                            apply_settings(&ui, &restored);
+                            set_backlight_mode(restored.kb_backlight.into());
+                            saved_brightness.set(restored.brightness);
+                            backlight.borrow_mut().set_level(restored.brightness, &delay);
+                            println!("Metis Mesh OS: settings restored from {name}");
+                            format!("Restored settings from {name}.")
+                        }
+                        Err(e) => {
+                            println!("Metis Mesh OS: settings restore failed ({:?})", e);
+                            e.message()
+                        }
+                    },
+                    None => BackupFailure::NoCard.message(),
+                },
+            };
+            passphrase_ui::finish(&ui, op, &status);
+        }
+
+        // Firmware install: start when requested (one at a time), then one frame per tick.
+        if install_requested.replace(false) && installer_job.is_none() {
+            match sd.as_mut() {
+                Some(service) => match Install::start(service, &boot_state) {
+                    Ok(job) => {
+                        installer_job = Some(job);
+                        ui.set_firmware_progress(0.0);
+                        ui.set_firmware_status(SharedString::from(
+                            "Verifying the signature. Keep the device powered on.",
+                        ));
+                        println!("Metis Mesh OS: firmware install started");
+                    }
+                    Err(failure) => {
+                        println!("Metis Mesh OS: firmware install not started ({failure:?})");
+                        ui.set_firmware_status(SharedString::from(failure.message()));
+                    }
+                },
+                None => ui.set_firmware_status(SharedString::from(InstallFailure::NoCard.message())),
+            }
+        }
+        if let Some(job) = installer_job.as_mut() {
+            let step = match sd.as_mut() {
+                Some(service) => job.step(service, &mut kv),
+                None => Step::Failed(InstallFailure::Card),
+            };
+            match step {
+                Step::Working(percent) => ui.set_firmware_progress(f32::from(percent)),
+                Step::Installed => {
+                    ui.set_firmware_progress(100.0);
+                    ui.set_firmware_status(SharedString::from(
+                        "Firmware written and verified. Restarting...",
+                    ));
+                    println!("Metis Mesh OS: restarting into the new firmware");
+                    Timer::after(Duration::from_millis(300)).await;
+                    restart();
+                }
+                Step::Failed(failure) => {
+                    installer_job = None;
+                    ui.set_firmware_progress(-1.0);
+                    ui.set_firmware_status(SharedString::from(failure.message()));
+                    show_toast(&ui, "error", "Install stopped", failure.message());
+                }
+            }
+        }
+
+        // Once the lock screen is up, the device is usable, so a trial firmware is confirmed.
+        // A failed confirm is retried every 10 s; the trial simply stays open meanwhile.
+        if boot_state.trial_seq.is_some()
+            && !ui.get_booting()
+            && ui.get_locked()
+            && now_ms >= confirm_retry_at_ms
+        {
+            match installer::confirm_trial(&mut kv, &boot_state.choice) {
+                Ok(()) => {
+                    boot_state.trial_seq = None;
+                    boot_state.install_blocker = None;
+                    ui.set_firmware_status(SharedString::from("New firmware confirmed."));
+                }
+                Err(failure) => {
+                    println!("Metis Mesh OS: firmware confirm failed ({failure:?}); retrying");
+                    confirm_retry_at_ms = now_ms + 10_000;
+                }
+            }
+        }
+
+        // Tell the user once, after the lock screen is up, that a rollback happened.
+        if boot_state.notice == Notice::RolledBack && !ui.get_booting() && ui.get_locked() {
+            boot_state.notice = Notice::None;
+            ui.set_firmware_status(SharedString::from(
+                "The last update did not start, so the previous firmware is running.",
+            ));
+            show_toast(
+                &ui,
+                "warn",
+                "Update rolled back",
+                "The new firmware did not reach the lock screen, so the previous one is running.",
+            );
+        }
+
         Timer::after(Duration::from_millis(16)).await;
     }
+}
+
+/// Restarts the device. `esp_hal::reset::software_reset` returns `()` in esp-hal 0.23, so the
+/// spin loop makes the diverging type explicit for the callers.
+fn restart() -> ! {
+    esp_hal::reset::software_reset();
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
+/// Shows a message in the standard toast overlay.
+fn show_toast(ui: &MetisMeshWindow, kind: &str, title: &str, message: &str) {
+    ui.set_toast_kind(SharedString::from(kind));
+    ui.set_toast_title(SharedString::from(title));
+    ui.set_toast_message(SharedString::from(message));
+    ui.set_toast_visible(true);
 }

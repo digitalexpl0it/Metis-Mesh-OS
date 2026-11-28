@@ -19,6 +19,7 @@ use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channe
 use embassy_time::{Duration, Instant};
 use esp_hal::{i2c::master::I2c, Async};
 use esp_println::println;
+use metis_mesh_core::models::KeyboardBacklightMode;
 
 pub const KB_ADDR: u8 = 0x55;
 const CMD_BACKLIGHT: u8 = 0x01;
@@ -71,11 +72,40 @@ static BL_DIRTY: AtomicBool = AtomicBool::new(true); // force initial write on b
 
 /// Cycles `AUTO -> ON -> OFF -> AUTO` and returns the new mode.
 pub fn cycle_backlight_mode() -> BacklightMode {
-    let cur = BacklightMode::from_u8(BL_MODE.load(Ordering::Relaxed));
-    let next = cur.next();
-    BL_MODE.store(next as u8, Ordering::Relaxed);
-    BL_DIRTY.store(true, Ordering::Release);
+    let next = backlight_mode().next();
+    set_backlight_mode(next);
     next
+}
+
+/// Current keyboard backlight policy, for settings snapshots.
+pub fn backlight_mode() -> BacklightMode {
+    BacklightMode::from_u8(BL_MODE.load(Ordering::Relaxed))
+}
+
+/// Restores a persisted policy (boot or Settings apply) and forces the next LED write.
+pub fn set_backlight_mode(mode: BacklightMode) {
+    BL_MODE.store(mode as u8, Ordering::Relaxed);
+    BL_DIRTY.store(true, Ordering::Release);
+}
+
+impl From<BacklightMode> for KeyboardBacklightMode {
+    fn from(mode: BacklightMode) -> Self {
+        match mode {
+            BacklightMode::Auto => KeyboardBacklightMode::Auto,
+            BacklightMode::On => KeyboardBacklightMode::On,
+            BacklightMode::Off => KeyboardBacklightMode::Off,
+        }
+    }
+}
+
+impl From<KeyboardBacklightMode> for BacklightMode {
+    fn from(mode: KeyboardBacklightMode) -> Self {
+        match mode {
+            KeyboardBacklightMode::Auto => BacklightMode::Auto,
+            KeyboardBacklightMode::On => BacklightMode::On,
+            KeyboardBacklightMode::Off => BacklightMode::Off,
+        }
+    }
 }
 
 const KB_PROBE_RETRY_INTERVAL: Duration = Duration::from_millis(200);

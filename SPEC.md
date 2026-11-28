@@ -65,7 +65,7 @@ All configured as `Input` with `Pull::Up` (after boot for `GPIO0`):
 
 ### GNSS & Audio Peripherals
 - **GNSS UART (`UART1`):** ESP `TX = GPIO43`, ESP `RX = GPIO44`. Supports **u-blox MIA-M10Q** (default `38400` baud) and **L76K** (`9600` baud) via auto-baud NMEA detection at startup.
-- **Speaker (MAX98357A I2S Amp):** `WS = GPIO5`, `BCK = GPIO7`, `DOUT = GPIO6`. Used for subtle notification chimes (DM, `@mention`, channel msg, ACK) — muted completely when **DND** is active.
+- **Speaker (MAX98357A I2S Amp):** `WS = GPIO5`, `BCK = GPIO7`, `DOUT = GPIO6`. Used for subtle notification chimes (DM, `@mention`, channel msg, ACK) — muted completely when **DND** is active. The driver is `esp-hal` I2S0 (Philips standard, 16-bit, DMA) at 16 kHz; cues are generated in software (`metis-mesh-core/src/audio.rs`). The MAX98357A has no enable pin in this wiring, so it is always on; speaker output has not yet been verified on hardware. Key clicks are off by default and follow the Sound & Keys setting; DM and `@mention` chimes have no trigger until the Phase 5 radio exists.
 
 ---
 
@@ -123,6 +123,11 @@ All configured as `Input` with `Pull::Up` (after boot for `GPIO0`):
   - Wake: any touch, Q10 key, or trackball input restores the last non-zero backlight step and is swallowed, so the wake tap never also activates a control. Logic lives in `metis-mesh-ui/src/screen_timeout.rs`.
   - **Not yet implemented:** the planned dim stage (step `GPIO42` to ~12 % at 10 s), ST7789 `SLPIN`, GT911 sleep (`0x8040 = 0x05`), and keyboard backlight off on timeout. These are power-saving follow-ups for Phase 6.
   - **Wake sources (planned):** Trackball click (`GPIO0`), any Q10 key press, or incoming DM / `@mention` alert (unless DND is enabled).
+- **Charging detection (not implemented):** no charger-detect input is wired on this build, so battery history records `charging = false` and the UI never shows a charging state. Battery percentage comes from the ADC divider only.
+- **Persistence (Phase 4, implemented, awaiting hardware check):**
+  - **Internal flash (`kv` partition, `0x10000`–`0x50000`):** settings use a dual-sector ping-pong record (`MMKV` header, sequence number, CRC) so a power cut during a save keeps the previous value. Settings are a versioned TLV record (`MMST` v1, CRC32, unknown tags skipped, newer versions refused and left in place). Changes are debounced: snapshot every 250 ms, write after 1 s of quiet.
+  - **microSD (`FAT`, shared SPI2, CS `GPIO39`):** bulk data (contacts, channels, history, battery log) uses append-only segment logs with per-record CRCs that rotate between two files; small state uses two generation files, each commit overwriting the one that is not newest. FAT has no atomic rename on this driver, so a torn append starts a fresh segment at the next boot rather than rewriting the damaged one. Card init runs at `400 kHz`, data at `20 MHz`, and the LCD returns to `40 MHz` afterwards. Insertion and removal are detected by polling every 3 s; there is no card-detect pin.
+  - **Known limits:** settings writes block the render loop for the flash erase (a few tens of ms); FAT timestamps are fixed until GNSS time sync exists (Phase 5); the RNG for backup salts is the plain ESP32-S3 RNG while the battery ADC is enabled, so its entropy is not certified.
 - **Radio & Peripheral Gating:**
   - **Wi-Fi & BLE:** Completely uninitialized at boot (zero RAM/power draw) unless explicitly toggled on by the user.
   - **GNSS:** Adaptive power management (active NMEA at 1 Hz when moving, sleep/backup mode when stationary or disabled).
@@ -243,6 +248,8 @@ Matches the Q10 lock screen layout:
 - **Offline City Locator (Optional):** Load `cities.bin` (US Census TIGER/Line simplified polygons, ≤ 4 MB) in non-blocking slices into PSRAM on first GPS fix; run point-in-polygon check every `10 s` with 2-check hysteresis (`~20 s`) to display current town/city with zero internet or mesh traffic.
 
 ### Wi-Fi Transfer, Files & OTA
+- **Encrypted settings backups (Phase 4, awaiting hardware check):** Settings > System > Export / Import writes `BACKUPS/BKPnnnnn.MBK` on the microSD card. The file is keyed by a passphrase typed on the Q10 (8–64 characters, PBKDF2-HMAC-SHA256 with 120 000 iterations by default, ChaCha20-Poly1305 with the header as associated data). Export reads the file back and compares it before reporting success. Import applies settings only after the file authenticates.
+- **Firmware installer (Phase 4, awaiting hardware check):** Settings > System > Install firmware reads `FIRMWARE/UPDATE.BIN` and `FIRMWARE/UPDATE.SIG` from the microSD card. The signature is Ed25519 over a fixed context, the image length, and the SHA-256 of the image. The image is hashed and verified before any flash write, written into the inactive `ota_0` / `ota_1` slot one 4 KB frame at a time, read back and hashed again, then committed through the otadata entry and a restart. The new image runs as a trial; it is confirmed when the lock screen appears, and after three boots that never reach it, the next boot restores the previous slot and shows a notice. Installs are refused until a signing key is provisioned in the firmware. No Wi-Fi download is involved; the file comes from a computer or the Wi-Fi Transfer app.
 - **Wi-Fi Transfer App:** When launched, starts an authenticated local HTTP server with a 6-digit session code so a browser on the same LAN can upload `.pack` / `.pmtiles` map packs, `cities.bin`, or assets directly to microSD (with resume/skip-existing support).
 - **OTA Updates:** Optional HTTP OTA over Wi-Fi using an NVS-preserving partition layout so identity keys, contacts, channels, and Wi-Fi credentials survive firmware upgrades.
 

@@ -3,8 +3,10 @@
 extern crate alloc;
 
 pub mod focus;
+pub mod passphrase;
 pub mod screen_timeout;
 pub mod scroll;
+pub mod settings_bridge;
 pub mod unlock;
 
 slint::include_modules!();

@@ -1,7 +1,10 @@
 [target.xtensa-esp32s3-none-elf]
 # QIO flash @ 80 MHz matches WADAMESH's T-Deck build (boards/t-deck.json: flash_mode qio,
 # f_flash 80 MHz, memory_type qio_opi). Default DIO flashing was the previous setting.
-runner = "espflash flash --monitor --flash-size 16mb --flash-mode qio --flash-freq 80mhz"
+# Run from crates/metis-mesh-firmware so the relative partition table path resolves.
+# The layout adds otadata, kv, ota_0/ota_1 and storage. Moving to it needs a one-time
+# full reflash over USB; it cannot be applied as an OTA update.
+runner = "espflash flash --monitor --flash-size 16mb --flash-mode qio --flash-freq 80mhz --partition-table partitions.csv"
 rustflags = [
   "-C", "link-arg=-Trodata_desc.x",
   "-C", "link-arg=-nostartfiles",

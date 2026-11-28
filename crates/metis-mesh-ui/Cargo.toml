@@ -17,6 +17,7 @@ embedded = [
 
 [dependencies]
 slint = { workspace = true }
+metis-mesh-core = { path = "../metis-mesh-core", default-features = false }
 
 [build-dependencies]
 slint-build = { workspace = true }

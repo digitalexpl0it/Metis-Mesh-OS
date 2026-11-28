@@ -128,7 +128,13 @@ export component SettingsView inherits Rectangle {
     in-out property <string> keep-chat-history: "Forever"; // Forever, 1 hour, 6 hours, 12 hours, 1 day, 7 days, 30 days
     in-out property <bool> save-to-sd: false;
     property <string> sd-storage-notice: "";
-    property <string> backup-status: "";
+    // Firmware install: Rust sets progress (-1 idle, 0..100 installing) and the result text.
+    in-out property <string> firmware-status: "";
+    in-out property <float> firmware-progress: -1;
+    in-out property <bool> firmware-installable: true;
+    property <bool> firmware-confirm-open: false;
+    callback install-firmware();
+    in-out property <string> backup-status: ""; // set by Rust once the export/import finishes
     property <bool> factory-reset-open: false;
     callback factory-reset-requested();
     callback export-backup-sd();
@@ -2005,6 +2011,50 @@ export component SettingsView inherits Rectangle {
                         wrap: word-wrap;
                     }
 
+                    Text { text: "FIRMWARE"; color: Theme.text-muted; font-size: 7.5px; font-weight: 700; }
+
+                    Rectangle {
+                        height: 44px; border-radius: 7px;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: root.firmware-installable ? Theme.card-border : #24324a66;
+                        TouchArea {
+                            enabled: root.firmware-installable && root.firmware-progress < 0;
+                            clicked => { root.firmware-confirm-open = true; }
+                        }
+                        VerticalLayout {
+                            padding: 6px; alignment: center; spacing: 1px;
+                            Text {
+                                text: root.firmware-progress >= 0 ? "Installing firmware..." : "⬇ Install firmware from SD";
+                                color: root.firmware-installable ? Theme.accent : Theme.text-muted;
+                                font-size: 8.5px; font-weight: 700; horizontal-alignment: center;
+                            }
+                            Text {
+                                text: "FIRMWARE/UPDATE.BIN + UPDATE.SIG (signed)";
+                                color: Theme.text-muted; font-size: 7px; horizontal-alignment: center;
+                            }
+                        }
+                    }
+
+                    if root.firmware-progress >= 0 : Rectangle {
+                        height: 4px; border-radius: 2px;
+                        background: Theme.card-border;
+                        Rectangle {
+                            x: 0px; y: 0px;
+                            height: parent.height;
+                            width: parent.width * max(0, min(100, root.firmware-progress)) / 100;
+                            border-radius: 2px;
+                            background: Theme.accent;
+                        }
+                    }
+
+                    if root.firmware-status != "" : Text {
+                        text: root.firmware-status;
+                        color: Theme.text-secondary;
+                        font-size: 7.5px;
+                        wrap: word-wrap;
+                    }
+
                     Text { text: "BACKUPS"; color: Theme.text-muted; font-size: 7.5px; font-weight: 700; }
 
                     HorizontalLayout {
@@ -2020,7 +2070,6 @@ export component SettingsView inherits Rectangle {
                                         root.backup-status = "Export failed: no SD card detected";
                                     } else {
                                         root.export-backup-sd();
-                                        root.backup-status = "Exported to /sd/backups/metis-backup.bin";
                                     }
                                 }
                             }
@@ -2048,7 +2097,6 @@ export component SettingsView inherits Rectangle {
                                         root.backup-status = "Import failed: no SD card detected";
                                     } else {
                                         root.import-backup-sd();
-                                        root.backup-status = "Imported backup from /sd/backups/";
                                     }
                                 }
                             }
@@ -2968,6 +3016,76 @@ export component SettingsView inherits Rectangle {
     }
 
     // =========================================================================
+    // =========================================================================
+    // OVERLAY: FIRMWARE INSTALL CONFIRMATION
+    // =========================================================================
+    if root.firmware-confirm-open : Rectangle {
+        x: 0px; y: 0px; width: 320px; height: Theme.full-viewport-h;
+        background: #040812d8;
+        TouchArea { clicked => { root.firmware-confirm-open = false; } }
+
+        Rectangle {
+            x: 20px; y: 36px; width: 280px; height: 170px;
+            border-radius: 10px;
+            background: Theme.drawer-bg;
+            border-width: 1.5px; border-color: Theme.accent;
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
+
+                Text {
+                    text: "Install firmware?";
+                    color: Theme.text-primary;
+                    font-size: 11px;
+                    font-weight: 700;
+                }
+
+                Text {
+                    text: "Installs FIRMWARE/UPDATE.BIN from the microSD card once its signature checks out. The device restarts when it finishes. If the new firmware does not reach the lock screen, it rolls back automatically.";
+                    color: Theme.text-secondary;
+                    font-size: 8.5px;
+                    wrap: word-wrap;
+                    vertical-stretch: 1;
+                }
+
+                HorizontalLayout {
+                    height: 28px;
+                    spacing: 8px;
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px;
+                        background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.firmware-confirm-open = false; } }
+                        Text {
+                            text: "Cancel";
+                            color: Theme.text-primary; font-size: 9px; font-weight: 700;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px;
+                        background: Theme.accent;
+                        border-width: 1px; border-color: Theme.accent;
+                        TouchArea {
+                            clicked => {
+                                root.firmware-confirm-open = false;
+                                root.install-firmware();
+                            }
+                        }
+                        Text {
+                            text: "Install";
+                            color: #090e18; font-size: 9px; font-weight: 700;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
     // OVERLAY: FACTORY RESET CONFIRMATION
     if root.factory-reset-open : Rectangle {
         x: 0px; y: 0px; width: 320px; height: Theme.full-viewport-h;
@@ -3024,7 +3142,6 @@ export component SettingsView inherits Rectangle {
                                 root.keep-chat-history = "Forever";
                                 root.save-to-sd = false;
                                 root.sd-storage-notice = "";
-                                root.backup-status = "Factory defaults restored";
                                 root.battery-cal-ref-pct = 0;
                                 root.factory-reset-requested();
                             }

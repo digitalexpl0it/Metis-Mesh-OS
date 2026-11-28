@@ -1,0 +1,536 @@
+//! Persisted device settings (`no_std` + `alloc`).
+//!
+//! Encoded as a small tag-length-value stream so the format can grow without breaking
+//! older images:
+//!
+//! ```text
+//! magic "MMST" | version u8 | { tag u8 | len u8 | value[len] }* | crc32 (LE, over all bytes before it)
+//! ```
+//!
+//! * Unknown tags (written by a newer image) are skipped.
+//! * Missing tags (written by an older image) keep their defaults.
+//! * Out-of-range or non-UTF-8 values fall back to the default for that field only.
+//! * A bad magic, bad CRC, or a version newer than [`SETTINGS_VERSION`] is rejected so
+//!   the caller can start from defaults instead of trusting a half-written record.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use crate::crc::crc32;
+use crate::models::KeyboardBacklightMode;
+
+pub const SETTINGS_MAGIC: [u8; 4] = *b"MMST";
+pub const SETTINGS_VERSION: u8 = 1;
+
+const MAX_NODE_NAME: usize = 32;
+const MAX_LANGUAGE: usize = 24;
+const MAX_TIMEZONE: usize = 40;
+const MAX_ACCENT: usize = 24;
+const MAX_HISTORY: usize = 16;
+
+/// Brightness steps accepted by the AW9364 driver (`1..=16`).
+pub const BRIGHTNESS_MIN: u8 = 1;
+pub const BRIGHTNESS_MAX: u8 = 16;
+/// Screen timeout index: `0=30s, 1=60s, 2=2m, 3=5m, 4=10m, 5=Never`.
+pub const SCREEN_TIMEOUT_MAX_IDX: u8 = 5;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settings {
+    pub node_name: String,
+    pub use_24h: bool,
+    pub gps_on: bool,
+    pub wifi_on: bool,
+    pub bt_on: bool,
+    pub dnd_on: bool,
+    pub battery_saver: bool,
+    pub brightness: u8,
+    pub kb_backlight: KeyboardBacklightMode,
+    pub screen_timeout_idx: u8,
+    pub lock_when_screen_off: bool,
+    pub save_to_sd: bool,
+    pub speaker_volume: u8,
+    pub sound_dm: bool,
+    pub sound_mention: bool,
+    pub kb_key_click: bool,
+    pub audio_chime: bool,
+    pub distance_miles: bool,
+    pub temp_fahrenheit: bool,
+    pub language: String,
+    pub timezone: String,
+    pub theme_accent: String,
+    pub keep_chat_history: String,
+    pub battery_cal_ref_pct: u8,
+}
+
+impl Default for Settings {
+    /// Matches the defaults declared in `ui/settings_view.slint` and `ui/main.slint`.
+    fn default() -> Self {
+        Self {
+            node_name: String::from("Metis"),
+            use_24h: false,
+            gps_on: true,
+            wifi_on: false,
+            bt_on: false,
+            dnd_on: false,
+            battery_saver: false,
+            brightness: 12,
+            kb_backlight: KeyboardBacklightMode::Auto,
+            screen_timeout_idx: 1,
+            lock_when_screen_off: true,
+            save_to_sd: false,
+            speaker_volume: 75,
+            sound_dm: true,
+            sound_mention: true,
+            kb_key_click: false,
+            audio_chime: true,
+            distance_miles: true,
+            temp_fahrenheit: true,
+            language: String::from("English (US)"),
+            timezone: String::from("America/Los_Angeles (UTC-8)"),
+            theme_accent: String::from("Cyan Steel"),
+            keep_chat_history: String::from("Forever"),
+            battery_cal_ref_pct: 0,
+        }
+    }
+}
+
+/// Debounces settings writes so a burst of slider moves costs one flash erase.
+///
+/// Call [`SettingsDebouncer::observe`] with a fresh snapshot of the UI state on a steady
+/// cadence (for example every 250 ms). It returns `Some(settings)` once the snapshot has
+/// stayed unchanged for `delay_ms` and differs from what was last saved. The caller then
+/// writes it and calls [`SettingsDebouncer::on_saved`]. If the write fails, the debouncer
+/// retries after another `delay_ms` without spamming flash.
+#[derive(Debug)]
+pub struct SettingsDebouncer {
+    saved: Settings,
+    observed: Settings,
+    /// When the observed value last changed, or when the last attempt was made.
+    changed_at: Option<u64>,
+    delay_ms: u64,
+}
+
+impl SettingsDebouncer {
+    /// `initial` is the value currently on flash (or the defaults if none).
+    pub fn new(initial: Settings, delay_ms: u64) -> Self {
+        Self {
+            observed: initial.clone(),
+            saved: initial,
+            changed_at: None,
+            delay_ms,
+        }
+    }
+
+    pub fn observe(&mut self, now_ms: u64, current: &Settings) -> Option<Settings> {
+        if current != &self.observed {
+            self.observed = current.clone();
+            self.changed_at = Some(now_ms);
+        }
+        if self.observed == self.saved {
+            self.changed_at = None;
+            return None;
+        }
+        match self.changed_at {
+            Some(t) if now_ms.saturating_sub(t) >= self.delay_ms => {
+                // Reopen the window so a failed write is retried after one more delay.
+                self.changed_at = Some(now_ms);
+                Some(self.observed.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// Records that the last value returned by [`observe`](Self::observe) reached flash.
+    pub fn on_saved(&mut self) {
+        self.saved = self.observed.clone();
+        self.changed_at = None;
+    }
+
+    /// The value most recently confirmed on flash.
+    pub fn saved(&self) -> &Settings {
+        &self.saved
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsError {
+    Truncated,
+    BadMagic,
+    BadCrc,
+    /// Written by a newer image; refuse rather than guess at its meaning.
+    TooNew(u8),
+}
+
+// Tag assignments are part of the on-flash format. Never reuse or renumber a tag.
+mod tag {
+    pub const NODE_NAME: u8 = 1;
+    pub const USE_24H: u8 = 2;
+    pub const GPS_ON: u8 = 3;
+    pub const WIFI_ON: u8 = 4;
+    pub const BT_ON: u8 = 5;
+    pub const DND_ON: u8 = 6;
+    pub const BATTERY_SAVER: u8 = 7;
+    pub const BRIGHTNESS: u8 = 8;
+    pub const KB_BACKLIGHT: u8 = 9;
+    pub const SCREEN_TIMEOUT: u8 = 10;
+    pub const LOCK_WHEN_OFF: u8 = 11;
+    pub const SAVE_TO_SD: u8 = 12;
+    pub const SPEAKER_VOLUME: u8 = 13;
+    pub const SOUND_DM: u8 = 14;
+    pub const SOUND_MENTION: u8 = 15;
+    pub const KB_KEY_CLICK: u8 = 16;
+    pub const AUDIO_CHIME: u8 = 17;
+    pub const DISTANCE_MILES: u8 = 18;
+    pub const TEMP_FAHRENHEIT: u8 = 19;
+    pub const LANGUAGE: u8 = 20;
+    pub const TIMEZONE: u8 = 21;
+    pub const THEME_ACCENT: u8 = 22;
+    pub const KEEP_CHAT_HISTORY: u8 = 23;
+    pub const BATTERY_CAL_REF: u8 = 24;
+}
+
+impl Settings {
+    /// Serialises the settings into a self-checking record.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(160);
+        out.extend_from_slice(&SETTINGS_MAGIC);
+        out.push(SETTINGS_VERSION);
+
+        put_str(&mut out, tag::NODE_NAME, &self.node_name, MAX_NODE_NAME);
+        put_bool(&mut out, tag::USE_24H, self.use_24h);
+        put_bool(&mut out, tag::GPS_ON, self.gps_on);
+        put_bool(&mut out, tag::WIFI_ON, self.wifi_on);
+        put_bool(&mut out, tag::BT_ON, self.bt_on);
+        put_bool(&mut out, tag::DND_ON, self.dnd_on);
+        put_bool(&mut out, tag::BATTERY_SAVER, self.battery_saver);
+        put_u8(&mut out, tag::BRIGHTNESS, self.brightness);
+        put_u8(&mut out, tag::KB_BACKLIGHT, kb_to_u8(self.kb_backlight));
+        put_u8(&mut out, tag::SCREEN_TIMEOUT, self.screen_timeout_idx);
+        put_bool(&mut out, tag::LOCK_WHEN_OFF, self.lock_when_screen_off);
+        put_bool(&mut out, tag::SAVE_TO_SD, self.save_to_sd);
+        put_u8(&mut out, tag::SPEAKER_VOLUME, self.speaker_volume);
+        put_bool(&mut out, tag::SOUND_DM, self.sound_dm);
+        put_bool(&mut out, tag::SOUND_MENTION, self.sound_mention);
+        put_bool(&mut out, tag::KB_KEY_CLICK, self.kb_key_click);
+        put_bool(&mut out, tag::AUDIO_CHIME, self.audio_chime);
+        put_bool(&mut out, tag::DISTANCE_MILES, self.distance_miles);
+        put_bool(&mut out, tag::TEMP_FAHRENHEIT, self.temp_fahrenheit);
+        put_str(&mut out, tag::LANGUAGE, &self.language, MAX_LANGUAGE);
+        put_str(&mut out, tag::TIMEZONE, &self.timezone, MAX_TIMEZONE);
+        put_str(&mut out, tag::THEME_ACCENT, &self.theme_accent, MAX_ACCENT);
+        put_str(&mut out, tag::KEEP_CHAT_HISTORY, &self.keep_chat_history, MAX_HISTORY);
+        put_u8(&mut out, tag::BATTERY_CAL_REF, self.battery_cal_ref_pct);
+
+        let crc = crc32(&out);
+        out.extend_from_slice(&crc.to_le_bytes());
+        out
+    }
+
+    /// Parses a record produced by [`Settings::encode`] (or an older/newer image).
+    pub fn decode(bytes: &[u8]) -> Result<Self, SettingsError> {
+        // magic + version + crc is the smallest possible record.
+        if bytes.len() < 4 + 1 + 4 {
+            return Err(SettingsError::Truncated);
+        }
+        if bytes[..4] != SETTINGS_MAGIC {
+            return Err(SettingsError::BadMagic);
+        }
+        let (body, crc_bytes) = bytes.split_at(bytes.len() - 4);
+        let stored = u32::from_le_bytes([crc_bytes[0], crc_bytes[1], crc_bytes[2], crc_bytes[3]]);
+        if crc32(body) != stored {
+            return Err(SettingsError::BadCrc);
+        }
+        let version = body[4];
+        if version > SETTINGS_VERSION {
+            return Err(SettingsError::TooNew(version));
+        }
+
+        let mut s = Settings::default();
+        let mut pos = 5;
+        while pos + 2 <= body.len() {
+            let t = body[pos];
+            let len = usize::from(body[pos + 1]);
+            pos += 2;
+            if pos + len > body.len() {
+                return Err(SettingsError::Truncated);
+            }
+            let value = &body[pos..pos + len];
+            pos += len;
+            s.apply_tag(t, value);
+        }
+        Ok(s)
+    }
+
+    fn apply_tag(&mut self, t: u8, v: &[u8]) {
+        match t {
+            tag::NODE_NAME => set_str(&mut self.node_name, v, MAX_NODE_NAME),
+            tag::USE_24H => set_bool(&mut self.use_24h, v),
+            tag::GPS_ON => set_bool(&mut self.gps_on, v),
+            tag::WIFI_ON => set_bool(&mut self.wifi_on, v),
+            tag::BT_ON => set_bool(&mut self.bt_on, v),
+            tag::DND_ON => set_bool(&mut self.dnd_on, v),
+            tag::BATTERY_SAVER => set_bool(&mut self.battery_saver, v),
+            tag::BRIGHTNESS => {
+                if let Some(b) = one_byte(v) {
+                    self.brightness = b.clamp(BRIGHTNESS_MIN, BRIGHTNESS_MAX);
+                }
+            }
+            tag::KB_BACKLIGHT => {
+                if let Some(mode) = one_byte(v).and_then(kb_from_u8) {
+                    self.kb_backlight = mode;
+                }
+            }
+            tag::SCREEN_TIMEOUT => {
+                if let Some(b) = one_byte(v) {
+                    if b <= SCREEN_TIMEOUT_MAX_IDX {
+                        self.screen_timeout_idx = b;
+                    }
+                }
+            }
+            tag::LOCK_WHEN_OFF => set_bool(&mut self.lock_when_screen_off, v),
+            tag::SAVE_TO_SD => set_bool(&mut self.save_to_sd, v),
+            tag::SPEAKER_VOLUME => {
+                if let Some(b) = one_byte(v) {
+                    self.speaker_volume = b.min(100);
+                }
+            }
+            tag::SOUND_DM => set_bool(&mut self.sound_dm, v),
+            tag::SOUND_MENTION => set_bool(&mut self.sound_mention, v),
+            tag::KB_KEY_CLICK => set_bool(&mut self.kb_key_click, v),
+            tag::AUDIO_CHIME => set_bool(&mut self.audio_chime, v),
+            tag::DISTANCE_MILES => set_bool(&mut self.distance_miles, v),
+            tag::TEMP_FAHRENHEIT => set_bool(&mut self.temp_fahrenheit, v),
+            tag::LANGUAGE => set_str(&mut self.language, v, MAX_LANGUAGE),
+            tag::TIMEZONE => set_str(&mut self.timezone, v, MAX_TIMEZONE),
+            tag::THEME_ACCENT => set_str(&mut self.theme_accent, v, MAX_ACCENT),
+            tag::KEEP_CHAT_HISTORY => set_str(&mut self.keep_chat_history, v, MAX_HISTORY),
+            tag::BATTERY_CAL_REF => {
+                if let Some(b) = one_byte(v) {
+                    self.battery_cal_ref_pct = b.min(100);
+                }
+            }
+            _ => {} // Unknown tag from a newer image: skip.
+        }
+    }
+}
+
+fn put_header(out: &mut Vec<u8>, t: u8, len: usize) {
+    // Values are capped well below 255 bytes, so the length always fits in one byte.
+    debug_assert!(len <= 255);
+    out.push(t);
+    out.push(len as u8);
+}
+
+fn put_bool(out: &mut Vec<u8>, t: u8, v: bool) {
+    put_header(out, t, 1);
+    out.push(u8::from(v));
+}
+
+fn put_u8(out: &mut Vec<u8>, t: u8, v: u8) {
+    put_header(out, t, 1);
+    out.push(v);
+}
+
+fn put_str(out: &mut Vec<u8>, t: u8, v: &str, max: usize) {
+    // Truncate on a char boundary so the stored value is always valid UTF-8.
+    let mut end = v.len().min(max);
+    while !v.is_char_boundary(end) {
+        end -= 1;
+    }
+    put_header(out, t, end);
+    out.extend_from_slice(&v.as_bytes()[..end]);
+}
+
+fn one_byte(v: &[u8]) -> Option<u8> {
+    if v.len() == 1 {
+        Some(v[0])
+    } else {
+        None
+    }
+}
+
+fn set_bool(field: &mut bool, v: &[u8]) {
+    if let Some(b) = one_byte(v) {
+        *field = b != 0;
+    }
+}
+
+fn set_str(field: &mut String, v: &[u8], max: usize) {
+    if let Ok(s) = core::str::from_utf8(v) {
+        if !s.is_empty() && s.len() <= max {
+            *field = String::from(s);
+        }
+    }
+}
+
+fn kb_to_u8(mode: KeyboardBacklightMode) -> u8 {
+    match mode {
+        KeyboardBacklightMode::Off => 0,
+        KeyboardBacklightMode::On => 1,
+        KeyboardBacklightMode::Auto => 2,
+    }
+}
+
+fn kb_from_u8(b: u8) -> Option<KeyboardBacklightMode> {
+    match b {
+        0 => Some(KeyboardBacklightMode::Off),
+        1 => Some(KeyboardBacklightMode::On),
+        2 => Some(KeyboardBacklightMode::Auto),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn non_default() -> Settings {
+        Settings {
+            node_name: String::from("RidgeRunner"),
+            use_24h: true,
+            wifi_on: true,
+            brightness: 9,
+            kb_backlight: KeyboardBacklightMode::Off,
+            screen_timeout_idx: 4,
+            lock_when_screen_off: false,
+            save_to_sd: true,
+            speaker_volume: 30,
+            kb_key_click: true,
+            language: String::from("Français"),
+            battery_cal_ref_pct: 88,
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn round_trip_preserves_every_field() {
+        let s = non_default();
+        assert_eq!(Settings::decode(&s.encode()), Ok(s));
+    }
+
+    #[test]
+    fn defaults_round_trip() {
+        let s = Settings::default();
+        assert_eq!(Settings::decode(&s.encode()), Ok(s));
+    }
+
+    #[test]
+    fn corrupt_byte_is_rejected_by_crc() {
+        let mut bytes = non_default().encode();
+        let mid = bytes.len() / 2;
+        bytes[mid] ^= 0x40;
+        assert_eq!(Settings::decode(&bytes), Err(SettingsError::BadCrc));
+    }
+
+    #[test]
+    fn truncated_and_bad_magic_are_rejected() {
+        let bytes = Settings::default().encode();
+        assert_eq!(Settings::decode(&bytes[..6]), Err(SettingsError::Truncated));
+        let mut bad = bytes.clone();
+        bad[0] = b'X';
+        assert_eq!(Settings::decode(&bad), Err(SettingsError::BadMagic));
+    }
+
+    #[test]
+    fn newer_version_is_refused() {
+        let mut body = Vec::new();
+        body.extend_from_slice(&SETTINGS_MAGIC);
+        body.push(SETTINGS_VERSION + 1);
+        let crc = crc32(&body);
+        body.extend_from_slice(&crc.to_le_bytes());
+        assert_eq!(
+            Settings::decode(&body),
+            Err(SettingsError::TooNew(SETTINGS_VERSION + 1))
+        );
+    }
+
+    /// Builds a record by hand: an unknown future tag plus only one known field.
+    /// Decoding must skip the unknown tag and default everything else.
+    #[test]
+    fn unknown_tags_are_skipped_and_missing_tags_default() {
+        let mut body = Vec::new();
+        body.extend_from_slice(&SETTINGS_MAGIC);
+        body.push(SETTINGS_VERSION);
+        body.extend_from_slice(&[0x7F, 3, 1, 2, 3]); // unknown tag 0x7F
+        body.extend_from_slice(&[tag::USE_24H, 1, 1]); // known field
+        let crc = crc32(&body);
+        body.extend_from_slice(&crc.to_le_bytes());
+
+        let s = Settings::decode(&body).expect("valid record");
+        assert!(s.use_24h);
+        assert_eq!(s.node_name, Settings::default().node_name);
+        assert_eq!(s.brightness, Settings::default().brightness);
+    }
+
+    #[test]
+    fn out_of_range_values_fall_back_per_field() {
+        let mut body = Vec::new();
+        body.extend_from_slice(&SETTINGS_MAGIC);
+        body.push(SETTINGS_VERSION);
+        body.extend_from_slice(&[tag::BRIGHTNESS, 1, 99]); // above 16: clamped
+        body.extend_from_slice(&[tag::SCREEN_TIMEOUT, 1, 42]); // invalid index: default kept
+        body.extend_from_slice(&[tag::KB_BACKLIGHT, 1, 9]); // invalid mode: default kept
+        body.extend_from_slice(&[tag::LANGUAGE, 2, 0xFF, 0xFE]); // invalid UTF-8: default kept
+        let crc = crc32(&body);
+        body.extend_from_slice(&crc.to_le_bytes());
+
+        let s = Settings::decode(&body).expect("valid record");
+        assert_eq!(s.brightness, BRIGHTNESS_MAX);
+        assert_eq!(s.screen_timeout_idx, Settings::default().screen_timeout_idx);
+        assert_eq!(s.kb_backlight, Settings::default().kb_backlight);
+        assert_eq!(s.language, Settings::default().language);
+    }
+
+    #[test]
+    fn debouncer_waits_for_a_quiet_period_then_saves_once() {
+        let mut d = SettingsDebouncer::new(Settings::default(), 1000);
+        let mut edited = Settings::default();
+        edited.brightness = 3;
+        assert_eq!(d.observe(0, &edited), None);
+        // Still changing: each new value restarts the window.
+        edited.brightness = 4;
+        assert_eq!(d.observe(900, &edited), None);
+        assert_eq!(d.observe(1500, &edited), None);
+        let due = d.observe(1900, &edited).expect("quiet for 1 s");
+        assert_eq!(due.brightness, 4);
+        d.on_saved();
+        assert_eq!(d.observe(5000, &edited), None);
+        assert_eq!(d.saved(), &edited);
+    }
+
+    #[test]
+    fn debouncer_skips_writes_when_a_change_is_reverted() {
+        let base = Settings::default();
+        let mut d = SettingsDebouncer::new(base.clone(), 1000);
+        let mut edited = base.clone();
+        edited.dnd_on = true;
+        d.observe(0, &edited);
+        edited.dnd_on = false;
+        assert_eq!(d.observe(2000, &base), None);
+    }
+
+    #[test]
+    fn debouncer_retries_after_a_failed_write() {
+        let mut d = SettingsDebouncer::new(Settings::default(), 1000);
+        let mut edited = Settings::default();
+        edited.use_24h = true;
+        d.observe(0, &edited);
+        assert!(d.observe(1000, &edited).is_some());
+        // Caller's write failed: no on_saved(). Retry only after another full delay.
+        assert_eq!(d.observe(1500, &edited), None);
+        assert!(d.observe(2000, &edited).is_some());
+        d.on_saved();
+        assert_eq!(d.observe(9000, &edited), None);
+    }
+
+    #[test]
+    fn long_strings_are_truncated_on_a_char_boundary() {
+        let s = Settings {
+            node_name: "ééééééééééééééééééééééééééééééééééé".into(), // 2 bytes per char
+            ..Settings::default()
+        };
+        let back = Settings::decode(&s.encode()).expect("valid record");
+        assert!(back.node_name.len() <= MAX_NODE_NAME);
+        assert!(core::str::from_utf8(back.node_name.as_bytes()).is_ok());
+    }
+}
