@@ -5,17 +5,26 @@
 //! backlight policy) is passed in explicitly instead of being read from the UI, because
 //! the UI does not own it.
 
-use alloc::string::ToString;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
 
 use metis_mesh_core::models::KeyboardBacklightMode;
 use metis_mesh_core::settings::{Settings, BRIGHTNESS_MAX, BRIGHTNESS_MIN, SCREEN_TIMEOUT_MAX_IDX};
-use slint::SharedString;
+use slint::{ComponentHandle, Model, SharedString};
 
-use crate::MetisMeshWindow;
+use crate::{I18n, MetisMeshWindow, Theme};
 
 /// Captures the current UI state. Out-of-range values are clamped so a bad property can
 /// never produce a record the decoder would reject.
 pub fn read_settings(ui: &MetisMeshWindow, kb_backlight: KeyboardBacklightMode) -> Settings {
+    let theme = ui.global::<Theme>();
+    let i18n = ui.global::<I18n>();
+    let pinned_apps: Vec<String> = ui
+        .get_pinned_apps()
+        .iter()
+        .take(8)
+        .map(|app| app.id.to_string())
+        .collect();
     Settings {
         node_name: ui.get_node_name().to_string(),
         use_24h: ui.get_use_24h(),
@@ -40,11 +49,29 @@ pub fn read_settings(ui: &MetisMeshWindow, kb_backlight: KeyboardBacklightMode) 
         audio_chime: ui.get_audio_chime(),
         distance_miles: ui.get_distance_miles(),
         temp_fahrenheit: ui.get_temp_fahrenheit(),
-        language: ui.get_language().to_string(),
+        language: i18n.get_lang().to_string(),
         timezone: ui.get_timezone().to_string(),
         theme_accent: ui.get_theme_accent().to_string(),
         keep_chat_history: ui.get_keep_chat_history().to_string(),
         battery_cal_ref_pct: ui.get_battery_cal_ref_pct().clamp(0, 100) as u8,
+        pinned_apps,
+        text_size: theme.get_text_size().to_string(),
+        light_mode: theme.get_light_mode(),
+        high_contrast: theme.get_high_contrast(),
+        accent_name: theme.get_accent_name().to_string(),
+        bg_mode: theme.get_bg_mode().to_string(),
+        bg_image_name: theme.get_bg_image_name().to_string(),
+        card_gradient: theme.get_card_gradient(),
+        color_chat_bubbles: theme.get_color_chat_bubbles(),
+        compact_messages: theme.get_compact_messages(),
+        advert_on_boot: ui.get_advert_on_boot(),
+        advert_flood_interval: ui.get_advert_flood_interval().to_string(),
+        advert_zero_hop_interval: ui.get_advert_zero_hop_interval().to_string(),
+        show_rf_card: ui.get_show_rf_card(),
+        show_nodes_card: ui.get_show_nodes_card(),
+        show_channels_card: ui.get_show_channels_card(),
+        show_dms_card: ui.get_show_dms_card(),
+        show_mentions_card: ui.get_show_mentions_card(),
     }
 }
 
@@ -52,6 +79,9 @@ pub fn read_settings(ui: &MetisMeshWindow, kb_backlight: KeyboardBacklightMode) 
 /// backlight mode, audio volume) are the caller's responsibility; they read the same
 /// `Settings` value.
 pub fn apply_settings(ui: &MetisMeshWindow, s: &Settings) {
+    let theme = ui.global::<Theme>();
+    let i18n = ui.global::<I18n>();
+
     ui.set_node_name(SharedString::from(s.node_name.as_str()));
     ui.set_use_24h(s.use_24h);
     ui.set_gps_on(s.gps_on);
@@ -72,8 +102,28 @@ pub fn apply_settings(ui: &MetisMeshWindow, s: &Settings) {
     ui.set_distance_miles(s.distance_miles);
     ui.set_temp_fahrenheit(s.temp_fahrenheit);
     ui.set_language(SharedString::from(s.language.as_str()));
+    i18n.set_lang(SharedString::from(s.language.as_str()));
     ui.set_timezone(SharedString::from(s.timezone.as_str()));
     ui.set_theme_accent(SharedString::from(s.theme_accent.as_str()));
     ui.set_keep_chat_history(SharedString::from(s.keep_chat_history.as_str()));
     ui.set_battery_cal_ref_pct(i32::from(s.battery_cal_ref_pct));
+
+    theme.set_text_size(SharedString::from(s.text_size.as_str()));
+    theme.set_light_mode(s.light_mode);
+    theme.set_high_contrast(s.high_contrast);
+    theme.set_accent_name(SharedString::from(s.accent_name.as_str()));
+    theme.set_bg_mode(SharedString::from(s.bg_mode.as_str()));
+    theme.set_bg_image_name(SharedString::from(s.bg_image_name.as_str()));
+    theme.set_card_gradient(s.card_gradient);
+    theme.set_color_chat_bubbles(s.color_chat_bubbles);
+    theme.set_compact_messages(s.compact_messages);
+
+    ui.set_advert_on_boot(s.advert_on_boot);
+    ui.set_advert_flood_interval(SharedString::from(s.advert_flood_interval.as_str()));
+    ui.set_advert_zero_hop_interval(SharedString::from(s.advert_zero_hop_interval.as_str()));
+    ui.set_show_rf_card(s.show_rf_card);
+    ui.set_show_nodes_card(s.show_nodes_card);
+    ui.set_show_channels_card(s.show_channels_card);
+    ui.set_show_dms_card(s.show_dms_card);
+    ui.set_show_mentions_card(s.show_mentions_card);
 }

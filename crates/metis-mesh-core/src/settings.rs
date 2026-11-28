@@ -27,6 +27,8 @@ const MAX_LANGUAGE: usize = 24;
 const MAX_TIMEZONE: usize = 40;
 const MAX_ACCENT: usize = 24;
 const MAX_HISTORY: usize = 16;
+const MAX_PINNED_CSV: usize = 96;
+const MAX_SHORT_LABEL: usize = 24;
 
 /// Brightness steps accepted by the AW9364 driver (`1..=16`).
 pub const BRIGHTNESS_MIN: u8 = 1;
@@ -60,6 +62,24 @@ pub struct Settings {
     pub theme_accent: String,
     pub keep_chat_history: String,
     pub battery_cal_ref_pct: u8,
+    pub pinned_apps: Vec<String>,
+    pub text_size: String,
+    pub light_mode: bool,
+    pub high_contrast: bool,
+    pub accent_name: String,
+    pub bg_mode: String,
+    pub bg_image_name: String,
+    pub card_gradient: bool,
+    pub color_chat_bubbles: bool,
+    pub compact_messages: bool,
+    pub advert_on_boot: bool,
+    pub advert_flood_interval: String,
+    pub advert_zero_hop_interval: String,
+    pub show_rf_card: bool,
+    pub show_nodes_card: bool,
+    pub show_channels_card: bool,
+    pub show_dms_card: bool,
+    pub show_mentions_card: bool,
 }
 
 impl Default for Settings {
@@ -90,6 +110,29 @@ impl Default for Settings {
             theme_accent: String::from("Cyan Steel"),
             keep_chat_history: String::from("Forever"),
             battery_cal_ref_pct: 0,
+            pinned_apps: alloc::vec![
+                String::from("chat"),
+                String::from("contacts"),
+                String::from("map"),
+                String::from("settings"),
+            ],
+            text_size: String::from("Large"),
+            light_mode: false,
+            high_contrast: false,
+            accent_name: String::from("Cyan"),
+            bg_mode: String::from("Gradient"),
+            bg_image_name: String::from("Topo Ridge"),
+            card_gradient: true,
+            color_chat_bubbles: true,
+            compact_messages: false,
+            advert_on_boot: false,
+            advert_flood_interval: String::from("1 day"),
+            advert_zero_hop_interval: String::from("1 day"),
+            show_rf_card: true,
+            show_nodes_card: true,
+            show_channels_card: true,
+            show_dms_card: true,
+            show_mentions_card: true,
         }
     }
 }
@@ -187,6 +230,24 @@ mod tag {
     pub const THEME_ACCENT: u8 = 22;
     pub const KEEP_CHAT_HISTORY: u8 = 23;
     pub const BATTERY_CAL_REF: u8 = 24;
+    pub const PINNED_APPS: u8 = 25;
+    pub const TEXT_SIZE: u8 = 26;
+    pub const LIGHT_MODE: u8 = 27;
+    pub const HIGH_CONTRAST: u8 = 28;
+    pub const ACCENT_NAME: u8 = 29;
+    pub const BG_MODE: u8 = 30;
+    pub const BG_IMAGE_NAME: u8 = 31;
+    pub const CARD_GRADIENT: u8 = 32;
+    pub const COLOR_CHAT_BUBBLES: u8 = 33;
+    pub const COMPACT_MESSAGES: u8 = 34;
+    pub const ADVERT_ON_BOOT: u8 = 35;
+    pub const ADVERT_FLOOD_INTERVAL: u8 = 36;
+    pub const ADVERT_ZERO_HOP_INTERVAL: u8 = 37;
+    pub const SHOW_RF_CARD: u8 = 38;
+    pub const SHOW_NODES_CARD: u8 = 39;
+    pub const SHOW_CHANNELS_CARD: u8 = 40;
+    pub const SHOW_DMS_CARD: u8 = 41;
+    pub const SHOW_MENTIONS_CARD: u8 = 42;
 }
 
 impl Settings {
@@ -220,6 +281,25 @@ impl Settings {
         put_str(&mut out, tag::THEME_ACCENT, &self.theme_accent, MAX_ACCENT);
         put_str(&mut out, tag::KEEP_CHAT_HISTORY, &self.keep_chat_history, MAX_HISTORY);
         put_u8(&mut out, tag::BATTERY_CAL_REF, self.battery_cal_ref_pct);
+        let pinned_csv = self.pinned_apps.join(",");
+        put_str(&mut out, tag::PINNED_APPS, &pinned_csv, MAX_PINNED_CSV);
+        put_str(&mut out, tag::TEXT_SIZE, &self.text_size, MAX_SHORT_LABEL);
+        put_bool(&mut out, tag::LIGHT_MODE, self.light_mode);
+        put_bool(&mut out, tag::HIGH_CONTRAST, self.high_contrast);
+        put_str(&mut out, tag::ACCENT_NAME, &self.accent_name, MAX_ACCENT);
+        put_str(&mut out, tag::BG_MODE, &self.bg_mode, MAX_SHORT_LABEL);
+        put_str(&mut out, tag::BG_IMAGE_NAME, &self.bg_image_name, MAX_SHORT_LABEL);
+        put_bool(&mut out, tag::CARD_GRADIENT, self.card_gradient);
+        put_bool(&mut out, tag::COLOR_CHAT_BUBBLES, self.color_chat_bubbles);
+        put_bool(&mut out, tag::COMPACT_MESSAGES, self.compact_messages);
+        put_bool(&mut out, tag::ADVERT_ON_BOOT, self.advert_on_boot);
+        put_str(&mut out, tag::ADVERT_FLOOD_INTERVAL, &self.advert_flood_interval, MAX_SHORT_LABEL);
+        put_str(&mut out, tag::ADVERT_ZERO_HOP_INTERVAL, &self.advert_zero_hop_interval, MAX_SHORT_LABEL);
+        put_bool(&mut out, tag::SHOW_RF_CARD, self.show_rf_card);
+        put_bool(&mut out, tag::SHOW_NODES_CARD, self.show_nodes_card);
+        put_bool(&mut out, tag::SHOW_CHANNELS_CARD, self.show_channels_card);
+        put_bool(&mut out, tag::SHOW_DMS_CARD, self.show_dms_card);
+        put_bool(&mut out, tag::SHOW_MENTIONS_CARD, self.show_mentions_card);
 
         let crc = crc32(&out);
         out.extend_from_slice(&crc.to_le_bytes());
@@ -309,6 +389,33 @@ impl Settings {
                     self.battery_cal_ref_pct = b.min(100);
                 }
             }
+            tag::PINNED_APPS => {
+                if let Ok(csv) = core::str::from_utf8(v) {
+                    self.pinned_apps = csv
+                        .split(',')
+                        .filter(|s| !s.is_empty())
+                        .take(8)
+                        .map(String::from)
+                        .collect();
+                }
+            }
+            tag::TEXT_SIZE => set_str(&mut self.text_size, v, MAX_SHORT_LABEL),
+            tag::LIGHT_MODE => set_bool(&mut self.light_mode, v),
+            tag::HIGH_CONTRAST => set_bool(&mut self.high_contrast, v),
+            tag::ACCENT_NAME => set_str(&mut self.accent_name, v, MAX_ACCENT),
+            tag::BG_MODE => set_str(&mut self.bg_mode, v, MAX_SHORT_LABEL),
+            tag::BG_IMAGE_NAME => set_str(&mut self.bg_image_name, v, MAX_SHORT_LABEL),
+            tag::CARD_GRADIENT => set_bool(&mut self.card_gradient, v),
+            tag::COLOR_CHAT_BUBBLES => set_bool(&mut self.color_chat_bubbles, v),
+            tag::COMPACT_MESSAGES => set_bool(&mut self.compact_messages, v),
+            tag::ADVERT_ON_BOOT => set_bool(&mut self.advert_on_boot, v),
+            tag::ADVERT_FLOOD_INTERVAL => set_str(&mut self.advert_flood_interval, v, MAX_SHORT_LABEL),
+            tag::ADVERT_ZERO_HOP_INTERVAL => set_str(&mut self.advert_zero_hop_interval, v, MAX_SHORT_LABEL),
+            tag::SHOW_RF_CARD => set_bool(&mut self.show_rf_card, v),
+            tag::SHOW_NODES_CARD => set_bool(&mut self.show_nodes_card, v),
+            tag::SHOW_CHANNELS_CARD => set_bool(&mut self.show_channels_card, v),
+            tag::SHOW_DMS_CARD => set_bool(&mut self.show_dms_card, v),
+            tag::SHOW_MENTIONS_CARD => set_bool(&mut self.show_mentions_card, v),
             _ => {} // Unknown tag from a newer image: skip.
         }
     }

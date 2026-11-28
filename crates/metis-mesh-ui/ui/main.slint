@@ -1,4 +1,5 @@
 import { Theme } from "theme.slint";
+import { I18n } from "i18n.slint";
 import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode } from "types.slint";
 import { LockScreen } from "lock_screen.slint";
 import { TopActionBar, QuickSettingsShade } from "top_bar.slint";
@@ -21,7 +22,7 @@ import { TransferView } from "transfer_view.slint";
 import { BootScreen } from "boot_screen.slint";
 import { ToastOverlay } from "components.slint";
 import { FocusRegistry, FocusTarget } from "focus_target.slint";
-export { FocusRegistry }
+export { FocusRegistry, Theme, I18n }
 
 export { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode }
 
@@ -222,6 +223,13 @@ export component MetisMeshWindow inherits Window {
     in-out property <string> advert-flood-interval: "1 day";
     in-out property <string> advert-zero-hop-interval: "1 day";
     callback send-advert(string);
+
+    // Home KPI card visibility (persisted in flash settings)
+    in-out property <bool> show-rf-card: true;
+    in-out property <bool> show-nodes-card: true;
+    in-out property <bool> show-channels-card: true;
+    in-out property <bool> show-dms-card: true;
+    in-out property <bool> show-mentions-card: true;
 
     // @Mentions app state & callbacks
     in property <[MentionItem]> mentions-list;
@@ -459,6 +467,11 @@ export component MetisMeshWindow inherits Window {
             if root.active-app == "home" : HomeKpiView {
                 x: 0px;
                 y: Theme.top-bar-h;
+                show-rf-card <=> root.show-rf-card;
+                show-nodes-card <=> root.show-nodes-card;
+                show-channels-card <=> root.show-channels-card;
+                show-dms-card <=> root.show-dms-card;
+                show-mentions-card <=> root.show-mentions-card;
                 rssi-dbm: root.rssi-dbm;
                 snr-str: root.snr-str;
                 snr-pct: root.snr-pct;

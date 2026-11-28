@@ -344,7 +344,7 @@ async fn main(spawner: Spawner) {
     }
     let loaded = load.into_settings();
     apply_settings(&ui, &loaded);
-    populate_app_shortcuts(&ui);
+    populate_app_shortcuts(&ui, &loaded.pinned_apps);
     set_backlight_mode(loaded.kb_backlight.into());
 
     // Push the first opaque boot frame into ST7789 GRAM, then light the panel once.
@@ -914,7 +914,7 @@ fn restart() -> ! {
     }
 }
 
-fn populate_app_shortcuts(ui: &MetisMeshWindow) {
+fn populate_app_shortcuts(ui: &MetisMeshWindow, pinned_ids: &[alloc::string::String]) {
     const MAX_PINNED_APPS: usize = 8;
     let rgb = |hex: u32| {
         Color::from_rgb_u8(
@@ -923,21 +923,22 @@ fn populate_app_shortcuts(ui: &MetisMeshWindow) {
             (hex & 0xFF) as u8,
         )
     };
+    let is_pinned = |id: &str| pinned_ids.iter().any(|p| p == id);
     let all = Rc::new(RefCell::new(alloc::vec![
-        AppShortcut { id: "chat".into(), label: "Chat".into(), glyph: "✉".into(), accent: rgb(0x34D399), badge: 0, pinned: true },
-        AppShortcut { id: "contacts".into(), label: "Contacts".into(), glyph: "☺".into(), accent: rgb(0xA78BFA), badge: 0, pinned: true },
-        AppShortcut { id: "map".into(), label: "Map".into(), glyph: "◎".into(), accent: rgb(0xFBBF24), badge: 0, pinned: true },
-        AppShortcut { id: "mentions".into(), label: "Mentions".into(), glyph: "@".into(), accent: rgb(0xF59E0B), badge: 0, pinned: false },
-        AppShortcut { id: "advertise".into(), label: "Advertise".into(), glyph: "▲".into(), accent: rgb(0xF97316), badge: 0, pinned: false },
-        AppShortcut { id: "signal".into(), label: "Signal".into(), glyph: "▂".into(), accent: rgb(0x22C55E), badge: 0, pinned: false },
-        AppShortcut { id: "discover".into(), label: "Discover".into(), glyph: "◉".into(), accent: rgb(0x2DD4BF), badge: 0, pinned: false },
-        AppShortcut { id: "spectrum".into(), label: "Spectrum".into(), glyph: "≋".into(), accent: rgb(0xEC4899), badge: 0, pinned: false },
-        AppShortcut { id: "terminal".into(), label: "Terminal".into(), glyph: ">".into(), accent: rgb(0x38BDF8), badge: 0, pinned: false },
-        AppShortcut { id: "airtime".into(), label: "Airtime".into(), glyph: "◷".into(), accent: rgb(0x818CF8), badge: 0, pinned: false },
-        AppShortcut { id: "gps".into(), label: "GPS".into(), glyph: "✦".into(), accent: rgb(0x34D399), badge: 0, pinned: false },
-        AppShortcut { id: "transfer".into(), label: "Transfer".into(), glyph: "⇅".into(), accent: rgb(0x38BDF8), badge: 0, pinned: false },
-        AppShortcut { id: "files".into(), label: "SD Files".into(), glyph: "▤".into(), accent: rgb(0xFBBF24), badge: 0, pinned: false },
-        AppShortcut { id: "settings".into(), label: "Settings".into(), glyph: "⚙".into(), accent: rgb(0x94A3B8), badge: 0, pinned: true },
+        AppShortcut { id: "chat".into(), label: "Chat".into(), glyph: "✉".into(), accent: rgb(0x34D399), badge: 0, pinned: is_pinned("chat") },
+        AppShortcut { id: "contacts".into(), label: "Contacts".into(), glyph: "☺".into(), accent: rgb(0xA78BFA), badge: 0, pinned: is_pinned("contacts") },
+        AppShortcut { id: "map".into(), label: "Map".into(), glyph: "◎".into(), accent: rgb(0xFBBF24), badge: 0, pinned: is_pinned("map") },
+        AppShortcut { id: "mentions".into(), label: "Mentions".into(), glyph: "@".into(), accent: rgb(0xF59E0B), badge: 0, pinned: is_pinned("mentions") },
+        AppShortcut { id: "advertise".into(), label: "Advertise".into(), glyph: "▲".into(), accent: rgb(0xF97316), badge: 0, pinned: is_pinned("advertise") },
+        AppShortcut { id: "signal".into(), label: "Signal".into(), glyph: "▂".into(), accent: rgb(0x22C55E), badge: 0, pinned: is_pinned("signal") },
+        AppShortcut { id: "discover".into(), label: "Discover".into(), glyph: "◉".into(), accent: rgb(0x2DD4BF), badge: 0, pinned: is_pinned("discover") },
+        AppShortcut { id: "spectrum".into(), label: "Spectrum".into(), glyph: "≋".into(), accent: rgb(0xEC4899), badge: 0, pinned: is_pinned("spectrum") },
+        AppShortcut { id: "terminal".into(), label: "Terminal".into(), glyph: ">".into(), accent: rgb(0x38BDF8), badge: 0, pinned: is_pinned("terminal") },
+        AppShortcut { id: "airtime".into(), label: "Airtime".into(), glyph: "◷".into(), accent: rgb(0x818CF8), badge: 0, pinned: is_pinned("airtime") },
+        AppShortcut { id: "gps".into(), label: "GPS".into(), glyph: "✦".into(), accent: rgb(0x34D399), badge: 0, pinned: is_pinned("gps") },
+        AppShortcut { id: "transfer".into(), label: "Transfer".into(), glyph: "⇅".into(), accent: rgb(0x38BDF8), badge: 0, pinned: is_pinned("transfer") },
+        AppShortcut { id: "files".into(), label: "SD Files".into(), glyph: "▤".into(), accent: rgb(0xFBBF24), badge: 0, pinned: is_pinned("files") },
+        AppShortcut { id: "settings".into(), label: "Settings".into(), glyph: "⚙".into(), accent: rgb(0x94A3B8), badge: 0, pinned: is_pinned("settings") },
     ]));
 
     let sync = |ui: &MetisMeshWindow, apps: &[AppShortcut]| {
