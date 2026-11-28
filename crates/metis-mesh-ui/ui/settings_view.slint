@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { I18n } from "i18n.slint";
-import { ToggleSwitch, SliderBar, PillToggleCard, FillSliderCard, StatTile } from "components.slint";
+import { ToggleSwitch, SliderBar, PillToggleCard, FillSliderCard, StatTile, MarqueeText } from "components.slint";
 
 export component SettingsView inherits Rectangle {
     // "" = Settings Hub Grid; otherwise sub-page id:
@@ -41,7 +41,7 @@ export component SettingsView inherits Rectangle {
     property <bool> bg-image-picker-open: false;
     in-out property <string> theme-accent: "Cyan Steel";
     in-out property <int> screen-timeout-idx: 1; // 0=30s, 1=60s, 2=2m, 3=5m, 4=10m, 5=Never
-    in-out property <string> text-size: "Normal"; // Normal, Large, Huge
+    in-out property <string> text-size: "Large"; // Normal, Large, Huge
     in-out property <bool> hide-device-name: false;
     in-out property <bool> distance-miles: true;
     in-out property <bool> temp-fahrenheit: true;
@@ -187,7 +187,7 @@ export component SettingsView inherits Rectangle {
                         }
                     }
                 }
-                Text { text: "◀"; color: Theme.text-secondary; font-size: 10px; horizontal-alignment: center; vertical-alignment: center; }
+                Text { text: "◀"; color: Theme.text-secondary; font-size: 12px * Theme.font-scale; horizontal-alignment: center; vertical-alignment: center; }
             }
 
             Text {
@@ -230,108 +230,108 @@ export component SettingsView inherits Rectangle {
                 if root.active-page == "" : VerticalLayout {
                     spacing: 5px;
 
-                    Text { text: "MESHCORE"; color: Theme.accent; font-size: 8px; font-weight: 700; }
+                    Text { text: "MESHCORE"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
 
                     HorizontalLayout {
-                        height: 36px; spacing: 6px;
+                        height: 52px; spacing: 6px;
                         Rectangle {
                             width: 149px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
                             TouchArea { clicked => { root.active-page = "general"; settings-flick.content-y = 0px; } }
                             VerticalLayout {
-                                padding: 6px; alignment: center; spacing: 1px;
-                                Text { text: "👤 " + I18n.profile-general; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; overflow: elide; }
-                                Text { text: I18n.sub-profile; color: Theme.text-muted; font-size: 7.5px; overflow: elide; }
+                                padding: 6px; alignment: center; spacing: 2px;
+                                Text { text: "☺ " + I18n.profile-general; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
+                                MarqueeText { text: I18n.sub-profile; text-color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                         Rectangle {
                             width: 149px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
                             TouchArea { clicked => { root.active-page = "radio"; settings-flick.content-y = 0px; } }
                             VerticalLayout {
-                                padding: 6px; alignment: center; spacing: 1px;
-                                Text { text: "📡 " + I18n.radio-mesh; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; overflow: elide; }
-                                Text { text: I18n.sub-radio; color: Theme.text-muted; font-size: 7.5px; overflow: elide; }
+                                padding: 6px; alignment: center; spacing: 2px;
+                                Text { text: "▲ " + I18n.radio-mesh; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
+                                MarqueeText { text: I18n.sub-radio; text-color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                     }
 
                     HorizontalLayout {
-                        height: 36px; spacing: 6px;
+                        height: 52px; spacing: 6px;
                         Rectangle {
                             width: 149px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
                             TouchArea { clicked => { root.active-page = "contacts"; settings-flick.content-y = 0px; } }
                             VerticalLayout {
-                                padding: 6px; alignment: center; spacing: 1px;
-                                Text { text: "👥 " + I18n.contact-mgmt; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; overflow: elide; }
-                                Text { text: I18n.sub-contacts; color: Theme.text-muted; font-size: 7.5px; overflow: elide; }
+                                padding: 6px; alignment: center; spacing: 2px;
+                                Text { text: "★ " + I18n.contact-mgmt; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
+                                MarqueeText { text: I18n.sub-contacts; text-color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                         Rectangle {
                             width: 149px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
                             TouchArea { clicked => { root.active-page = "connections"; settings-flick.content-y = 0px; } }
                             VerticalLayout {
-                                padding: 6px; alignment: center; spacing: 1px;
-                                Text { text: "📶 " + I18n.connections; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; overflow: elide; }
-                                Text { text: "Wi-Fi, BT, GPS, USB"; color: Theme.text-muted; font-size: 7.5px; overflow: elide; }
+                                padding: 6px; alignment: center; spacing: 2px;
+                                Text { text: "▂ " + I18n.connections; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
+                                MarqueeText { text: "Wi-Fi, BT, GPS, USB"; text-color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                     }
 
-                    Text { text: I18n.sec-display-lock; color: Theme.accent; font-size: 8px; font-weight: 700; }
+                    Text { text: I18n.sec-display-lock; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
 
                     HorizontalLayout {
-                        height: 36px; spacing: 6px;
+                        height: 52px; spacing: 6px;
                         Rectangle {
                             width: 149px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
                             TouchArea { clicked => { root.active-page = "display"; settings-flick.content-y = 0px; } }
                             VerticalLayout {
-                                padding: 6px; alignment: center; spacing: 1px;
-                                Text { text: "☀ " + I18n.display-theme; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; overflow: elide; }
-                                Text { text: I18n.sub-display; color: Theme.text-muted; font-size: 7.5px; overflow: elide; }
+                                padding: 6px; alignment: center; spacing: 2px;
+                                Text { text: "☀ " + I18n.display-theme; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
+                                MarqueeText { text: I18n.sub-display; text-color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                         Rectangle {
                             width: 149px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
                             TouchArea { clicked => { root.active-page = "lock"; settings-flick.content-y = 0px; } }
                             VerticalLayout {
-                                padding: 6px; alignment: center; spacing: 1px;
-                                Text { text: "🔒 " + I18n.lock-screen; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; overflow: elide; }
-                                Text { text: I18n.sub-lock; color: Theme.text-muted; font-size: 7.5px; overflow: elide; }
+                                padding: 6px; alignment: center; spacing: 2px;
+                                Text { text: "■ " + I18n.lock-screen; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
+                                MarqueeText { text: I18n.sub-lock; text-color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                     }
 
                     HorizontalLayout {
-                        height: 36px; spacing: 6px;
+                        height: 52px; spacing: 6px;
                         Rectangle {
                             width: 149px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
                             TouchArea { clicked => { root.active-page = "sound_kb"; settings-flick.content-y = 0px; } }
                             VerticalLayout {
-                                padding: 6px; alignment: center; spacing: 1px;
-                                Text { text: "🔊 " + I18n.sound-keyboard; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; overflow: elide; }
-                                Text { text: I18n.sub-sound; color: Theme.text-muted; font-size: 7.5px; overflow: elide; }
+                                padding: 6px; alignment: center; spacing: 2px;
+                                Text { text: "♪ " + I18n.sound-keyboard; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
+                                MarqueeText { text: I18n.sub-sound; text-color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                         Rectangle {
                             width: 149px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
                             TouchArea { clicked => { root.active-page = "clock_lang"; settings-flick.content-y = 0px; } }
                             VerticalLayout {
-                                padding: 6px; alignment: center; spacing: 1px;
-                                Text { text: "🕒 " + I18n.clock-time-lang; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; overflow: elide; }
-                                Text { text: I18n.sub-clock; color: Theme.text-muted; font-size: 7.5px; overflow: elide; }
+                                padding: 6px; alignment: center; spacing: 2px;
+                                Text { text: "◷ " + I18n.clock-time-lang; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
+                                MarqueeText { text: I18n.sub-clock; text-color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                     }
 
                     HorizontalLayout {
-                        height: 36px; spacing: 5px;
+                        height: 52px; spacing: 5px;
                         Rectangle {
                             horizontal-stretch: 1; preferred-width: 0px; clip: true;
                             border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
                             TouchArea { clicked => { root.active-page = "battery"; settings-flick.content-y = 0px; } }
                             VerticalLayout {
-                                padding: 6px; alignment: center; spacing: 1px;
-                                Text { text: "🔋 " + I18n.battery-device; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; overflow: elide; }
-                                Text { text: I18n.sub-battery; color: Theme.text-muted; font-size: 7.5px; overflow: elide; }
+                                padding: 6px; alignment: center; spacing: 2px;
+                                Text { text: "⚡ " + I18n.battery-device; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
+                                MarqueeText { text: I18n.sub-battery; text-color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                         Rectangle {
@@ -339,9 +339,9 @@ export component SettingsView inherits Rectangle {
                             border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
                             TouchArea { clicked => { root.active-page = "system"; settings-flick.content-y = 0px; } }
                             VerticalLayout {
-                                padding: 6px; alignment: center; spacing: 1px;
-                                Text { text: "⚙ " + I18n.system; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; overflow: elide; }
-                                Text { text: I18n.sub-system; color: Theme.text-muted; font-size: 7.5px; overflow: elide; }
+                                padding: 6px; alignment: center; spacing: 2px;
+                                Text { text: "⚙ " + I18n.system; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
+                                MarqueeText { text: I18n.sub-system; text-color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                     }
@@ -359,14 +359,14 @@ export component SettingsView inherits Rectangle {
                         border-width: 1px; border-color: Theme.card-border;
                         HorizontalLayout {
                             padding-left: 8px; padding-right: 6px; spacing: 8px;
-                            Text { text: "Node Name"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                            Text { text: "Node Name"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center; }
                             Rectangle {
                                 horizontal-stretch: 1; height: 20px; y: 5px; border-radius: 5px;
                                 background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
                                 TextInput {
                                     x: 6px; y: 1px; width: parent.width - 12px; height: parent.height - 2px;
                                     text <=> root.node-name;
-                                    color: Theme.accent; font-size: 9.5px; font-weight: 700; vertical-alignment: center;
+                                    color: Theme.accent; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center;
                                 }
                             }
                         }
@@ -388,19 +388,19 @@ export component SettingsView inherits Rectangle {
                                 Text {
                                     text: root.key-copied ? "Identity Public Key • ✓ Copied!" : "Identity Public Key (Tap to copy)";
                                     color: root.key-copied ? Theme.good-green : Theme.text-secondary;
-                                    font-size: 8px; font-weight: 700; vertical-alignment: center;
+                                    font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center;
                                 }
                                 Rectangle {
                                     width: 60px; height: 16px; border-radius: 4px; background: Theme.accent-soft;
                                     border-width: 1px; border-color: Theme.accent;
                                     TouchArea { clicked => { root.qr-open = true; } }
-                                    Text { text: "Share QR"; color: Theme.accent; font-size: 8px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                    Text { text: "Share QR"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                                 }
                             }
                             Text {
                                 text: root.public-key;
                                 color: Theme.text-primary;
-                                font-size: 8.5px;
+                                font-size: 10.5px * Theme.font-scale;
                                 font-weight: 600;
                                 overflow: elide;
                             }
@@ -415,7 +415,7 @@ export component SettingsView inherits Rectangle {
                             padding: 6px; spacing: 4px;
                             HorizontalLayout {
                                 alignment: space-between;
-                                Text { text: "Advert Location (Lat / Lon)"; color: Theme.text-primary; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                                Text { text: "Advert Location (Lat / Lon)"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                                 HorizontalLayout {
                                     spacing: 4px;
                                     Rectangle {
@@ -427,13 +427,13 @@ export component SettingsView inherits Rectangle {
                                                 root.advert-lon = "-121.2880";
                                             }
                                         }
-                                        Text { text: "GPS"; color: Theme.good-green; font-size: 8px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                        Text { text: "GPS"; color: Theme.good-green; font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                                     }
                                     Rectangle {
                                         width: 56px; height: 16px; border-radius: 4px; background: Theme.accent-soft;
                                         border-width: 1px; border-color: Theme.accent;
                                         TouchArea { clicked => { root.pick-advert-from-map(); } }
-                                        Text { text: "Pick Map"; color: Theme.accent; font-size: 8px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                        Text { text: "Pick Map"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                                     }
                                 }
                             }
@@ -444,7 +444,7 @@ export component SettingsView inherits Rectangle {
                                     border-width: 1px; border-color: Theme.card-border;
                                     TextInput {
                                         x: 5px; y: 1px; width: parent.width - 10px; height: parent.height - 2px;
-                                        text <=> root.advert-lat; color: Theme.text-primary; font-size: 9px; vertical-alignment: center;
+                                        text <=> root.advert-lat; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center;
                                     }
                                 }
                                 Rectangle {
@@ -452,7 +452,7 @@ export component SettingsView inherits Rectangle {
                                     border-width: 1px; border-color: Theme.card-border;
                                     TextInput {
                                         x: 5px; y: 1px; width: parent.width - 10px; height: parent.height - 2px;
-                                        text <=> root.advert-lon; color: Theme.text-primary; font-size: 9px; vertical-alignment: center;
+                                        text <=> root.advert-lon; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center;
                                     }
                                 }
                             }
@@ -461,7 +461,7 @@ export component SettingsView inherits Rectangle {
 
                     // 2x2 Button Cards with Top-Right Status Pills
                     HorizontalLayout {
-                        spacing: 6px; height: 42px;
+                        spacing: 6px; height: 52px;
                         // Share Location in Advert
                         Rectangle {
                             width: 149px; border-radius: 7px;
@@ -471,12 +471,12 @@ export component SettingsView inherits Rectangle {
                             Rectangle {
                                 x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
                                 background: root.share-location-advert ? Theme.good-green : #24324a;
-                                Text { text: root.share-location-advert ? "ON" : "OFF"; color: root.share-location-advert ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                Text { text: root.share-location-advert ? "ON" : "OFF"; color: root.share-location-advert ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                             VerticalLayout {
                                 padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Share Location"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
-                                Text { text: "Include in advert"; color: Theme.text-muted; font-size: 6.8px; }
+                                Text { text: "Share Location"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
+                                Text { text: "Include in advert"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                         // Clock Format (12H / 24H)
@@ -493,18 +493,18 @@ export component SettingsView inherits Rectangle {
                             Rectangle {
                                 x: parent.width - 32px; y: 5px; width: 27px; height: 13px; border-radius: 6.5px;
                                 background: Theme.accent;
-                                Text { text: root.use-24h ? "24H" : "12H"; color: #090e18; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                Text { text: root.use-24h ? "24H" : "12H"; color: #090e18; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                             VerticalLayout {
                                 padding-left: 8px; padding-right: 36px; padding-top: 5px; padding-bottom: 5px; alignment: end;
-                                Text { text: I18n.clock-format; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
-                                Text { text: root.use-24h ? "24-Hour clock" : "12h AM/PM"; color: Theme.text-muted; font-size: 6.8px; }
+                                Text { text: I18n.clock-format; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
+                                Text { text: root.use-24h ? "24-Hour clock" : "12h AM/PM"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                     }
 
                     HorizontalLayout {
-                        spacing: 6px; height: 42px;
+                        spacing: 6px; height: 52px;
                         // Offline City Locator
                         Rectangle {
                             width: 149px; border-radius: 7px;
@@ -514,12 +514,12 @@ export component SettingsView inherits Rectangle {
                             Rectangle {
                                 x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
                                 background: root.offline-city-locator ? Theme.good-green : #24324a;
-                                Text { text: root.offline-city-locator ? "ON" : "OFF"; color: root.offline-city-locator ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                Text { text: root.offline-city-locator ? "ON" : "OFF"; color: root.offline-city-locator ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                             VerticalLayout {
                                 padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Offline City"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
-                                Text { text: "GNSS city lookup"; color: Theme.text-muted; font-size: 6.8px; }
+                                Text { text: "Offline City"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
+                                Text { text: "GNSS city lookup"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                         // Speaker Chimes (I2S)
@@ -531,12 +531,12 @@ export component SettingsView inherits Rectangle {
                             Rectangle {
                                 x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
                                 background: root.audio-chime ? Theme.good-green : #24324a;
-                                Text { text: root.audio-chime ? "ON" : "OFF"; color: root.audio-chime ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                Text { text: root.audio-chime ? "ON" : "OFF"; color: root.audio-chime ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                             VerticalLayout {
                                 padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Alert Chimes"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
-                                Text { text: "MAX98357A I2S"; color: Theme.text-muted; font-size: 6.8px; }
+                                Text { text: "Alert Chimes"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
+                                Text { text: "MAX98357A I2S"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                     }
@@ -553,13 +553,13 @@ export component SettingsView inherits Rectangle {
                         border-width: 1px; border-color: Theme.card-border;
                         HorizontalLayout {
                             padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: "★ Saved Favorites"; color: Theme.mention-gold; font-size: 9.5px; font-weight: 700; vertical-alignment: center; }
-                            Text { text: root.favorites-count + " contacts"; color: Theme.text-secondary; font-size: 9px; vertical-alignment: center; }
+                            Text { text: "★ Saved Favorites"; color: Theme.mention-gold; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
+                            Text { text: root.favorites-count + " contacts"; color: Theme.text-secondary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
                         }
                     }
 
                     HorizontalLayout {
-                        height: 44px; spacing: 5px;
+                        height: 52px; spacing: 6px;
                         PillToggleCard {
                             title: "Overwrite Oldest";
                             subtitle: "When contact list is full";
@@ -591,11 +591,11 @@ export component SettingsView inherits Rectangle {
                         }
                         HorizontalLayout {
                             padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: "Auto-Delete Stale Contacts"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                            Text { text: "Auto-Delete Stale Contacts"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center; }
                             Text {
                                 text: root.auto-delete-days == 0 ? "Off" : (root.auto-delete-days + " days");
                                 color: root.auto-delete-days == 0 ? Theme.text-muted : Theme.accent;
-                                font-size: 9px; font-weight: 700; vertical-alignment: center;
+                                font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center;
                             }
                         }
                     }
@@ -603,13 +603,13 @@ export component SettingsView inherits Rectangle {
                     Text {
                         text: "Blocked Users (" + root.blocked-users.length + ")";
                         color: Theme.text-muted;
-                        font-size: 8.5px;
+                        font-size: 10.5px * Theme.font-scale;
                         font-weight: 700;
                     }
 
                     if root.blocked-users.length == 0 : Rectangle {
                         height: 24px; border-radius: 6px; background: Theme.card-bg;
-                        Text { text: "No blocked users"; color: Theme.text-muted; font-size: 8.5px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "No blocked users"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; horizontal-alignment: center; vertical-alignment: center; }
                     }
 
                     for blocked in root.blocked-users : Rectangle {
@@ -617,12 +617,12 @@ export component SettingsView inherits Rectangle {
                         border-width: 1px; border-color: #ef444455;
                         HorizontalLayout {
                             padding-left: 8px; padding-right: 6px; alignment: space-between;
-                            Text { text: blocked; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                            Text { text: blocked; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center; }
                             Rectangle {
                                 width: 52px; height: 18px; y: 4px; border-radius: 4px; background: Theme.accent-soft;
                                 border-width: 1px; border-color: Theme.accent;
                                 TouchArea { clicked => { root.unblock-user(blocked); } }
-                                Text { text: "Unblock"; color: Theme.accent; font-size: 8px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                Text { text: "Unblock"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                         }
                     }
@@ -635,7 +635,7 @@ export component SettingsView inherits Rectangle {
                     spacing: 5px;
 
                     // --- RADIO ---
-                    Text { text: "RADIO"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+                    Text { text: "RADIO"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
 
                     // Community Presets Dropdown Trigger
                     Rectangle {
@@ -644,31 +644,31 @@ export component SettingsView inherits Rectangle {
                         TouchArea { clicked => { root.preset-open = true; } }
                         HorizontalLayout {
                             padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: "Community Presets"; color: Theme.text-primary; font-size: 9px; font-weight: 600; vertical-alignment: center; }
-                            Text { text: root.lora-preset + " ▾"; color: Theme.accent; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: "Community Presets"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center; }
+                            Text { text: root.lora-preset + " ▾"; color: Theme.accent; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                         }
                     }
 
                     // Override Form: Frequency (MHz) + Bandwidth (kHz)
                     Rectangle {
-                        height: 44px; border-radius: 7px; background: Theme.card-bg;
+                        height: 52px; border-radius: 7px; background: Theme.card-bg;
                         border-width: 1px; border-color: Theme.card-border;
                         HorizontalLayout {
                             padding: 5px; spacing: 6px;
                             VerticalLayout {
                                 horizontal-stretch: 1; spacing: 2px;
-                                Text { text: "Frequency (MHz)"; color: Theme.text-muted; font-size: 7.5px; font-weight: 600; }
+                                Text { text: "Frequency (MHz)"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; font-weight: 600; }
                                 Rectangle {
                                     height: 20px; border-radius: 4px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
-                                    TextInput { x: 5px; y: 1px; width: parent.width - 10px; height: parent.height - 2px; text <=> root.freq-mhz; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                                    TextInput { x: 5px; y: 1px; width: parent.width - 10px; height: parent.height - 2px; text <=> root.freq-mhz; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
                                 }
                             }
                             VerticalLayout {
                                 horizontal-stretch: 1; spacing: 2px;
-                                Text { text: "Bandwidth (kHz)"; color: Theme.text-muted; font-size: 7.5px; font-weight: 600; }
+                                Text { text: "Bandwidth (kHz)"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; font-weight: 600; }
                                 Rectangle {
                                     height: 20px; border-radius: 4px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
-                                    TextInput { x: 5px; y: 1px; width: parent.width - 10px; height: parent.height - 2px; text <=> root.bw-khz; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                                    TextInput { x: 5px; y: 1px; width: parent.width - 10px; height: parent.height - 2px; text <=> root.bw-khz; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
                                 }
                             }
                         }
@@ -676,50 +676,50 @@ export component SettingsView inherits Rectangle {
 
                     // Override Form: SF | CR | TX dBm | AF
                     Rectangle {
-                        height: 44px; border-radius: 7px; background: Theme.card-bg;
+                        height: 52px; border-radius: 7px; background: Theme.card-bg;
                         border-width: 1px; border-color: Theme.card-border;
                         HorizontalLayout {
                             padding: 5px; spacing: 5px;
                             VerticalLayout {
                                 horizontal-stretch: 1; spacing: 2px;
-                                Text { text: "SF"; color: Theme.text-muted; font-size: 7.5px; font-weight: 600; }
+                                Text { text: "SF"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; font-weight: 600; }
                                 Rectangle {
                                     height: 20px; border-radius: 4px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
-                                    TextInput { x: 4px; y: 1px; width: parent.width - 8px; height: parent.height - 2px; text <=> root.sf-val; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                                    TextInput { x: 4px; y: 1px; width: parent.width - 8px; height: parent.height - 2px; text <=> root.sf-val; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
                                 }
                             }
                             VerticalLayout {
                                 horizontal-stretch: 1; spacing: 2px;
-                                Text { text: "CR"; color: Theme.text-muted; font-size: 7.5px; font-weight: 600; }
+                                Text { text: "CR"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; font-weight: 600; }
                                 Rectangle {
                                     height: 20px; border-radius: 4px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
-                                    TextInput { x: 4px; y: 1px; width: parent.width - 8px; height: parent.height - 2px; text <=> root.cr-val; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                                    TextInput { x: 4px; y: 1px; width: parent.width - 8px; height: parent.height - 2px; text <=> root.cr-val; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
                                 }
                             }
                             VerticalLayout {
                                 horizontal-stretch: 1; spacing: 2px;
-                                Text { text: "TX dBm"; color: Theme.text-muted; font-size: 7.5px; font-weight: 600; }
+                                Text { text: "TX dBm"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; font-weight: 600; }
                                 Rectangle {
                                     height: 20px; border-radius: 4px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
-                                    TextInput { x: 4px; y: 1px; width: parent.width - 8px; height: parent.height - 2px; text <=> root.tx-dbm-str; color: Theme.good-green; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                                    TextInput { x: 4px; y: 1px; width: parent.width - 8px; height: parent.height - 2px; text <=> root.tx-dbm-str; color: Theme.good-green; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                                 }
                             }
                             VerticalLayout {
                                 horizontal-stretch: 1; spacing: 2px;
-                                Text { text: "AF"; color: Theme.text-muted; font-size: 7.5px; font-weight: 600; }
+                                Text { text: "AF"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; font-weight: 600; }
                                 Rectangle {
                                     height: 20px; border-radius: 4px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
-                                    TextInput { x: 4px; y: 1px; width: parent.width - 8px; height: parent.height - 2px; text <=> root.af-val; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                                    TextInput { x: 4px; y: 1px; width: parent.width - 8px; height: parent.height - 2px; text <=> root.af-val; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
                                 }
                             }
                         }
                     }
 
                     // --- MESH ---
-                    Text { text: "MESH"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+                    Text { text: "MESH"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
 
                     HorizontalLayout {
-                        spacing: 6px; height: 42px;
+                        spacing: 6px; height: 52px;
                         PillToggleCard {
                             width: 149px;
                             title: "Answer Telemetry";
@@ -737,7 +737,7 @@ export component SettingsView inherits Rectangle {
                     }
 
                     HorizontalLayout {
-                        spacing: 6px; height: 42px;
+                        spacing: 6px; height: 52px;
                         PillToggleCard {
                             width: 149px;
                             title: "Hide Media/TAK";
@@ -763,7 +763,7 @@ export component SettingsView inherits Rectangle {
                                 horizontal-stretch: 1;
                                 clicked => { root.share-loc-mode = Math.mod(root.share-loc-mode + 1, 3); }
                             }
-                            Text { text: "Share Location When Asked"; color: Theme.text-primary; font-size: 8.5px; vertical-alignment: center; }
+                            Text { text: "Share Location When Asked"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; vertical-alignment: center; }
                             HorizontalLayout {
                                 spacing: 4px; y: 5px; height: 18px;
                                 Rectangle {
@@ -772,27 +772,27 @@ export component SettingsView inherits Rectangle {
                                     Text {
                                         text: root.share-loc-mode == 0 ? "Never" : (root.share-loc-mode == 1 ? "Always" : "Chosen");
                                         color: root.share-loc-mode == 0 ? Theme.text-muted : Theme.good-green;
-                                        font-size: 8px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center;
+                                        font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center;
                                     }
                                 }
                                 if root.share-loc-mode == 2 : Rectangle {
                                     width: 48px; border-radius: 4px; background: Theme.accent-soft; border-width: 1px; border-color: Theme.accent;
                                     TouchArea { clicked => { root.whitelist-open = true; } }
-                                    Text { text: "Whitelist"; color: Theme.accent; font-size: 7.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                    Text { text: "Whitelist"; color: Theme.accent; font-size: 10px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                                 }
                             }
                         }
                     }
 
                     // --- ROUTING ---
-                    Text { text: "ROUTING"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+                    Text { text: "ROUTING"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
 
                     // Multi-Byte Routing (Path Hash): 3 separate exclusive buttons (1 Byte | 2 Bytes | 3 Bytes)
                     Rectangle {
-                        height: 44px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        height: 52px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
                         VerticalLayout {
                             padding: 6px; spacing: 4px;
-                            Text { text: "Path Hash (Multi-Byte)"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
+                            Text { text: "Path Hash (Multi-Byte)"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
                             HorizontalLayout {
                                 spacing: 5px; height: 20px;
                                 for b in [1, 2, 3] : Rectangle {
@@ -804,7 +804,7 @@ export component SettingsView inherits Rectangle {
                                     Text {
                                         text: b == 1 ? "1 Byte" : (b + " Bytes");
                                         color: root.path-hash-bytes == b ? Theme.accent : Theme.text-secondary;
-                                        font-size: 8.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center;
+                                        font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center;
                                     }
                                 }
                             }
@@ -816,22 +816,22 @@ export component SettingsView inherits Rectangle {
                         height: 30px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
                         HorizontalLayout {
                             padding-left: 8px; padding-right: 6px; spacing: 5px;
-                            Text { text: "Region"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                            Text { text: "Region"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
                             Rectangle {
                                 horizontal-stretch: 1; height: 20px; y: 5px; border-radius: 4px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
-                                TextInput { x: 5px; y: 1px; width: parent.width - 10px; height: parent.height - 2px; text <=> root.region-scope; color: Theme.accent; font-size: 9px; vertical-alignment: center; }
-                                if root.region-scope == "" : Text { x: 5px; text: "#tag (blank=none)"; color: Theme.text-muted; font-size: 8px; vertical-alignment: center; }
+                                TextInput { x: 5px; y: 1px; width: parent.width - 10px; height: parent.height - 2px; text <=> root.region-scope; color: Theme.accent; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
+                                if root.region-scope == "" : Text { x: 5px; text: "#tag (blank=none)"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; vertical-alignment: center; }
                             }
                             Rectangle {
                                 width: 62px; height: 20px; y: 5px; border-radius: 4px; background: Theme.accent-soft; border-width: 1px; border-color: Theme.accent;
                                 TouchArea { clicked => { root.regions-open = true; } }
-                                Text { text: "Regions ▾"; color: Theme.accent; font-size: 8px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                Text { text: "Regions ▾"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                         }
                     }
 
                     PillToggleCard {
-                        height: 40px;
+                        height: 52px;
                         title: "Scope DMs to Region";
                         subtitle: "Restrict direct messages to active region";
                         checked: root.scope-dm-region;
@@ -840,10 +840,10 @@ export component SettingsView inherits Rectangle {
                     }
 
                     // --- SIGNAL ---
-                    Text { text: "SIGNAL"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+                    Text { text: "SIGNAL"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
 
                     HorizontalLayout {
-                        spacing: 6px; height: 42px;
+                        spacing: 6px; height: 52px;
                         PillToggleCard {
                             width: 149px;
                             title: "Buffered RX";
@@ -862,10 +862,10 @@ export component SettingsView inherits Rectangle {
                     }
 
                     // --- SIGNAL PROBE ---
-                    Text { text: "SIGNAL PROBE"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+                    Text { text: "SIGNAL PROBE"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
 
                     PillToggleCard {
-                        height: 40px;
+                        height: 52px;
                         title: "Auto Discover";
                         subtitle: "Automatically probe nearby repeaters";
                         checked: root.probe-auto-discover;
@@ -876,16 +876,16 @@ export component SettingsView inherits Rectangle {
                         height: 28px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
                         HorizontalLayout {
                             padding-left: 8px; padding-right: 6px; alignment: space-between;
-                            Text { text: "Poll Every X Min (1–1440)"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                            Text { text: "Poll Every X Min (1–1440)"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
                             Rectangle {
                                 width: 52px; height: 20px; y: 4px; border-radius: 4px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
-                                TextInput { x: 6px; y: 1px; width: parent.width - 12px; height: parent.height - 2px; text <=> root.probe-poll-min; color: Theme.accent; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                                TextInput { x: 6px; y: 1px; width: parent.width - 12px; height: parent.height - 2px; text <=> root.probe-poll-min; color: Theme.accent; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                             }
                         }
                     }
 
                     // --- AUTO ADVERT ---
-                    Text { text: "AUTO ADVERT"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+                    Text { text: "AUTO ADVERT"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
 
                     Rectangle {
                         height: 28px; border-radius: 7px; background: Theme.accent-soft;
@@ -898,8 +898,8 @@ export component SettingsView inherits Rectangle {
                         }
                         HorizontalLayout {
                             padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: "Auto Advert & Send Now"; color: Theme.text-primary; font-size: 9px; font-weight: 700; vertical-alignment: center; }
-                            Text { text: "Every " + root.advert-interval + " ▶"; color: Theme.accent; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: "Auto Advert & Send Now"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
+                            Text { text: "Every " + root.advert-interval + " ▶"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                         }
                     }
                 }
@@ -910,9 +910,9 @@ export component SettingsView inherits Rectangle {
                 if root.active-page == "connections" : VerticalLayout {
                     spacing: 5px;
 
-                    Text { text: "WI-FI"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+                    Text { text: "WI-FI"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
                     PillToggleCard {
-                        height: 40px;
+                        height: 52px;
                         title: "Wi-Fi Radio";
                         subtitle: root.wifi-on ? ("Connected: " + root.wifi-ssid) : "Disabled at boot for battery life";
                         checked: root.wifi-on;
@@ -932,14 +932,14 @@ export component SettingsView inherits Rectangle {
                         }
                         HorizontalLayout {
                             padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: root.wifi-on ? "Scan & Connect Wi-Fi" : "Wi-Fi Network"; color: Theme.text-primary; font-size: 8.5px; font-weight: 600; vertical-alignment: center; }
-                            Text { text: root.wifi-on ? (root.wifi-ssid + " ▶") : "Off"; color: root.wifi-on ? Theme.accent : Theme.text-muted; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: root.wifi-on ? "Scan & Connect Wi-Fi" : "Wi-Fi Network"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center; }
+                            Text { text: root.wifi-on ? (root.wifi-ssid + " ▶") : "Off"; color: root.wifi-on ? Theme.accent : Theme.text-muted; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                         }
                     }
 
-                    Text { text: "BLUETOOTH"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+                    Text { text: "BLUETOOTH"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
                     HorizontalLayout {
-                        height: 44px; spacing: 5px;
+                        height: 52px; spacing: 6px;
                         PillToggleCard {
                             title: "Bluetooth LE";
                             subtitle: root.bt-on ? root.bt-paired-device : "Radio off";
@@ -969,14 +969,14 @@ export component SettingsView inherits Rectangle {
                         }
                         HorizontalLayout {
                             padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: root.bt-on ? "Scan & Pair Device" : "Paired Device"; color: Theme.text-primary; font-size: 8.5px; font-weight: 600; vertical-alignment: center; }
-                            Text { text: root.bt-on ? (root.bt-paired-device + " ▶") : "Off"; color: root.bt-on ? Theme.accent : Theme.text-muted; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: root.bt-on ? "Scan & Pair Device" : "Paired Device"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center; }
+                            Text { text: root.bt-on ? (root.bt-paired-device + " ▶") : "Off"; color: root.bt-on ? Theme.accent : Theme.text-muted; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                         }
                     }
 
-                    Text { text: "GPS / GNSS (MIA-M10Q / L76K)"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+                    Text { text: "GPS / GNSS (MIA-M10Q / L76K)"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
                     PillToggleCard {
-                        height: 40px;
+                        height: 52px;
                         title: "GNSS Receiver";
                         subtitle: root.gps-on ? ("Mode: " + root.gps-power-mode) : "Receiver powered down";
                         checked: root.gps-on;
@@ -993,14 +993,14 @@ export component SettingsView inherits Rectangle {
                         }
                         HorizontalLayout {
                             padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: "GNSS Power Mode"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
-                            Text { text: root.gps-power-mode; color: Theme.accent; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: "GNSS Power Mode"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
+                            Text { text: root.gps-power-mode; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                         }
                     }
 
-                    Text { text: "USB (ESP32-S3 SERIAL / JTAG)"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+                    Text { text: "USB (ESP32-S3 SERIAL / JTAG)"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
                     PillToggleCard {
-                        height: 40px;
+                        height: 52px;
                         title: "USB Companion Serial Bridge";
                         subtitle: "Expose MeshCore protocol over USB-C";
                         checked: root.usb-serial-bridge;
@@ -1088,14 +1088,14 @@ export component SettingsView inherits Rectangle {
                         }
                         HorizontalLayout {
                             padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: "Theme Preset"; color: Theme.text-primary; font-size: 9px; font-weight: 600; vertical-alignment: center; }
-                            Text { text: root.theme-accent; color: Theme.accent; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: "Theme Preset"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center; }
+                            Text { text: root.theme-accent; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                         }
                     }
 
                     // Appearance (Night/Light) + High Contrast 2-Column Tile Row
                     HorizontalLayout {
-                        spacing: 6px; height: 42px;
+                        spacing: 6px; height: 52px;
                         // Night / Light Mode
                         Rectangle {
                             width: 149px; border-radius: 7px;
@@ -1108,13 +1108,13 @@ export component SettingsView inherits Rectangle {
                                 Text {
                                     text: Theme.light-mode ? "LIGHT" : "NIGHT";
                                     color: Theme.light-mode ? #090e18 : Theme.text-primary;
-                                    font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center;
+                                    font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center;
                                 }
                             }
                             VerticalLayout {
                                 padding-left: 8px; padding-right: 40px; padding-top: 5px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Appearance"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
-                                Text { text: Theme.light-mode ? "Light Mode" : "Night Mode"; color: Theme.text-muted; font-size: 6.8px; }
+                                Text { text: "Appearance"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
+                                Text { text: Theme.light-mode ? "Light Mode" : "Night Mode"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                         // High Contrast
@@ -1126,25 +1126,25 @@ export component SettingsView inherits Rectangle {
                             Rectangle {
                                 x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
                                 background: Theme.high-contrast ? Theme.good-green : #24324a;
-                                Text { text: Theme.high-contrast ? "ON" : "OFF"; color: Theme.high-contrast ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                Text { text: Theme.high-contrast ? "ON" : "OFF"; color: Theme.high-contrast ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                             VerticalLayout {
                                 padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
-                                Text { text: "High Contrast"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
-                                Text { text: "Max readability"; color: Theme.text-muted; font-size: 6.8px; }
+                                Text { text: "High Contrast"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
+                                Text { text: "Max readability"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                     }
 
                     // Predefined Accent Colors Swatch Row
                     Rectangle {
-                        height: 44px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                        height: 52px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
                         VerticalLayout {
                             padding-left: 8px; padding-right: 8px; padding-top: 5px; padding-bottom: 5px; spacing: 4px;
                             HorizontalLayout {
                                 alignment: space-between;
-                                Text { text: "Accent Color"; color: Theme.text-primary; font-size: 8.5px; font-weight: 600; }
-                                Text { text: Theme.accent-name; color: Theme.accent; font-size: 8px; font-weight: 700; }
+                                Text { text: "Accent Color"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 600; }
+                                Text { text: Theme.accent-name; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
                             }
                             HorizontalLayout {
                                 spacing: 6px;
@@ -1175,8 +1175,8 @@ export component SettingsView inherits Rectangle {
                             padding: 6px; spacing: 4px;
                             HorizontalLayout {
                                 alignment: space-between;
-                                Text { text: "Background"; color: Theme.text-primary; font-size: 8.5px; font-weight: 600; }
-                                Text { text: Theme.bg-mode == "Black" ? "None (Black)" : Theme.bg-mode; color: Theme.accent; font-size: 8px; font-weight: 700; }
+                                Text { text: "Background"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 600; }
+                                Text { text: Theme.bg-mode == "Black" ? "None (Black)" : Theme.bg-mode; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
                             }
                             HorizontalLayout {
                                 spacing: 4px; height: 18px;
@@ -1185,14 +1185,14 @@ export component SettingsView inherits Rectangle {
                                     background: Theme.bg-mode == "Gradient" ? Theme.accent-soft : Theme.bg-mid;
                                     border-width: 1px; border-color: Theme.bg-mode == "Gradient" ? Theme.accent : Theme.card-border;
                                     TouchArea { clicked => { Theme.bg-mode = "Gradient"; } }
-                                    Text { text: "Gradient"; color: Theme.bg-mode == "Gradient" ? Theme.accent : Theme.text-secondary; font-size: 7.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                    Text { text: "Gradient"; color: Theme.bg-mode == "Gradient" ? Theme.accent : Theme.text-secondary; font-size: 10px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                                 }
                                 Rectangle {
                                     horizontal-stretch: 1; border-radius: 4px;
                                     background: Theme.bg-mode == "Color" ? Theme.accent-soft : Theme.bg-mid;
                                     border-width: 1px; border-color: Theme.bg-mode == "Color" ? Theme.accent : Theme.card-border;
                                     TouchArea { clicked => { Theme.bg-mode = "Color"; } }
-                                    Text { text: "Color"; color: Theme.bg-mode == "Color" ? Theme.accent : Theme.text-secondary; font-size: 7.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                    Text { text: "Color"; color: Theme.bg-mode == "Color" ? Theme.accent : Theme.text-secondary; font-size: 10px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                                 }
                                 if root.sd-card-mounted : Rectangle {
                                     horizontal-stretch: 1; border-radius: 4px;
@@ -1204,14 +1204,14 @@ export component SettingsView inherits Rectangle {
                                             root.bg-image-picker-open = true;
                                         }
                                     }
-                                    Text { text: "Image"; color: Theme.bg-mode == "Image" ? Theme.accent : Theme.text-secondary; font-size: 7.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                    Text { text: "Image"; color: Theme.bg-mode == "Image" ? Theme.accent : Theme.text-secondary; font-size: 10px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                                 }
                                 Rectangle {
                                     horizontal-stretch: 1; border-radius: 4px;
                                     background: Theme.bg-mode == "Black" ? Theme.accent-soft : Theme.bg-mid;
                                     border-width: 1px; border-color: Theme.bg-mode == "Black" ? Theme.accent : Theme.card-border;
                                     TouchArea { clicked => { Theme.bg-mode = "Black"; } }
-                                    Text { text: "None"; color: Theme.bg-mode == "Black" ? Theme.accent : Theme.text-secondary; font-size: 7.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                    Text { text: "None"; color: Theme.bg-mode == "Black" ? Theme.accent : Theme.text-secondary; font-size: 10px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                                 }
                             }
 
@@ -1252,8 +1252,8 @@ export component SettingsView inherits Rectangle {
                                 TouchArea { clicked => { root.bg-image-picker-open = true; } }
                                 HorizontalLayout {
                                     padding-left: 6px; padding-right: 6px; alignment: space-between;
-                                    Text { text: "/sd/wallpapers/" + Theme.bg-image-name; color: Theme.text-secondary; font-size: 7.5px; vertical-alignment: center; overflow: elide; }
-                                    Text { text: "Browse SD ▾"; color: Theme.accent; font-size: 7.5px; font-weight: 700; vertical-alignment: center; }
+                                    Text { text: "/sd/wallpapers/" + Theme.bg-image-name; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; vertical-alignment: center; overflow: elide; }
+                                    Text { text: "Browse SD ▾"; color: Theme.accent; font-size: 10px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                                 }
                             }
                         }
@@ -1266,10 +1266,10 @@ export component SettingsView inherits Rectangle {
                             padding: 6px; spacing: 5px;
                             HorizontalLayout {
                                 alignment: space-between;
-                                Text { text: "Card Color"; color: Theme.text-primary; font-size: 8.5px; font-weight: 600; vertical-alignment: center; }
+                                Text { text: "Card Color"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center; }
                                 HorizontalLayout {
                                     spacing: 5px;
-                                    Text { text: "Gradient"; color: Theme.text-secondary; font-size: 8px; vertical-alignment: center; }
+                                    Text { text: "Gradient"; color: Theme.text-secondary; font-size: 10.5px * Theme.font-scale; vertical-alignment: center; }
                                     TouchArea {
                                         width: 28px; height: 15px;
                                         clicked => { Theme.card-gradient = !Theme.card-gradient; }
@@ -1292,7 +1292,7 @@ export component SettingsView inherits Rectangle {
                         }
                     }
 
-                    Text { text: "LAYOUT & UNITS"; color: Theme.accent; font-size: 8px; font-weight: 700; }
+                    Text { text: "LAYOUT & UNITS"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
 
                     // Layout: Text Size Segmented Buttons (Normal / Large / Huge) — live-applied via Theme.font-scale
                     Rectangle {
@@ -1302,7 +1302,7 @@ export component SettingsView inherits Rectangle {
                             Text {
                                 text: "Text Size";
                                 color: Theme.text-primary;
-                                font-size: 9px * Theme.font-scale;
+                                font-size: 11.5px * Theme.font-scale;
                                 font-weight: 600;
                                 vertical-alignment: center;
                             }
@@ -1322,7 +1322,7 @@ export component SettingsView inherits Rectangle {
                                     Text {
                                         text: sz;
                                         color: Theme.text-size == sz ? Theme.accent : Theme.text-secondary;
-                                        font-size: 7.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center;
+                                        font-size: 10px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center;
                                     }
                                 }
                             }
@@ -1331,7 +1331,7 @@ export component SettingsView inherits Rectangle {
 
                     // 2-Column Toggle Tile Grid (Layout & Units)
                     HorizontalLayout {
-                        spacing: 6px; height: 42px;
+                        spacing: 6px; height: 52px;
                         // Color Chat Bubbles
                         Rectangle {
                             width: 149px; border-radius: 7px;
@@ -1341,12 +1341,12 @@ export component SettingsView inherits Rectangle {
                             Rectangle {
                                 x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
                                 background: Theme.color-chat-bubbles ? Theme.good-green : #24324a;
-                                Text { text: Theme.color-chat-bubbles ? "ON" : "OFF"; color: Theme.color-chat-bubbles ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                Text { text: Theme.color-chat-bubbles ? "ON" : "OFF"; color: Theme.color-chat-bubbles ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                             VerticalLayout {
                                 padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Color Bubbles"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
-                                Text { text: "Off = theme card"; color: Theme.text-muted; font-size: 6.8px; }
+                                Text { text: "Color Bubbles"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
+                                Text { text: "Off = theme card"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                         // Compact Messages
@@ -1358,18 +1358,18 @@ export component SettingsView inherits Rectangle {
                             Rectangle {
                                 x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
                                 background: Theme.compact-messages ? Theme.good-green : #24324a;
-                                Text { text: Theme.compact-messages ? "ON" : "OFF"; color: Theme.compact-messages ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                Text { text: Theme.compact-messages ? "ON" : "OFF"; color: Theme.compact-messages ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                             VerticalLayout {
                                 padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Compact Msgs"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
-                                Text { text: "Tighter chat rows"; color: Theme.text-muted; font-size: 6.8px; }
+                                Text { text: "Compact Msgs"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
+                                Text { text: "Tighter chat rows"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                     }
 
                     HorizontalLayout {
-                        spacing: 6px; height: 42px;
+                        spacing: 6px; height: 52px;
                         // Distance in Miles
                         Rectangle {
                             width: 149px; border-radius: 7px;
@@ -1379,12 +1379,12 @@ export component SettingsView inherits Rectangle {
                             Rectangle {
                                 x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
                                 background: root.distance-miles ? Theme.good-green : #24324a;
-                                Text { text: root.distance-miles ? "MI" : "KM"; color: root.distance-miles ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                Text { text: root.distance-miles ? "MI" : "KM"; color: root.distance-miles ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                             VerticalLayout {
                                 padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Distance"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
-                                Text { text: root.distance-miles ? "Miles (mi)" : "Kilometers (km)"; color: Theme.text-muted; font-size: 6.8px; }
+                                Text { text: "Distance"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
+                                Text { text: root.distance-miles ? "Miles (mi)" : "Kilometers (km)"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                         // Temperature in Fahrenheit
@@ -1396,18 +1396,18 @@ export component SettingsView inherits Rectangle {
                             Rectangle {
                                 x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
                                 background: root.temp-fahrenheit ? Theme.good-green : #24324a;
-                                Text { text: root.temp-fahrenheit ? "°F" : "°C"; color: root.temp-fahrenheit ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                Text { text: root.temp-fahrenheit ? "°F" : "°C"; color: root.temp-fahrenheit ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                             VerticalLayout {
                                 padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Temperature"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
-                                Text { text: root.temp-fahrenheit ? "Fahrenheit (°F)" : "Celsius (°C)"; color: Theme.text-muted; font-size: 6.8px; }
+                                Text { text: "Temperature"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
+                                Text { text: root.temp-fahrenheit ? "Fahrenheit (°F)" : "Celsius (°C)"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                     }
 
                     HorizontalLayout {
-                        spacing: 6px; height: 42px;
+                        spacing: 6px; height: 52px;
                         // Hide Device Name
                         Rectangle {
                             width: 149px; border-radius: 7px;
@@ -1417,12 +1417,12 @@ export component SettingsView inherits Rectangle {
                             Rectangle {
                                 x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
                                 background: root.hide-device-name ? Theme.good-green : #24324a;
-                                Text { text: root.hide-device-name ? "ON" : "OFF"; color: root.hide-device-name ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                Text { text: root.hide-device-name ? "ON" : "OFF"; color: root.hide-device-name ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                             VerticalLayout {
                                 padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Hide Name"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
-                                Text { text: "Hide device title"; color: Theme.text-muted; font-size: 6.8px; }
+                                Text { text: "Hide Name"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
+                                Text { text: "Hide device title"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                         // Show New Messages on Lock Screen
@@ -1434,12 +1434,12 @@ export component SettingsView inherits Rectangle {
                             Rectangle {
                                 x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
                                 background: root.show-new-msgs-lock ? Theme.good-green : #24324a;
-                                Text { text: root.show-new-msgs-lock ? "ON" : "OFF"; color: root.show-new-msgs-lock ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                Text { text: root.show-new-msgs-lock ? "ON" : "OFF"; color: root.show-new-msgs-lock ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                             VerticalLayout {
                                 padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Lock Messages"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
-                                Text { text: "Show on lock"; color: Theme.text-muted; font-size: 6.8px; }
+                                Text { text: "Lock Messages"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
+                                Text { text: "Show on lock"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                     }
@@ -1453,12 +1453,12 @@ export component SettingsView inherits Rectangle {
                         Rectangle {
                             x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
                             background: root.toast-new-msg ? Theme.good-green : #24324a;
-                            Text { text: root.toast-new-msg ? "ON" : "OFF"; color: root.toast-new-msg ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            Text { text: root.toast-new-msg ? "ON" : "OFF"; color: root.toast-new-msg ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                         }
                         VerticalLayout {
                             padding-left: 8px; padding-right: 36px; padding-top: 4px; padding-bottom: 4px; alignment: center;
-                            Text { text: "New Message Drop-Down Toast"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
-                            Text { text: "Drops down briefly then auto-dismisses"; color: Theme.text-muted; font-size: 7px; }
+                            Text { text: "New Message Drop-Down Toast"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
+                            Text { text: "Drops down briefly then auto-dismisses"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                         }
                     }
                 }
@@ -1470,7 +1470,7 @@ export component SettingsView inherits Rectangle {
                     spacing: 5px;
 
                     HorizontalLayout {
-                        spacing: 6px; height: 42px;
+                        spacing: 6px; height: 52px;
                         PillToggleCard {
                             width: 149px;
                             title: "Lock Screen Off";
@@ -1488,7 +1488,7 @@ export component SettingsView inherits Rectangle {
                     }
 
                     HorizontalLayout {
-                        spacing: 6px; height: 42px;
+                        spacing: 6px; height: 52px;
                         PillToggleCard {
                             width: 149px;
                             title: "Hide Previews";
@@ -1514,7 +1514,7 @@ export component SettingsView inherits Rectangle {
                         }
                     }
 
-                    Text { text: "PIN SECURITY"; color: Theme.accent; font-size: 8px; font-weight: 700; }
+                    Text { text: "PIN SECURITY"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
 
                     Rectangle {
                         height: 30px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
@@ -1530,13 +1530,13 @@ export component SettingsView inherits Rectangle {
                             padding-left: 8px; padding-right: 8px; alignment: space-between;
                             VerticalLayout {
                                 alignment: center;
-                                Text { text: root.unlock-pin == "" ? "Setup Unlock PIN" : "Change / Clear Unlock PIN"; color: Theme.text-primary; font-size: 9px; font-weight: 600; }
+                                Text { text: root.unlock-pin == "" ? "Setup Unlock PIN" : "Change / Clear Unlock PIN"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; }
                                 Text {
                                     text: root.unlock-pin == "" ? "No PIN configured (4–6 digits)" : "PIN configured (••••)";
-                                    color: Theme.text-muted; font-size: 7.5px;
+                                    color: Theme.text-secondary; font-size: 10px * Theme.font-scale;
                                 }
                             }
-                            Text { text: "Configure ›"; color: Theme.accent; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: "Configure ›"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                         }
                     }
                 }
@@ -1547,12 +1547,12 @@ export component SettingsView inherits Rectangle {
                 if root.active-page == "sound_kb" : VerticalLayout {
                     spacing: 5px;
 
-                    Text { text: "SOUND (MAX98357A I2S)"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+                    Text { text: "SOUND (MAX98357A I2S)"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
 
                     // 2x2 Sound Alert Tile Grid with Top-Right ON/OFF Pills
                     HorizontalLayout {
                         spacing: 6px;
-                        height: 44px;
+                        height: 52px;
 
                         // Channel Message Sound
                         Rectangle {
@@ -1564,12 +1564,12 @@ export component SettingsView inherits Rectangle {
                             Rectangle {
                                 x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
                                 background: root.audio-chime ? Theme.good-green : #24324a;
-                                Text { text: root.audio-chime ? "ON" : "OFF"; color: root.audio-chime ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                Text { text: root.audio-chime ? "ON" : "OFF"; color: root.audio-chime ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                             VerticalLayout {
                                 padding-left: 8px; padding-right: 34px; padding-top: 6px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Channel Msg"; color: Theme.text-primary; font-size: 9px; font-weight: 700; }
-                                Text { text: "Chime on RX"; color: Theme.text-muted; font-size: 7px; }
+                                Text { text: "Channel Msg"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; }
+                                Text { text: "Chime on RX"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
 
@@ -1583,19 +1583,19 @@ export component SettingsView inherits Rectangle {
                             Rectangle {
                                 x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
                                 background: root.sound-dm ? Theme.good-green : #24324a;
-                                Text { text: root.sound-dm ? "ON" : "OFF"; color: root.sound-dm ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                Text { text: root.sound-dm ? "ON" : "OFF"; color: root.sound-dm ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                             VerticalLayout {
                                 padding-left: 8px; padding-right: 34px; padding-top: 6px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Direct Msg"; color: Theme.text-primary; font-size: 9px; font-weight: 700; }
-                                Text { text: "DM alert tone"; color: Theme.text-muted; font-size: 7px; }
+                                Text { text: "Direct Msg"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; }
+                                Text { text: "DM alert tone"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                     }
 
                     HorizontalLayout {
                         spacing: 6px;
-                        height: 44px;
+                        height: 52px;
 
                         // @Mention Alert Sound
                         Rectangle {
@@ -1607,12 +1607,12 @@ export component SettingsView inherits Rectangle {
                             Rectangle {
                                 x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
                                 background: root.sound-mention ? Theme.mention-gold : #24324a;
-                                Text { text: root.sound-mention ? "ON" : "OFF"; color: root.sound-mention ? #1c1002 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                Text { text: root.sound-mention ? "ON" : "OFF"; color: root.sound-mention ? #1c1002 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                             VerticalLayout {
                                 padding-left: 8px; padding-right: 34px; padding-top: 6px; padding-bottom: 5px; alignment: end;
-                                Text { text: "@Mention"; color: Theme.text-primary; font-size: 9px; font-weight: 700; }
-                                Text { text: "Priority chime"; color: Theme.text-muted; font-size: 7px; }
+                                Text { text: "@Mention"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; }
+                                Text { text: "Priority chime"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
 
@@ -1626,12 +1626,12 @@ export component SettingsView inherits Rectangle {
                             Rectangle {
                                 x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
                                 background: root.dnd-on ? Theme.mention-gold : #24324a;
-                                Text { text: root.dnd-on ? "ON" : "OFF"; color: root.dnd-on ? #1c1002 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                Text { text: root.dnd-on ? "ON" : "OFF"; color: root.dnd-on ? #1c1002 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                             VerticalLayout {
                                 padding-left: 8px; padding-right: 34px; padding-top: 6px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Do Not Disturb"; color: Theme.text-primary; font-size: 9px; font-weight: 700; }
-                                Text { text: "Mute all alerts"; color: Theme.text-muted; font-size: 7px; }
+                                Text { text: "Do Not Disturb"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; }
+                                Text { text: "Mute all alerts"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                     }
@@ -1643,18 +1643,18 @@ export component SettingsView inherits Rectangle {
                         value <=> root.speaker-volume;
                     }
 
-                    Text { text: "Q10 KEYBOARD (I2C 0x55)"; color: Theme.accent; font-size: 8.5px; font-weight: 700; }
+                    Text { text: "Q10 KEYBOARD (I2C 0x55)"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
                     Rectangle {
                         height: 26px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
                         TouchArea { clicked => { root.cycle-kb-light(); } }
                         HorizontalLayout {
                             padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: "Keyboard Backlight"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
-                            Text { text: root.kb-light-label; color: Theme.accent; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: "Keyboard Backlight"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
+                            Text { text: root.kb-light-label; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                         }
                     }
                     PillToggleCard {
-                        height: 40px;
+                        height: 52px;
                         title: "Key Press Sound";
                         subtitle: "Subtle I2S click on Q10 key press";
                         checked: root.kb-key-click;
@@ -1679,14 +1679,14 @@ export component SettingsView inherits Rectangle {
                         }
                         HorizontalLayout {
                             padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: I18n.clock-format; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
-                            Text { text: root.use-24h ? "24-Hour" : "12h AM/PM"; color: Theme.accent; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: I18n.clock-format; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center; }
+                            Text { text: root.use-24h ? "24-Hour" : "12h AM/PM"; color: Theme.accent; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                         }
                     }
 
                     // 2-Column Time Sync Tiles (GNSS + Wi-Fi NTP)
                     HorizontalLayout {
-                        spacing: 6px; height: 42px;
+                        spacing: 6px; height: 52px;
                         Rectangle {
                             width: 149px; border-radius: 7px;
                             background: root.gnss-time-sync ? Theme.accent-soft : Theme.card-bg;
@@ -1695,12 +1695,12 @@ export component SettingsView inherits Rectangle {
                             Rectangle {
                                 x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
                                 background: root.gnss-time-sync ? Theme.good-green : #24324a;
-                                Text { text: root.gnss-time-sync ? "ON" : "OFF"; color: root.gnss-time-sync ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                Text { text: root.gnss-time-sync ? "ON" : "OFF"; color: root.gnss-time-sync ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                             VerticalLayout {
                                 padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
-                                Text { text: I18n.gnss-sync; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
-                                Text { text: I18n.gnss-sync-sub; color: Theme.text-muted; font-size: 6.8px; }
+                                Text { text: I18n.gnss-sync; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
+                                Text { text: I18n.gnss-sync-sub; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                         Rectangle {
@@ -1711,12 +1711,12 @@ export component SettingsView inherits Rectangle {
                             Rectangle {
                                 x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
                                 background: root.wifi-ntp-sync ? Theme.good-green : #24324a;
-                                Text { text: root.wifi-ntp-sync ? "ON" : "OFF"; color: root.wifi-ntp-sync ? #051610 : Theme.text-muted; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                Text { text: root.wifi-ntp-sync ? "ON" : "OFF"; color: root.wifi-ntp-sync ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                             VerticalLayout {
                                 padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Wi-Fi NTP"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
-                                Text { text: I18n.wifi-ntp-sub; color: Theme.text-muted; font-size: 6.8px; }
+                                Text { text: "Wi-Fi NTP"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
+                                Text { text: I18n.wifi-ntp-sub; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                     }
@@ -1736,11 +1736,11 @@ export component SettingsView inherits Rectangle {
                         }
                         HorizontalLayout {
                             padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: I18n.sync-wifi-time; color: Theme.text-primary; font-size: 9px; font-weight: 600; vertical-alignment: center; }
+                            Text { text: I18n.sync-wifi-time; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center; }
                             Text {
                                 text: root.wifi-sync-status != "" ? root.wifi-sync-status : I18n.sync-now;
                                 color: root.wifi-on ? Theme.good-green : Theme.warn-amber;
-                                font-size: 8px; font-weight: 700; vertical-alignment: center;
+                                font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center;
                             }
                         }
                     }
@@ -1758,10 +1758,10 @@ export component SettingsView inherits Rectangle {
                             padding-left: 8px; padding-right: 8px; alignment: space-between;
                             VerticalLayout {
                                 alignment: center;
-                                Text { text: I18n.timezone; color: Theme.text-primary; font-size: 9px; font-weight: 600; }
-                                Text { text: root.timezone; color: Theme.accent; font-size: 7.5px; font-weight: 700; overflow: elide; }
+                                Text { text: I18n.timezone; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; }
+                                Text { text: root.timezone; color: Theme.accent; font-size: 10px * Theme.font-scale; font-weight: 700; overflow: elide; }
                             }
-                            Text { text: I18n.search-label + " ▾"; color: Theme.accent; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: I18n.search-label + " ▾"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                         }
                     }
 
@@ -1773,14 +1773,14 @@ export component SettingsView inherits Rectangle {
                             padding-left: 8px; padding-right: 8px; alignment: space-between;
                             VerticalLayout {
                                 alignment: center;
-                                Text { text: I18n.manual-time; color: Theme.text-primary; font-size: 9px; font-weight: 600; }
+                                Text { text: I18n.manual-time; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; }
                                 Text {
                                     text: root.manual-time-active ? (root.manual-date-input + " " + root.manual-time-input + " (Override)") : I18n.auto-clock-sub;
                                     color: root.manual-time-active ? Theme.mention-gold : Theme.text-muted;
-                                    font-size: 7.5px;
+                                    font-size: 10px * Theme.font-scale;
                                 }
                             }
-                            Text { text: I18n.set-label + " ›"; color: Theme.accent; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: I18n.set-label + " ›"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                         }
                     }
 
@@ -1789,8 +1789,8 @@ export component SettingsView inherits Rectangle {
                         TouchArea { clicked => { root.lang-picker-open = true; } }
                         HorizontalLayout {
                             padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: I18n.language-label; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
-                            Text { text: I18n.lang + " ▾"; color: Theme.accent; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: I18n.language-label; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center; }
+                            Text { text: I18n.lang + " ▾"; color: Theme.accent; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                         }
                     }
                 }
@@ -1807,7 +1807,7 @@ export component SettingsView inherits Rectangle {
                         border-width: 1px; border-color: Theme.card-border;
                         HorizontalLayout {
                             padding-left: 8px; padding-right: 6px; alignment: space-between;
-                            Text { text: "Backlight (AW9364)"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
+                            Text { text: "Backlight (AW9364)"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center; }
                             HorizontalLayout {
                                 spacing: 4px; y: 5px; height: 18px;
                                 Rectangle {
@@ -1815,7 +1815,7 @@ export component SettingsView inherits Rectangle {
                                     TouchArea { clicked => { root.brightness = max(1, root.brightness - 2); root.brightness-changed(root.brightness); } }
                                     Text { text: "−"; color: Theme.text-primary; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                                 }
-                                Text { text: root.brightness + "/16"; color: Theme.accent; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                                Text { text: root.brightness + "/16"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                                 Rectangle {
                                     width: 22px; border-radius: 4px; background: Theme.bg-mid;
                                     TouchArea { clicked => { root.brightness = min(16, root.brightness + 2); root.brightness-changed(root.brightness); } }
@@ -1832,14 +1832,14 @@ export component SettingsView inherits Rectangle {
                         TouchArea { clicked => { root.cycle-kb-light(); } }
                         HorizontalLayout {
                             padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: "Q10 Keyboard Backlight"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
-                            Text { text: root.kb-light-label; color: Theme.accent; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: "Q10 Keyboard Backlight"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center; }
+                            Text { text: root.kb-light-label; color: Theme.accent; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                         }
                     }
 
                     // Battery Saver
                     PillToggleCard {
-                        height: 40px;
+                        height: 52px;
                         title: "Battery Saver Mode";
                         subtitle: "SX1262 duty-cycle RX & 80 MHz CPU";
                         checked: root.battery-saver;
@@ -1864,19 +1864,19 @@ export component SettingsView inherits Rectangle {
                             padding-left: 8px; padding-right: 8px; alignment: space-between;
                             VerticalLayout {
                                 alignment: center;
-                                Text { text: "Calibrate as Full (100%)"; color: Theme.text-primary; font-size: 9px; font-weight: 600; }
+                                Text { text: "Calibrate as Full (100%)"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; }
                                 Text {
                                     text: root.battery-cal-ref-pct > 0
                                         ? ("Full = raw " + root.battery-cal-ref-pct + "% • capped at 100%")
                                         : (root.battery-raw-pct > 0 ? "Tap when fully charged on USB" : "Waiting for battery reading");
                                     color: root.battery-cal-ref-pct > 0 ? Theme.good-green : Theme.text-muted;
-                                    font-size: 7px;
+                                    font-size: 10px * Theme.font-scale;
                                 }
                             }
                             Text {
                                 text: root.battery-cal-ref-pct > 0 ? "✓ Calibrated" : (root.battery-raw-pct > 0 ? "Calibrate" : "No reading");
                                 color: root.battery-cal-ref-pct > 0 ? Theme.good-green : (root.battery-raw-pct > 0 ? Theme.accent : Theme.text-muted);
-                                font-size: 8.5px; font-weight: 700; vertical-alignment: center;
+                                font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center;
                             }
                         }
                     }
@@ -1890,10 +1890,10 @@ export component SettingsView inherits Rectangle {
                             padding-left: 8px; padding-right: 8px; alignment: space-between;
                             VerticalLayout {
                                 alignment: center;
-                                Text { text: "Battery Stats"; color: Theme.text-primary; font-size: 9px; font-weight: 600; }
-                                Text { text: "24h power graph (10 min) • wake cycles"; color: Theme.text-muted; font-size: 7px; }
+                                Text { text: "Battery Stats"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; }
+                                Text { text: "24h power graph (10 min) • wake cycles"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
-                            Text { text: "View ›"; color: Theme.accent; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: "View ›"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                         }
                     }
 
@@ -1903,9 +1903,9 @@ export component SettingsView inherits Rectangle {
                         border-width: 1px; border-color: Theme.card-border;
                         VerticalLayout {
                             padding: 7px; spacing: 2px; alignment: center;
-                            Text { text: "Metis Mesh OS v0.1.0 • T-Deck Plus"; color: Theme.text-primary; font-size: 9px; font-weight: 700; }
-                            Text { text: "ESP32-S3FN16R8 • 16MB Flash • 8MB PSRAM"; color: Theme.text-secondary; font-size: 8px; }
-                            Text { text: "SD: /sd/maps/ (RGB565 .pack) • SX1262 TCXO"; color: Theme.text-muted; font-size: 7.5px; }
+                            Text { text: "Metis Mesh OS v0.1.0 • T-Deck Plus"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; }
+                            Text { text: "ESP32-S3FN16R8 • 16MB Flash • 8MB PSRAM"; color: Theme.text-secondary; font-size: 10.5px * Theme.font-scale; }
+                            Text { text: "SD: /sd/maps/ (RGB565 .pack) • SX1262 TCXO"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                         }
                     }
                 }
@@ -1916,7 +1916,7 @@ export component SettingsView inherits Rectangle {
                 if root.active-page == "system" : VerticalLayout {
                     spacing: 5px;
 
-                    Text { text: "GENERAL"; color: Theme.text-muted; font-size: 7.5px; font-weight: 700; }
+                    Text { text: "GENERAL"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; font-weight: 700; }
 
                     // Keep Chat History selector
                     Rectangle {
@@ -1926,8 +1926,8 @@ export component SettingsView inherits Rectangle {
                             padding: 7px; spacing: 5px;
                             HorizontalLayout {
                                 alignment: space-between;
-                                Text { text: "Keep Chat History"; color: Theme.text-primary; font-size: 9px; font-weight: 700; vertical-alignment: center; }
-                                Text { text: root.keep-chat-history; color: Theme.accent; font-size: 8px; font-weight: 700; vertical-alignment: center; }
+                                Text { text: "Keep Chat History"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
+                                Text { text: root.keep-chat-history; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                             }
                             HorizontalLayout {
                                 height: 22px; spacing: 4px;
@@ -1940,7 +1940,7 @@ export component SettingsView inherits Rectangle {
                                     Text {
                                         text: opt;
                                         color: root.keep-chat-history == opt ? Theme.accent : Theme.text-secondary;
-                                        font-size: 7.5px; font-weight: 700;
+                                        font-size: 10px * Theme.font-scale; font-weight: 700;
                                         horizontal-alignment: center; vertical-alignment: center;
                                     }
                                 }
@@ -1956,7 +1956,7 @@ export component SettingsView inherits Rectangle {
                                     Text {
                                         text: opt;
                                         color: root.keep-chat-history == opt ? Theme.accent : Theme.text-secondary;
-                                        font-size: 7.5px; font-weight: 700;
+                                        font-size: 10px * Theme.font-scale; font-weight: 700;
                                         horizontal-alignment: center; vertical-alignment: center;
                                     }
                                 }
@@ -1974,17 +1974,17 @@ export component SettingsView inherits Rectangle {
                             padding-left: 8px; padding-right: 8px; alignment: space-between;
                             VerticalLayout {
                                 alignment: center;
-                                Text { text: "Factory Reset"; color: #fca5a5; font-size: 9px; font-weight: 700; }
-                                Text { text: "Wipe settings, contacts, maps & chats"; color: Theme.text-muted; font-size: 7px; }
+                                Text { text: "Factory Reset"; color: #fca5a5; font-size: 11.5px * Theme.font-scale; font-weight: 700; }
+                                Text { text: "Wipe settings, contacts, maps & chats"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
-                            Text { text: "Reset ›"; color: #ef4444; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: "Reset ›"; color: #ef4444; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                         }
                     }
 
-                    Text { text: "STORAGE"; color: Theme.text-muted; font-size: 7.5px; font-weight: 700; }
+                    Text { text: "STORAGE"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; font-weight: 700; }
 
                     PillToggleCard {
-                        height: 44px;
+                        height: 52px;
                         title: "Save to SD Card";
                         subtitle: !root.sd-card-mounted
                             ? "No SD card detected — insert microSD"
@@ -2007,14 +2007,14 @@ export component SettingsView inherits Rectangle {
                     if root.sd-storage-notice != "" : Text {
                         text: root.sd-storage-notice;
                         color: root.sd-card-mounted ? Theme.good-green : #f59e0b;
-                        font-size: 7.5px;
+                        font-size: 10px * Theme.font-scale;
                         wrap: word-wrap;
                     }
 
-                    Text { text: "FIRMWARE"; color: Theme.text-muted; font-size: 7.5px; font-weight: 700; }
+                    Text { text: "FIRMWARE"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; font-weight: 700; }
 
                     Rectangle {
-                        height: 44px; border-radius: 7px;
+                        height: 52px; border-radius: 7px;
                         background: Theme.card-bg;
                         border-width: 1px;
                         border-color: root.firmware-installable ? Theme.card-border : #24324a66;
@@ -2027,11 +2027,11 @@ export component SettingsView inherits Rectangle {
                             Text {
                                 text: root.firmware-progress >= 0 ? "Installing firmware..." : "⬇ Install firmware from SD";
                                 color: root.firmware-installable ? Theme.accent : Theme.text-muted;
-                                font-size: 8.5px; font-weight: 700; horizontal-alignment: center;
+                                font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center;
                             }
                             Text {
                                 text: "FIRMWARE/UPDATE.BIN + UPDATE.SIG (signed)";
-                                color: Theme.text-muted; font-size: 7px; horizontal-alignment: center;
+                                color: Theme.text-secondary; font-size: 10px * Theme.font-scale; horizontal-alignment: center;
                             }
                         }
                     }
@@ -2051,11 +2051,11 @@ export component SettingsView inherits Rectangle {
                     if root.firmware-status != "" : Text {
                         text: root.firmware-status;
                         color: Theme.text-secondary;
-                        font-size: 7.5px;
+                        font-size: 10px * Theme.font-scale;
                         wrap: word-wrap;
                     }
 
-                    Text { text: "BACKUPS"; color: Theme.text-muted; font-size: 7.5px; font-weight: 700; }
+                    Text { text: "BACKUPS"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; font-weight: 700; }
 
                     HorizontalLayout {
                         height: 38px; spacing: 5px;
@@ -2078,11 +2078,11 @@ export component SettingsView inherits Rectangle {
                                 Text {
                                     text: "⬆ Export to SD";
                                     color: root.sd-card-mounted ? Theme.accent : Theme.text-muted;
-                                    font-size: 8.5px; font-weight: 700; horizontal-alignment: center;
+                                    font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center;
                                 }
                                 Text {
                                     text: "/sd/backups/";
-                                    color: Theme.text-muted; font-size: 7px; horizontal-alignment: center;
+                                    color: Theme.text-secondary; font-size: 10px * Theme.font-scale; horizontal-alignment: center;
                                 }
                             }
                         }
@@ -2105,11 +2105,11 @@ export component SettingsView inherits Rectangle {
                                 Text {
                                     text: "⬇ Import from SD";
                                     color: root.sd-card-mounted ? Theme.good-green : Theme.text-muted;
-                                    font-size: 8.5px; font-weight: 700; horizontal-alignment: center;
+                                    font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center;
                                 }
                                 Text {
                                     text: "Restore settings & data";
-                                    color: Theme.text-muted; font-size: 7px; horizontal-alignment: center;
+                                    color: Theme.text-secondary; font-size: 10px * Theme.font-scale; horizontal-alignment: center;
                                 }
                             }
                         }
@@ -2118,7 +2118,7 @@ export component SettingsView inherits Rectangle {
                     if root.backup-status != "" : Text {
                         text: root.backup-status;
                         color: root.sd-card-mounted ? Theme.text-secondary : #f59e0b;
-                        font-size: 7.5px;
+                        font-size: 10px * Theme.font-scale;
                         wrap: word-wrap;
                     }
                 }
@@ -2155,11 +2155,11 @@ export component SettingsView inherits Rectangle {
 
                 HorizontalLayout {
                     alignment: space-between;
-                    Text { text: "Share Contact QR"; color: Theme.text-primary; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                    Text { text: "Share Contact QR"; color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                     Rectangle {
                         width: 20px; height: 16px; border-radius: 4px; background: Theme.bg-mid;
                         TouchArea { clicked => { root.qr-open = false; } }
-                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 11.5px * Theme.font-scale; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
 
@@ -2207,7 +2207,7 @@ export component SettingsView inherits Rectangle {
                 Text {
                     text: root.node-name;
                     color: Theme.text-primary;
-                    font-size: 10px;
+                    font-size: 12px * Theme.font-scale;
                     font-weight: 700;
                     horizontal-alignment: center;
                 }
@@ -2215,7 +2215,7 @@ export component SettingsView inherits Rectangle {
                 Text {
                     text: "meshcore://contact/" + root.node-name;
                     color: Theme.accent;
-                    font-size: 8px;
+                    font-size: 10.5px * Theme.font-scale;
                     horizontal-alignment: center;
                     overflow: elide;
                 }
@@ -2240,11 +2240,11 @@ export component SettingsView inherits Rectangle {
                 padding: 8px; spacing: 5px;
                 HorizontalLayout {
                     alignment: space-between;
-                    Text { text: "Community Presets"; color: Theme.text-primary; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                    Text { text: "Community Presets"; color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                     Rectangle {
                         width: 20px; height: 16px; border-radius: 4px; background: Theme.bg-mid;
                         TouchArea { clicked => { root.preset-open = false; } }
-                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 11.5px * Theme.font-scale; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
 
@@ -2294,8 +2294,8 @@ export component SettingsView inherits Rectangle {
                             }
                             HorizontalLayout {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
-                                Text { text: p.name; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
-                                Text { text: p.freq + " • BW" + p.bw + " • SF" + p.sf; color: Theme.text-secondary; font-size: 7.5px; vertical-alignment: center; }
+                                Text { text: p.name; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
+                                Text { text: p.freq + " • BW" + p.bw + " • SF" + p.sf; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; vertical-alignment: center; }
                             }
                         }
                     }
@@ -2321,11 +2321,11 @@ export component SettingsView inherits Rectangle {
                 padding: 8px; spacing: 5px;
                 HorizontalLayout {
                     alignment: space-between;
-                    Text { text: "Location Share Whitelist"; color: Theme.text-primary; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                    Text { text: "Location Share Whitelist"; color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                     Rectangle {
                         width: 20px; height: 16px; border-radius: 4px; background: Theme.bg-mid;
                         TouchArea { clicked => { root.whitelist-open = false; } }
-                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 11.5px * Theme.font-scale; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
 
@@ -2334,8 +2334,8 @@ export component SettingsView inherits Rectangle {
                     TouchArea { clicked => { root.wl-pineridge = !root.wl-pineridge; } }
                     HorizontalLayout {
                         padding-left: 8px; padding-right: 8px; alignment: space-between;
-                        Text { text: "🌲 PineRidge"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
-                        Text { text: root.wl-pineridge ? "✓ Allowed" : "Off"; color: root.wl-pineridge ? Theme.good-green : Theme.text-muted; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: "🌲 PineRidge"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center; }
+                        Text { text: root.wl-pineridge ? "✓ Allowed" : "Off"; color: root.wl-pineridge ? Theme.good-green : Theme.text-muted; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                     }
                 }
                 Rectangle {
@@ -2343,8 +2343,8 @@ export component SettingsView inherits Rectangle {
                     TouchArea { clicked => { root.wl-alexk = !root.wl-alexk; } }
                     HorizontalLayout {
                         padding-left: 8px; padding-right: 8px; alignment: space-between;
-                        Text { text: "⚡ AlexK"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
-                        Text { text: root.wl-alexk ? "✓ Allowed" : "Off"; color: root.wl-alexk ? Theme.good-green : Theme.text-muted; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: "⚡ AlexK"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center; }
+                        Text { text: root.wl-alexk ? "✓ Allowed" : "Off"; color: root.wl-alexk ? Theme.good-green : Theme.text-muted; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                     }
                 }
                 Rectangle {
@@ -2352,8 +2352,8 @@ export component SettingsView inherits Rectangle {
                     TouchArea { clicked => { root.wl-summitr1 = !root.wl-summitr1; } }
                     HorizontalLayout {
                         padding-left: 8px; padding-right: 8px; alignment: space-between;
-                        Text { text: "🏔 SummitR1"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
-                        Text { text: root.wl-summitr1 ? "✓ Allowed" : "Off"; color: root.wl-summitr1 ? Theme.good-green : Theme.text-muted; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: "🏔 SummitR1"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center; }
+                        Text { text: root.wl-summitr1 ? "✓ Allowed" : "Off"; color: root.wl-summitr1 ? Theme.good-green : Theme.text-muted; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                     }
                 }
                 Rectangle {
@@ -2361,8 +2361,8 @@ export component SettingsView inherits Rectangle {
                     TouchArea { clicked => { root.wl-novamesh = !root.wl-novamesh; } }
                     HorizontalLayout {
                         padding-left: 8px; padding-right: 8px; alignment: space-between;
-                        Text { text: "🛰 NovaMesh"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; vertical-alignment: center; }
-                        Text { text: root.wl-novamesh ? "✓ Allowed" : "Off"; color: root.wl-novamesh ? Theme.good-green : Theme.text-muted; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: "🛰 NovaMesh"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center; }
+                        Text { text: root.wl-novamesh ? "✓ Allowed" : "Off"; color: root.wl-novamesh ? Theme.good-green : Theme.text-muted; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                     }
                 }
             }
@@ -2386,18 +2386,18 @@ export component SettingsView inherits Rectangle {
                 padding: 8px; spacing: 5px;
                 HorizontalLayout {
                     alignment: space-between;
-                    Text { text: "Known Regions"; color: Theme.text-primary; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                    Text { text: "Known Regions"; color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                     HorizontalLayout {
                         spacing: 4px;
                         Rectangle {
                             width: 56px; height: 16px; border-radius: 4px; background: Theme.accent-soft; border-width: 1px; border-color: Theme.accent;
                             TouchArea { clicked => { root.scanning-regions = !root.scanning-regions; } }
-                            Text { text: root.scanning-regions ? "Scanning…" : "Scan RF"; color: Theme.accent; font-size: 8px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            Text { text: root.scanning-regions ? "Scanning…" : "Scan RF"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                         }
                         Rectangle {
                             width: 20px; height: 16px; border-radius: 4px; background: Theme.bg-mid;
                             TouchArea { clicked => { root.regions-open = false; } }
-                            Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                            Text { text: "✕"; color: Theme.text-secondary; font-size: 11.5px * Theme.font-scale; horizontal-alignment: center; vertical-alignment: center; }
                         }
                     }
                 }
@@ -2407,8 +2407,8 @@ export component SettingsView inherits Rectangle {
                     height: 22px; spacing: 4px;
                     Rectangle {
                         horizontal-stretch: 1; border-radius: 5px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
-                        TextInput { x: 5px; y: 1px; width: parent.width - 10px; height: parent.height - 2px; text <=> root.new-region-input; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
-                        if root.new-region-input == "" : Text { x: 5px; text: "Add #region tag…"; color: Theme.text-muted; font-size: 8.5px; vertical-alignment: center; }
+                        TextInput { x: 5px; y: 1px; width: parent.width - 10px; height: parent.height - 2px; text <=> root.new-region-input; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
+                        if root.new-region-input == "" : Text { x: 5px; text: "Add #region tag…"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; vertical-alignment: center; }
                     }
                     Rectangle {
                         width: 42px; border-radius: 5px; background: Theme.good-green;
@@ -2421,7 +2421,7 @@ export component SettingsView inherits Rectangle {
                                 }
                             }
                         }
-                        Text { text: "+ Add"; color: #051610; font-size: 8.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "+ Add"; color: #051610; font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
 
@@ -2436,8 +2436,8 @@ export component SettingsView inherits Rectangle {
                     }
                     HorizontalLayout {
                         padding-left: 8px; padding-right: 8px; alignment: space-between;
-                        Text { text: reg == "" ? "(None — Global)" : reg; color: Theme.text-primary; font-size: 9px; font-weight: 600; vertical-alignment: center; }
-                        if root.region-scope == reg : Text { text: "✓ Active"; color: Theme.good-green; font-size: 8px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: reg == "" ? "(None — Global)" : reg; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center; }
+                        if root.region-scope == reg : Text { text: "✓ Active"; color: Theme.good-green; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                     }
                 }
             }
@@ -2461,11 +2461,11 @@ export component SettingsView inherits Rectangle {
                 padding: 8px; spacing: 6px;
                 HorizontalLayout {
                     alignment: space-between;
-                    Text { text: "Auto Advert"; color: Theme.text-primary; font-size: 10.5px; font-weight: 700; vertical-alignment: center; }
+                    Text { text: "Auto Advert"; color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                     Rectangle {
                         width: 20px; height: 16px; border-radius: 4px; background: Theme.bg-mid;
                         TouchArea { clicked => { root.advert-open = false; } }
-                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 11.5px * Theme.font-scale; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
 
@@ -2476,12 +2476,12 @@ export component SettingsView inherits Rectangle {
                     TouchArea { clicked => { root.advert-sent-flash = true; } }
                     Text {
                         text: root.advert-sent-flash ? "✓ Advert Broadcast Sent!" : "📡 Send Advert Now";
-                        color: #090e18; font-size: 9.5px; font-weight: 700;
+                        color: #090e18; font-size: 11.5px * Theme.font-scale; font-weight: 700;
                         horizontal-alignment: center; vertical-alignment: center;
                     }
                 }
 
-                Text { text: "Re-Advertise Interval"; color: Theme.text-secondary; font-size: 8.5px; font-weight: 700; }
+                Text { text: "Re-Advertise Interval"; color: Theme.text-secondary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
 
                 HorizontalLayout {
                     height: 26px; spacing: 4px;
@@ -2490,7 +2490,7 @@ export component SettingsView inherits Rectangle {
                         background: root.advert-interval == iv ? Theme.accent-soft : Theme.bg-mid;
                         border-width: root.advert-interval == iv ? 1px : 0px; border-color: Theme.accent;
                         TouchArea { clicked => { root.advert-interval = iv; } }
-                        Text { text: iv; color: root.advert-interval == iv ? Theme.accent : Theme.text-primary; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: iv; color: root.advert-interval == iv ? Theme.accent : Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
 
@@ -2501,7 +2501,7 @@ export component SettingsView inherits Rectangle {
                         background: root.advert-interval == iv ? Theme.accent-soft : Theme.bg-mid;
                         border-width: root.advert-interval == iv ? 1px : 0px; border-color: Theme.accent;
                         TouchArea { clicked => { root.advert-interval = iv; } }
-                        Text { text: iv; color: root.advert-interval == iv ? Theme.accent : Theme.text-primary; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: iv; color: root.advert-interval == iv ? Theme.accent : Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
             }
@@ -2527,12 +2527,12 @@ export component SettingsView inherits Rectangle {
                     alignment: space-between;
                     Text {
                         text: root.wifi-selected-ssid == "" ? "Wi-Fi Networks (2.4 GHz)" : ("Connect: " + root.wifi-selected-ssid);
-                        color: Theme.text-primary; font-size: 10px; font-weight: 700; vertical-alignment: center;
+                        color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 700; vertical-alignment: center;
                     }
                     Rectangle {
                         width: 20px; height: 16px; border-radius: 4px; background: Theme.bg-mid;
                         TouchArea { clicked => { root.wifi-scan-open = false; } }
-                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 11.5px * Theme.font-scale; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
 
@@ -2557,8 +2557,8 @@ export component SettingsView inherits Rectangle {
                         }
                         HorizontalLayout {
                             padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: "🔒 " + ap.ssid; color: Theme.text-primary; font-size: 9px; font-weight: 700; vertical-alignment: center; }
-                            Text { text: ap.rssi; color: Theme.good-green; font-size: 8px; vertical-alignment: center; }
+                            Text { text: "🔒 " + ap.ssid; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
+                            Text { text: ap.rssi; color: Theme.good-green; font-size: 10.5px * Theme.font-scale; vertical-alignment: center; }
                         }
                     }
                 }
@@ -2566,23 +2566,23 @@ export component SettingsView inherits Rectangle {
                 // Step 2: Enter Wi-Fi Passphrase
                 if root.wifi-selected-ssid != "" : VerticalLayout {
                     spacing: 8px;
-                    Text { text: "Enter WPA2/WPA3 Passphrase:"; color: Theme.text-secondary; font-size: 8.5px; }
+                    Text { text: "Enter WPA2/WPA3 Passphrase:"; color: Theme.text-secondary; font-size: 10.5px * Theme.font-scale; }
                     Rectangle {
                         height: 26px; border-radius: 6px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
                         TextInput {
                             x: 6px; y: 2px; width: parent.width - 12px; height: parent.height - 4px;
                             text <=> root.wifi-passphrase;
                             input-type: InputType.password;
-                            color: Theme.text-primary; font-size: 10px; vertical-alignment: center;
+                            color: Theme.text-primary; font-size: 12px * Theme.font-scale; vertical-alignment: center;
                         }
-                        if root.wifi-passphrase == "" : Text { x: 6px; text: "Passphrase…"; color: Theme.text-muted; font-size: 9.5px; vertical-alignment: center; }
+                        if root.wifi-passphrase == "" : Text { x: 6px; text: "Passphrase…"; color: Theme.text-muted; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
                     }
                     HorizontalLayout {
                         height: 26px; spacing: 6px;
                         Rectangle {
                             horizontal-stretch: 1; border-radius: 6px; background: Theme.bg-mid;
                             TouchArea { clicked => { root.wifi-selected-ssid = ""; } }
-                            Text { text: "Back"; color: Theme.text-secondary; font-size: 9.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            Text { text: "Back"; color: Theme.text-secondary; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                         }
                         Rectangle {
                             horizontal-stretch: 1; border-radius: 6px; background: Theme.good-green;
@@ -2594,7 +2594,7 @@ export component SettingsView inherits Rectangle {
                                     root.wifi-scan-open = false;
                                 }
                             }
-                            Text { text: "Connect"; color: #051610; font-size: 9.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            Text { text: "Connect"; color: #051610; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                         }
                     }
                 }
@@ -2621,12 +2621,12 @@ export component SettingsView inherits Rectangle {
                     alignment: space-between;
                     Text {
                         text: root.bt-selected-device == "" ? "Bluetooth LE Devices" : ("Pair: " + root.bt-selected-device);
-                        color: Theme.text-primary; font-size: 10px; font-weight: 700; vertical-alignment: center;
+                        color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 700; vertical-alignment: center;
                     }
                     Rectangle {
                         width: 20px; height: 16px; border-radius: 4px; background: Theme.bg-mid;
                         TouchArea { clicked => { root.bt-scan-open = false; } }
-                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 11.5px * Theme.font-scale; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
 
@@ -2651,8 +2651,8 @@ export component SettingsView inherits Rectangle {
                         }
                         HorizontalLayout {
                             padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: dev.name; color: Theme.text-primary; font-size: 9px; font-weight: 700; vertical-alignment: center; }
-                            Text { text: dev.rssi; color: Theme.accent; font-size: 8px; vertical-alignment: center; }
+                            Text { text: dev.name; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
+                            Text { text: dev.rssi; color: Theme.accent; font-size: 10.5px * Theme.font-scale; vertical-alignment: center; }
                         }
                     }
                 }
@@ -2660,22 +2660,22 @@ export component SettingsView inherits Rectangle {
                 // Step 2: Enter 6-Digit Pairing PIN
                 if root.bt-selected-device != "" : VerticalLayout {
                     spacing: 8px;
-                    Text { text: "Enter 6-Digit Pairing PIN (default 123456):"; color: Theme.text-secondary; font-size: 8.5px; }
+                    Text { text: "Enter 6-Digit Pairing PIN (default 123456):"; color: Theme.text-secondary; font-size: 10.5px * Theme.font-scale; }
                     Rectangle {
                         height: 26px; border-radius: 6px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
                         TextInput {
                             x: 6px; y: 2px; width: parent.width - 12px; height: parent.height - 4px;
                             text <=> root.bt-pin-input;
-                            color: Theme.accent; font-size: 10.5px; font-weight: 700; vertical-alignment: center;
+                            color: Theme.accent; font-size: 12px * Theme.font-scale; font-weight: 700; vertical-alignment: center;
                         }
-                        if root.bt-pin-input == "" : Text { x: 6px; text: "123456"; color: Theme.text-muted; font-size: 9.5px; vertical-alignment: center; }
+                        if root.bt-pin-input == "" : Text { x: 6px; text: "123456"; color: Theme.text-muted; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
                     }
                     HorizontalLayout {
                         height: 26px; spacing: 6px;
                         Rectangle {
                             horizontal-stretch: 1; border-radius: 6px; background: Theme.bg-mid;
                             TouchArea { clicked => { root.bt-selected-device = ""; } }
-                            Text { text: "Back"; color: Theme.text-secondary; font-size: 9.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            Text { text: "Back"; color: Theme.text-secondary; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                         }
                         Rectangle {
                             horizontal-stretch: 1; border-radius: 6px; background: Theme.accent;
@@ -2687,7 +2687,7 @@ export component SettingsView inherits Rectangle {
                                     root.bt-scan-open = false;
                                 }
                             }
-                            Text { text: "Pair"; color: #090e18; font-size: 9.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            Text { text: "Pair"; color: #090e18; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                         }
                     }
                 }
@@ -2713,14 +2713,14 @@ export component SettingsView inherits Rectangle {
                 padding: 8px; spacing: 5px;
                 HorizontalLayout {
                     height: 18px; alignment: space-between;
-                    Text { text: "Select Wallpaper (SD Card)"; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; vertical-alignment: center; }
+                    Text { text: "Select Wallpaper (SD Card)"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                     Rectangle {
                         width: 20px; height: 16px; border-radius: 4px; background: Theme.bg-mid;
                         TouchArea { clicked => { root.bg-image-picker-open = false; } }
-                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 11.5px * Theme.font-scale; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
-                Text { text: "/sd/wallpapers/ (320×240 PNG / BMP)"; color: Theme.text-muted; font-size: 7.5px; }
+                Text { text: "/sd/wallpapers/ (320×240 PNG / BMP)"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
 
                 Flickable {
                     vertical-stretch: 1;
@@ -2749,10 +2749,10 @@ export component SettingsView inherits Rectangle {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
                                 VerticalLayout {
                                     alignment: center;
-                                    Text { text: wp.name; color: Theme.bg-image-name == wp.name ? Theme.accent : Theme.text-primary; font-size: 8.5px; font-weight: 700; }
-                                    Text { text: wp.file; color: Theme.text-muted; font-size: 7px; }
+                                    Text { text: wp.name; color: Theme.bg-image-name == wp.name ? Theme.accent : Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
+                                    Text { text: wp.file; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                                 }
-                                Text { text: wp.size; color: Theme.text-secondary; font-size: 7.5px; vertical-alignment: center; }
+                                Text { text: wp.size; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; vertical-alignment: center; }
                             }
                         }
                     }
@@ -2779,40 +2779,40 @@ export component SettingsView inherits Rectangle {
                 padding: 10px; spacing: 6px;
                 HorizontalLayout {
                     height: 18px; alignment: space-between;
-                    Text { text: "Setup Unlock PIN"; color: Theme.text-primary; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                    Text { text: "Setup Unlock PIN"; color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                     Rectangle {
                         width: 20px; height: 16px; border-radius: 4px; background: Theme.bg-mid;
                         TouchArea { clicked => { root.pin-setup-open = false; } }
-                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 11.5px * Theme.font-scale; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
 
-                Text { text: "New PIN (4–6 digits)"; color: Theme.text-secondary; font-size: 8px; font-weight: 600; }
+                Text { text: "New PIN (4–6 digits)"; color: Theme.text-secondary; font-size: 10.5px * Theme.font-scale; font-weight: 600; }
                 Rectangle {
                     height: 24px; border-radius: 5px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
                     TextInput {
                         x: 6px; y: 2px; width: parent.width - 12px; height: parent.height - 4px;
                         text <=> root.pin-entry-1; input-type: InputType.password;
-                        color: Theme.text-primary; font-size: 10px; vertical-alignment: center;
+                        color: Theme.text-primary; font-size: 12px * Theme.font-scale; vertical-alignment: center;
                     }
-                    if root.pin-entry-1 == "" : Text { x: 6px; text: "Enter PIN…"; color: Theme.text-muted; font-size: 8.5px; vertical-alignment: center; }
+                    if root.pin-entry-1 == "" : Text { x: 6px; text: "Enter PIN…"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; vertical-alignment: center; }
                 }
 
-                Text { text: "Confirm PIN"; color: Theme.text-secondary; font-size: 8px; font-weight: 600; }
+                Text { text: "Confirm PIN"; color: Theme.text-secondary; font-size: 10.5px * Theme.font-scale; font-weight: 600; }
                 Rectangle {
                     height: 24px; border-radius: 5px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
                     TextInput {
                         x: 6px; y: 2px; width: parent.width - 12px; height: parent.height - 4px;
                         text <=> root.pin-entry-2; input-type: InputType.password;
-                        color: Theme.text-primary; font-size: 10px; vertical-alignment: center;
+                        color: Theme.text-primary; font-size: 12px * Theme.font-scale; vertical-alignment: center;
                     }
-                    if root.pin-entry-2 == "" : Text { x: 6px; text: "Re-enter PIN…"; color: Theme.text-muted; font-size: 8.5px; vertical-alignment: center; }
+                    if root.pin-entry-2 == "" : Text { x: 6px; text: "Re-enter PIN…"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; vertical-alignment: center; }
                 }
 
                 if root.pin-error != "" : Text {
                     text: root.pin-error;
                     color: Theme.unread-red;
-                    font-size: 8px;
+                    font-size: 10.5px * Theme.font-scale;
                     font-weight: 700;
                 }
 
@@ -2827,7 +2827,7 @@ export component SettingsView inherits Rectangle {
                                 root.pin-setup-open = false;
                             }
                         }
-                        Text { text: "Clear PIN"; color: Theme.unread-red; font-size: 8.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "Clear PIN"; color: Theme.unread-red; font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                     }
                     Rectangle {
                         horizontal-stretch: 1; border-radius: 6px; background: Theme.accent;
@@ -2845,7 +2845,7 @@ export component SettingsView inherits Rectangle {
                                 }
                             }
                         }
-                        Text { text: "Save PIN"; color: #090e18; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "Save PIN"; color: #090e18; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
             }
@@ -2870,11 +2870,11 @@ export component SettingsView inherits Rectangle {
                 padding: 8px; spacing: 5px;
                 HorizontalLayout {
                     height: 18px; alignment: space-between;
-                    Text { text: "Select Timezone"; color: Theme.text-primary; font-size: 9.5px; font-weight: 700; vertical-alignment: center; }
+                    Text { text: "Select Timezone"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                     Rectangle {
                         width: 20px; height: 16px; border-radius: 4px; background: Theme.bg-mid;
                         TouchArea { clicked => { root.tz-picker-open = false; } }
-                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 11.5px * Theme.font-scale; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
 
@@ -2883,9 +2883,9 @@ export component SettingsView inherits Rectangle {
                     height: 22px; border-radius: 5px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
                     TextInput {
                         x: 6px; y: 1px; width: parent.width - 12px; height: parent.height - 2px;
-                        text <=> root.tz-search; color: Theme.text-primary; font-size: 9px; vertical-alignment: center;
+                        text <=> root.tz-search; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center;
                     }
-                    if root.tz-search == "" : Text { x: 6px; text: "Search timezone (e.g. PST, UTC, Tokyo, NY)…"; color: Theme.text-muted; font-size: 8px; vertical-alignment: center; }
+                    if root.tz-search == "" : Text { x: 6px; text: "Search timezone (e.g. PST, UTC, Tokyo, NY)…"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; vertical-alignment: center; }
                 }
 
                 Flickable {
@@ -2929,10 +2929,10 @@ export component SettingsView inherits Rectangle {
                                 Text {
                                     text: tz.label;
                                     color: root.timezone == tz.label ? Theme.accent : Theme.text-primary;
-                                    font-size: 8.5px; font-weight: root.timezone == tz.label ? 700 : 500;
+                                    font-size: 10.5px * Theme.font-scale; font-weight: root.timezone == tz.label ? 700 : 500;
                                     vertical-alignment: center;
                                 }
-                                if root.timezone == tz.label : Text { text: "✓"; color: Theme.accent; font-size: 9px; font-weight: 700; vertical-alignment: center; }
+                                if root.timezone == tz.label : Text { text: "✓"; color: Theme.accent; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                             }
                         }
                     }
@@ -2959,31 +2959,31 @@ export component SettingsView inherits Rectangle {
                 padding: 10px; spacing: 6px;
                 HorizontalLayout {
                     height: 18px; alignment: space-between;
-                    Text { text: "Manual Time Override"; color: Theme.text-primary; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                    Text { text: "Manual Time Override"; color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                     Rectangle {
                         width: 20px; height: 16px; border-radius: 4px; background: Theme.bg-mid;
                         TouchArea { clicked => { root.manual-time-open = false; } }
-                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 11.5px * Theme.font-scale; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
 
-                Text { text: "Date (YYYY-MM-DD)"; color: Theme.text-secondary; font-size: 8px; font-weight: 600; }
+                Text { text: "Date (YYYY-MM-DD)"; color: Theme.text-secondary; font-size: 10.5px * Theme.font-scale; font-weight: 600; }
                 Rectangle {
                     height: 24px; border-radius: 5px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
                     TextInput {
                         x: 6px; y: 2px; width: parent.width - 12px; height: parent.height - 4px;
                         text <=> root.manual-date-input;
-                        color: Theme.text-primary; font-size: 9.5px; vertical-alignment: center;
+                        color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center;
                     }
                 }
 
-                Text { text: "Time (HH:MM 24h)"; color: Theme.text-secondary; font-size: 8px; font-weight: 600; }
+                Text { text: "Time (HH:MM 24h)"; color: Theme.text-secondary; font-size: 10.5px * Theme.font-scale; font-weight: 600; }
                 Rectangle {
                     height: 24px; border-radius: 5px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
                     TextInput {
                         x: 6px; y: 2px; width: parent.width - 12px; height: parent.height - 4px;
                         text <=> root.manual-time-input;
-                        color: Theme.text-primary; font-size: 9.5px; vertical-alignment: center;
+                        color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center;
                     }
                 }
 
@@ -2997,7 +2997,7 @@ export component SettingsView inherits Rectangle {
                                 root.manual-time-open = false;
                             }
                         }
-                        Text { text: "Auto Sync"; color: Theme.text-secondary; font-size: 8.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "Auto Sync"; color: Theme.text-secondary; font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                     }
                     Rectangle {
                         horizontal-stretch: 1; border-radius: 6px; background: Theme.accent;
@@ -3008,7 +3008,7 @@ export component SettingsView inherits Rectangle {
                                 root.manual-time-open = false;
                             }
                         }
-                        Text { text: "Apply Override"; color: #090e18; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "Apply Override"; color: #090e18; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
             }
@@ -3045,7 +3045,7 @@ export component SettingsView inherits Rectangle {
                 Text {
                     text: "Installs FIRMWARE/UPDATE.BIN from the microSD card once its signature checks out. The device restarts when it finishes. If the new firmware does not reach the lock screen, it rolls back automatically.";
                     color: Theme.text-secondary;
-                    font-size: 8.5px;
+                    font-size: 10.5px * Theme.font-scale;
                     wrap: word-wrap;
                     vertical-stretch: 1;
                 }
@@ -3060,7 +3060,7 @@ export component SettingsView inherits Rectangle {
                         TouchArea { clicked => { root.firmware-confirm-open = false; } }
                         Text {
                             text: "Cancel";
-                            color: Theme.text-primary; font-size: 9px; font-weight: 700;
+                            color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700;
                             horizontal-alignment: center; vertical-alignment: center;
                         }
                     }
@@ -3076,7 +3076,7 @@ export component SettingsView inherits Rectangle {
                         }
                         Text {
                             text: "Install";
-                            color: #090e18; font-size: 9px; font-weight: 700;
+                            color: #090e18; font-size: 11.5px * Theme.font-scale; font-weight: 700;
                             horizontal-alignment: center; vertical-alignment: center;
                         }
                     }
@@ -3113,7 +3113,7 @@ export component SettingsView inherits Rectangle {
                 Text {
                     text: "This will permanently wipe all settings, contacts, offline maps, chats, and keys, restoring Metis Mesh OS to factory defaults. This cannot be undone.";
                     color: Theme.text-secondary;
-                    font-size: 8.5px;
+                    font-size: 10.5px * Theme.font-scale;
                     wrap: word-wrap;
                     vertical-stretch: 1;
                 }
@@ -3128,7 +3128,7 @@ export component SettingsView inherits Rectangle {
                         TouchArea { clicked => { root.factory-reset-open = false; } }
                         Text {
                             text: "Cancel";
-                            color: Theme.text-primary; font-size: 9px; font-weight: 700;
+                            color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700;
                             horizontal-alignment: center; vertical-alignment: center;
                         }
                     }
@@ -3148,7 +3148,7 @@ export component SettingsView inherits Rectangle {
                         }
                         Text {
                             text: "Wipe & Reset";
-                            color: #ffffff; font-size: 9px; font-weight: 700;
+                            color: #ffffff; font-size: 11.5px * Theme.font-scale; font-weight: 700;
                             horizontal-alignment: center; vertical-alignment: center;
                         }
                     }
@@ -3179,12 +3179,12 @@ export component SettingsView inherits Rectangle {
                     spacing: 6px;
                     Text {
                         text: "Battery Stats";
-                        color: Theme.text-primary; font-size: 10.5px; font-weight: 700;
+                        color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 700;
                         vertical-alignment: center;
                     }
                     Text {
                         text: "Last 24h";
-                        color: Theme.text-muted; font-size: 7.5px;
+                        color: Theme.text-secondary; font-size: 10px * Theme.font-scale;
                         horizontal-alignment: right; vertical-alignment: center;
                     }
                     Rectangle {
@@ -3194,7 +3194,7 @@ export component SettingsView inherits Rectangle {
                         TouchArea { clicked => { root.battery-stats-open = false; } }
                         Text {
                             text: "✕";
-                            color: Theme.text-primary; font-size: 9px;
+                            color: Theme.text-primary; font-size: 11.5px * Theme.font-scale;
                             horizontal-alignment: center; vertical-alignment: center;
                         }
                     }
@@ -3214,17 +3214,17 @@ export component SettingsView inherits Rectangle {
 
                     Text {
                         x: 0px; y: 2px; width: 26px; height: 8px;
-                        text: "100%"; color: Theme.text-muted; font-size: 6.5px;
+                        text: "100%"; color: Theme.text-muted; font-size: 9.5px * Theme.font-scale;
                         horizontal-alignment: right; vertical-alignment: center;
                     }
                     Text {
                         x: 0px; y: 38px; width: 26px; height: 8px;
-                        text: "50%"; color: Theme.text-muted; font-size: 6.5px;
+                        text: "50%"; color: Theme.text-muted; font-size: 9.5px * Theme.font-scale;
                         horizontal-alignment: right; vertical-alignment: center;
                     }
                     Text {
                         x: 0px; y: 74px; width: 26px; height: 8px;
-                        text: "0%"; color: Theme.text-muted; font-size: 6.5px;
+                        text: "0%"; color: Theme.text-muted; font-size: 9.5px * Theme.font-scale;
                         horizontal-alignment: right; vertical-alignment: center;
                     }
 
@@ -3259,7 +3259,7 @@ export component SettingsView inherits Rectangle {
                         height: 9px;
                         text: label;
                         color: Theme.text-muted;
-                        font-size: 6.5px;
+                        font-size: 9.5px * Theme.font-scale;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
@@ -3294,11 +3294,11 @@ export component SettingsView inherits Rectangle {
                 padding: 8px; spacing: 5px;
                 HorizontalLayout {
                     height: 18px; alignment: space-between;
-                    Text { text: I18n.select-language; color: Theme.text-primary; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                    Text { text: I18n.select-language; color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                     Rectangle {
                         width: 20px; height: 16px; border-radius: 4px; background: Theme.bg-mid;
                         TouchArea { clicked => { root.lang-picker-open = false; } }
-                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 11.5px * Theme.font-scale; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
 
@@ -3323,10 +3323,10 @@ export component SettingsView inherits Rectangle {
                         padding-left: 8px; padding-right: 8px; alignment: space-between;
                         VerticalLayout {
                             alignment: center;
-                            Text { text: opt.name; color: I18n.lang == opt.name ? Theme.accent : Theme.text-primary; font-size: 9px; font-weight: 700; }
-                            Text { text: opt.native; color: Theme.text-muted; font-size: 7px; }
+                            Text { text: opt.name; color: I18n.lang == opt.name ? Theme.accent : Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; }
+                            Text { text: opt.native; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                         }
-                        if I18n.lang == opt.name : Text { text: "✓"; color: Theme.accent; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                        if I18n.lang == opt.name : Text { text: "✓"; color: Theme.accent; font-size: 12px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                     }
                 }
             }

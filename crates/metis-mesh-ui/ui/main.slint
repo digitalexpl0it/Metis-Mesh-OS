@@ -34,6 +34,7 @@ export component MetisMeshWindow inherits Window {
 
     // Shell state
     in-out property <bool> booting: true;
+    in-out property <string> boot-status: "";
     in-out property <bool> locked: true;
     in-out property <bool> unlock-holding: false;
     in-out property <int> unlock-secs-left: 3;
@@ -811,7 +812,7 @@ export component MetisMeshWindow inherits Window {
                     Text {
                         text: "Module scaffolded — ready for MeshCore / HAL wiring.";
                         color: Theme.text-secondary;
-                        font-size: 10px;
+                        font-size: 12px * Theme.font-scale;
                         horizontal-alignment: center;
                     }
                     HorizontalLayout {
@@ -827,7 +828,7 @@ export component MetisMeshWindow inherits Window {
                             Text {
                                 text: "◀ Back Home";
                                 color: Theme.text-primary;
-                                font-size: 10px;
+                                font-size: 12px * Theme.font-scale;
                                 font-weight: 600;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
@@ -941,7 +942,7 @@ export component MetisMeshWindow inherits Window {
                         Text {
                             text: root.passphrase-hint;
                             color: root.passphrase-busy ? Theme.accent : Theme.text-secondary;
-                            font-size: 8px;
+                            font-size: 10.5px * Theme.font-scale;
                             wrap: word-wrap;
                             vertical-stretch: 1;
                         }
@@ -962,7 +963,7 @@ export component MetisMeshWindow inherits Window {
                                 Text {
                                     text: "Cancel  Esc";
                                     color: Theme.text-primary;
-                                    font-size: 9px;
+                                    font-size: 11.5px * Theme.font-scale;
                                     font-weight: 700;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
@@ -981,7 +982,7 @@ export component MetisMeshWindow inherits Window {
                                 Text {
                                     text: root.passphrase-busy ? "Working…" : "Continue  Enter";
                                     color: root.passphrase-busy ? Theme.text-muted : #0b1220;
-                                    font-size: 9px;
+                                    font-size: 11.5px * Theme.font-scale;
                                     font-weight: 700;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
@@ -996,7 +997,7 @@ export component MetisMeshWindow inherits Window {
         // =====================================================================
         // BLACKBERRY Q10-STYLE LOCK SCREEN (320x240)
         // =====================================================================
-        if root.locked : LockScreen {
+        if !root.booting && root.locked : LockScreen {
             x: 0px;
             y: 0px;
             time-str: root.time-str;
@@ -1027,6 +1028,7 @@ export component MetisMeshWindow inherits Window {
         if root.booting : BootScreen {
             x: 0px;
             y: 0px;
+            status-text: root.boot-status;
             boot-sequence-finished => {
                 root.booting = false;
             }

@@ -36,7 +36,7 @@ export component TerminalView inherits Rectangle {
                 Text {
                     text: "◀";
                     color: Theme.text-secondary;
-                    font-size: 10px;
+                    font-size: 12px * Theme.font-scale;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -58,7 +58,7 @@ export component TerminalView inherits Rectangle {
                     Text {
                         text: ">_ " + root.target-name;
                         color: root.target-name == "Local (Self)" ? Theme.accent : Theme.mention-gold;
-                        font-size: 9px;
+                        font-size: 11.5px * Theme.font-scale;
                         font-weight: 700;
                         vertical-alignment: center;
                         overflow: elide;
@@ -66,7 +66,7 @@ export component TerminalView inherits Rectangle {
                     Text {
                         text: "▼";
                         color: Theme.text-muted;
-                        font-size: 7.5px;
+                        font-size: 10px * Theme.font-scale;
                         vertical-alignment: center;
                     }
                 }
@@ -83,7 +83,7 @@ export component TerminalView inherits Rectangle {
                 Text {
                     text: "Clr";
                     color: Theme.text-muted;
-                    font-size: 8.5px;
+                    font-size: 10.5px * Theme.font-scale;
                     font-weight: 700;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -116,7 +116,7 @@ export component TerminalView inherits Rectangle {
                     for line in root.lines : Text {
                         text: line;
                         color: Theme.text-secondary;
-                        font-size: 8.5px;
+                        font-size: 10.5px * Theme.font-scale;
                         wrap: word-wrap;
                     }
                 }
@@ -161,7 +161,7 @@ export component TerminalView inherits Rectangle {
                     x: 7px; y: 0px; width: parent.width - 14px; height: parent.height;
                     text: "Type command (e.g. status, ver)…";
                     color: Theme.text-muted;
-                    font-size: 8.5px;
+                    font-size: 10.5px * Theme.font-scale;
                     vertical-alignment: center;
                 }
 
@@ -169,7 +169,7 @@ export component TerminalView inherits Rectangle {
                     x: 7px; y: 0px; width: parent.width - 14px; height: parent.height;
                     text <=> root.cmd-input;
                     color: Theme.text-primary;
-                    font-size: 9px;
+                    font-size: 11.5px * Theme.font-scale;
                     vertical-alignment: center;
                     single-line: true;
                     accepted => {
@@ -229,12 +229,12 @@ export component TerminalView inherits Rectangle {
                 HorizontalLayout {
                     height: 18px;
                     alignment: space-between;
-                    Text { text: "Quick Commands"; color: Theme.text-primary; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                    Text { text: "Quick Commands"; color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                     Rectangle {
                         width: 22px; height: 18px; border-radius: 5px;
                         background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
                         TouchArea { clicked => { root.cmd-picker-open = false; } }
-                        Text { text: "✕"; color: Theme.text-primary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "✕"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
 
@@ -272,8 +272,8 @@ export component TerminalView inherits Rectangle {
                             }
                             HorizontalLayout {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
-                                Text { text: item.cmd; color: Theme.accent; font-size: 9px; font-weight: 700; vertical-alignment: center; }
-                                Text { text: item.desc; color: Theme.text-muted; font-size: 7.5px; vertical-alignment: center; overflow: elide; }
+                                Text { text: item.cmd; color: Theme.accent; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
+                                Text { text: item.desc; color: Theme.text-muted; font-size: 10px * Theme.font-scale; vertical-alignment: center; overflow: elide; }
                             }
                         }
                     }
@@ -304,12 +304,12 @@ export component TerminalView inherits Rectangle {
                 HorizontalLayout {
                     height: 18px;
                     alignment: space-between;
-                    Text { text: "Connect Target"; color: Theme.text-primary; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                    Text { text: "Connect Target"; color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                     Rectangle {
                         width: 22px; height: 18px; border-radius: 5px;
                         background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
                         TouchArea { clicked => { root.target-picker-open = false; } }
-                        Text { text: "✕"; color: Theme.text-primary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "✕"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
 
@@ -332,8 +332,8 @@ export component TerminalView inherits Rectangle {
                     }
                     HorizontalLayout {
                         padding-left: 8px; padding-right: 8px; alignment: space-between;
-                        Text { text: tgt.name; color: Theme.text-primary; font-size: 9px; font-weight: 700; vertical-alignment: center; }
-                        Text { text: tgt.role; color: Theme.accent; font-size: 7.5px; vertical-alignment: center; }
+                        Text { text: tgt.name; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
+                        Text { text: tgt.role; color: Theme.accent; font-size: 10px * Theme.font-scale; vertical-alignment: center; }
                     }
                 }
             }

@@ -1,4 +1,5 @@
 import { Theme } from "theme.slint";
+import { MarqueeText } from "components.slint";
 
 component BatteryGlyph inherits Rectangle {
     in property <int> pct: 84;
@@ -83,7 +84,7 @@ component LockRailBadge inherits Rectangle {
                 height: parent.height;
                 text: root.count > 99 ? "99+" : root.count;
                 color: root.highlight-gold ? #090e18 : white;
-                font-size: 8px;
+                font-size: 11.5px * Theme.font-scale;
                 font-weight: 800;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -99,7 +100,7 @@ component LockRailBadge inherits Rectangle {
         height: 12px;
         text: root.label;
         color: root.count > 0 ? Theme.text-secondary : Theme.text-muted;
-        font-size: 8px;
+        font-size: 11.5px * Theme.font-scale;
         font-weight: 700;
         letter-spacing: 0.6px;
         horizontal-alignment: center;
@@ -181,25 +182,26 @@ export component LockScreen inherits Rectangle {
         // Top-left battery icon + %
         BatteryGlyph {
             x: 10px;
-            y: 10px;
+            y: 8px;
             pct: root.battery-pct;
         }
         Text {
             x: 0px;
-            y: 26px;
+            y: 25px;
             width: 48px;
-            height: 12px;
+            height: 20px;
             text: root.battery-pct + "%";
             color: root.battery-pct <= 20 ? Theme.unread-red : Theme.text-secondary;
-            font-size: 9px;
+            font-size: 11.5px * Theme.font-scale;
             font-weight: 600;
             horizontal-alignment: center;
+            vertical-alignment: center;
         }
 
         // Subtle separator under battery
         Rectangle {
             x: 10px;
-            y: 44px;
+            y: 48px;
             width: 28px;
             height: 1px;
             background: #25365488;
@@ -258,7 +260,7 @@ export component LockScreen inherits Rectangle {
         Text {
             text: root.ampm-str;
             color: Theme.text-secondary;
-            font-size: 13px;
+            font-size: 14px;
             font-weight: 500;
             vertical-alignment: bottom;
         }
@@ -272,7 +274,7 @@ export component LockScreen inherits Rectangle {
         height: 18px;
         text: root.date-str;
         color: Theme.text-secondary;
-        font-size: 12px;
+        font-size: 13.5px * Theme.font-scale;
         font-weight: 400;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -313,27 +315,27 @@ export component LockScreen inherits Rectangle {
                 Text {
                     text: root.latest-rx-source;
                     color: Theme.accent;
-                    font-size: 11px;
+                    font-size: 12.5px * Theme.font-scale;
                     font-weight: 700;
                     vertical-alignment: center;
                 }
                 Text {
                     text: root.latest-rx-is-dm ? "• DM" : "• Channel";
                     color: Theme.text-muted;
-                    font-size: 9px;
+                    font-size: 12px * Theme.font-scale;
                     vertical-alignment: center;
                 }
             }
 
             if root.latest-rx-count > 0 : Rectangle {
-                width: 22px;
-                height: 15px;
-                border-radius: 7.5px;
+                width: 24px;
+                height: 16px;
+                border-radius: 8px;
                 background: Theme.unread-red;
                 Text {
                     text: root.latest-rx-count > 99 ? "99+" : root.latest-rx-count;
                     color: white;
-                    font-size: 9px;
+                    font-size: 12px * Theme.font-scale;
                     font-weight: 700;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -346,10 +348,10 @@ export component LockScreen inherits Rectangle {
             x: 11px;
             y: 25px;
             width: 224px;
-            height: 25px;
+            height: 27px;
             text: root.latest-rx-sender != "" ? (root.latest-rx-sender + ": " + root.latest-rx-body) : root.latest-rx-body;
             color: Theme.text-primary;
-            font-size: 10px;
+            font-size: 11.5px * Theme.font-scale;
             wrap: word-wrap;
             overflow: elide;
         }
@@ -368,10 +370,10 @@ export component LockScreen inherits Rectangle {
             x: 0px;
             y: 0px;
             width: 180px;
-            height: 13px;
+            height: 14px;
             text: "Packets heard (" + root.packets-heard + ")";
             color: Theme.text-secondary;
-            font-size: 9px;
+            font-size: 12px * Theme.font-scale;
             font-weight: 600;
             vertical-alignment: center;
         }
@@ -381,10 +383,10 @@ export component LockScreen inherits Rectangle {
             x: 200px;
             y: 0px;
             width: 44px;
-            height: 13px;
+            height: 14px;
             text: "7-day";
             color: Theme.text-muted;
-            font-size: 8px;
+            font-size: 11.5px * Theme.font-scale;
             horizontal-alignment: right;
             vertical-alignment: center;
         }
@@ -436,26 +438,23 @@ export component LockScreen inherits Rectangle {
         }
 
         // Day labels along timeline bottom
-        Text { x: 0px;   y: 44px; width: 18px; text: "W"; color: Theme.text-muted; font-size: 7px; horizontal-alignment: center; }
-        Text { x: 37px;  y: 44px; width: 18px; text: "T"; color: Theme.text-muted; font-size: 7px; horizontal-alignment: center; }
-        Text { x: 75px;  y: 44px; width: 18px; text: "F"; color: Theme.text-muted; font-size: 7px; horizontal-alignment: center; }
-        Text { x: 113px; y: 44px; width: 18px; text: "S"; color: Theme.text-muted; font-size: 7px; horizontal-alignment: center; }
-        Text { x: 151px; y: 44px; width: 18px; text: "S"; color: Theme.text-muted; font-size: 7px; horizontal-alignment: center; }
-        Text { x: 189px; y: 44px; width: 18px; text: "M"; color: Theme.text-muted; font-size: 7px; horizontal-alignment: center; }
-        Text { x: 224px; y: 44px; width: 22px; text: "Now"; color: Theme.accent; font-size: 7px; font-weight: 700; horizontal-alignment: center; }
+        Text { x: 0px;   y: 44px; width: 18px; text: "W"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; horizontal-alignment: center; }
+        Text { x: 37px;  y: 44px; width: 18px; text: "T"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; horizontal-alignment: center; }
+        Text { x: 75px;  y: 44px; width: 18px; text: "F"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; horizontal-alignment: center; }
+        Text { x: 113px; y: 44px; width: 18px; text: "S"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; horizontal-alignment: center; }
+        Text { x: 151px; y: 44px; width: 18px; text: "S"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; horizontal-alignment: center; }
+        Text { x: 189px; y: 44px; width: 18px; text: "M"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; horizontal-alignment: center; }
+        Text { x: 222px; y: 44px; width: 24px; text: "Now"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; }
     }
 
-    // Bottom swipe-up hint (cleanly spaced at bottom)
-    Text {
-        x: 48px;
+    // Bottom swipe-up hint (scrolls smoothly if text size exceeds width)
+    MarqueeText {
+        x: 56px;
         y: 220px;
-        width: 272px;
-        height: 14px;
+        width: 256px;
         text: "▲ Swipe up or hold trackball 3s to unlock";
-        color: Theme.text-muted;
-        font-size: 9px;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+        text-color: Theme.text-secondary;
+        font-size: 12px * Theme.font-scale;
     }
 
     // 3-Second Hold-to-Unlock Countdown Overlay
@@ -484,7 +483,7 @@ export component LockScreen inherits Rectangle {
                 Text {
                     text: "HOLD TO UNLOCK";
                     color: Theme.text-secondary;
-                    font-size: 9px;
+                    font-size: 11.5px * Theme.font-scale;
                     font-weight: 700;
                     letter-spacing: 0.8px;
                     horizontal-alignment: center;

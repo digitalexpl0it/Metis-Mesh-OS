@@ -39,7 +39,7 @@ export component SpectrumView inherits Rectangle {
                 Text {
                     text: "◀";
                     color: Theme.text-secondary;
-                    font-size: 10px;
+                    font-size: 12px * Theme.font-scale;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -49,7 +49,7 @@ export component SpectrumView inherits Rectangle {
                 horizontal-stretch: 1;
                 text: root.band-mode ? "Spectrum (902–928 MHz)" : "Spectrum (910.5 MHz Ch)";
                 color: Theme.text-primary;
-                font-size: 10.5px * Theme.font-scale;
+                font-size: 12px * Theme.font-scale;
                 font-weight: 700;
                 vertical-alignment: center;
                 overflow: elide;
@@ -69,7 +69,7 @@ export component SpectrumView inherits Rectangle {
                     Text {
                         text: root.paused ? "❚❚ Paused" : "● Live";
                         color: root.paused ? Theme.text-muted : Theme.good-green;
-                        font-size: 8px;
+                        font-size: 10.5px * Theme.font-scale;
                         font-weight: 700;
                         vertical-alignment: center;
                     }
@@ -104,9 +104,9 @@ export component SpectrumView inherits Rectangle {
             // Active LoRa channel vertical marker (~910.5 MHz = 32.7% across 902..928)
             Rectangle { x: 32px + 86px; y: 5px; width: 1px; height: 48px; background: Theme.accent.transparentize(0.45); }
 
-            Text { x: 0px; y: 1px; width: 28px; height: 8px; text: "-60"; color: Theme.text-muted; font-size: 6.5px; horizontal-alignment: right; vertical-alignment: center; }
-            Text { x: 0px; y: 25px; width: 28px; height: 8px; text: "-90"; color: Theme.text-muted; font-size: 6.5px; horizontal-alignment: right; vertical-alignment: center; }
-            Text { x: 0px; y: 49px; width: 28px; height: 8px; text: "-120"; color: Theme.text-muted; font-size: 6.5px; horizontal-alignment: right; vertical-alignment: center; }
+            Text { x: 0px; y: 1px; width: 28px; height: 8px; text: "-60"; color: Theme.text-muted; font-size: 9.5px * Theme.font-scale; horizontal-alignment: right; vertical-alignment: center; }
+            Text { x: 0px; y: 25px; width: 28px; height: 8px; text: "-90"; color: Theme.text-muted; font-size: 9.5px * Theme.font-scale; horizontal-alignment: right; vertical-alignment: center; }
+            Text { x: 0px; y: 49px; width: 28px; height: 8px; text: "-120"; color: Theme.text-muted; font-size: 9.5px * Theme.font-scale; horizontal-alignment: right; vertical-alignment: center; }
 
             Path {
                 x: 32px;
@@ -124,10 +124,10 @@ export component SpectrumView inherits Rectangle {
             }
 
             // Frequency axis labels (Band vs Channel zoom)
-            Text { x: 32px; y: 54px; width: 44px; height: 9px; text: root.band-mode ? "902" : "910.2"; color: Theme.text-muted; font-size: 6.5px; horizontal-alignment: left; }
-            Text { x: 100px; y: 54px; width: 44px; height: 9px; text: "910.5"; color: Theme.accent; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; }
-            Text { x: 174px; y: 54px; width: 44px; height: 9px; text: root.band-mode ? "918" : "910.65"; color: Theme.text-muted; font-size: 6.5px; horizontal-alignment: center; }
-            Text { x: 252px; y: 54px; width: 44px; height: 9px; text: root.band-mode ? "928 MHz" : "910.8 MHz"; color: Theme.text-muted; font-size: 6.5px; horizontal-alignment: right; }
+            Text { x: 32px; y: 54px; width: 44px; height: 9px; text: root.band-mode ? "902" : "910.2"; color: Theme.text-muted; font-size: 9.5px * Theme.font-scale; horizontal-alignment: left; }
+            Text { x: 100px; y: 54px; width: 44px; height: 9px; text: "910.5"; color: Theme.accent; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; }
+            Text { x: 174px; y: 54px; width: 44px; height: 9px; text: root.band-mode ? "918" : "910.65"; color: Theme.text-muted; font-size: 9.5px * Theme.font-scale; horizontal-alignment: center; }
+            Text { x: 252px; y: 54px; width: 44px; height: 9px; text: root.band-mode ? "928 MHz" : "910.8 MHz"; color: Theme.text-muted; font-size: 9.5px * Theme.font-scale; horizontal-alignment: right; }
         }
 
         // Waterfall Display (24 frequency bins x 8 time rows) with Band/Channel & Live/1m/10m overlay buttons
@@ -175,7 +175,7 @@ export component SpectrumView inherits Rectangle {
                 Text {
                     text: root.band-mode ? "Band" : "Channel";
                     color: Theme.accent;
-                    font-size: 7.5px;
+                    font-size: 10px * Theme.font-scale;
                     font-weight: 700;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -207,7 +207,7 @@ export component SpectrumView inherits Rectangle {
                 Text {
                     text: root.time-window;
                     color: root.time-window == "Live" ? Theme.good-green : Theme.mention-gold;
-                    font-size: 7.5px;
+                    font-size: 10px * Theme.font-scale;
                     font-weight: 700;
                     horizontal-alignment: center;
                     vertical-alignment: center;

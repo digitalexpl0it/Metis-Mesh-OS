@@ -86,7 +86,7 @@ component ConversationRow inherits Rectangle {
                     if root.item.region-scope != "" : Text {
                         text: "[" + root.item.region-scope + "]";
                         color: Theme.accent;
-                        font-size: 8px;
+                        font-size: 10.5px * Theme.font-scale;
                         vertical-alignment: center;
                     }
                 }
@@ -94,7 +94,7 @@ component ConversationRow inherits Rectangle {
                 Text {
                     text: root.item.time;
                     color: Theme.text-muted;
-                    font-size: 9px;
+                    font-size: 11.5px * Theme.font-scale;
                     horizontal-alignment: right;
                     vertical-alignment: center;
                 }
@@ -108,7 +108,7 @@ component ConversationRow inherits Rectangle {
                     horizontal-stretch: 1;
                     text: root.item.preview;
                     color: Theme.text-secondary;
-                    font-size: 10px;
+                    font-size: 12px * Theme.font-scale;
                     overflow: elide;
                     vertical-alignment: center;
                 }
@@ -121,7 +121,7 @@ component ConversationRow inherits Rectangle {
                     Text {
                         text: root.item.unread;
                         color: root.item.has-mention ? #090e18 : white;
-                        font-size: 8px;
+                        font-size: 10.5px * Theme.font-scale;
                         font-weight: 700;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -147,7 +147,7 @@ component ConversationRow inherits Rectangle {
         Text {
             text: "Delete";
             color: white;
-            font-size: 10px;
+            font-size: 12px * Theme.font-scale;
             font-weight: 700;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -244,7 +244,7 @@ export component ChatView inherits Rectangle {
                 Text {
                     text: "◀";
                     color: Theme.text-secondary;
-                    font-size: 10px;
+                    font-size: 12px * Theme.font-scale;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -266,7 +266,7 @@ export component ChatView inherits Rectangle {
                 Text {
                     text: root.channels-unread > 0 ? (I18n.channels + " (" + root.channels-unread + ")") : I18n.channels;
                     color: root.active-tab == 0 ? Theme.text-primary : Theme.text-secondary;
-                    font-size: 10px;
+                    font-size: 12px * Theme.font-scale;
                     font-weight: 700;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -289,7 +289,7 @@ export component ChatView inherits Rectangle {
                 Text {
                     text: root.dms-unread > 0 ? (I18n.dms + " (" + root.dms-unread + ")") : I18n.dms;
                     color: root.active-tab == 1 ? Theme.text-primary : Theme.text-secondary;
-                    font-size: 10px;
+                    font-size: 12px * Theme.font-scale;
                     font-weight: 700;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -362,7 +362,7 @@ export component ChatView inherits Rectangle {
                     Text {
                         text: "Hold & swipe left on a row to delete • Swipe tab bar for Channels / DMs";
                         color: Theme.text-muted;
-                        font-size: 8px;
+                        font-size: 10.5px * Theme.font-scale;
                         horizontal-alignment: center;
                     }
                 }
@@ -420,7 +420,7 @@ export component ChatView inherits Rectangle {
                 Text {
                     text: "◀";
                     color: Theme.text-primary;
-                    font-size: 10px;
+                    font-size: 12px * Theme.font-scale;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -490,7 +490,7 @@ export component ChatView inherits Rectangle {
                     Text {
                         text: "Auto";
                         color: root.auto-scroll ? Theme.accent : Theme.text-muted;
-                        font-size: 8px;
+                        font-size: 10.5px * Theme.font-scale;
                         font-weight: 700;
                         vertical-alignment: center;
                     }
@@ -551,7 +551,7 @@ export component ChatView inherits Rectangle {
                     Text {
                         text: msg.timestamp;
                         color: Theme.text-muted;
-                        font-size: 8px;
+                        font-size: 10.5px * Theme.font-scale;
                         horizontal-alignment: msg.outgoing ? right : left;
                     }
 
@@ -649,7 +649,7 @@ export component ChatView inherits Rectangle {
                                             Text {
                                                 text: msg.mention-pill;
                                                 color: msg.has-self-mention ? Theme.mention-gold : Theme.good-green;
-                                                font-size: 8px;
+                                                font-size: 10.5px * Theme.font-scale;
                                                 font-weight: 700;
                                                 vertical-alignment: center;
                                             }
@@ -682,7 +682,7 @@ export component ChatView inherits Rectangle {
                                             Text {
                                                 text: msg.mention-pill;
                                                 color: msg.has-self-mention ? Theme.mention-gold : Theme.good-green;
-                                                font-size: 8px;
+                                                font-size: 10.5px * Theme.font-scale;
                                                 font-weight: 700;
                                                 vertical-alignment: center;
                                             }
@@ -706,7 +706,7 @@ export component ChatView inherits Rectangle {
                                         Text {
                                             text: msg.contact-saved ? "✓ Saved" : ("+ Add " + msg.contact-share);
                                             color: Theme.text-primary;
-                                            font-size: 8px;
+                                            font-size: 10.5px * Theme.font-scale;
                                             font-weight: 700;
                                             horizontal-alignment: center;
                                             vertical-alignment: center;
@@ -726,7 +726,7 @@ export component ChatView inherits Rectangle {
                                         Text {
                                             text: "📍 " + msg.gps-label;
                                             color: Theme.accent;
-                                            font-size: 8px;
+                                            font-size: 10.5px * Theme.font-scale;
                                             font-weight: 700;
                                             horizontal-alignment: center;
                                             vertical-alignment: center;
@@ -757,7 +757,7 @@ export component ChatView inherits Rectangle {
                                             Text {
                                                 text: msg.hops + (msg.hops == 1 ? " hop" : " hops");
                                                 color: Theme.text-secondary;
-                                                font-size: 7.5px;
+                                                font-size: 10px * Theme.font-scale;
                                                 vertical-alignment: center;
                                             }
                                         }
@@ -771,7 +771,7 @@ export component ChatView inherits Rectangle {
                                         Text {
                                             text: "Received";
                                             color: Theme.text-secondary;
-                                            font-size: 7.5px;
+                                            font-size: 10px * Theme.font-scale;
                                             horizontal-alignment: center;
                                             vertical-alignment: center;
                                         }
@@ -785,7 +785,7 @@ export component ChatView inherits Rectangle {
                                         Text {
                                             text: "✓ Sent";
                                             color: Theme.accent;
-                                            font-size: 7.5px;
+                                            font-size: 10px * Theme.font-scale;
                                             font-weight: 600;
                                             horizontal-alignment: center;
                                             vertical-alignment: center;
@@ -810,7 +810,7 @@ export component ChatView inherits Rectangle {
                                             Text {
                                                 text: msg.heard-count + " heard";
                                                 color: Theme.good-green;
-                                                font-size: 7.5px;
+                                                font-size: 10px * Theme.font-scale;
                                                 font-weight: 600;
                                                 vertical-alignment: center;
                                             }
@@ -825,7 +825,7 @@ export component ChatView inherits Rectangle {
                                         Text {
                                             text: msg.byte-len + " bytes";
                                             color: Theme.text-secondary;
-                                            font-size: 7.5px;
+                                            font-size: 10px * Theme.font-scale;
                                             horizontal-alignment: center;
                                             vertical-alignment: center;
                                         }
@@ -922,7 +922,7 @@ export component ChatView inherits Rectangle {
                         height: composer-flick.height;
                         text <=> root.composer-text;
                         color: Theme.text-primary;
-                        font-size: 10px;
+                        font-size: 12px * Theme.font-scale;
                         vertical-alignment: center;
                         single-line: true;
                         cursor-position-changed(pos) => {
@@ -951,7 +951,7 @@ export component ChatView inherits Rectangle {
                     x: 6px;
                     text: "Message…";
                     color: Theme.text-muted;
-                    font-size: 9.5px;
+                    font-size: 11.5px * Theme.font-scale;
                     vertical-alignment: center;
                 }
             }
@@ -1077,7 +1077,7 @@ export component ChatView inherits Rectangle {
                         root.attach-menu-open = false;
                     }
                 }
-                Text { text: "  📍 Insert GPS Coords"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                Text { text: "  📍 Insert GPS Coords"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
             }
 
             Rectangle {
@@ -1090,7 +1090,7 @@ export component ChatView inherits Rectangle {
                         root.attach-menu-open = false;
                     }
                 }
-                Text { text: "  👤 Share My Contact"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                Text { text: "  👤 Share My Contact"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
             }
 
             Rectangle {
@@ -1103,7 +1103,7 @@ export component ChatView inherits Rectangle {
                         root.attach-menu-open = false;
                     }
                 }
-                Text { text: "  📡 Quick Net Check"; color: Theme.text-primary; font-size: 9px; vertical-alignment: center; }
+                Text { text: "  📡 Quick Net Check"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
             }
         }
     }
@@ -1148,7 +1148,7 @@ export component ChatView inherits Rectangle {
                     Text {
                         text: "RX Heard Log (" + root.rx-heard-log.length + " heard)";
                         color: Theme.text-primary;
-                        font-size: 10.5px;
+                        font-size: 12px * Theme.font-scale;
                         font-weight: 700;
                         vertical-alignment: center;
                     }
@@ -1158,7 +1158,7 @@ export component ChatView inherits Rectangle {
                         border-radius: 4px;
                         background: Theme.bg-mid;
                         TouchArea { clicked => { root.msg-menu-open = false; } }
-                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 11.5px * Theme.font-scale; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
 
@@ -1180,14 +1180,14 @@ export component ChatView inherits Rectangle {
                                 horizontal-stretch: 1;
                                 text: entry.node-name;
                                 color: Theme.text-secondary;
-                                font-size: 9px;
+                                font-size: 11.5px * Theme.font-scale;
                                 overflow: elide;
                                 vertical-alignment: center;
                             }
                             Text {
                                 text: entry.snr;
                                 color: entry.positive ? Theme.good-green : Theme.accent;
-                                font-size: 9px;
+                                font-size: 11.5px * Theme.font-scale;
                                 font-weight: 600;
                                 horizontal-alignment: right;
                                 vertical-alignment: center;
@@ -1211,7 +1211,7 @@ export component ChatView inherits Rectangle {
                                 root.msg-menu-open = false;
                             }
                         }
-                        Text { text: "Copy"; color: Theme.text-primary; font-size: 9px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "Copy"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                     }
 
                     Rectangle {
@@ -1226,7 +1226,7 @@ export component ChatView inherits Rectangle {
                                 root.msg-menu-open = false;
                             }
                         }
-                        Text { text: "Delete"; color: #fca5a5; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "Delete"; color: #fca5a5; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
             }
@@ -1254,7 +1254,7 @@ export component ChatView inherits Rectangle {
                     Text {
                         text: root.selected-msg-sender;
                         color: Theme.text-primary;
-                        font-size: 10.5px;
+                        font-size: 12px * Theme.font-scale;
                         font-weight: 700;
                         vertical-alignment: center;
                     }
@@ -1264,7 +1264,7 @@ export component ChatView inherits Rectangle {
                         border-radius: 4px;
                         background: Theme.bg-mid;
                         TouchArea { clicked => { root.msg-menu-open = false; } }
-                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 11.5px * Theme.font-scale; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
 
@@ -1283,7 +1283,7 @@ export component ChatView inherits Rectangle {
                                 root.composer-focus-seq += 1;
                             }
                         }
-                        Text { text: "Quote"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "Quote"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                     }
                     Rectangle {
                         horizontal-stretch: 1;
@@ -1296,7 +1296,7 @@ export component ChatView inherits Rectangle {
                                 root.composer-focus-seq += 1;
                             }
                         }
-                        Text { text: "Reply"; color: Theme.accent; font-size: 9.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "Reply"; color: Theme.accent; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
 
@@ -1314,7 +1314,7 @@ export component ChatView inherits Rectangle {
                                 root.msg-menu-open = false;
                             }
                         }
-                        Text { text: "Copy"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "Copy"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                     }
                     Rectangle {
                         horizontal-stretch: 1;
@@ -1327,7 +1327,7 @@ export component ChatView inherits Rectangle {
                                 root.composer-focus-seq += 1;
                             }
                         }
-                        Text { text: "@" + root.selected-msg-sender; color: Theme.good-green; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+                        Text { text: "@" + root.selected-msg-sender; color: Theme.good-green; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
                     }
                 }
 
@@ -1345,7 +1345,7 @@ export component ChatView inherits Rectangle {
                                 root.msg-menu-open = false;
                             }
                         }
-                        Text { text: "ACK"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "ACK"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                     }
                     Rectangle {
                         horizontal-stretch: 1;
@@ -1354,7 +1354,7 @@ export component ChatView inherits Rectangle {
                         TouchArea {
                             clicked => { root.msg-info-mode = true; }
                         }
-                        Text { text: "Info"; color: Theme.text-primary; font-size: 9.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "Info"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
 
@@ -1374,7 +1374,7 @@ export component ChatView inherits Rectangle {
                                 root.msg-menu-open = false;
                             }
                         }
-                        Text { text: "Block"; color: Theme.mention-gold; font-size: 9.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "Block"; color: Theme.mention-gold; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                     }
                     Rectangle {
                         horizontal-stretch: 1;
@@ -1388,7 +1388,7 @@ export component ChatView inherits Rectangle {
                                 root.msg-menu-open = false;
                             }
                         }
-                        Text { text: "Delete"; color: #fca5a5; font-size: 9.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "Delete"; color: #fca5a5; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
             }
@@ -1400,21 +1400,21 @@ export component ChatView inherits Rectangle {
 
                 HorizontalLayout {
                     alignment: space-between;
-                    Text { text: "Packet Info"; color: Theme.text-primary; font-size: 10.5px; font-weight: 700; vertical-alignment: center; }
+                    Text { text: "Packet Info"; color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                     Rectangle {
                         width: 38px;
                         height: 16px;
                         border-radius: 4px;
                         background: Theme.bg-mid;
                         TouchArea { clicked => { root.msg-info-mode = false; } }
-                        Text { text: "Back"; color: Theme.accent; font-size: 8.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "Back"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
 
-                Text { text: "From: " + root.selected-msg-sender; color: Theme.text-primary; font-size: 9.5px; }
-                Text { text: "Time: " + root.selected-msg-time; color: Theme.text-secondary; font-size: 9px; }
-                Text { text: "Hops: " + root.selected-msg-hops + "  •  Size: " + root.selected-msg-bytes + " bytes"; color: Theme.text-secondary; font-size: 9px; }
-                Text { text: "RF: " + root.selected-msg-rssi + " dBm  •  SNR " + root.selected-msg-snr; color: Theme.good-green; font-size: 9px; font-weight: 600; }
+                Text { text: "From: " + root.selected-msg-sender; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; }
+                Text { text: "Time: " + root.selected-msg-time; color: Theme.text-secondary; font-size: 11.5px * Theme.font-scale; }
+                Text { text: "Hops: " + root.selected-msg-hops + "  •  Size: " + root.selected-msg-bytes + " bytes"; color: Theme.text-secondary; font-size: 11.5px * Theme.font-scale; }
+                Text { text: "RF: " + root.selected-msg-rssi + " dBm  •  SNR " + root.selected-msg-snr; color: Theme.good-green; font-size: 11.5px * Theme.font-scale; font-weight: 600; }
             }
         }
     }
@@ -1443,21 +1443,21 @@ export component ChatView inherits Rectangle {
                     alignment: space-between;
                     Text {
                         text: (root.active-tab == 0 ? "Channel Settings • " : "DM Settings • ") + root.open-conversation-title;
-                        color: Theme.text-primary; font-size: 10px; font-weight: 700;
+                        color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 700;
                         vertical-alignment: center; overflow: elide; horizontal-stretch: 1;
                     }
                     Rectangle {
                         width: 22px; height: 18px; border-radius: 5px;
                         background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
                         TouchArea { clicked => { root.conv-settings-open = false; } }
-                        Text { text: "✕"; color: Theme.text-primary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "✕"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
 
                 if root.conv-status-toast != "" : Text {
                     text: root.conv-status-toast;
                     color: Theme.good-green;
-                    font-size: 8px;
+                    font-size: 10.5px * Theme.font-scale;
                     font-weight: 600;
                 }
 
@@ -1498,12 +1498,12 @@ export component ChatView inherits Rectangle {
                                 Text {
                                     text: root.mark-read-done ? "✓ Marked as Read" : "✓ Mark as Read";
                                     color: root.mark-read-done ? Theme.good-green : Theme.text-primary;
-                                    font-size: 9px; font-weight: 700; vertical-alignment: center;
+                                    font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center;
                                 }
                                 Text {
                                     text: root.mark-read-done ? "✓" : "›";
                                     color: root.mark-read-done ? Theme.good-green : Theme.text-muted;
-                                    font-size: 10px; font-weight: 700; vertical-alignment: center;
+                                    font-size: 12px * Theme.font-scale; font-weight: 700; vertical-alignment: center;
                                 }
                             }
                         }
@@ -1534,7 +1534,7 @@ export component ChatView inherits Rectangle {
                                 Text {
                                     text: root.reset-path-done ? "✓ Path Reset" : "↺ Reset Path";
                                     color: root.reset-path-done ? Theme.good-green : Theme.text-primary;
-                                    font-size: 9px; font-weight: 700; vertical-alignment: center;
+                                    font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center;
                                 }
                                 Text {
                                     text: root.reset-path-done ? "✓" : "Auto-discover";
@@ -1559,8 +1559,8 @@ export component ChatView inherits Rectangle {
                             }
                             HorizontalLayout {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
-                                Text { text: "⚑ Region & Scope"; color: Theme.text-primary; font-size: 9px; font-weight: 600; vertical-alignment: center; }
-                                Text { text: root.conv-selected-region + " ›"; color: Theme.accent; font-size: 8px; font-weight: 700; vertical-alignment: center; }
+                                Text { text: "⚑ Region & Scope"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center; }
+                                Text { text: root.conv-selected-region + " ›"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                             }
                         }
 
@@ -1597,8 +1597,8 @@ export component ChatView inherits Rectangle {
                             }
                             HorizontalLayout {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
-                                Text { text: "🔑 Share Secret"; color: Theme.text-primary; font-size: 9px; font-weight: 600; vertical-alignment: center; }
-                                Text { text: "PSK ›"; color: Theme.accent; font-size: 8px; font-weight: 700; vertical-alignment: center; }
+                                Text { text: "🔑 Share Secret"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center; }
+                                Text { text: "PSK ›"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                             }
                         }
 
@@ -1614,8 +1614,8 @@ export component ChatView inherits Rectangle {
                             }
                             HorizontalLayout {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
-                                Text { text: "⊘ Blocked Users"; color: Theme.text-primary; font-size: 9px; font-weight: 600; vertical-alignment: center; }
-                                Text { text: "Settings ›"; color: Theme.accent; font-size: 8px; font-weight: 700; vertical-alignment: center; }
+                                Text { text: "⊘ Blocked Users"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center; }
+                                Text { text: "Settings ›"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                             }
                         }
 
@@ -1631,8 +1631,8 @@ export component ChatView inherits Rectangle {
                             }
                             HorizontalLayout {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
-                                Text { text: "🗑 Delete History"; color: #fca5a5; font-size: 9px; font-weight: 600; vertical-alignment: center; }
-                                Text { text: "Clear"; color: #ef4444; font-size: 8px; font-weight: 700; vertical-alignment: center; }
+                                Text { text: "🗑 Delete History"; color: #fca5a5; font-size: 11.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center; }
+                                Text { text: "Clear"; color: #ef4444; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                             }
                         }
 
@@ -1651,9 +1651,9 @@ export component ChatView inherits Rectangle {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
                                 Text {
                                     text: root.active-tab == 0 ? "✕ Remove Channel" : "✕ Delete DM Chat";
-                                    color: #fca5a5; font-size: 9px; font-weight: 700; vertical-alignment: center;
+                                    color: #fca5a5; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center;
                                 }
-                                Text { text: "Delete"; color: #ef4444; font-size: 8px; font-weight: 700; vertical-alignment: center; }
+                                Text { text: "Delete"; color: #ef4444; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                             }
                         }
                     }
@@ -1697,14 +1697,14 @@ export component ChatView inherits Rectangle {
                                 }
                             }
                         }
-                        Text { text: "◀"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "◀"; color: Theme.text-secondary; font-size: 11.5px * Theme.font-scale; horizontal-alignment: center; vertical-alignment: center; }
                     }
                     Text {
                         horizontal-stretch: 1;
                         text: root.known-regions-open
                             ? "Known Regions (Settings)"
                             : ("Region & Scope • " + root.open-conversation-title);
-                        color: Theme.text-primary; font-size: 10px; font-weight: 700;
+                        color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 700;
                         vertical-alignment: center; overflow: elide;
                     }
                 }
@@ -1716,7 +1716,7 @@ export component ChatView inherits Rectangle {
 
                     Text {
                         text: "Enter optional region (#tag). Leave blank for default global flood:";
-                        color: Theme.text-muted; font-size: 8px; wrap: word-wrap;
+                        color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; wrap: word-wrap;
                     }
 
                     // Input box for #tag
@@ -1727,12 +1727,12 @@ export component ChatView inherits Rectangle {
                         if root.region-tag-input == "" : Text {
                             x: 8px; y: 0px; width: parent.width - 16px; height: parent.height;
                             text: "#region (blank = default)";
-                            color: Theme.text-muted; font-size: 9px; vertical-alignment: center;
+                            color: Theme.text-muted; font-size: 11.5px * Theme.font-scale; vertical-alignment: center;
                         }
                         TextInput {
                             x: 8px; y: 0px; width: parent.width - 16px; height: parent.height;
                             text <=> root.region-tag-input;
-                            color: Theme.text-primary; font-size: 9.5px;
+                            color: Theme.text-primary; font-size: 11.5px * Theme.font-scale;
                             vertical-alignment: center; single-line: true;
                         }
                     }
@@ -1744,8 +1744,8 @@ export component ChatView inherits Rectangle {
                         TouchArea { clicked => { root.known-regions-open = true; } }
                         HorizontalLayout {
                             padding-left: 8px; padding-right: 8px; alignment: space-between;
-                            Text { text: "⚑ Known Regions"; color: Theme.text-primary; font-size: 9px; font-weight: 600; vertical-alignment: center; }
-                            Text { text: root.known-regions.length + " saved ›"; color: Theme.accent; font-size: 8px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: "⚑ Known Regions"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center; }
+                            Text { text: root.known-regions.length + " saved ›"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                         }
                     }
 
@@ -1765,7 +1765,7 @@ export component ChatView inherits Rectangle {
                                     root.conv-settings-open = true;
                                 }
                             }
-                            Text { text: "Use Default"; color: Theme.text-secondary; font-size: 8.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            Text { text: "Use Default"; color: Theme.text-secondary; font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                         }
                         Rectangle {
                             horizontal-stretch: 1; border-radius: 6px;
@@ -1778,7 +1778,7 @@ export component ChatView inherits Rectangle {
                                     root.conv-settings-open = true;
                                 }
                             }
-                            Text { text: "Save Scope"; color: #090e18; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            Text { text: "Save Scope"; color: #090e18; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                         }
                     }
                 }
@@ -1815,10 +1815,10 @@ export component ChatView inherits Rectangle {
                                 Text {
                                     text: reg;
                                     color: root.conv-selected-region == reg ? Theme.accent : Theme.text-primary;
-                                    font-size: 9px; font-weight: 600; vertical-alignment: center;
+                                    font-size: 11.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center;
                                 }
                                 if root.conv-selected-region == reg : Text {
-                                    text: "✓"; color: Theme.accent; font-size: 9.5px; font-weight: 700; vertical-alignment: center;
+                                    text: "✓"; color: Theme.accent; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center;
                                 }
                             }
                         }
@@ -1849,7 +1849,7 @@ export component ChatView inherits Rectangle {
 
                 Text {
                     text: "🔑 Channel Secret • " + root.open-conversation-title;
-                    color: Theme.text-primary; font-size: 10px; font-weight: 700;
+                    color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 700;
                 }
                 Rectangle {
                     height: 36px; border-radius: 6px;
@@ -1862,20 +1862,20 @@ export component ChatView inherits Rectangle {
                         Text {
                             text: "izOH6cXN6mrJ5e26oRXNcg==";
                             color: root.secret-copied ? Theme.good-green : Theme.accent;
-                            font-size: 9.5px; font-weight: 700;
+                            font-size: 11.5px * Theme.font-scale; font-weight: 700;
                             horizontal-alignment: center;
                         }
                         Text {
                             text: root.secret-copied ? "✓ Copied to clipboard" : "Tap key to copy";
                             color: root.secret-copied ? Theme.good-green : Theme.text-muted;
-                            font-size: 7px;
+                            font-size: 10px * Theme.font-scale;
                             horizontal-alignment: center;
                         }
                     }
                 }
                 Text {
                     text: "Share this AES-128 PSK with trusted peers to join this channel.";
-                    color: Theme.text-muted; font-size: 8px; wrap: word-wrap;
+                    color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; wrap: word-wrap;
                 }
                 HorizontalLayout {
                     height: 26px;
@@ -1889,7 +1889,7 @@ export component ChatView inherits Rectangle {
                         Text {
                             text: root.secret-copied ? "✓ Copied" : "Copy Key";
                             color: root.secret-copied ? Theme.good-green : Theme.accent;
-                            font-size: 9px; font-weight: 700;
+                            font-size: 11.5px * Theme.font-scale; font-weight: 700;
                             horizontal-alignment: center; vertical-alignment: center;
                         }
                     }
@@ -1897,7 +1897,7 @@ export component ChatView inherits Rectangle {
                         horizontal-stretch: 1; border-radius: 6px;
                         background: Theme.accent;
                         TouchArea { clicked => { root.share-secret-open = false; } }
-                        Text { text: "Done"; color: #090e18; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "Done"; color: #090e18; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
             }

@@ -11,6 +11,7 @@ export component BootScreen inherits Rectangle {
     // 4: Lines fade out; bottom 3-dot throbber fades in
     in-out property <int> stage: 0;
     in-out property <int> pulse-idx: 0;
+    in property <string> status-text: "";
     // Explicit float properties updated on stage transitions (avoids an Xtensa
     // LLVM backend crash on `cond ? 1.0 : 0.0` constant-pool lookup tables).
     private property <float> dot-opacity: 0.0;
@@ -149,5 +150,21 @@ export component BootScreen inherits Rectangle {
             background: root.pulse-idx == 2 ? #00E5FF : #1E293B;
             animate background { duration: 180ms; }
         }
+    }
+
+    // 5. Live boot stage status caption (driver / storage init progress)
+    if root.status-text != "" : Text {
+        x: 16px;
+        y: parent.height - 22px;
+        width: parent.width - 32px;
+        height: 14px;
+        text: root.status-text;
+        color: #64748B;
+        font-size: 12px;
+        font-weight: 500;
+        letter-spacing: 0.6px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
     }
 }

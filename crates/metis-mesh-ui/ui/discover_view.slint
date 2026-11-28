@@ -35,7 +35,7 @@ export component DiscoverView inherits Rectangle {
                 Text {
                     text: "◀";
                     color: Theme.text-secondary;
-                    font-size: 10px;
+                    font-size: 12px * Theme.font-scale;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -66,13 +66,13 @@ export component DiscoverView inherits Rectangle {
                     Text {
                         text: "●";
                         color: Theme.good-green;
-                        font-size: 8px;
+                        font-size: 10.5px * Theme.font-scale;
                         vertical-alignment: center;
                     }
                     Text {
                         text: "Refresh " + root.refresh-secs + "s";
                         color: Theme.good-green;
-                        font-size: 8px;
+                        font-size: 10.5px * Theme.font-scale;
                         font-weight: 700;
                         vertical-alignment: center;
                     }
@@ -101,8 +101,8 @@ export component DiscoverView inherits Rectangle {
                     VerticalLayout {
                         alignment: center;
                         spacing: 2px;
-                        Text { text: "Scanning nearby mesh…"; color: Theme.text-primary; font-size: 10px; font-weight: 700; horizontal-alignment: center; }
-                        Text { text: "Listening for Direct & 1-hop nodes"; color: Theme.text-muted; font-size: 8px; horizontal-alignment: center; }
+                        Text { text: "Scanning nearby mesh…"; color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; }
+                        Text { text: "Listening for Direct & 1-hop nodes"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; horizontal-alignment: center; }
                     }
                 }
 
@@ -136,7 +136,7 @@ export component DiscoverView inherits Rectangle {
                                 Text {
                                     text: node.name;
                                     color: Theme.text-primary;
-                                    font-size: 9.5px;
+                                    font-size: 11.5px * Theme.font-scale;
                                     font-weight: 700;
                                     overflow: elide;
                                     horizontal-stretch: 1;
@@ -144,7 +144,7 @@ export component DiscoverView inherits Rectangle {
                                 Text {
                                     text: node.rssi-dbm + " dBm";
                                     color: node.rssi-dbm >= -75 ? Theme.good-green : (node.rssi-dbm >= -95 ? Theme.mention-gold : #ef4444);
-                                    font-size: 8.5px;
+                                    font-size: 10.5px * Theme.font-scale;
                                     font-weight: 700;
                                     vertical-alignment: center;
                                 }
@@ -165,7 +165,7 @@ export component DiscoverView inherits Rectangle {
                                         Text {
                                             text: node.route;
                                             color: node.route == "Direct" ? Theme.good-green : Theme.accent;
-                                            font-size: 7px;
+                                            font-size: 10px * Theme.font-scale;
                                             font-weight: 700;
                                             vertical-alignment: center;
                                         }
@@ -175,7 +175,7 @@ export component DiscoverView inherits Rectangle {
                                 Text {
                                     text: node.distance;
                                     color: Theme.text-secondary;
-                                    font-size: 8px;
+                                    font-size: 10.5px * Theme.font-scale;
                                     font-weight: 600;
                                     vertical-alignment: center;
                                 }
@@ -185,7 +185,7 @@ export component DiscoverView inherits Rectangle {
                                 Text {
                                     text: node.seen-secs + "s ago";
                                     color: Theme.text-muted;
-                                    font-size: 7.5px;
+                                    font-size: 10px * Theme.font-scale;
                                     vertical-alignment: center;
                                 }
                             }
@@ -211,7 +211,7 @@ export component DiscoverView inherits Rectangle {
                                 Text {
                                     text: node.saved ? "✓" : "+ Add";
                                     color: node.saved ? Theme.good-green : Theme.accent;
-                                    font-size: 8px;
+                                    font-size: 10.5px * Theme.font-scale;
                                     font-weight: 700;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;

@@ -19,6 +19,7 @@
   - [x] **Airtime** duty-cycle & TX budget tracker app (live KPIs, 60s graph & TX/RX utilization bar)
   - [x] **GPS** satellite status, coordinates, fix & live compass app
   - [x] **Transfer** BLE (T-Deck ↔ T-Deck) & LAN Web UI upload/download server app
+- [ ] Marquee text overflow: instead of truncating long single-line labels with `...` (`overflow: elide`), smoothly scroll the text horizontally, pause at the end, and reset/scroll again (reusable Slint component).
 
 ## Phase 2: ESP32-S3 HAL & Display Bring-Up (`metis-mesh-firmware`)
 - [x] Scaffold `crates/metis-mesh-firmware` (`esp-hal` + `embassy` dual-core runtime)

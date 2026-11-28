@@ -70,16 +70,24 @@ export component TopActionBar inherits Rectangle {
 
     TouchArea {
         property <length> press-y: 0px;
+        property <bool> opened-this-drag: false;
         pointer-event(ev) => {
             if (ev.kind == PointerEventKind.down) {
                 self.press-y = self.mouse-y;
+                self.opened-this-drag = false;
             } else if (ev.kind == PointerEventKind.up) {
-                if (self.mouse-y - self.press-y > 10px) {
+                if (!self.opened-this-drag && self.mouse-y - self.press-y > 14px) {
+                    self.opened-this-drag = true;
                     root.open-shade();
                 }
             }
         }
-        clicked => { root.open-shade(); }
+        moved => {
+            if (self.pressed && !self.opened-this-drag && self.mouse-y - self.press-y > 14px) {
+                self.opened-this-drag = true;
+                root.open-shade();
+            }
+        }
     }
     FocusTarget { width: parent.width; height: parent.height; screen-id: "home"; target-id: "topbar"; }
 
@@ -92,7 +100,7 @@ export component TopActionBar inherits Rectangle {
         Text {
             text: root.ticker-text != "" ? root.ticker-text : root.title;
             color: root.ticker-text != "" ? Theme.mention-gold : Theme.text-primary;
-            font-size: 11px;
+            font-size: 12px * Theme.font-scale;
             font-weight: 700;
             vertical-alignment: center;
             overflow: elide;
@@ -154,7 +162,7 @@ export component TopActionBar inherits Rectangle {
                 Text {
                     text: root.battery-pct + "%";
                     color: root.battery-pct <= 20 ? Theme.unread-red : (root.battery-pct <= 45 ? Theme.warn-amber : Theme.text-secondary);
-                    font-size: 10px;
+                    font-size: 11px * Theme.font-scale;
                     font-weight: 600;
                     vertical-alignment: center;
                 }
@@ -181,7 +189,7 @@ export component TopActionBar inherits Rectangle {
             Text {
                 text: root.use-24h ? root.time-str : (root.time-str + " " + root.ampm-str);
                 color: Theme.text-primary;
-                font-size: 10px;
+                font-size: 11px * Theme.font-scale;
                 font-weight: 700;
                 vertical-alignment: center;
             }
@@ -245,7 +253,7 @@ export component QuickSettingsShade inherits Rectangle {
             Text {
                 text: "T-Deck Plus";
                 color: Theme.text-muted;
-                font-size: 10px;
+                font-size: 11px * Theme.font-scale;
                 vertical-alignment: center;
             }
         }
@@ -335,14 +343,14 @@ export component QuickSettingsShade inherits Rectangle {
                 Text {
                     text: "☀ Brightness";
                     color: Theme.text-primary;
-                    font-size: 11px;
+                    font-size: 12px * Theme.font-scale;
                     font-weight: 600;
                     vertical-alignment: center;
                 }
                 Text {
                     text: "Step " + root.brightness-step + "/16";
                     color: Theme.accent;
-                    font-size: 10px;
+                    font-size: 11px * Theme.font-scale;
                     font-weight: 700;
                     vertical-alignment: center;
                 }
@@ -393,7 +401,7 @@ export component QuickSettingsShade inherits Rectangle {
                 Text {
                     text: "Swipe up or tap to close";
                     color: Theme.text-muted;
-                    font-size: 9px;
+                    font-size: 12px * Theme.font-scale;
                     horizontal-alignment: center;
                 }
             }

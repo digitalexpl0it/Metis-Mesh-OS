@@ -58,9 +58,14 @@ static ESP_APP_DESC: EspAppDesc = EspAppDesc {
 use alloc::{format, rc::Rc};
 use board::{enable_peripheral_power, Aw9364Backlight, BatteryMonitor};
 use core::cell::{Cell, RefCell};
-use display::{DisplayLineBuffer, EspSlintPlatform, LCD_HEIGHT, LCD_WIDTH};
+use display::{DisplayFrameBuffer, EspSlintPlatform, LCD_HEIGHT, LCD_WIDTH};
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Instant, Timer};
+use embedded_graphics_core::{
+    draw_target::DrawTarget,
+    pixelcolor::Rgb565,
+    prelude::RgbColor,
+};
 use esp_backtrace as _;
 use esp_hal::{
     analog::adc::{Adc, AdcConfig, Attenuation},
@@ -79,7 +84,7 @@ use esp_hal::{
 use esp_println::println;
 use metis_mesh_ui::{
     focus::FocusController, screen_timeout::ScreenTimeout, unlock::UnlockController,
-    MetisMeshWindow,
+    AppShortcut, MetisMeshWindow,
 };
 use mipidsi::{
     interface::SpiInterface,
@@ -92,7 +97,7 @@ use slint::{
         software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
         Key, PointerEventButton, WindowEvent,
     },
-    ComponentHandle, LogicalPosition, PhysicalSize, SharedString,
+    Color, ComponentHandle, LogicalPosition, ModelRc, PhysicalSize, SharedString, VecModel,
 };
 use keyboard::{backlight_mode, cycle_backlight_mode, set_backlight_mode, KEY_EVENTS};
 use backup::BackupFailure;
@@ -262,11 +267,12 @@ async fn main(spawner: Spawner) {
     let lcd_dc = Output::new(peripherals.GPIO11, Level::Low);
 
     // 5. Initialize AW9364 16-step backlight pulse driver on GPIO42.
+    //    Keep the backlight OFF until ST7789 GRAM is cleared and the first boot
+    //    frame is drawn, so stale pixels from before reset never flash on screen.
     let backlight = Rc::new(RefCell::new(Aw9364Backlight::new(Output::new(
         peripherals.GPIO42,
         Level::Low,
     ))));
-    backlight.borrow_mut().set_level(12, &delay);
 
     // 6. Initialize GPIO4 Battery ADC (100k/100k 1:2 divider, 11 dB attenuation).
     let mut adc1_config = AdcConfig::new();
@@ -294,7 +300,9 @@ async fn main(spawner: Spawner) {
     let shared_spi = RefCell::new(spi_bus);
     let lcd_spi_dev = embedded_hal_bus::spi::RefCellDevice::new_no_delay(&shared_spi, lcd_cs)
         .expect("LCD SPI device init failed");
-    let mut di_buf = [0u8; 512];
+    // Allocate the 4 KB SPI display chunk buffer on the heap (PSRAM/SRAM) so it
+    // does not inflate `async fn main`'s Embassy task arena footprint.
+    let mut di_buf = alloc::vec![0u8; 4096].into_boxed_slice();
     let di = SpiInterface::new(lcd_spi_dev, lcd_dc, &mut di_buf);
 
     let mut lcd = Builder::new(ST7789, di)
@@ -303,16 +311,20 @@ async fn main(spawner: Spawner) {
         .invert_colors(ColorInversion::Inverted)
         .init(&mut delay.clone())
         .expect("ST7789 init failed");
+    // Wipe any leftover frame from ST7789 GRAM before the backlight is enabled.
+    let _ = lcd.clear(Rgb565::BLACK);
 
     println!("Metis Mesh OS: ST7789 320x240 initialized @ 40 MHz DMA SPI2");
 
     // 8. Mount Slint MinimalSoftwareWindow and MetisMeshWindow.
-    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    //    ReusedBuffer enables Slint dirty-rectangle tracking against our PSRAM framebuffer.
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
     window.set_size(PhysicalSize::new(LCD_WIDTH as u32, LCD_HEIGHT as u32));
     slint::platform::set_platform(alloc::boxed::Box::new(EspSlintPlatform::new(window.clone())))
         .expect("Slint platform set failed");
 
     let ui = MetisMeshWindow::new().expect("MetisMeshWindow init failed");
+    let mut frame_buffer = DisplayFrameBuffer::new(&mut lcd);
     let focus = FocusController::attach(&ui);
     let unlock = UnlockController::attach(&ui);
 
@@ -332,7 +344,15 @@ async fn main(spawner: Spawner) {
     }
     let loaded = load.into_settings();
     apply_settings(&ui, &loaded);
+    populate_app_shortcuts(&ui);
     set_backlight_mode(loaded.kb_backlight.into());
+
+    // Push the first opaque boot frame into ST7789 GRAM, then light the panel once.
+    ui.set_boot_status(SharedString::from("Checking firmware..."));
+    slint::platform::update_timers_and_animations();
+    window.draw_if_needed(|renderer| {
+        frame_buffer.render_and_flush(renderer);
+    });
     backlight.borrow_mut().set_level(loaded.brightness, &delay);
 
     audio::set_prefs(AudioPrefs::from_settings(&loaded));
@@ -475,6 +495,11 @@ async fn main(spawner: Spawner) {
 
     // Trackball: four direction lines (active-low, pull-ups) and the centre click.
     // Device-calibrated screen mapping (inverted on both axes, WADAMESH ROT_270).
+    ui.set_boot_status(SharedString::from("Starting input & audio..."));
+    slint::platform::update_timers_and_animations();
+    window.draw_if_needed(|renderer| {
+        frame_buffer.render_and_flush(renderer);
+    });
     let tb_axes = [
         (Input::new(peripherals.GPIO15.degrade(), Pull::Up), Dir::Down),  // UP line
         (Input::new(peripherals.GPIO3.degrade(), Pull::Up), Dir::Up),     // DOWN line
@@ -537,6 +562,11 @@ async fn main(spawner: Spawner) {
 
     // microSD on the shared SPI2 bus. A missing or failing card is not fatal: the device
     // runs from internal flash and the UI reports the card as absent.
+    ui.set_boot_status(SharedString::from("Mounting microSD..."));
+    slint::platform::update_timers_and_animations();
+    window.draw_if_needed(|renderer| {
+        frame_buffer.render_and_flush(renderer);
+    });
     let mut sd = match sd::SdService::new(&shared_spi, sd_cs) {
         Ok(service) => Some(service),
         Err(e) => {
@@ -560,12 +590,12 @@ async fn main(spawner: Spawner) {
     let mut last_sd_poll = Instant::now();
     let mut last_history_write = Instant::now();
 
-    let mut line_buffer = DisplayLineBuffer::new(&mut lcd);
     let mut last_bat_poll = Instant::now();
     let mut steps_total: u32 = 0;
     let mut clicks_total: u32 = 0;
     let mut last_tb_report = Instant::now();
     let mut screen_timeout = ScreenTimeout::new(Instant::now().as_millis());
+    ui.set_boot_status(SharedString::from("Ready"));
 
     println!("Metis Mesh OS: Slint UI mounted, entering render loop");
 
@@ -747,7 +777,7 @@ async fn main(spawner: Spawner) {
 
         slint::platform::update_timers_and_animations();
         window.draw_if_needed(|renderer| {
-            renderer.render_by_line(&mut line_buffer);
+            frame_buffer.render_and_flush(renderer);
         });
 
         // Passphrase-protected backup work. It starts one frame after the "Working" state
@@ -882,6 +912,36 @@ fn restart() -> ! {
     loop {
         core::hint::spin_loop();
     }
+}
+
+fn populate_app_shortcuts(ui: &MetisMeshWindow) {
+    let rgb = |hex: u32| {
+        Color::from_rgb_u8(
+            ((hex >> 16) & 0xFF) as u8,
+            ((hex >> 8) & 0xFF) as u8,
+            (hex & 0xFF) as u8,
+        )
+    };
+    let all = alloc::vec![
+        AppShortcut { id: "chat".into(), label: "Chat".into(), glyph: "✉".into(), accent: rgb(0x34D399), badge: 0, pinned: true },
+        AppShortcut { id: "contacts".into(), label: "Contacts".into(), glyph: "☺".into(), accent: rgb(0xA78BFA), badge: 0, pinned: true },
+        AppShortcut { id: "map".into(), label: "Map".into(), glyph: "◎".into(), accent: rgb(0xFBBF24), badge: 0, pinned: true },
+        AppShortcut { id: "mentions".into(), label: "Mentions".into(), glyph: "@".into(), accent: rgb(0xF59E0B), badge: 0, pinned: false },
+        AppShortcut { id: "advertise".into(), label: "Advertise".into(), glyph: "▲".into(), accent: rgb(0xF97316), badge: 0, pinned: false },
+        AppShortcut { id: "signal".into(), label: "Signal".into(), glyph: "▂".into(), accent: rgb(0x22C55E), badge: 0, pinned: false },
+        AppShortcut { id: "discover".into(), label: "Discover".into(), glyph: "◉".into(), accent: rgb(0x2DD4BF), badge: 0, pinned: false },
+        AppShortcut { id: "spectrum".into(), label: "Spectrum".into(), glyph: "≋".into(), accent: rgb(0xEC4899), badge: 0, pinned: false },
+        AppShortcut { id: "terminal".into(), label: "Terminal".into(), glyph: ">".into(), accent: rgb(0x38BDF8), badge: 0, pinned: false },
+        AppShortcut { id: "airtime".into(), label: "Airtime".into(), glyph: "◷".into(), accent: rgb(0x818CF8), badge: 0, pinned: false },
+        AppShortcut { id: "gps".into(), label: "GPS".into(), glyph: "✦".into(), accent: rgb(0x34D399), badge: 0, pinned: false },
+        AppShortcut { id: "transfer".into(), label: "Transfer".into(), glyph: "⇅".into(), accent: rgb(0x38BDF8), badge: 0, pinned: false },
+        AppShortcut { id: "files".into(), label: "SD Files".into(), glyph: "▤".into(), accent: rgb(0xFBBF24), badge: 0, pinned: false },
+        AppShortcut { id: "settings".into(), label: "Settings".into(), glyph: "⚙".into(), accent: rgb(0x94A3B8), badge: 0, pinned: true },
+    ];
+    let pinned: alloc::vec::Vec<AppShortcut> = all.iter().filter(|a| a.pinned).cloned().collect();
+    ui.set_pinned_count(pinned.len() as i32);
+    ui.set_pinned_apps(ModelRc::new(VecModel::from(pinned)));
+    ui.set_apps(ModelRc::new(VecModel::from(all)));
 }
 
 /// Shows a message in the standard toast overlay.

@@ -187,7 +187,7 @@ export component RipeBottomDock inherits Rectangle {
                     Text {
                         text: app.badge > 9 ? "9+" : app.badge;
                         color: white;
-                        font-size: 8px;
+                        font-size: 11.5px * Theme.font-scale;
                         font-weight: 700;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -202,6 +202,9 @@ export component FullAppDrawer inherits Rectangle {
     in property <[AppShortcut]> apps;
     in property <int> pinned-count: 6;
     in-out property <bool> pin-mode: false;
+    in-out property <int> current-page: 0;
+    private property <int> page-count: Math.floor((max(1, root.apps.length) - 1) / 12) + 1;
+    private property <length> drag-offset-x: 0px;
     callback select-app(string);
     callback toggle-pin(string);
     callback close-drawer();
@@ -246,7 +249,7 @@ export component FullAppDrawer inherits Rectangle {
                 Text {
                     text: root.pin-mode ? ("Pin to Dock (" + root.pinned-count + "/8)") : "All Apps";
                     color: root.pin-mode ? Theme.accent : Theme.text-primary;
-                    font-size: 11px;
+                    font-size: 12.5px * Theme.font-scale;
                     font-weight: 700;
                     vertical-alignment: center;
                 }
@@ -271,7 +274,7 @@ export component FullAppDrawer inherits Rectangle {
                         Text {
                             text: root.pin-mode ? "Done" : "★ Pin";
                             color: root.pin-mode ? #090e18 : Theme.text-secondary;
-                            font-size: 9px;
+                            font-size: 12px * Theme.font-scale;
                             font-weight: 700;
                             horizontal-alignment: center;
                             vertical-alignment: center;
@@ -297,7 +300,7 @@ export component FullAppDrawer inherits Rectangle {
                         Text {
                             text: "Close ▼";
                             color: Theme.text-muted;
-                            font-size: 8px;
+                            font-size: 11.5px * Theme.font-scale;
                             font-weight: 600;
                             horizontal-alignment: center;
                             vertical-alignment: center;
@@ -307,13 +310,12 @@ export component FullAppDrawer inherits Rectangle {
             }
         }
 
-        // Horizontally scrollable 4x3 paged app grid (side-by-side pages so swipe-down closes drawer)
-        drawer-flick := Flickable {
+        // Snapping 4x3 paged app grid (threshold swipe snaps cleanly to page; never gets stuck halfway)
+        Rectangle {
             vertical-stretch: 1;
-            content-width: max(304px, (Math.floor((max(1, root.apps.length) - 1) / 12) + 1) * 304px);
-            content-height: self.height;
+            clip: true;
 
-            // Background swipe-down detector for empty grid spaces
+            // Background swipe detector (horizontal page flip + vertical swipe-down to close)
             TouchArea {
                 property <length> press-x: 0px;
                 property <length> press-y: 0px;
@@ -321,114 +323,159 @@ export component FullAppDrawer inherits Rectangle {
                     if (ev.kind == PointerEventKind.down) {
                         self.press-x = self.mouse-x;
                         self.press-y = self.mouse-y;
+                        root.drag-offset-x = 0px;
                     } else if (ev.kind == PointerEventKind.up) {
                         if (self.mouse-y - self.press-y > 24px && abs(self.mouse-y - self.press-y) > abs(self.mouse-x - self.press-x)) {
+                            root.drag-offset-x = 0px;
                             root.pin-mode = false;
                             root.close-drawer();
+                        } else if (self.mouse-x - self.press-x < -30px && root.current-page + 1 < root.page-count) {
+                            root.current-page += 1;
+                            root.drag-offset-x = 0px;
+                        } else if (self.mouse-x - self.press-x > 30px && root.current-page > 0) {
+                            root.current-page -= 1;
+                            root.drag-offset-x = 0px;
+                        } else {
+                            root.drag-offset-x = 0px;
                         }
+                    } else if (ev.kind == PointerEventKind.cancel) {
+                        root.drag-offset-x = 0px;
                     }
                 }
                 moved => {
-                    if (self.pressed && self.mouse-y - self.press-y > 24px && abs(self.mouse-y - self.press-y) > abs(self.mouse-x - self.press-x)) {
-                        root.pin-mode = false;
-                        root.close-drawer();
+                    if (self.pressed) {
+                        if (self.mouse-y - self.press-y > 26px && abs(self.mouse-y - self.press-y) > abs(self.mouse-x - self.press-x)) {
+                            root.drag-offset-x = 0px;
+                            root.pin-mode = false;
+                            root.close-drawer();
+                        } else if (abs(self.mouse-x - self.press-x) > 8px && abs(self.mouse-x - self.press-x) > abs(self.mouse-y - self.press-y)) {
+                            root.drag-offset-x = max(-90px, min(90px, self.mouse-x - self.press-x));
+                        }
                     }
                 }
             }
 
-            for app[idx] in root.apps : Rectangle {
-                x: Math.floor(idx / 12) * 304px + Math.mod(Math.mod(idx, 12), 4) * 76px;
-                y: Math.floor(Math.mod(idx, 12) / 4) * 56px;
-                width: 72px;
-                height: 52px;
-                border-radius: 8px;
-                background: (root.pin-mode && app.pinned) ? Theme.accent-soft : Theme.card-bg;
-                border-width: 1px;
-                border-color: (root.pin-mode && app.pinned) ? Theme.accent : Theme.card-border;
+            Rectangle {
+                x: -root.current-page * 304px + root.drag-offset-x;
+                y: 0px;
+                width: root.page-count * 304px;
+                height: parent.height;
+                animate x { duration: 160ms; easing: ease-out; }
 
-                TouchArea {
-                    property <length> press-x: 0px;
-                    property <length> press-y: 0px;
-                    property <bool> swiped-down: false;
-                    pointer-event(ev) => {
-                        if (ev.kind == PointerEventKind.down) {
-                            self.press-x = self.mouse-x;
-                            self.press-y = self.mouse-y;
-                            self.swiped-down = false;
-                        } else if (ev.kind == PointerEventKind.up) {
-                            if (self.mouse-y - self.press-y > 28px && abs(self.mouse-y - self.press-y) > abs(self.mouse-x - self.press-x)) {
-                                self.swiped-down = true;
-                                root.pin-mode = false;
-                                root.close-drawer();
+                for app[idx] in root.apps : Rectangle {
+                    x: Math.floor(idx / 12) * 304px + Math.mod(Math.mod(idx, 12), 4) * 76px;
+                    y: Math.floor(Math.mod(idx, 12) / 4) * 56px;
+                    width: 72px;
+                    height: 52px;
+                    border-radius: 8px;
+                    background: (root.pin-mode && app.pinned) ? Theme.accent-soft : Theme.card-bg;
+                    border-width: 1px;
+                    border-color: (root.pin-mode && app.pinned) ? Theme.accent : Theme.card-border;
+
+                    TouchArea {
+                        property <length> press-x: 0px;
+                        property <length> press-y: 0px;
+                        property <bool> swiped: false;
+                        pointer-event(ev) => {
+                            if (ev.kind == PointerEventKind.down) {
+                                self.press-x = self.mouse-x;
+                                self.press-y = self.mouse-y;
+                                self.swiped = false;
+                                root.drag-offset-x = 0px;
+                            } else if (ev.kind == PointerEventKind.up) {
+                                if (self.mouse-y - self.press-y > 26px && abs(self.mouse-y - self.press-y) > abs(self.mouse-x - self.press-x)) {
+                                    self.swiped = true;
+                                    root.drag-offset-x = 0px;
+                                    root.pin-mode = false;
+                                    root.close-drawer();
+                                } else if (self.mouse-x - self.press-x < -30px && root.current-page + 1 < root.page-count) {
+                                    self.swiped = true;
+                                    root.current-page += 1;
+                                    root.drag-offset-x = 0px;
+                                } else if (self.mouse-x - self.press-x > 30px && root.current-page > 0) {
+                                    self.swiped = true;
+                                    root.current-page -= 1;
+                                    root.drag-offset-x = 0px;
+                                } else {
+                                    root.drag-offset-x = 0px;
+                                }
+                            } else if (ev.kind == PointerEventKind.cancel) {
+                                root.drag-offset-x = 0px;
+                            }
+                        }
+                        moved => {
+                            if (self.pressed && abs(self.mouse-x - self.press-x) > 10px && abs(self.mouse-x - self.press-x) > abs(self.mouse-y - self.press-y)) {
+                                self.swiped = true;
+                                root.drag-offset-x = max(-90px, min(90px, self.mouse-x - self.press-x));
+                            }
+                        }
+                        clicked => {
+                            if (!self.swiped) {
+                                if (root.pin-mode) {
+                                    root.toggle-pin(app.id);
+                                } else {
+                                    root.select-app(app.id);
+                                }
                             }
                         }
                     }
-                    clicked => {
-                        if (!self.swiped-down) {
-                            if (root.pin-mode) {
-                                root.toggle-pin(app.id);
-                            } else {
-                                root.select-app(app.id);
-                            }
+
+                    FocusTarget { width: parent.width; height: parent.height; screen-id: "drawer"; target-id: "drawer-app-" + app.id; }
+
+                    // Pinned star indicator in top-right corner
+                    if app.pinned && root.pin-mode : Text {
+                        x: 56px;
+                        y: 3px;
+                        width: 12px;
+                        height: 12px;
+                        text: "★";
+                        color: Theme.mention-gold;
+                        font-size: 11.5px * Theme.font-scale;
+                        horizontal-alignment: center;
+                    }
+
+                    // Unread badge pill
+                    if app.badge > 0 && !root.pin-mode : Rectangle {
+                        x: 52px;
+                        y: 3px;
+                        width: 15px;
+                        height: 13px;
+                        border-radius: 6.5px;
+                        background: Theme.unread-red;
+                        Text {
+                            text: app.badge > 9 ? "9+" : app.badge;
+                            color: white;
+                            font-size: 11.5px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
                         }
                     }
-                }
 
-                FocusTarget { width: parent.width; height: parent.height; screen-id: "drawer"; target-id: "drawer-app-" + app.id; }
+                    // Solid colored SVG icon (no circle background)
+                    AppSvgIcon {
+                        x: 25px;
+                        y: 7px;
+                        width: 22px;
+                        height: 22px;
+                        app-id: app.id;
+                        tint: app.accent;
+                    }
 
-                // Pinned star indicator in top-right corner
-                if app.pinned && root.pin-mode : Text {
-                    x: 56px;
-                    y: 3px;
-                    width: 12px;
-                    height: 12px;
-                    text: "★";
-                    color: Theme.mention-gold;
-                    font-size: 10px;
-                    horizontal-alignment: center;
-                }
-
-                // Unread badge pill
-                if app.badge > 0 && !root.pin-mode : Rectangle {
-                    x: 52px;
-                    y: 3px;
-                    width: 15px;
-                    height: 13px;
-                    border-radius: 6.5px;
-                    background: Theme.unread-red;
+                    // App label directly underneath
                     Text {
-                        text: app.badge > 9 ? "9+" : app.badge;
-                        color: white;
-                        font-size: 8px;
-                        font-weight: 700;
+                        x: 2px;
+                        y: 33px;
+                        width: 68px;
+                        height: 14px;
+                        text: app.label;
+                        color: Theme.text-primary;
+                        font-size: 12px * Theme.font-scale;
+                        font-weight: 600;
                         horizontal-alignment: center;
                         vertical-alignment: center;
+                        overflow: elide;
                     }
-                }
-
-                // Solid colored SVG icon (no circle background)
-                AppSvgIcon {
-                    x: 25px;
-                    y: 7px;
-                    width: 22px;
-                    height: 22px;
-                    app-id: app.id;
-                    tint: app.accent;
-                }
-
-                // App label directly underneath
-                Text {
-                    x: 2px;
-                    y: 33px;
-                    width: 68px;
-                    height: 14px;
-                    text: app.label;
-                    color: Theme.text-primary;
-                    font-size: 9px;
-                    font-weight: 600;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                    overflow: elide;
                 }
             }
         }
@@ -438,13 +485,13 @@ export component FullAppDrawer inherits Rectangle {
             height: 8px;
             alignment: center;
             spacing: 6px;
-            for page in (Math.floor((max(1, root.apps.length) - 1) / 12) + 1) : Rectangle {
-                width: (round(-drawer-flick.content-x / 304px) == page) ? 14px : 5px;
+            for page in root.page-count : Rectangle {
+                width: (root.current-page == page) ? 14px : 5px;
                 height: 5px;
                 border-radius: 2.5px;
-                background: (round(-drawer-flick.content-x / 304px) == page) ? Theme.accent : Theme.card-border;
+                background: (root.current-page == page) ? Theme.accent : Theme.card-border;
                 TouchArea {
-                    clicked => { drawer-flick.content-x = -page * 304px; }
+                    clicked => { root.current-page = page; }
                 }
                 FocusTarget { width: parent.width; height: parent.height; screen-id: "drawer"; target-id: "drawer-page-" + page; }
             }

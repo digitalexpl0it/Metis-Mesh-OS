@@ -41,7 +41,7 @@ export component GpsView inherits Rectangle {
                 Text {
                     text: "◀";
                     color: Theme.text-secondary;
-                    font-size: 9.5px;
+                    font-size: 11.5px * Theme.font-scale;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -51,7 +51,7 @@ export component GpsView inherits Rectangle {
                 horizontal-stretch: 1;
                 text: "GPS & Compass";
                 color: Theme.text-primary;
-                font-size: 10.5px * Theme.font-scale;
+                font-size: 12px * Theme.font-scale;
                 font-weight: 700;
                 vertical-alignment: center;
             }
@@ -69,7 +69,7 @@ export component GpsView inherits Rectangle {
                     Text {
                         text: root.has-fix ? ("● " + root.fix-type) : "● Searching";
                         color: root.has-fix ? Theme.good-green : Theme.mention-gold;
-                        font-size: 7.5px;
+                        font-size: 10px * Theme.font-scale;
                         font-weight: 700;
                         vertical-alignment: center;
                     }
@@ -115,10 +115,10 @@ export component GpsView inherits Rectangle {
                     }
 
                     // Cardinal markers
-                    Text { x: 40px; y: 3px; width: 16px; height: 11px; text: "N"; color: #f87171; font-size: 8.5px; font-weight: 800; horizontal-alignment: center; }
-                    Text { x: 40px; y: 82px; width: 16px; height: 11px; text: "S"; color: Theme.text-muted; font-size: 8px; font-weight: 700; horizontal-alignment: center; }
-                    Text { x: 83px; y: 42px; width: 11px; height: 12px; text: "E"; color: Theme.text-muted; font-size: 8px; font-weight: 700; horizontal-alignment: center; }
-                    Text { x: 2px; y: 42px; width: 11px; height: 12px; text: "W"; color: Theme.text-muted; font-size: 8px; font-weight: 700; horizontal-alignment: center; }
+                    Text { x: 40px; y: 3px; width: 16px; height: 11px; text: "N"; color: #f87171; font-size: 10.5px * Theme.font-scale; font-weight: 800; horizontal-alignment: center; }
+                    Text { x: 40px; y: 82px; width: 16px; height: 11px; text: "S"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; }
+                    Text { x: 83px; y: 42px; width: 11px; height: 12px; text: "E"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; }
+                    Text { x: 2px; y: 42px; width: 11px; height: 12px; text: "W"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; }
 
                     // South tail needle
                     Path {
@@ -178,7 +178,7 @@ export component GpsView inherits Rectangle {
                     Text {
                         text: root.heading-str;
                         color: Theme.accent;
-                        font-size: 9px;
+                        font-size: 11.5px * Theme.font-scale;
                         font-weight: 700;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -200,44 +200,44 @@ export component GpsView inherits Rectangle {
                     padding: 7px;
                     spacing: 4px;
 
-                    Text { text: "COORDINATES & FIX"; color: Theme.text-muted; font-size: 7px; font-weight: 700; }
+                    Text { text: "COORDINATES & FIX"; color: Theme.text-muted; font-size: 10px * Theme.font-scale; font-weight: 700; }
 
                     HorizontalLayout {
                         alignment: space-between;
-                        Text { text: "Latitude"; color: Theme.text-muted; font-size: 7.5px; }
-                        Text { text: root.lat-str; color: Theme.text-primary; font-size: 8px; font-weight: 700; }
+                        Text { text: "Latitude"; color: Theme.text-muted; font-size: 10px * Theme.font-scale; }
+                        Text { text: root.lat-str; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
                     }
 
                     HorizontalLayout {
                         alignment: space-between;
-                        Text { text: "Longitude"; color: Theme.text-muted; font-size: 7.5px; }
-                        Text { text: root.lon-str; color: Theme.text-primary; font-size: 8px; font-weight: 700; }
+                        Text { text: "Longitude"; color: Theme.text-muted; font-size: 10px * Theme.font-scale; }
+                        Text { text: root.lon-str; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
                     }
 
                     Rectangle { height: 1px; background: Theme.card-border; }
 
                     HorizontalLayout {
                         alignment: space-between;
-                        Text { text: "Satellites"; color: Theme.text-muted; font-size: 7.5px; }
-                        Text { text: root.sats-str; color: Theme.accent; font-size: 8px; font-weight: 700; }
+                        Text { text: "Satellites"; color: Theme.text-muted; font-size: 10px * Theme.font-scale; }
+                        Text { text: root.sats-str; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
                     }
 
                     HorizontalLayout {
                         alignment: space-between;
-                        Text { text: "Altitude"; color: Theme.text-muted; font-size: 7.5px; }
-                        Text { text: root.alt-str; color: Theme.text-primary; font-size: 8px; font-weight: 700; }
+                        Text { text: "Altitude"; color: Theme.text-muted; font-size: 10px * Theme.font-scale; }
+                        Text { text: root.alt-str; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
                     }
 
                     HorizontalLayout {
                         alignment: space-between;
-                        Text { text: "Speed"; color: Theme.text-muted; font-size: 7.5px; }
-                        Text { text: root.speed-str; color: Theme.good-green; font-size: 8px; font-weight: 700; }
+                        Text { text: "Speed"; color: Theme.text-muted; font-size: 10px * Theme.font-scale; }
+                        Text { text: root.speed-str; color: Theme.good-green; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
                     }
 
                     HorizontalLayout {
                         alignment: space-between;
-                        Text { text: "HDOP"; color: Theme.text-muted; font-size: 7.5px; }
-                        Text { text: root.hdop-str; color: Theme.good-green; font-size: 8px; font-weight: 700; }
+                        Text { text: "HDOP"; color: Theme.text-muted; font-size: 10px * Theme.font-scale; }
+                        Text { text: root.hdop-str; color: Theme.good-green; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
                     }
                 }
             }
@@ -258,8 +258,8 @@ export component GpsView inherits Rectangle {
                 VerticalLayout {
                     horizontal-stretch: 1;
                     alignment: center;
-                    Text { text: "GNSS: MIA-M10Q • Active"; color: Theme.text-primary; font-size: 8px; font-weight: 700; }
-                    Text { text: "Broadcast current fix to mesh"; color: Theme.text-muted; font-size: 7px; }
+                    Text { text: "GNSS: MIA-M10Q • Active"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
+                    Text { text: "Broadcast current fix to mesh"; color: Theme.text-muted; font-size: 10px * Theme.font-scale; }
                 }
 
                 Rectangle {
@@ -273,7 +273,7 @@ export component GpsView inherits Rectangle {
                     Text {
                         text: "📍 Share Fix";
                         color: Theme.accent;
-                        font-size: 8px;
+                        font-size: 10.5px * Theme.font-scale;
                         font-weight: 700;
                         horizontal-alignment: center;
                         vertical-alignment: center;

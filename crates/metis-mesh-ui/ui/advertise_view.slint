@@ -34,7 +34,7 @@ export component AdvertiseView inherits Rectangle {
                 Text {
                     text: "◀";
                     color: Theme.text-secondary;
-                    font-size: 10px;
+                    font-size: 12px * Theme.font-scale;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -52,7 +52,7 @@ export component AdvertiseView inherits Rectangle {
             Text {
                 text: root.node-name;
                 color: Theme.text-muted;
-                font-size: 8.5px;
+                font-size: 10.5px * Theme.font-scale;
                 font-weight: 600;
                 vertical-alignment: center;
             }
@@ -91,14 +91,14 @@ export component AdvertiseView inherits Rectangle {
                             Text {
                                 text: "📡 Flood";
                                 color: Theme.accent;
-                                font-size: 10.5px;
+                                font-size: 12px * Theme.font-scale;
                                 font-weight: 700;
                                 horizontal-alignment: center;
                             }
                             Text {
                                 text: "Relays through mesh\n(multiple hops)";
                                 color: Theme.text-muted;
-                                font-size: 7.2px;
+                                font-size: 10.5px * Theme.font-scale;
                                 horizontal-alignment: center;
                                 wrap: word-wrap;
                             }
@@ -122,14 +122,14 @@ export component AdvertiseView inherits Rectangle {
                             Text {
                                 text: "📍 Zero-Hop";
                                 color: Theme.good-green;
-                                font-size: 10.5px;
+                                font-size: 12px * Theme.font-scale;
                                 font-weight: 700;
                                 horizontal-alignment: center;
                             }
                             Text {
                                 text: "Direct neighbors only\n(0 hops)";
                                 color: Theme.text-muted;
-                                font-size: 7.2px;
+                                font-size: 10.5px * Theme.font-scale;
                                 horizontal-alignment: center;
                                 wrap: word-wrap;
                             }
@@ -141,7 +141,7 @@ export component AdvertiseView inherits Rectangle {
                 Text {
                     text: "AUTOMATIC ADVERTS";
                     color: Theme.text-muted;
-                    font-size: 7.5px;
+                    font-size: 10px * Theme.font-scale;
                     font-weight: 700;
                 }
 
@@ -165,8 +165,8 @@ export component AdvertiseView inherits Rectangle {
                         spacing: 4px;
                         HorizontalLayout {
                             alignment: space-between;
-                            Text { text: "Flood Interval"; color: Theme.text-primary; font-size: 9px; font-weight: 700; vertical-alignment: center; }
-                            Text { text: root.flood-interval; color: Theme.accent; font-size: 8px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: "Flood Interval"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
+                            Text { text: root.flood-interval; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                         }
                         HorizontalLayout {
                             height: 22px;
@@ -181,7 +181,7 @@ export component AdvertiseView inherits Rectangle {
                                 Text {
                                     text: opt;
                                     color: root.flood-interval == opt ? Theme.accent : Theme.text-secondary;
-                                    font-size: 8px;
+                                    font-size: 10.5px * Theme.font-scale;
                                     font-weight: 700;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
@@ -202,8 +202,8 @@ export component AdvertiseView inherits Rectangle {
                         spacing: 4px;
                         HorizontalLayout {
                             alignment: space-between;
-                            Text { text: "Zero-Hop Interval"; color: Theme.text-primary; font-size: 9px; font-weight: 700; vertical-alignment: center; }
-                            Text { text: root.zero-hop-interval; color: Theme.good-green; font-size: 8px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: "Zero-Hop Interval"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
+                            Text { text: root.zero-hop-interval; color: Theme.good-green; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                         }
                         HorizontalLayout {
                             height: 22px;
@@ -218,7 +218,7 @@ export component AdvertiseView inherits Rectangle {
                                 Text {
                                     text: opt;
                                     color: root.zero-hop-interval == opt ? Theme.good-green : Theme.text-secondary;
-                                    font-size: 8px;
+                                    font-size: 10.5px * Theme.font-scale;
                                     font-weight: 700;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;

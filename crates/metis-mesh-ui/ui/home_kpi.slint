@@ -40,7 +40,7 @@ component UnreadKpiCard inherits GlassCard {
             Text {
                 text: root.count > 99 ? "99+" : root.count;
                 color: root.count > 0 ? Theme.text-primary : Theme.text-muted;
-                font-size: 20px;
+                font-size: 22px * Theme.font-scale;
                 font-weight: 700;
                 vertical-alignment: center;
             }
@@ -50,7 +50,7 @@ component UnreadKpiCard inherits GlassCard {
         Text {
             text: root.label;
             color: Theme.text-secondary;
-            font-size: 9px;
+            font-size: 12px * Theme.font-scale;
             font-weight: 600;
             horizontal-alignment: center;
         }
@@ -80,14 +80,14 @@ component CardToggleRow inherits Rectangle {
         Text {
             text: root.label;
             color: Theme.text-primary;
-            font-size: 10px;
+            font-size: 11.5px * Theme.font-scale;
             font-weight: 600;
             vertical-alignment: center;
         }
         Text {
             text: root.checked ? "ON" : "OFF";
             color: root.checked ? Theme.accent : Theme.text-muted;
-            font-size: 9px;
+            font-size: 12px * Theme.font-scale;
             font-weight: 700;
             vertical-alignment: center;
         }
@@ -161,14 +161,14 @@ export component HomeKpiView inherits Rectangle {
             Text {
                 text: "All KPI cards are hidden";
                 color: Theme.text-secondary;
-                font-size: 11px;
+                font-size: 12.5px * Theme.font-scale;
                 font-weight: 600;
                 horizontal-alignment: center;
             }
             Text {
                 text: "Hold empty space to customize";
                 color: Theme.text-muted;
-                font-size: 9px;
+                font-size: 12px * Theme.font-scale;
                 horizontal-alignment: center;
             }
             HorizontalLayout {
@@ -183,7 +183,7 @@ export component HomeKpiView inherits Rectangle {
                     Text {
                         text: "+ Add KPI Cards";
                         color: #090e18;
-                        font-size: 10px;
+                        font-size: 11.5px * Theme.font-scale;
                         font-weight: 700;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -203,20 +203,20 @@ export component HomeKpiView inherits Rectangle {
         // Top KPI Row: RF Signal + optional Mesh Nodes
         if root.show-rf-card || root.show-nodes-card : HorizontalLayout {
             spacing: 6px;
-            height: 70px;
+            height: 84px;
 
             if root.show-rf-card : GlassCard {
                 horizontal-stretch: 1;
                 VerticalLayout {
-                    padding: 7px;
-                    spacing: 4px;
+                    padding: 6px;
+                    spacing: 3px;
 
                     HorizontalLayout {
                         alignment: space-between;
                         Text {
                             text: "RF SIGNAL";
                             color: Theme.text-muted;
-                            font-size: 9px;
+                            font-size: 10.5px * Theme.font-scale;
                             font-weight: 700;
                         }
                         HorizontalLayout {
@@ -224,7 +224,7 @@ export component HomeKpiView inherits Rectangle {
                             Text {
                                 text: root.region-label;
                                 color: Theme.accent;
-                                font-size: 9px;
+                                font-size: 10.5px * Theme.font-scale;
                                 font-weight: 600;
                             }
                             // Subtle Customize Home Cards button
@@ -238,7 +238,7 @@ export component HomeKpiView inherits Rectangle {
                                 Text {
                                     text: "✎";
                                     color: Theme.text-secondary;
-                                    font-size: 9px;
+                                    font-size: 10.5px * Theme.font-scale;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
                                 }
@@ -246,20 +246,19 @@ export component HomeKpiView inherits Rectangle {
                         }
                     }
 
-                    HorizontalLayout {
-                        alignment: space-between;
-                        Text {
-                            text: "RSSI " + root.rssi-dbm + " dBm";
-                            color: Theme.text-primary;
-                            font-size: 11px;
-                            font-weight: 700;
-                        }
-                        Text {
-                            text: "SNR " + root.snr-str;
-                            color: Theme.good-green;
-                            font-size: 10px;
-                            font-weight: 600;
-                        }
+                    Text {
+                        text: "RSSI " + root.rssi-dbm + " dBm";
+                        color: Theme.text-primary;
+                        font-size: 11.5px * Theme.font-scale;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: "SNR " + root.snr-str;
+                        color: Theme.good-green;
+                        font-size: 10.5px * Theme.font-scale;
+                        font-weight: 600;
+                        overflow: elide;
                     }
 
                     // Signal quality bar
@@ -280,21 +279,21 @@ export component HomeKpiView inherits Rectangle {
             }
 
             if root.show-nodes-card : GlassCard {
-                width: root.show-rf-card ? 110px : 304px;
+                width: root.show-rf-card ? 116px : 304px;
                 TouchArea {
                     clicked => { root.open-app("contacts"); }
                 }
                 FocusTarget { width: parent.width; height: parent.height; screen-id: "home"; target-id: "kpi-nodes"; target-enabled: !root.customize-open; }
                 VerticalLayout {
-                    padding: 7px;
-                    spacing: 3px;
+                    padding: 6px;
+                    spacing: 2px;
 
                     HorizontalLayout {
                         alignment: space-between;
                         Text {
                             text: "NODES";
                             color: Theme.text-muted;
-                            font-size: 9px;
+                            font-size: 10.5px * Theme.font-scale;
                             font-weight: 700;
                         }
                         if !root.show-rf-card : Rectangle {
@@ -307,7 +306,7 @@ export component HomeKpiView inherits Rectangle {
                             Text {
                                 text: "✎";
                                 color: Theme.text-secondary;
-                                font-size: 9px;
+                                font-size: 10.5px * Theme.font-scale;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                             }
@@ -318,14 +317,14 @@ export component HomeKpiView inherits Rectangle {
                         Text {
                             text: root.nodes-heard;
                             color: Theme.text-primary;
-                            font-size: 18px;
+                            font-size: 17px * Theme.font-scale;
                             font-weight: 700;
                             vertical-alignment: center;
                         }
                         Text {
                             text: root.repeaters-heard + " Rpt";
                             color: Theme.accent;
-                            font-size: 10px;
+                            font-size: 10.5px * Theme.font-scale;
                             font-weight: 600;
                             vertical-alignment: center;
                         }
@@ -335,12 +334,12 @@ export component HomeKpiView inherits Rectangle {
                         Text {
                             text: "Air " + root.airtime-pct + "%";
                             color: Theme.text-secondary;
-                            font-size: 9px;
+                            font-size: 10.5px * Theme.font-scale;
                         }
                         Text {
                             text: root.battery-v;
                             color: Theme.good-green;
-                            font-size: 9px;
+                            font-size: 10.5px * Theme.font-scale;
                             font-weight: 600;
                         }
                     }
@@ -405,7 +404,7 @@ export component HomeKpiView inherits Rectangle {
                 Text {
                     text: "Customize Home KPI Cards";
                     color: Theme.text-primary;
-                    font-size: 11px;
+                    font-size: 12.5px * Theme.font-scale;
                     font-weight: 700;
                     vertical-alignment: center;
                 }
@@ -419,7 +418,7 @@ export component HomeKpiView inherits Rectangle {
                     Text {
                         text: "Done";
                         color: #090e18;
-                        font-size: 9px;
+                        font-size: 12px * Theme.font-scale;
                         font-weight: 700;
                         horizontal-alignment: center;
                         vertical-alignment: center;

@@ -5,10 +5,10 @@ export global Theme {
     // Live-configurable theme state (updated directly from Settings -> Display & Theme)
     in-out property <bool> light-mode: false;
     in-out property <bool> high-contrast: false;
-    in-out property <string> text-size: "Normal"; // Normal, Large, Huge
+    in-out property <string> text-size: "Large"; // Normal, Large, Huge
     out property <float> font-scale:
-        text-size == "Huge"  ? 1.25 :
-        text-size == "Large" ? 1.12 : 1.0;
+        text-size == "Huge"  ? 1.38 :
+        text-size == "Large" ? 1.25 : 1.12;
     in-out property <string> accent-name: "Cyan"; // Cyan, Emerald, Amber, Violet, Coral, Cobalt, Teal
     in-out property <string> bg-mode: "Gradient"; // Gradient, Color, Image, Black
     in-out property <color> bg-solid-color: #0e2140;

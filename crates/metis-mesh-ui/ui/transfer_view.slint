@@ -51,7 +51,7 @@ export component TransferView inherits Rectangle {
                 Text {
                     text: "◀";
                     color: Theme.text-secondary;
-                    font-size: 9.5px;
+                    font-size: 11.5px * Theme.font-scale;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -61,7 +61,7 @@ export component TransferView inherits Rectangle {
                 horizontal-stretch: 1;
                 text: "Transfer";
                 color: Theme.text-primary;
-                font-size: 10.5px * Theme.font-scale;
+                font-size: 12px * Theme.font-scale;
                 font-weight: 700;
                 vertical-alignment: center;
             }
@@ -89,7 +89,7 @@ export component TransferView inherits Rectangle {
                         Text {
                             text: "BLE";
                             color: root.mode == "ble" ? Theme.accent : Theme.text-muted;
-                            font-size: 7.5px;
+                            font-size: 10px * Theme.font-scale;
                             font-weight: 700;
                             horizontal-alignment: center;
                             vertical-alignment: center;
@@ -106,7 +106,7 @@ export component TransferView inherits Rectangle {
                         Text {
                             text: "Wi-Fi Web";
                             color: root.mode == "wifi" ? Theme.accent : Theme.text-muted;
-                            font-size: 7.5px;
+                            font-size: 10px * Theme.font-scale;
                             font-weight: 700;
                             horizontal-alignment: center;
                             vertical-alignment: center;
@@ -136,7 +136,7 @@ export component TransferView inherits Rectangle {
                     Text {
                         text: "⬇ Receive (T-Deck)";
                         color: root.ble-role == "recv" ? Theme.accent : Theme.text-secondary;
-                        font-size: 8px;
+                        font-size: 10.5px * Theme.font-scale;
                         font-weight: 700;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -153,7 +153,7 @@ export component TransferView inherits Rectangle {
                     Text {
                         text: "⬆ Send (T-Deck)";
                         color: root.ble-role == "send" ? Theme.accent : Theme.text-secondary;
-                        font-size: 8px;
+                        font-size: 10.5px * Theme.font-scale;
                         font-weight: 700;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -175,26 +175,26 @@ export component TransferView inherits Rectangle {
 
                     HorizontalLayout {
                         alignment: space-between;
-                        Text { text: "BLE GATT Receiver"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
-                        Text { text: "● Advertising"; color: Theme.good-green; font-size: 7.5px; font-weight: 700; }
+                        Text { text: "BLE GATT Receiver"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
+                        Text { text: "● Advertising"; color: Theme.good-green; font-size: 10px * Theme.font-scale; font-weight: 700; }
                     }
 
                     HorizontalLayout {
                         alignment: space-between;
-                        Text { text: "Device Name"; color: Theme.text-muted; font-size: 7.5px; }
-                        Text { text: root.ble-device-name; color: Theme.text-primary; font-size: 8px; font-weight: 700; }
+                        Text { text: "Device Name"; color: Theme.text-muted; font-size: 10px * Theme.font-scale; }
+                        Text { text: root.ble-device-name; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
                     }
 
                     HorizontalLayout {
                         alignment: space-between;
-                        Text { text: "Pairing PIN"; color: Theme.text-muted; font-size: 7.5px; }
-                        Text { text: root.session-pin; color: Theme.accent; font-size: 9px; font-weight: 800; }
+                        Text { text: "Pairing PIN"; color: Theme.text-muted; font-size: 10px * Theme.font-scale; }
+                        Text { text: root.session-pin; color: Theme.accent; font-size: 11.5px * Theme.font-scale; font-weight: 800; }
                     }
 
                     HorizontalLayout {
                         alignment: space-between;
-                        Text { text: "Save To"; color: Theme.text-muted; font-size: 7.5px; }
-                        Text { text: "/sd/transfers/"; color: Theme.text-secondary; font-size: 7.5px; }
+                        Text { text: "Save To"; color: Theme.text-muted; font-size: 10px * Theme.font-scale; }
+                        Text { text: "/sd/transfers/"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                     }
 
                     HorizontalLayout {
@@ -210,7 +210,7 @@ export component TransferView inherits Rectangle {
                             Text {
                                 text: "Test Receive";
                                 color: Theme.accent;
-                                font-size: 8px;
+                                font-size: 10.5px * Theme.font-scale;
                                 font-weight: 700;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
@@ -227,7 +227,7 @@ export component TransferView inherits Rectangle {
                             Text {
                                 text: "New PIN";
                                 color: Theme.text-secondary;
-                                font-size: 7.5px;
+                                font-size: 10px * Theme.font-scale;
                                 font-weight: 700;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
@@ -263,13 +263,13 @@ export component TransferView inherits Rectangle {
                             HorizontalLayout {
                                 padding-left: 6px; padding-right: 6px;
                                 alignment: space-between;
-                                Text { text: "File: " + root.selected-file; color: Theme.text-primary; font-size: 7.5px; font-weight: 700; vertical-alignment: center; overflow: elide; }
-                                Text { text: "Change"; color: Theme.accent; font-size: 7px; font-weight: 700; vertical-alignment: center; }
+                                Text { text: "File: " + root.selected-file; color: Theme.text-primary; font-size: 10px * Theme.font-scale; font-weight: 700; vertical-alignment: center; overflow: elide; }
+                                Text { text: "Change"; color: Theme.accent; font-size: 10px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                             }
                         }
                     }
 
-                    Text { text: "NEARBY METIS T-DECKS (BLE)"; color: Theme.text-muted; font-size: 6.8px; font-weight: 700; }
+                    Text { text: "NEARBY METIS T-DECKS (BLE)"; color: Theme.text-muted; font-size: 10px * Theme.font-scale; font-weight: 700; }
 
                     // Peer 1
                     Rectangle {
@@ -281,7 +281,7 @@ export component TransferView inherits Rectangle {
                         HorizontalLayout {
                             padding-left: 7px; padding-right: 5px;
                             spacing: 6px;
-                            Text { horizontal-stretch: 1; text: "T-Deck-K6DR  •  -58 dBm"; color: Theme.text-primary; font-size: 7.8px; font-weight: 700; vertical-alignment: center; }
+                            Text { horizontal-stretch: 1; text: "T-Deck-K6DR  •  -58 dBm"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                             Rectangle {
                                 width: 46px; height: 18px; y: 4px;
                                 border-radius: 5px;
@@ -289,7 +289,7 @@ export component TransferView inherits Rectangle {
                                 border-width: 1px;
                                 border-color: Theme.accent;
                                 TouchArea { clicked => { root.ble-send-to("T-Deck-K6DR"); } }
-                                Text { text: "Send"; color: Theme.accent; font-size: 7.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                Text { text: "Send"; color: Theme.accent; font-size: 10px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                         }
                     }
@@ -304,7 +304,7 @@ export component TransferView inherits Rectangle {
                         HorizontalLayout {
                             padding-left: 7px; padding-right: 5px;
                             spacing: 6px;
-                            Text { horizontal-stretch: 1; text: "T-Deck-Trail2  •  -72 dBm"; color: Theme.text-primary; font-size: 7.8px; font-weight: 700; vertical-alignment: center; }
+                            Text { horizontal-stretch: 1; text: "T-Deck-Trail2  •  -72 dBm"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                             Rectangle {
                                 width: 46px; height: 18px; y: 4px;
                                 border-radius: 5px;
@@ -312,7 +312,7 @@ export component TransferView inherits Rectangle {
                                 border-width: 1px;
                                 border-color: Theme.accent;
                                 TouchArea { clicked => { root.ble-send-to("T-Deck-Trail2"); } }
-                                Text { text: "Send"; color: Theme.accent; font-size: 7.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                Text { text: "Send"; color: Theme.accent; font-size: 10px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                         }
                     }
@@ -334,11 +334,11 @@ export component TransferView inherits Rectangle {
 
                 HorizontalLayout {
                     alignment: space-between;
-                    Text { text: "LAN Web Transfer Server"; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; }
+                    Text { text: "LAN Web Transfer Server"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
                     Text {
                         text: root.wifi-server-running ? "● Listening" : "● Stopped";
                         color: root.wifi-server-running ? Theme.good-green : Theme.text-muted;
-                        font-size: 7.5px;
+                        font-size: 10px * Theme.font-scale;
                         font-weight: 700;
                     }
                 }
@@ -346,7 +346,7 @@ export component TransferView inherits Rectangle {
                 Text {
                     text: "Open URL in any phone or PC browser to upload/download files.";
                     color: Theme.text-muted;
-                    font-size: 7px;
+                    font-size: 10px * Theme.font-scale;
                     wrap: word-wrap;
                 }
 
@@ -361,13 +361,13 @@ export component TransferView inherits Rectangle {
                         spacing: 2px;
                         HorizontalLayout {
                             alignment: space-between;
-                            Text { text: "URL"; color: Theme.text-muted; font-size: 7px; }
-                            Text { text: root.wifi-server-running ? root.wifi-url : "Server offline"; color: root.wifi-server-running ? Theme.accent : Theme.text-muted; font-size: 8px; font-weight: 700; }
+                            Text { text: "URL"; color: Theme.text-muted; font-size: 10px * Theme.font-scale; }
+                            Text { text: root.wifi-server-running ? root.wifi-url : "Server offline"; color: root.wifi-server-running ? Theme.accent : Theme.text-muted; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
                         }
                         HorizontalLayout {
                             alignment: space-between;
-                            Text { text: "Session PIN"; color: Theme.text-muted; font-size: 7px; }
-                            Text { text: root.session-pin; color: Theme.mention-gold; font-size: 8.5px; font-weight: 800; }
+                            Text { text: "Session PIN"; color: Theme.text-muted; font-size: 10px * Theme.font-scale; }
+                            Text { text: root.session-pin; color: Theme.mention-gold; font-size: 10.5px * Theme.font-scale; font-weight: 800; }
                         }
                     }
                 }
@@ -385,7 +385,7 @@ export component TransferView inherits Rectangle {
                         Text {
                             text: root.wifi-server-running ? "Stop Web Server" : "Start Web Server";
                             color: root.wifi-server-running ? #f87171 : Theme.accent;
-                            font-size: 8px;
+                            font-size: 10.5px * Theme.font-scale;
                             font-weight: 700;
                             horizontal-alignment: center;
                             vertical-alignment: center;
@@ -403,7 +403,7 @@ export component TransferView inherits Rectangle {
                         Text {
                             text: "Test Upload";
                             color: Theme.good-green;
-                            font-size: 7.5px;
+                            font-size: 10px * Theme.font-scale;
                             font-weight: 700;
                             horizontal-alignment: center;
                             vertical-alignment: center;
@@ -431,14 +431,14 @@ export component TransferView inherits Rectangle {
                         horizontal-stretch: 1;
                         text: root.transfer-active ? (root.transfer-label + " (" + root.transfer-pct + "%)") : "Ready — No active transfer";
                         color: root.transfer-active ? Theme.text-primary : Theme.text-muted;
-                        font-size: 7.5px;
+                        font-size: 10px * Theme.font-scale;
                         font-weight: 700;
                         overflow: elide;
                     }
                     if root.transfer-active : Text {
                         text: root.transfer-speed;
                         color: Theme.good-green;
-                        font-size: 7px;
+                        font-size: 10px * Theme.font-scale;
                         font-weight: 700;
                     }
                     if root.transfer-active : Rectangle {
@@ -447,7 +447,7 @@ export component TransferView inherits Rectangle {
                         border-radius: 4px;
                         background: #3f1d24;
                         TouchArea { clicked => { root.cancel-transfer(); } }
-                        Text { text: "Stop"; color: #f87171; font-size: 6.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "Stop"; color: #f87171; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
 

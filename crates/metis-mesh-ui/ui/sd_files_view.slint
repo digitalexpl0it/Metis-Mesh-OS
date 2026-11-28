@@ -68,7 +68,7 @@ export component SdFilesView inherits Rectangle {
                 Text {
                     text: "◀";
                     color: Theme.text-secondary;
-                    font-size: 10px;
+                    font-size: 12px * Theme.font-scale;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -97,7 +97,7 @@ export component SdFilesView inherits Rectangle {
                 Text {
                     text: "Storage";
                     color: Theme.accent;
-                    font-size: 8px;
+                    font-size: 10.5px * Theme.font-scale;
                     font-weight: 700;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -143,14 +143,14 @@ export component SdFilesView inherits Rectangle {
                             Text {
                                 text: "⚡ " + root.flash-total-label;
                                 color: Theme.text-primary;
-                                font-size: 9.5px;
+                                font-size: 11.5px * Theme.font-scale;
                                 font-weight: 700;
                                 vertical-alignment: center;
                             }
                             Text {
                                 text: "Browse ›";
                                 color: Theme.accent;
-                                font-size: 8.5px;
+                                font-size: 10.5px * Theme.font-scale;
                                 font-weight: 700;
                                 vertical-alignment: center;
                             }
@@ -179,13 +179,13 @@ export component SdFilesView inherits Rectangle {
                             Text {
                                 text: "Used: " + root.flash-used-label + " (" + root.flash-used-pct + "%)";
                                 color: Theme.text-secondary;
-                                font-size: 8px;
+                                font-size: 10.5px * Theme.font-scale;
                                 font-weight: 600;
                             }
                             Text {
                                 text: "Free: " + root.flash-free-label + " (" + (100 - root.flash-used-pct) + "%)";
                                 color: Theme.good-green;
-                                font-size: 8px;
+                                font-size: 10.5px * Theme.font-scale;
                                 font-weight: 700;
                             }
                         }
@@ -220,14 +220,14 @@ export component SdFilesView inherits Rectangle {
                             Text {
                                 text: root.sd-needs-format ? "⚠ Unreadable SD Card" : (root.sd-mounted ? ("💾 " + root.total-label) : "💾 No SD Card");
                                 color: root.sd-needs-format ? #f59e0b : Theme.text-primary;
-                                font-size: 9.5px;
+                                font-size: 11.5px * Theme.font-scale;
                                 font-weight: 700;
                                 vertical-alignment: center;
                             }
                             Text {
                                 text: root.sd-needs-format ? "Format ›" : (root.sd-mounted ? "Browse ›" : "Not Mounted");
                                 color: root.sd-needs-format ? #f59e0b : (root.sd-mounted ? Theme.good-green : Theme.text-muted);
-                                font-size: 8.5px;
+                                font-size: 10.5px * Theme.font-scale;
                                 font-weight: 700;
                                 vertical-alignment: center;
                             }
@@ -260,7 +260,7 @@ export component SdFilesView inherits Rectangle {
                                     ? ("Used: " + root.used-label + " (" + root.used-pct + "%)")
                                     : "Insert FAT32 / exFAT microSD";
                                 color: Theme.text-secondary;
-                                font-size: 8px;
+                                font-size: 10.5px * Theme.font-scale;
                                 font-weight: 600;
                             }
                             Text {
@@ -268,7 +268,7 @@ export component SdFilesView inherits Rectangle {
                                     ? ("Free: " + root.free-label + " (" + (100 - root.used-pct) + "%)")
                                     : "";
                                 color: Theme.good-green;
-                                font-size: 8px;
+                                font-size: 10.5px * Theme.font-scale;
                                 font-weight: 700;
                             }
                         }
@@ -280,7 +280,7 @@ export component SdFilesView inherits Rectangle {
                         ? "QUICK FOLDERS (SD ACTIVE)"
                         : (root.sd-mounted ? "QUICK FOLDERS (FLASH + SD)" : "QUICK FOLDERS (LOCAL FLASH)");
                     color: Theme.text-muted;
-                    font-size: 7.5px;
+                    font-size: 10px * Theme.font-scale;
                     font-weight: 700;
                 }
 
@@ -300,8 +300,8 @@ export component SdFilesView inherits Rectangle {
                         }
                         VerticalLayout {
                             padding: 6px; alignment: center; spacing: 1px;
-                            Text { text: "💬 Metis Data"; color: Theme.text-primary; font-size: 9px; font-weight: 700; overflow: elide; }
-                            Text { text: (root.sd-mounted && root.save-to-sd) ? "/sd/metis" : "/flash/metis"; color: Theme.accent; font-size: 7px; overflow: elide; }
+                            Text { text: "💬 Metis Data"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
+                            Text { text: (root.sd-mounted && root.save-to-sd) ? "/sd/metis" : "/flash/metis"; color: Theme.accent; font-size: 10px * Theme.font-scale; overflow: elide; }
                         }
                     }
                     Rectangle {
@@ -316,8 +316,8 @@ export component SdFilesView inherits Rectangle {
                         }
                         VerticalLayout {
                             padding: 6px; alignment: center; spacing: 1px;
-                            Text { text: "📦 Backups"; color: Theme.text-primary; font-size: 9px; font-weight: 700; overflow: elide; }
-                            Text { text: root.sd-mounted ? "/sd/backups" : "/flash/backups"; color: Theme.accent; font-size: 7px; overflow: elide; }
+                            Text { text: "📦 Backups"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
+                            Text { text: root.sd-mounted ? "/sd/backups" : "/flash/backups"; color: Theme.accent; font-size: 10px * Theme.font-scale; overflow: elide; }
                         }
                     }
                 }
@@ -337,8 +337,8 @@ export component SdFilesView inherits Rectangle {
                         }
                         VerticalLayout {
                             padding: 6px; alignment: center; spacing: 1px;
-                            Text { text: "🗺 Maps"; color: Theme.text-primary; font-size: 9px; font-weight: 700; overflow: elide; }
-                            Text { text: "/sd/maps"; color: Theme.accent; font-size: 7px; overflow: elide; }
+                            Text { text: "🗺 Maps"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
+                            Text { text: "/sd/maps"; color: Theme.accent; font-size: 10px * Theme.font-scale; overflow: elide; }
                         }
                     }
                     Rectangle {
@@ -353,8 +353,8 @@ export component SdFilesView inherits Rectangle {
                         }
                         VerticalLayout {
                             padding: 6px; alignment: center; spacing: 1px;
-                            Text { text: "🖼 Wallpapers"; color: Theme.text-primary; font-size: 9px; font-weight: 700; overflow: elide; }
-                            Text { text: "/sd/wallpapers"; color: Theme.accent; font-size: 7px; overflow: elide; }
+                            Text { text: "🖼 Wallpapers"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
+                            Text { text: "/sd/wallpapers"; color: Theme.accent; font-size: 10px * Theme.font-scale; overflow: elide; }
                         }
                     }
                 }
@@ -369,8 +369,8 @@ export component SdFilesView inherits Rectangle {
                     TouchArea { clicked => { root.format-confirm-open = true; } }
                     HorizontalLayout {
                         padding-left: 8px; padding-right: 8px; alignment: space-between;
-                        Text { text: "Format SD Card (FAT32)"; color: #fca5a5; font-size: 9px; font-weight: 700; vertical-alignment: center; }
-                        Text { text: "Format ›"; color: #ef4444; font-size: 8.5px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: "Format SD Card (FAT32)"; color: #fca5a5; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
+                        Text { text: "Format ›"; color: #ef4444; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                     }
                 }
             }
@@ -399,7 +399,7 @@ export component SdFilesView inherits Rectangle {
                     Text {
                         text: "Empty folder";
                         color: Theme.text-muted;
-                        font-size: 9px;
+                        font-size: 11.5px * Theme.font-scale;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
@@ -442,7 +442,7 @@ export component SdFilesView inherits Rectangle {
                                     Text {
                                         text: entry.name;
                                         color: Theme.text-primary;
-                                        font-size: 9px;
+                                        font-size: 11.5px * Theme.font-scale;
                                         font-weight: 600;
                                         overflow: elide;
                                     }
@@ -451,7 +451,7 @@ export component SdFilesView inherits Rectangle {
                                             ? (entry.item-count + (entry.item-count == 1 ? " item" : " items"))
                                             : entry.size-label;
                                         color: Theme.text-muted;
-                                        font-size: 7px;
+                                        font-size: 10px * Theme.font-scale;
                                     }
                                 }
                             }
@@ -474,7 +474,7 @@ export component SdFilesView inherits Rectangle {
                             Text {
                                 text: "✎";
                                 color: Theme.accent;
-                                font-size: 9.5px;
+                                font-size: 11.5px * Theme.font-scale;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                             }
@@ -498,7 +498,7 @@ export component SdFilesView inherits Rectangle {
                             Text {
                                 text: "✕";
                                 color: #fca5a5;
-                                font-size: 9px;
+                                font-size: 11.5px * Theme.font-scale;
                                 font-weight: 700;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
@@ -532,7 +532,7 @@ export component SdFilesView inherits Rectangle {
                 Text {
                     text: "Rename";
                     color: Theme.text-primary;
-                    font-size: 10.5px;
+                    font-size: 12px * Theme.font-scale;
                     font-weight: 700;
                 }
 
@@ -546,7 +546,7 @@ export component SdFilesView inherits Rectangle {
                         x: 6px; y: 0px; width: parent.width - 12px; height: parent.height;
                         text <=> root.rename-input;
                         color: Theme.text-primary;
-                        font-size: 9.5px;
+                        font-size: 11.5px * Theme.font-scale;
                         vertical-alignment: center;
                         single-line: true;
                     }
@@ -560,7 +560,7 @@ export component SdFilesView inherits Rectangle {
                         background: Theme.card-bg;
                         border-width: 1px; border-color: Theme.card-border;
                         TouchArea { clicked => { root.rename-target-id = -1; } }
-                        Text { text: "Cancel"; color: Theme.text-primary; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "Cancel"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                     }
                     Rectangle {
                         horizontal-stretch: 1; border-radius: 6px;
@@ -573,7 +573,7 @@ export component SdFilesView inherits Rectangle {
                                 root.rename-target-id = -1;
                             }
                         }
-                        Text { text: "Save"; color: #090e18; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "Save"; color: #090e18; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
             }
@@ -602,7 +602,7 @@ export component SdFilesView inherits Rectangle {
                 Text {
                     text: root.delete-target-is-dir ? "Delete Folder?" : "Delete File?";
                     color: #fca5a5;
-                    font-size: 10.5px;
+                    font-size: 12px * Theme.font-scale;
                     font-weight: 700;
                 }
 
@@ -611,7 +611,7 @@ export component SdFilesView inherits Rectangle {
                         ? ("Permanently delete \"" + root.delete-target-name + "\" and all files inside?")
                         : ("Permanently delete \"" + root.delete-target-name + "\"?");
                     color: Theme.text-secondary;
-                    font-size: 8.5px;
+                    font-size: 10.5px * Theme.font-scale;
                     wrap: word-wrap;
                     vertical-stretch: 1;
                 }
@@ -624,7 +624,7 @@ export component SdFilesView inherits Rectangle {
                         background: Theme.card-bg;
                         border-width: 1px; border-color: Theme.card-border;
                         TouchArea { clicked => { root.delete-target-id = -1; } }
-                        Text { text: "Cancel"; color: Theme.text-primary; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "Cancel"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                     }
                     Rectangle {
                         horizontal-stretch: 1; border-radius: 6px;
@@ -636,7 +636,7 @@ export component SdFilesView inherits Rectangle {
                                 root.delete-target-id = -1;
                             }
                         }
-                        Text { text: "Delete"; color: #ffffff; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "Delete"; color: #ffffff; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
             }
@@ -665,7 +665,7 @@ export component SdFilesView inherits Rectangle {
                 Text {
                     text: root.sd-needs-format ? "⚠ Unreadable SD Card" : "⚠ Format SD Card?";
                     color: root.sd-needs-format ? #fcd34d : #fca5a5;
-                    font-size: 10.5px;
+                    font-size: 12px * Theme.font-scale;
                     font-weight: 700;
                 }
 
@@ -674,7 +674,7 @@ export component SdFilesView inherits Rectangle {
                         ? "The inserted microSD card is not readable or uses an unsupported filesystem. Format as FAT32 and mount it for Metis Mesh OS?"
                         : "Formatting as FAT32 will permanently erase all maps, backups, wallpapers, and files on the microSD card, then remount it.";
                     color: Theme.text-secondary;
-                    font-size: 8.5px;
+                    font-size: 10.5px * Theme.font-scale;
                     wrap: word-wrap;
                     vertical-stretch: 1;
                 }
@@ -687,7 +687,7 @@ export component SdFilesView inherits Rectangle {
                         background: Theme.card-bg;
                         border-width: 1px; border-color: Theme.card-border;
                         TouchArea { clicked => { root.format-confirm-open = false; } }
-                        Text { text: "Cancel"; color: Theme.text-primary; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "Cancel"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                     }
                     Rectangle {
                         horizontal-stretch: 1; border-radius: 6px;
@@ -699,7 +699,7 @@ export component SdFilesView inherits Rectangle {
                                 root.format-sd-card();
                             }
                         }
-                        Text { text: "Format & Mount"; color: #ffffff; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "Format & Mount"; color: #ffffff; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
             }

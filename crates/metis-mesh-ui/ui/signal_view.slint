@@ -45,7 +45,7 @@ export component SignalView inherits Rectangle {
                 Text {
                     text: "◀";
                     color: Theme.text-secondary;
-                    font-size: 10px;
+                    font-size: 12px * Theme.font-scale;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -89,7 +89,7 @@ export component SignalView inherits Rectangle {
                 alignment: start;
 
                 // SIGNAL section
-                Text { text: "SIGNAL"; color: Theme.text-muted; font-size: 7.5px; font-weight: 700; }
+                Text { text: "SIGNAL"; color: Theme.text-muted; font-size: 10px * Theme.font-scale; font-weight: 700; }
 
                 HorizontalLayout {
                     height: 44px;
@@ -106,7 +106,7 @@ export component SignalView inherits Rectangle {
                 }
 
                 // TRAFFIC section
-                Text { text: "TRAFFIC"; color: Theme.text-muted; font-size: 7.5px; font-weight: 700; }
+                Text { text: "TRAFFIC"; color: Theme.text-muted; font-size: 10px * Theme.font-scale; font-weight: 700; }
 
                 HorizontalLayout {
                     height: 42px;
@@ -123,7 +123,7 @@ export component SignalView inherits Rectangle {
                 }
 
                 // SIGNAL PROBE section
-                Text { text: "SIGNAL PROBE"; color: Theme.text-muted; font-size: 7.5px; font-weight: 700; }
+                Text { text: "SIGNAL PROBE"; color: Theme.text-muted; font-size: 10px * Theme.font-scale; font-weight: 700; }
 
                 PillToggleCard {
                     height: 42px;
@@ -145,8 +145,8 @@ export component SignalView inherits Rectangle {
                         spacing: 4px;
                         HorizontalLayout {
                             alignment: space-between;
-                            Text { text: "Poll Interval"; color: Theme.text-primary; font-size: 9px; font-weight: 700; vertical-alignment: center; }
-                            Text { text: "Every " + root.poll-interval; color: Theme.accent; font-size: 8px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: "Poll Interval"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
+                            Text { text: "Every " + root.poll-interval; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                         }
                         HorizontalLayout {
                             height: 22px;
@@ -162,7 +162,7 @@ export component SignalView inherits Rectangle {
                                 Text {
                                     text: opt;
                                     color: root.poll-interval == opt ? Theme.accent : Theme.text-secondary;
-                                    font-size: 7.5px;
+                                    font-size: 10px * Theme.font-scale;
                                     font-weight: 700;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
@@ -181,7 +181,7 @@ export component SignalView inherits Rectangle {
                     Text {
                         text: "📡 Probe Now";
                         color: #090e18;
-                        font-size: 9.5px;
+                        font-size: 11.5px * Theme.font-scale;
                         font-weight: 700;
                         horizontal-alignment: center;
                         vertical-alignment: center;

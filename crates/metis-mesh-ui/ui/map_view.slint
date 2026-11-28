@@ -168,7 +168,7 @@ export component MapView inherits Rectangle {
             Text {
                 text: "🏔 SummitR1";
                 color: Theme.text-primary;
-                font-size: 8px;
+                font-size: 10.5px * Theme.font-scale;
                 font-weight: 700;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -188,7 +188,7 @@ export component MapView inherits Rectangle {
             Text {
                 text: "📍 " + root.pin-label;
                 color: Theme.mention-gold;
-                font-size: 8px;
+                font-size: 10.5px * Theme.font-scale;
                 font-weight: 700;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -214,7 +214,7 @@ export component MapView inherits Rectangle {
             Text {
                 text: "◀";
                 color: Theme.text-primary;
-                font-size: 10px;
+                font-size: 12px * Theme.font-scale;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
@@ -229,7 +229,7 @@ export component MapView inherits Rectangle {
             Text {
                 text: root.coords-label;
                 color: Theme.text-secondary;
-                font-size: 9px;
+                font-size: 11.5px * Theme.font-scale;
                 font-weight: 600;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -328,7 +328,7 @@ export component MapView inherits Rectangle {
                     Text {
                         text: "Z" + root.zoom-level;
                         color: Theme.accent;
-                        font-size: 8px;
+                        font-size: 10.5px * Theme.font-scale;
                         font-weight: 700;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -393,7 +393,7 @@ export component MapView inherits Rectangle {
         Text {
             text: root.tile-status;
             color: Theme.text-muted;
-            font-size: 8px;
+            font-size: 10.5px * Theme.font-scale;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
@@ -428,11 +428,11 @@ export component MapView inherits Rectangle {
                 HorizontalLayout {
                     height: 18px;
                     alignment: space-between;
-                    Text { text: "Contacts on Map (" + root.contacts.length + ")"; color: Theme.text-primary; font-size: 10.5px; font-weight: 700; vertical-alignment: center; }
+                    Text { text: "Contacts on Map (" + root.contacts.length + ")"; color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                     Rectangle {
                         width: 20px; height: 16px; border-radius: 4px; background: Theme.bg-mid;
                         TouchArea { clicked => { root.contacts-open = false; } }
-                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 11.5px * Theme.font-scale; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
 
@@ -451,7 +451,7 @@ export component MapView inherits Rectangle {
                         height: parent.height - 4px;
                         text <=> root.map-search-query;
                         color: Theme.text-primary;
-                        font-size: 9.5px;
+                        font-size: 11.5px * Theme.font-scale;
                         vertical-alignment: center;
                         edited => { root.filter-map-contacts(root.map-search-query); }
                     }
@@ -460,7 +460,7 @@ export component MapView inherits Rectangle {
                         x: 6px;
                         text: "Fuzzy search map contacts…";
                         color: Theme.text-muted;
-                        font-size: 9px;
+                        font-size: 11.5px * Theme.font-scale;
                         vertical-alignment: center;
                     }
 
@@ -475,7 +475,7 @@ export component MapView inherits Rectangle {
                                 root.filter-map-contacts("");
                             }
                         }
-                        Text { text: "✕"; color: Theme.text-muted; font-size: 8.5px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "✕"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
 
@@ -517,20 +517,20 @@ export component MapView inherits Rectangle {
                                     Text {
                                         text: c.name + (c.favorite ? " ★" : "");
                                         color: Theme.text-primary;
-                                        font-size: 9.5px;
+                                        font-size: 11.5px * Theme.font-scale;
                                         font-weight: 700;
                                     }
                                     Text {
                                         text: c.kind-label + " • " + c.hops + "h • " + c.rssi + "dBm";
                                         color: Theme.text-secondary;
-                                        font-size: 7.5px;
+                                        font-size: 10px * Theme.font-scale;
                                     }
                                 }
 
                                 Text {
                                     text: "Go ▶";
                                     color: Theme.accent;
-                                    font-size: 8.5px;
+                                    font-size: 10.5px * Theme.font-scale;
                                     font-weight: 700;
                                     vertical-alignment: center;
                                 }
@@ -571,11 +571,11 @@ export component MapView inherits Rectangle {
                 HorizontalLayout {
                     height: 18px;
                     alignment: space-between;
-                    Text { text: "Map Options & SD Tiles"; color: Theme.text-primary; font-size: 10.5px; font-weight: 700; vertical-alignment: center; }
+                    Text { text: "Map Options & SD Tiles"; color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                     Rectangle {
                         width: 20px; height: 16px; border-radius: 4px; background: Theme.bg-mid;
                         TouchArea { clicked => { root.settings-open = false; } }
-                        Text { text: "✕"; color: Theme.text-secondary; font-size: 9px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "✕"; color: Theme.text-secondary; font-size: 11.5px * Theme.font-scale; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
 
@@ -599,12 +599,12 @@ export component MapView inherits Rectangle {
                                 Text {
                                     text: root.wifi-on ? "Wi-Fi ON • Ready for SD tiles" : "Wi-Fi OFF • Needed to download";
                                     color: root.wifi-on ? Theme.good-green : Theme.mention-gold;
-                                    font-size: 8px; font-weight: 700; vertical-alignment: center;
+                                    font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center;
                                 }
                                 if !root.wifi-on : Rectangle {
                                     width: 48px; height: 16px; y: 4px; border-radius: 4px; background: Theme.accent;
                                     TouchArea { clicked => { root.enable-wifi(); } }
-                                    Text { text: "Turn On"; color: #090e18; font-size: 7.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                    Text { text: "Turn On"; color: #090e18; font-size: 10px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                                 }
                             }
                         }
@@ -623,7 +623,7 @@ export component MapView inherits Rectangle {
                             Text {
                                 text: root.wifi-on ? ("Save Z" + root.zoom-level + " Tiles to SD Card (.pack)") : "Enable Wi-Fi to Save SD Tiles";
                                 color: root.wifi-on ? #090e18 : Theme.text-muted;
-                                font-size: 8.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center;
+                                font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center;
                             }
                         }
 
@@ -633,7 +633,7 @@ export component MapView inherits Rectangle {
                             TouchArea { clicked => { root.zoom-local-no-zoom = !root.zoom-local-no-zoom; } }
                             HorizontalLayout {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
-                                Text { text: "Zoom: Map Local (No Zooming)"; color: Theme.text-primary; font-size: 8.5px; vertical-alignment: center; }
+                                Text { text: "Zoom: Map Local (No Zooming)"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; vertical-alignment: center; }
                                 VerticalLayout { alignment: center; ToggleSwitch { checked: root.zoom-local-no-zoom; active-color: Theme.accent; } }
                             }
                         }
@@ -644,7 +644,7 @@ export component MapView inherits Rectangle {
                             TouchArea { clicked => { root.night-mode = !root.night-mode; root.refresh-tiles(); } }
                             HorizontalLayout {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
-                                Text { text: "Night Mode (Invert)"; color: Theme.text-primary; font-size: 8.5px; vertical-alignment: center; }
+                                Text { text: "Night Mode (Invert)"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; vertical-alignment: center; }
                                 VerticalLayout { alignment: center; ToggleSwitch { checked: root.night-mode; } }
                             }
                         }
@@ -655,7 +655,7 @@ export component MapView inherits Rectangle {
                             TouchArea { clicked => { root.topo-map = !root.topo-map; root.refresh-tiles(); } }
                             HorizontalLayout {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
-                                Text { text: "Topographic Map"; color: Theme.text-primary; font-size: 8.5px; vertical-alignment: center; }
+                                Text { text: "Topographic Map"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; vertical-alignment: center; }
                                 VerticalLayout { alignment: center; ToggleSwitch { checked: root.topo-map; } }
                             }
                         }
@@ -666,20 +666,20 @@ export component MapView inherits Rectangle {
                             TouchArea { clicked => { root.show-zoom-buttons = !root.show-zoom-buttons; } }
                             HorizontalLayout {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
-                                Text { text: "Zoom +/- Buttons"; color: Theme.text-primary; font-size: 8.5px; vertical-alignment: center; }
+                                Text { text: "Zoom +/- Buttons"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; vertical-alignment: center; }
                                 VerticalLayout { alignment: center; ToggleSwitch { checked: root.show-zoom-buttons; } }
                             }
                         }
 
                         // 5. Show on Map Section
-                        Text { text: "Show on Map"; color: Theme.accent; font-size: 8px; font-weight: 700; }
+                        Text { text: "Show on Map"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
 
                         Rectangle {
                             height: 22px; border-radius: 5px; background: Theme.bg-mid;
                             TouchArea { clicked => { root.show-coordinates = !root.show-coordinates; } }
                             HorizontalLayout {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
-                                Text { text: "Show Coordinates"; color: Theme.text-primary; font-size: 8.5px; vertical-alignment: center; }
+                                Text { text: "Show Coordinates"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; vertical-alignment: center; }
                                 VerticalLayout { alignment: center; ToggleSwitch { checked: root.show-coordinates; } }
                             }
                         }
@@ -689,7 +689,7 @@ export component MapView inherits Rectangle {
                             TouchArea { clicked => { root.show-contacts = !root.show-contacts; } }
                             HorizontalLayout {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
-                                Text { text: "Show Contacts"; color: Theme.text-primary; font-size: 8.5px; vertical-alignment: center; }
+                                Text { text: "Show Contacts"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; vertical-alignment: center; }
                                 VerticalLayout { alignment: center; ToggleSwitch { checked: root.show-contacts; } }
                             }
                         }
@@ -699,7 +699,7 @@ export component MapView inherits Rectangle {
                             TouchArea { clicked => { root.show-favorites = !root.show-favorites; } }
                             HorizontalLayout {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
-                                Text { text: "Show Favorites"; color: Theme.text-primary; font-size: 8.5px; vertical-alignment: center; }
+                                Text { text: "Show Favorites"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; vertical-alignment: center; }
                                 VerticalLayout { alignment: center; ToggleSwitch { checked: root.show-favorites; active-color: Theme.mention-gold; } }
                             }
                         }
@@ -709,7 +709,7 @@ export component MapView inherits Rectangle {
                             TouchArea { clicked => { root.show-direct-only = !root.show-direct-only; } }
                             HorizontalLayout {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
-                                Text { text: "Show Direct Only (0-Hop)"; color: Theme.text-primary; font-size: 8.5px; vertical-alignment: center; }
+                                Text { text: "Show Direct Only (0-Hop)"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; vertical-alignment: center; }
                                 VerticalLayout { alignment: center; ToggleSwitch { checked: root.show-direct-only; active-color: Theme.accent; } }
                             }
                         }
@@ -719,7 +719,7 @@ export component MapView inherits Rectangle {
                             TouchArea { clicked => { root.show-link-lines = !root.show-link-lines; } }
                             HorizontalLayout {
                                 padding-left: 8px; padding-right: 8px; alignment: space-between;
-                                Text { text: "Show Link Lines"; color: Theme.text-primary; font-size: 8.5px; vertical-alignment: center; }
+                                Text { text: "Show Link Lines"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; vertical-alignment: center; }
                                 VerticalLayout { alignment: center; ToggleSwitch { checked: root.show-link-lines; } }
                             }
                         }
@@ -733,7 +733,7 @@ export component MapView inherits Rectangle {
                                     root.settings-open = false;
                                 }
                             }
-                            Text { text: "↻ Reload Tiles in View"; color: Theme.accent; font-size: 8.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            Text { text: "↻ Reload Tiles in View"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                         }
                     }
                 }

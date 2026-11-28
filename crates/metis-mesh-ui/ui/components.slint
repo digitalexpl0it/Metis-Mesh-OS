@@ -56,6 +56,58 @@ export component ToggleSwitch inherits Rectangle {
     }
 }
 
+export component MarqueeText inherits Rectangle {
+    in property <string> text;
+    in property <color> text-color: Theme.text-secondary;
+    in property <length> font-size: 10px * Theme.font-scale;
+    in property <int> font-weight: 400;
+
+    clip: true;
+    height: lbl.preferred-height;
+
+    private property <length> overflow-px: max(0px, lbl.preferred-width - root.width);
+    private property <length> scroll-x: 0px;
+    private property <int> phase: 0; // 0 = pause start, 1 = scroll left, 2 = pause end
+    private property <int> ticks: 0;
+
+    Timer {
+        interval: 60ms;
+        running: root.overflow-px > 2px;
+        triggered => {
+            if (root.phase == 0) {
+                root.ticks += 1;
+                if (root.ticks >= 28) {
+                    root.ticks = 0;
+                    root.phase = 1;
+                }
+            } else if (root.phase == 1) {
+                root.scroll-x -= 1.5px;
+                if (root.scroll-x <= -root.overflow-px) {
+                    root.scroll-x = -root.overflow-px;
+                    root.ticks = 0;
+                    root.phase = 2;
+                }
+            } else {
+                root.ticks += 1;
+                if (root.ticks >= 24) {
+                    root.scroll-x = 0px;
+                    root.ticks = 0;
+                    root.phase = 0;
+                }
+            }
+        }
+    }
+
+    lbl := Text {
+        x: root.overflow-px > 2px ? root.scroll-x : 0px;
+        y: 0px;
+        text: root.text;
+        color: root.text-color;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+    }
+}
+
 export component PillToggleCard inherits Rectangle {
     in property <string> title;
     in property <string> subtitle: "";
@@ -65,7 +117,7 @@ export component PillToggleCard inherits Rectangle {
     in property <color> pill-on-color: Theme.good-green;
     callback toggled();
 
-    height: 42px;
+    height: 52px;
     border-radius: 7px;
     background: root.checked ? Theme.accent-soft : Theme.card-bg;
     border-width: 1px;
@@ -74,16 +126,16 @@ export component PillToggleCard inherits Rectangle {
     TouchArea { clicked => { root.toggled(); } }
 
     Rectangle {
-        x: parent.width - 30px;
+        x: parent.width - 35px;
         y: 5px;
-        width: 25px;
-        height: 13px;
-        border-radius: 6.5px;
+        width: 30px;
+        height: 16px;
+        border-radius: 8px;
         background: root.checked ? root.pill-on-color : #24324a;
         Text {
             text: root.checked ? root.on-text : root.off-text;
             color: root.checked ? #051610 : Theme.text-muted;
-            font-size: 6.5px;
+            font-size: 9.5px * Theme.font-scale;
             font-weight: 700;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -92,12 +144,13 @@ export component PillToggleCard inherits Rectangle {
 
     VerticalLayout {
         padding-left: 8px;
-        padding-right: 34px;
+        padding-right: 38px;
         padding-top: 5px;
         padding-bottom: 5px;
-        alignment: end;
-        Text { text: root.title; color: Theme.text-primary; font-size: 8.5px; font-weight: 700; overflow: elide; }
-        if root.subtitle != "" : Text { text: root.subtitle; color: Theme.text-muted; font-size: 6.8px; overflow: elide; }
+        alignment: center;
+        spacing: 2px;
+        Text { text: root.title; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
+        if root.subtitle != "" : MarqueeText { text: root.subtitle; text-color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
     }
 }
 
@@ -152,7 +205,7 @@ export component ToastOverlay inherits Rectangle {
         if root.message != "" : Text {
             text: root.message;
             color: Theme.text-primary;
-            font-size: 9.5px;
+            font-size: 11.5px * Theme.font-scale;
             wrap: word-wrap;
         }
     }
@@ -183,7 +236,7 @@ export component StatTile inherits Rectangle {
         Text {
             text: root.label;
             color: Theme.text-muted;
-            font-size: 7px;
+            font-size: 10px * Theme.font-scale;
             horizontal-alignment: center;
             overflow: elide;
         }
@@ -228,14 +281,14 @@ export component FillSliderCard inherits Rectangle {
         Text {
             text: root.label;
             color: Theme.text-primary;
-            font-size: 9.5px;
+            font-size: 11.5px * Theme.font-scale;
             font-weight: 700;
             vertical-alignment: center;
         }
         Text {
             text: root.value-text;
             color: Theme.accent;
-            font-size: 9px;
+            font-size: 11.5px * Theme.font-scale;
             font-weight: 700;
             vertical-alignment: center;
         }
@@ -323,7 +376,7 @@ export component QuickToggleTile inherits Rectangle {
     in property <bool> active: false;
     callback toggled();
 
-    height: 44px;
+    height: 50px;
     border-radius: 8px;
     background: active ? Theme.accent.transparentize(0.62) : Theme.card-bg;
     border-width: 1px;
@@ -335,16 +388,16 @@ export component QuickToggleTile inherits Rectangle {
 
     // Optional top-right status pill badge (e.g. OFF / ON / AUTO for KB Light)
     if root.sublabel != "" : Rectangle {
-        x: parent.width - 32px;
+        x: parent.width - 38px;
         y: 4px;
-        width: 28px;
-        height: 12px;
-        border-radius: 6px;
+        width: 34px;
+        height: 15px;
+        border-radius: 7.5px;
         background: root.active ? Theme.accent : #1e293b;
         Text {
             text: root.sublabel;
             color: root.active ? #090e18 : Theme.text-secondary;
-            font-size: 7px;
+            font-size: 10px * Theme.font-scale;
             font-weight: 800;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -359,13 +412,13 @@ export component QuickToggleTile inherits Rectangle {
         Text {
             text: root.glyph;
             color: root.active ? Theme.accent : Theme.text-secondary;
-            font-size: 13px;
+            font-size: 15px;
             horizontal-alignment: center;
         }
         Text {
             text: root.label;
             color: root.active ? Theme.text-primary : Theme.text-secondary;
-            font-size: 9px;
+            font-size: 11.5px * Theme.font-scale;
             font-weight: 600;
             horizontal-alignment: center;
         }
