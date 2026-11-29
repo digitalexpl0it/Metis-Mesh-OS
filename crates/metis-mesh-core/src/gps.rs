@@ -168,7 +168,9 @@ impl NmeaParser {
         let date_s = f.next().unwrap_or("");
 
         if let Some(unix) = parse_nmea_utc_date(utc_s, date_s) {
-            self.fix.utc_unix_secs = Some(unix);
+            if unix >= 1_700_000_000 {
+                self.fix.utc_unix_secs = Some(unix);
+            }
         }
 
         if status == "A" {
@@ -247,40 +249,71 @@ fn parse_nmea_utc_date(utc: &str, date: &str) -> Option<u32> {
 }
 
 /// Extracts a UTC offset in seconds from a timezone label such as
-/// `"America/Los_Angeles (UTC-8)"`, `"UTC+5:30"`, or `"UTC+0"`.
+/// `"America/Los_Angeles (UTC-8)"`, `"UTC+5:30"`, `"America/Los_Angeles"`, or `"PST"`.
 pub fn parse_tz_offset_secs(tz: &str) -> i32 {
-    let Some(idx) = tz.find("UTC") else {
-        return 0;
-    };
-    let rest = tz[idx + 3..].trim_start();
-    let (sign, rest) = match rest.as_bytes().first() {
-        Some(b'+') => (1i32, &rest[1..]),
-        Some(b'-') => (-1i32, &rest[1..]),
-        _ => return 0,
-    };
-    let mut hours: i32 = 0;
-    let mut mins: i32 = 0;
-    let mut bytes = rest.as_bytes().iter().peekable();
-    while let Some(&&b) = bytes.peek() {
-        if b.is_ascii_digit() {
-            hours = hours * 10 + i32::from(b - b'0');
-            bytes.next();
-        } else {
-            break;
-        }
-    }
-    if bytes.peek() == Some(&&b':') {
-        bytes.next();
-        while let Some(&&b) = bytes.peek() {
-            if b.is_ascii_digit() {
-                mins = mins * 10 + i32::from(b - b'0');
-                bytes.next();
-            } else {
-                break;
+    if let Some(idx) = tz.find("UTC") {
+        let rest = tz[idx + 3..].trim_start();
+        if let Some((sign, rest)) = match rest.as_bytes().first() {
+            Some(b'+') => Some((1i32, &rest[1..])),
+            Some(b'-') => Some((-1i32, &rest[1..])),
+            _ => None,
+        } {
+            let mut hours: i32 = 0;
+            let mut mins: i32 = 0;
+            let mut bytes = rest.as_bytes().iter().peekable();
+            while let Some(&&b) = bytes.peek() {
+                if b.is_ascii_digit() {
+                    hours = hours * 10 + i32::from(b - b'0');
+                    bytes.next();
+                } else {
+                    break;
+                }
             }
+            if bytes.peek() == Some(&&b':') {
+                bytes.next();
+                while let Some(&&b) = bytes.peek() {
+                    if b.is_ascii_digit() {
+                        mins = mins * 10 + i32::from(b - b'0');
+                        bytes.next();
+                    } else {
+                        break;
+                    }
+                }
+            }
+            return sign * (hours.clamp(0, 14) * 3600 + mins.clamp(0, 59) * 60);
         }
     }
-    sign * (hours.clamp(0, 14) * 3600 + mins.clamp(0, 59) * 60)
+    // Fallback for IANA / short labels without an explicit `UTC±H` suffix.
+    let low = tz.to_ascii_lowercase();
+    if low.contains("los_angeles") || low.contains("pacific") || low == "pst" {
+        -8 * 3600
+    } else if low == "pdt" || low.contains("denver") || low.contains("mountain") || low == "mst" {
+        -7 * 3600
+    } else if low.contains("chicago") || low.contains("central") || low == "cst" {
+        -6 * 3600
+    } else if low.contains("new_york") || low.contains("eastern") || low == "est" {
+        -5 * 3600
+    } else if low.contains("anchorage") {
+        -9 * 3600
+    } else if low.contains("honolulu") {
+        -10 * 3600
+    } else if low.contains("berlin") || low.contains("paris") {
+        3600
+    } else if low.contains("athens") {
+        2 * 3600
+    } else if low.contains("dubai") {
+        4 * 3600
+    } else if low.contains("kolkata") {
+        5 * 3600 + 30 * 60
+    } else if low.contains("tokyo") {
+        9 * 3600
+    } else if low.contains("sydney") {
+        10 * 3600
+    } else if low.contains("auckland") {
+        12 * 3600
+    } else {
+        0
+    }
 }
 
 /// Converts Unix epoch seconds + timezone offset (seconds) into `(year, month, day, hour, minute)`.
@@ -353,6 +386,31 @@ mod tests {
         assert_eq!(format_time_hm(unix, tz, false), "11:57 AM");
         assert_eq!(format_time_hm(unix, tz, true), "11:57");
         assert_eq!(format_date_long(unix, tz), "Nov 28, 2026");
+    }
+
+    #[test]
+    fn every_settings_timezone_label_maps_to_its_offset() {
+        // Must match the picker list in settings_view.slint (tz-list).
+        let cases: &[(&str, i32)] = &[
+            ("America/Los_Angeles (UTC-8)", -8 * 3600),
+            ("America/Denver (UTC-7)", -7 * 3600),
+            ("America/Chicago (UTC-6)", -6 * 3600),
+            ("America/New_York (UTC-5)", -5 * 3600),
+            ("America/Anchorage (UTC-9)", -9 * 3600),
+            ("Pacific/Honolulu (UTC-10)", -10 * 3600),
+            ("UTC / GMT (UTC+0)", 0),
+            ("Europe/London (UTC+0)", 0),
+            ("Europe/Berlin (UTC+1)", 3600),
+            ("Europe/Athens (UTC+2)", 2 * 3600),
+            ("Asia/Dubai (UTC+4)", 4 * 3600),
+            ("Asia/Kolkata (UTC+5:30)", 5 * 3600 + 30 * 60),
+            ("Asia/Tokyo (UTC+9)", 9 * 3600),
+            ("Australia/Sydney (UTC+10)", 10 * 3600),
+            ("Pacific/Auckland (UTC+12)", 12 * 3600),
+        ];
+        for (label, expected) in cases {
+            assert_eq!(parse_tz_offset_secs(label), *expected, "label {label}");
+        }
     }
 
     #[test]

@@ -28,6 +28,8 @@ const PI: f32 = core::f32::consts::PI;
 pub enum Cue {
     /// A Q10 key press, when the keyboard click is enabled.
     KeyClick,
+    /// A channel message arrived (e.g. `#Public`).
+    ChannelMessage,
     /// A direct message arrived.
     DirectMessage,
     /// Someone mentioned this node (`@name`).
@@ -67,15 +69,16 @@ impl AudioPrefs {
         }
     }
 
-    /// Whether `cue` may play now. DND and zero volume override everything.
+    /// Whether `cue` may play now. DND (Mute All) and zero volume override everything.
     pub fn allows(&self, cue: Cue) -> bool {
         if self.dnd || self.volume == 0 {
             return false;
         }
         match cue {
             Cue::KeyClick => self.key_click,
-            Cue::DirectMessage => self.chime && self.sound_dm,
-            Cue::Mention => self.chime && self.sound_mention,
+            Cue::ChannelMessage => self.chime,
+            Cue::DirectMessage => self.sound_dm,
+            Cue::Mention => self.sound_mention,
         }
     }
 }
@@ -100,6 +103,11 @@ impl Step {
 fn pattern(cue: Cue) -> &'static [Step] {
     match cue {
         Cue::KeyClick => &[Step::Tone { hz: 2600, ms: 12 }],
+        Cue::ChannelMessage => &[
+            Step::Tone { hz: 784, ms: 55 },
+            Step::Rest { ms: 25 },
+            Step::Tone { hz: 1046, ms: 85 },
+        ],
         Cue::DirectMessage => &[
             Step::Tone { hz: 880, ms: 70 },
             Step::Rest { ms: 30 },
@@ -273,7 +281,7 @@ mod tests {
     fn dnd_silences_every_cue() {
         let mut p = prefs();
         p.dnd = true;
-        for cue in [Cue::KeyClick, Cue::DirectMessage, Cue::Mention] {
+        for cue in [Cue::KeyClick, Cue::ChannelMessage, Cue::DirectMessage, Cue::Mention] {
             assert!(!p.allows(cue), "{cue:?} should be silent in DND");
         }
     }
@@ -282,6 +290,7 @@ mod tests {
     fn zero_volume_silences_every_cue() {
         let mut p = prefs();
         p.volume = 0;
+        assert!(!p.allows(Cue::ChannelMessage));
         assert!(!p.allows(Cue::DirectMessage));
         assert!(!p.allows(Cue::KeyClick));
     }
@@ -291,11 +300,19 @@ mod tests {
         let mut p = prefs();
         p.key_click = false;
         assert!(!p.allows(Cue::KeyClick));
+        assert!(p.allows(Cue::ChannelMessage));
         assert!(p.allows(Cue::DirectMessage));
+
+        let mut p = prefs();
+        p.chime = false;
+        assert!(!p.allows(Cue::ChannelMessage));
+        assert!(p.allows(Cue::DirectMessage));
+        assert!(p.allows(Cue::Mention));
 
         let mut p = prefs();
         p.sound_dm = false;
         assert!(!p.allows(Cue::DirectMessage));
+        assert!(p.allows(Cue::ChannelMessage));
         assert!(p.allows(Cue::Mention));
 
         let mut p = prefs();
@@ -305,12 +322,13 @@ mod tests {
     }
 
     #[test]
-    fn master_chime_switch_gates_dm_and_mention_but_not_key_click() {
+    fn channel_chime_toggle_does_not_silence_key_click_or_dm() {
         let mut p = prefs();
         p.key_click = true;
         p.chime = false;
-        assert!(!p.allows(Cue::DirectMessage));
-        assert!(!p.allows(Cue::Mention));
+        assert!(!p.allows(Cue::ChannelMessage));
+        assert!(p.allows(Cue::DirectMessage));
+        assert!(p.allows(Cue::Mention));
         assert!(p.allows(Cue::KeyClick));
     }
 

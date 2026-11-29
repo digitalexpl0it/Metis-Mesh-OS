@@ -1,5 +1,6 @@
 import { Theme } from "theme.slint";
 import { MarqueeText } from "components.slint";
+import { PktGraphPoint } from "types.slint";
 
 component BatteryGlyph inherits Rectangle {
     in property <int> pct: 84;
@@ -117,22 +118,17 @@ export component LockScreen inherits Rectangle {
     in property <int> unread-dms: 2;
     in property <int> unread-mentions: 1;
 
-    // Latest incoming RX toast card (Channel or DM)
-    in property <string> latest-rx-source: "#Public";
-    in property <string> latest-rx-sender: "PineRidge";
-    in property <string> latest-rx-body: "Signal is +9dB here!";
-    in property <int> latest-rx-count: 3;
+    // Latest incoming RX toast card (Channel or DM) — hidden when no unread messages
+    in property <string> latest-rx-source: "";
+    in property <string> latest-rx-sender: "";
+    in property <string> latest-rx-body: "";
+    in property <int> latest-rx-count: 0;
     in property <bool> latest-rx-is-dm: false;
 
-    // Packets Heard 7-day timeline (daily counts, index 6 = today)
-    in property <int> packets-heard: 202;
-    in property <int> day0-pct: 28;
-    in property <int> day1-pct: 52;
-    in property <int> day2-pct: 38;
-    in property <int> day3-pct: 74;
-    in property <int> day4-pct: 61;
-    in property <int> day5-pct: 86;
-    in property <int> day6-pct: 92;
+    // Packets Heard 24h timeline (only hours with >0 packets are plotted)
+    in property <int> packets-heard: 0;
+    in property <string> pkt-line-path: "";
+    in property <[PktGraphPoint]> pkt-points;
 
     // 3-second Trackball Hold-to-Unlock overlay state
     in property <bool> unlock-holding: false;
@@ -280,8 +276,8 @@ export component LockScreen inherits Rectangle {
         vertical-alignment: center;
     }
 
-    // Latest Incoming RX Toast Card (Channel or DM + unread count)
-    if root.latest-rx-source != "" : Rectangle {
+    // Latest Incoming RX Toast Card (Channel or DM + unread count; hidden when none unread)
+    if root.latest-rx-source != "" && root.latest-rx-count > 0 : Rectangle {
         x: 62px;
         y: 94px;
         width: 244px;
@@ -357,7 +353,7 @@ export component LockScreen inherits Rectangle {
         }
     }
 
-    // Borderless Compact 7-Day Packets Heard Timeline Line Graph
+    // Borderless Compact 24h Packets Heard Line Graph (omits empty hours)
     Rectangle {
         x: 62px;
         y: 158px;
@@ -365,7 +361,7 @@ export component LockScreen inherits Rectangle {
         height: 54px;
         background: transparent;
 
-        // Upper-left label: "Packets heard (202)"
+        // Upper-left label: "Packets heard (N)"
         Text {
             x: 0px;
             y: 0px;
@@ -378,20 +374,20 @@ export component LockScreen inherits Rectangle {
             vertical-alignment: center;
         }
 
-        // Upper-right subtle "7d" indicator
+        // Upper-right subtle "Today" indicator
         Text {
-            x: 200px;
+            x: 194px;
             y: 0px;
-            width: 44px;
+            width: 50px;
             height: 14px;
-            text: "7-day";
+            text: "Today";
             color: Theme.text-muted;
             font-size: 11.5px * Theme.font-scale;
             horizontal-alignment: right;
             vertical-alignment: center;
         }
 
-        // Crisp 7-day polyline graph (explicit width/height for software renderer)
+        // Crisp polyline graph across active hours only (explicit width/height for software renderer)
         Rectangle {
             x: 0px;
             y: 15px;
@@ -408,43 +404,64 @@ export component LockScreen inherits Rectangle {
                 background: #25365488;
             }
 
-            // Connected line graph across 7 days (x: 8, 46, 84, 122, 160, 198, 236)
-            Path {
+            if root.pkt-points.length == 0 : Text {
+                x: 0px;
+                y: 4px;
                 width: 244px;
-                height: 28px;
-                viewbox-width: 244;
-                viewbox-height: 28;
-                stroke: Theme.accent;
-                stroke-width: 1.75px;
-
-                MoveTo { x: 8;   y: 26 - (root.day0-pct * 0.24); }
-                LineTo { x: 46;  y: 26 - (root.day1-pct * 0.24); }
-                LineTo { x: 84;  y: 26 - (root.day2-pct * 0.24); }
-                LineTo { x: 122; y: 26 - (root.day3-pct * 0.24); }
-                LineTo { x: 160; y: 26 - (root.day4-pct * 0.24); }
-                LineTo { x: 198; y: 26 - (root.day5-pct * 0.24); }
-                LineTo { x: 236; y: 26 - (root.day6-pct * 0.24); }
+                height: 20px;
+                text: "Waiting for packets...";
+                color: Theme.text-muted;
+                font-size: 10.5px * Theme.font-scale;
+                horizontal-alignment: center;
+                vertical-alignment: center;
             }
 
-            // Data point dots
-            Rectangle { x: 6px;   y: (26 - root.day0-pct * 0.24) * 1px - 2px; width: 4px; height: 4px; border-radius: 2px; background: Theme.accent; }
-            Rectangle { x: 44px;  y: (26 - root.day1-pct * 0.24) * 1px - 2px; width: 4px; height: 4px; border-radius: 2px; background: Theme.accent; }
-            Rectangle { x: 82px;  y: (26 - root.day2-pct * 0.24) * 1px - 2px; width: 4px; height: 4px; border-radius: 2px; background: Theme.accent; }
-            Rectangle { x: 120px; y: (26 - root.day3-pct * 0.24) * 1px - 2px; width: 4px; height: 4px; border-radius: 2px; background: Theme.accent; }
-            Rectangle { x: 158px; y: (26 - root.day4-pct * 0.24) * 1px - 2px; width: 4px; height: 4px; border-radius: 2px; background: Theme.accent; }
-            Rectangle { x: 196px; y: (26 - root.day5-pct * 0.24) * 1px - 2px; width: 4px; height: 4px; border-radius: 2px; background: Theme.accent; }
-            // Today's dot highlighted
-            Rectangle { x: 233px; y: (26 - root.day6-pct * 0.24) * 1px - 3px; width: 6px; height: 6px; border-radius: 3px; background: Theme.good-green; border-width: 1px; border-color: Theme.bg-deep; }
+            // Connected line graph across active hours
+            if root.pkt-line-path != "" : Path {
+                width: 244px;
+                height: 28px;
+                viewbox-x: 0;
+                viewbox-y: 0;
+                viewbox-width: 244;
+                viewbox-height: 28;
+                commands: root.pkt-line-path;
+                stroke: Theme.accent;
+                stroke-width: 1.75px;
+                fill: transparent;
+            }
+
+            // Dynamic data point dots (latest active hour highlighted in green)
+            for pt in root.pkt-points : Rectangle {
+                x: pt.x-px * 1px - (pt.is-latest ? 3px : 2px);
+                y: pt.y-px * 1px - (pt.is-latest ? 3px : 2px);
+                width: pt.is-latest ? 6px : 4px;
+                height: pt.is-latest ? 6px : 4px;
+                border-radius: pt.is-latest ? 3px : 2px;
+                background: pt.is-latest ? Theme.good-green : Theme.accent;
+                border-width: pt.is-latest ? 1px : 0px;
+                border-color: Theme.bg-deep;
+            }
         }
 
-        // Day labels along timeline bottom
-        Text { x: 0px;   y: 44px; width: 18px; text: "W"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; horizontal-alignment: center; }
-        Text { x: 37px;  y: 44px; width: 18px; text: "T"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; horizontal-alignment: center; }
-        Text { x: 75px;  y: 44px; width: 18px; text: "F"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; horizontal-alignment: center; }
-        Text { x: 113px; y: 44px; width: 18px; text: "S"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; horizontal-alignment: center; }
-        Text { x: 151px; y: 44px; width: 18px; text: "S"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; horizontal-alignment: center; }
-        Text { x: 189px; y: 44px; width: 18px; text: "M"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; horizontal-alignment: center; }
-        Text { x: 222px; y: 44px; width: 24px; text: "Now"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; }
+        // Dynamic hour labels only for hours with data
+        for pt in root.pkt-points : Rectangle {
+            x: 0px;
+            y: 44px;
+            width: 244px;
+            height: 12px;
+            background: transparent;
+            if pt.label != "" : Text {
+                x: max(0px, min(218px, pt.x-px * 1px - 13px));
+                y: 0px;
+                width: 26px;
+                height: 12px;
+                text: pt.label;
+                color: pt.is-latest ? Theme.text-secondary : Theme.text-muted;
+                font-size: 10px * Theme.font-scale;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
     }
 
     // Bottom swipe-up hint (scrolls smoothly if text size exceeds width)

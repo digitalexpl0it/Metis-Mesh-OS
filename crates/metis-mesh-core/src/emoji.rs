@@ -75,6 +75,66 @@ pub struct EmojiSplit {
     pub codes: Vec<String>,
 }
 
+/// Maps typographic punctuation from iOS/Android keyboards (curly quotes, em-dashes, NBSP)
+/// to ASCII equivalents so Slint's embedded bitmap font renders `I’m` as `I'm`, never `I  m`.
+fn push_normalized_char(buf: &mut String, ch: char) {
+    match ch {
+        '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' | '\u{2032}' => buf.push('\''),
+        '\u{201C}' | '\u{201D}' | '\u{201E}' | '\u{2033}' => buf.push('"'),
+        '\u{2013}' | '\u{2014}' | '\u{2212}' => buf.push('-'),
+        '\u{2026}' => buf.push_str("..."),
+        '\u{00A0}' => buf.push(' '),
+        other => buf.push(other),
+    }
+}
+
+/// One inline run in an emoji-capable text field: either plain text (preserving exact spaces)
+/// or an emoji lookup key (`Unicode scalar` or WADAMESH flag-pair key).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EmojiRun {
+    Text(String),
+    Emoji(u32),
+}
+
+/// Splits `input` into ordered inline [`EmojiRun`]s preserving exact character and space
+/// positions, e.g. `"hello 👋 how are you ❤️"` → `[Text("hello "), Emoji(0x1F44B), Text(" how are you "), Emoji(0x2764)]`.
+pub fn split_emoji_runs(input: &str) -> Vec<EmojiRun> {
+    let mut runs: Vec<EmojiRun> = Vec::new();
+    let mut buf = String::new();
+    let mut chars = input.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        let cp = ch as u32;
+        if is_emoji_modifier(cp) {
+            continue;
+        }
+        if (crate::emoji_pack::RI_FIRST..=crate::emoji_pack::RI_LAST).contains(&cp) {
+            if let Some(&next_ch) = chars.peek() {
+                if let Some(fk) = crate::emoji_pack::flag_pair_key(cp, next_ch as u32) {
+                    chars.next();
+                    if !buf.is_empty() {
+                        runs.push(EmojiRun::Text(core::mem::take(&mut buf)));
+                    }
+                    runs.push(EmojiRun::Emoji(fk));
+                    continue;
+                }
+            }
+        }
+        if is_emoji_scalar(cp) {
+            if !buf.is_empty() {
+                runs.push(EmojiRun::Text(core::mem::take(&mut buf)));
+            }
+            runs.push(EmojiRun::Emoji(cp));
+            continue;
+        }
+        push_normalized_char(&mut buf, ch);
+    }
+    if !buf.is_empty() {
+        runs.push(EmojiRun::Text(buf));
+    }
+    runs
+}
+
 /// Result of splitting one message body into plain text plus raw emoji lookup keys
 /// (Unicode codepoints or WADAMESH flag-pair keys `0xF0000 + ...`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,7 +174,7 @@ pub fn split_emoji_keys(input: &str) -> EmojiKeySplit {
         if ch == ' ' && (text.is_empty() || text.ends_with(' ')) {
             continue;
         }
-        text.push(ch);
+        push_normalized_char(&mut text, ch);
     }
 
     EmojiKeySplit {

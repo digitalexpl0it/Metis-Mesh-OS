@@ -50,6 +50,12 @@ export struct EmojiPickerEntry {
     icon: image,
 }
 
+export struct ComposerRun {
+    is-emoji: bool,
+    text: string,
+    icon: image,
+}
+
 export struct ContactItem {
     node-id: int,
     name: string,
@@ -112,4 +118,11 @@ export struct DiscoveredNode {
     route: string,
     seen-secs: int,
     saved: bool,
+}
+
+export struct PktGraphPoint {
+    x-px: float,
+    y-px: float,
+    label: string,
+    is-latest: bool,
 }

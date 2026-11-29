@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { I18n } from "i18n.slint";
-import { ConversationItem, MessageItem, RxHeardEntry, EmojiPickerEntry } from "types.slint";
+import { ConversationItem, MessageItem, RxHeardEntry, EmojiPickerEntry, ComposerRun } from "types.slint";
 import { AvatarBadge, PillToggleCard } from "components.slint";
 import { FocusTarget } from "focus_target.slint";
 
@@ -167,11 +167,11 @@ export component ChatView inherits Rectangle {
     in property <string> open-conversation-scope: "";
     in-out property <int> delete-armed-id: -1;
     in-out property <string> composer-text: "";
-    in property <[EmojiPickerEntry]> composer-pending-emojis: [];
+    in property <[ComposerRun]> composer-runs: [];
     in property <[EmojiPickerEntry]> emoji-picker-items: [];
     in property <bool> emoji-pack-loaded: false;
     in-out property <int> emoji-picker-cat: -1; // -1 = Built-in, 0..10 = pack categories
-    property <int> composer-focus-seq: 0;
+    in-out property <int> composer-focus-seq: 0;
     in-out property <bool> auto-scroll: true;
     property <int> last-msg-count: -1;
     property <int> last-conv-id: -1;
@@ -189,8 +189,9 @@ export component ChatView inherits Rectangle {
     property <bool> secret-copied: false;
     property <bool> mark-read-done: false;
     property <bool> reset-path-done: false;
-    property <bool> conv-mute-messages: false;
-    property <bool> conv-mute-mentions: false;
+    in-out property <bool> conv-mute-messages: false;
+    in-out property <bool> conv-mute-mentions: false;
+    in property <bool> has-older-messages: false;
     property <string> conv-selected-region: "Default";
     property <string> region-tag-input: "";
     property <bool> known-regions-open: false;
@@ -218,9 +219,11 @@ export component ChatView inherits Rectangle {
     callback conv-action(int, string);
     callback open-blocked-users();
     callback load-heard-log(int);
-    callback add-composer-emoji(string, image);
-    callback remove-composer-emoji(int);
+    callback composer-text-changed(string);
     callback select-emoji-category(int);
+    callback toggle-conv-mute(int, bool);
+    callback toggle-conv-mute-mentions(int, bool);
+    callback load-older-messages();
     callback back-home();
 
     width: 320px;
@@ -537,10 +540,14 @@ export component ChatView inherits Rectangle {
             content-width: 304px;
             content-height: max(self.height, msg-list.preferred-height + 16px);
 
-            // Auto-scroll watcher: waits 1 layout tick after thread open or new TX/RX message
+            // Auto-scroll watcher: only runs when a thread open or new message actually needs scrolling
             auto-scroll-timer := Timer {
-                interval: 50ms;
-                running: root.open-conversation-id >= 0 && root.auto-scroll;
+                interval: 100ms;
+                running: root.open-conversation-id >= 0
+                    && root.auto-scroll
+                    && (root.pending-scroll-bottom
+                        || root.messages.length != root.last-msg-count
+                        || root.open-conversation-id != root.last-conv-id);
                 triggered => {
                     if (root.pending-scroll-bottom) {
                         msg-flick.content-y = min(0px, msg-flick.height - msg-flick.content-height);
@@ -557,6 +564,27 @@ export component ChatView inherits Rectangle {
                 width: 304px;
                 spacing: 7px;
                 alignment: start;
+
+                if root.has-older-messages : HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 154px;
+                        height: 22px;
+                        border-radius: 11px;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        TouchArea { clicked => { root.load-older-messages(); } }
+                        Text {
+                            text: "▲ Load older messages";
+                            color: Theme.accent;
+                            font-size: 10.5px * Theme.font-scale;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
 
                 for msg in root.messages : VerticalLayout {
                     spacing: 2px;
@@ -612,9 +640,15 @@ export component ChatView inherits Rectangle {
                             }
 
                             TouchArea {
+                                property <length> press-y: 0px;
                                 pointer-event(ev) => {
                                     if (ev.kind == PointerEventKind.down) {
+                                        self.press-y = self.mouse-y;
                                         hold-timer.running = true;
+                                    } else if (ev.kind == PointerEventKind.move) {
+                                        if (abs(self.mouse-y - self.press-y) > 6px) {
+                                            hold-timer.running = false;
+                                        }
                                     } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
                                         hold-timer.running = false;
                                     }
@@ -671,20 +705,26 @@ export component ChatView inherits Rectangle {
                                     }
                                 }
 
-                                // Message Body (emoji with artwork are drawn in the row below)
-                                if msg.body != "" : Text {
-                                    text: msg.body;
-                                    color: Theme.text-primary;
-                                    font-size: (Theme.compact-messages ? 11.5px : 13px) * Theme.font-scale;
-                                    wrap: word-wrap;
-                                }
-                                if msg.emoji-images.length > 0 : HorizontalLayout {
+                                // Message Body + inline full-color emojis on the same line
+                                HorizontalLayout {
                                     alignment: start;
-                                    spacing: 3px;
-                                    for img in msg.emoji-images : Image {
-                                        source: img;
-                                        width: (Theme.compact-messages ? 14px : 16px) * Theme.font-scale;
-                                        height: self.width;
+                                    spacing: 4px;
+                                    if msg.body != "" : Text {
+                                        text: msg.body;
+                                        color: Theme.text-primary;
+                                        font-size: (Theme.compact-messages ? 11.5px : 13px) * Theme.font-scale;
+                                        wrap: word-wrap;
+                                        vertical-alignment: center;
+                                    }
+                                    if msg.emoji-images.length > 0 : HorizontalLayout {
+                                        alignment: start;
+                                        spacing: 2px;
+                                        for img in msg.emoji-images : Image {
+                                            source: img;
+                                            width: (Theme.compact-messages ? 14px : 16px) * Theme.font-scale;
+                                            height: self.width;
+                                            vertical-alignment: center;
+                                        }
                                     }
                                 }
 
@@ -934,63 +974,107 @@ export component ChatView inherits Rectangle {
                 }
             }
 
-            // Compact Input Box (plain text only — selected emojis appear in the chip bar above)
+            // Compact Input Box with TRUE INLINE full-color emojis ("hello 👋 how are you ❤️")
             Rectangle {
                 horizontal-stretch: 1;
                 height: 22px;
                 border-radius: 6px;
                 background: Theme.card-bg;
                 border-width: 1px;
-                border-color: Theme.card-border;
+                border-color: composer-input.has-focus ? Theme.accent : Theme.card-border;
                 clip: true;
 
-                composer-flick := Flickable {
+                // Visible inline renderer: mixes Text runs and full-color emoji Images in exact order
+                composer-visual := Flickable {
                     x: 6px;
                     y: 2px;
                     width: parent.width - 12px;
-                    height: parent.height - 4px;
-                    content-width: max(self.width, composer-input.preferred-width + 8px);
-                    content-height: self.height;
+                    height: 18px;
+                    content-width: max(self.width, composer-runs-row.preferred-width + 6px);
+                    content-height: 18px;
+                    content-x: min(0px, self.width - self.content-width);
 
-                    composer-input := TextInput {
-                        property <int> focus-seq: root.composer-focus-seq;
-                        changed focus-seq => {
-                            self.focus();
-                            self.set-selection-offsets(9999, 9999);
-                            composer-flick.content-x = min(0px, composer-flick.width - composer-flick.content-width);
-                        }
+                    composer-runs-row := HorizontalLayout {
                         x: 0px;
                         y: 0px;
-                        width: max(composer-flick.width, self.preferred-width + 8px);
-                        height: composer-flick.height;
-                        text <=> root.composer-text;
-                        color: Theme.text-primary;
-                        font-size: 12px * Theme.font-scale;
-                        vertical-alignment: center;
-                        single-line: true;
-                        cursor-position-changed(pos) => {
-                            if (pos.x + composer-flick.content-x > composer-flick.width - 6px) {
-                                composer-flick.content-x = composer-flick.width - pos.x - 6px;
-                            } else if (pos.x + composer-flick.content-x < 0px) {
-                                composer-flick.content-x = -pos.x;
+                        height: 18px;
+                        spacing: 0px;
+                        alignment: start;
+
+                        for run in root.composer-runs : HorizontalLayout {
+                            spacing: 0px;
+                            padding: 0px;
+                            if !run.is-emoji && run.text != " " : Text {
+                                text: run.text;
+                                color: Theme.text-primary;
+                                font-size: 12px * Theme.font-scale;
+                                vertical-alignment: center;
+                            }
+                            if !run.is-emoji && run.text == " " : Rectangle {
+                                width: 4px;
+                                height: 18px;
+                                background: transparent;
+                            }
+                            if run.is-emoji : Rectangle {
+                                width: 15px;
+                                height: 18px;
+                                background: transparent;
+                                Image {
+                                    source: run.icon;
+                                    width: 14px;
+                                    height: 14px;
+                                    x: 0.5px;
+                                    y: 2px;
+                                }
                             }
                         }
-                        accepted => {
-                            if (root.composer-text != "" || root.composer-pending-emojis.length > 0) {
-                                root.send-message(root.composer-text);
-                                root.composer-text = "";
-                                composer-flick.content-x = 0px;
-                                root.emoji-picker-open = false;
-                                root.attach-menu-open = false;
-                                if (root.auto-scroll) {
-                                    root.pending-scroll-bottom = true;
-                                }
+
+                        if composer-input.has-focus : Rectangle {
+                            width: 1.5px;
+                            height: 13px;
+                            y: 2.5px;
+                            background: Theme.accent;
+                        }
+                    }
+                }
+
+                // Transparent TextInput captures Q10 typing, Backspace, Enter, and tap-to-focus
+                // without drawing monochrome font glyphs on top of our full-color inline emojis.
+                composer-input := TextInput {
+                    property <int> focus-seq: root.composer-focus-seq;
+                    changed focus-seq => {
+                        self.focus();
+                        self.set-selection-offsets(9999, 9999);
+                    }
+                    x: 4px;
+                    y: 2px;
+                    width: parent.width - 8px;
+                    height: 18px;
+                    text <=> root.composer-text;
+                    color: transparent;
+                    selection-background-color: transparent;
+                    selection-foreground-color: transparent;
+                    font-size: 12px * Theme.font-scale;
+                    vertical-alignment: center;
+                    single-line: true;
+                    edited => {
+                        root.composer-text-changed(self.text);
+                    }
+                    accepted => {
+                        if (root.composer-text != "") {
+                            root.send-message(root.composer-text);
+                            root.composer-text = "";
+                            root.composer-text-changed("");
+                            root.emoji-picker-open = false;
+                            root.attach-menu-open = false;
+                            if (root.auto-scroll) {
+                                root.pending-scroll-bottom = true;
                             }
                         }
                     }
                 }
 
-                if root.composer-text == "" && root.composer-pending-emojis.length == 0 : Text {
+                if root.composer-text == "" : Text {
                     x: 6px;
                     text: "Message…";
                     color: Theme.text-muted;
@@ -1007,9 +1091,10 @@ export component ChatView inherits Rectangle {
                 background: Theme.accent;
                 TouchArea {
                     clicked => {
-                        if (root.composer-text != "" || root.composer-pending-emojis.length > 0) {
+                        if (root.composer-text != "") {
                             root.send-message(root.composer-text);
                             root.composer-text = "";
+                            root.composer-text-changed("");
                             root.emoji-picker-open = false;
                             root.attach-menu-open = false;
                             if (root.auto-scroll) {
@@ -1025,47 +1110,6 @@ export component ChatView inherits Rectangle {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     colorize: #090e18;
-                }
-            }
-        }
-    }
-
-    // =========================================================================
-    // PENDING EMOJI CHIP BAR (clean floating tray above composer; tap chip to remove)
-    // =========================================================================
-    if root.open-conversation-id >= 0 && root.composer-pending-emojis.length > 0 && !root.emoji-picker-open : Rectangle {
-        x: 6px;
-        y: parent.height - 54px;
-        width: min(308px, 14px + root.composer-pending-emojis.length * 24px);
-        height: 24px;
-        border-radius: 8px;
-        background: Theme.drawer-bg;
-        border-width: 1px;
-        border-color: Theme.accent;
-
-        HorizontalLayout {
-            padding-left: 6px;
-            padding-right: 6px;
-            spacing: 4px;
-            alignment: start;
-
-            for item[idx] in root.composer-pending-emojis : Rectangle {
-                width: 20px;
-                height: 20px;
-                y: 2px;
-                border-radius: 4px;
-                background: #1e293b;
-                Image {
-                    source: item.icon;
-                    width: 15px;
-                    height: 15px;
-                    x: 2.5px;
-                    y: 2.5px;
-                }
-                TouchArea {
-                    clicked => {
-                        root.remove-composer-emoji(idx);
-                    }
                 }
             }
         }
@@ -1145,8 +1189,10 @@ export component ChatView inherits Rectangle {
                     }
                     TouchArea {
                         clicked => {
-                            root.add-composer-emoji(item.ch, item.icon);
+                            root.composer-text = root.composer-text + item.ch;
+                            root.composer-text-changed(root.composer-text);
                             root.emoji-picker-open = false;
+                            root.composer-focus-seq += 1;
                         }
                     }
                 }
@@ -1159,55 +1205,64 @@ export component ChatView inherits Rectangle {
     // =========================================================================
     if root.open-conversation-id >= 0 && root.attach-menu-open : Rectangle {
         x: 8px;
-        y: parent.height - 102px;
-        width: 146px;
-        height: 72px;
-        border-radius: 8px;
+        y: parent.height - 98px;
+        width: 192px;
+        height: 66px;
+        border-radius: 9px;
         background: Theme.drawer-bg;
         border-width: 1px;
         border-color: Theme.accent;
 
         VerticalLayout {
-            padding: 4px;
-            spacing: 3px;
+            padding: 6px;
+            spacing: 6px;
 
             Rectangle {
-                height: 20px;
-                border-radius: 5px;
+                height: 24px;
+                border-radius: 6px;
                 background: Theme.bg-mid;
                 TouchArea {
                     clicked => {
                         root.composer-text = root.composer-text + "38.7521, -121.2880 ";
+                        root.composer-text-changed(root.composer-text);
                         root.attach-menu-open = false;
+                        root.composer-focus-seq += 1;
                     }
                 }
-                Text { text: "  📍 Insert GPS Coords"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    Text {
+                        text: "📍 Insert GPS Coords";
+                        color: Theme.text-primary;
+                        font-size: 11.5px * Theme.font-scale;
+                        vertical-alignment: center;
+                    }
+                }
             }
 
             Rectangle {
-                height: 20px;
-                border-radius: 5px;
+                height: 24px;
+                border-radius: 6px;
                 background: Theme.bg-mid;
                 TouchArea {
                     clicked => {
                         root.composer-text = root.composer-text + "meshcore://contact/Metis ";
+                        root.composer-text-changed(root.composer-text);
                         root.attach-menu-open = false;
+                        root.composer-focus-seq += 1;
                     }
                 }
-                Text { text: "  👤 Share My Contact"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
-            }
-
-            Rectangle {
-                height: 20px;
-                border-radius: 5px;
-                background: Theme.bg-mid;
-                TouchArea {
-                    clicked => {
-                        root.composer-text = root.composer-text + "Net check — copy loud & clear!";
-                        root.attach-menu-open = false;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    Text {
+                        text: "👤 Share My Contact";
+                        color: Theme.text-primary;
+                        font-size: 11.5px * Theme.font-scale;
+                        vertical-alignment: center;
                     }
                 }
-                Text { text: "  📡 Quick Net Check"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
             }
         }
     }
@@ -1691,14 +1746,17 @@ export component ChatView inherits Rectangle {
                             }
                         }
 
-                        // Mute Messages & Mute Mentions (Channel only, full-width pill cards for readability)
-                        if root.active-tab == 0 : PillToggleCard {
+                        // Mute Messages (Channels & DMs) + Mute Mentions (Channels) — saved to flash
+                        PillToggleCard {
                             height: 52px;
                             title: "Mute Messages";
-                            subtitle: "Silence channel alerts";
+                            subtitle: root.active-tab == 0 ? "Silence channel alerts" : "Silence DM alerts";
                             checked: root.conv-mute-messages;
                             pill-on-color: Theme.accent;
-                            toggled => { root.conv-mute-messages = !root.conv-mute-messages; }
+                            toggled => {
+                                root.conv-mute-messages = !root.conv-mute-messages;
+                                root.toggle-conv-mute(root.open-conversation-id, root.conv-mute-messages);
+                            }
                         }
                         if root.active-tab == 0 : PillToggleCard {
                             height: 52px;
@@ -1706,7 +1764,10 @@ export component ChatView inherits Rectangle {
                             subtitle: "Silence @mentions";
                             checked: root.conv-mute-mentions;
                             pill-on-color: Theme.mention-gold;
-                            toggled => { root.conv-mute-mentions = !root.conv-mute-mentions; }
+                            toggled => {
+                                root.conv-mute-mentions = !root.conv-mute-mentions;
+                                root.toggle-conv-mute-mentions(root.open-conversation-id, root.conv-mute-mentions);
+                            }
                         }
 
                         // Share Secret (Channel only)

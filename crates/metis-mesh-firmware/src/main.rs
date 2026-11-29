@@ -115,10 +115,10 @@ use metis_mesh_core::meshcore::{
 };
 use metis_mesh_core::ota::Notice;
 use metis_mesh_core::records::{StoredContact, StoredMessage};
-use metis_mesh_core::settings::{Settings, SettingsDebouncer};
+use metis_mesh_core::settings::{csv_contains_id, csv_set_id, Settings, SettingsDebouncer};
 use metis_mesh_ui::passphrase::{self as passphrase_ui, EntrySlot, Purpose, QueueSlot};
 use metis_mesh_ui::settings_bridge::{apply_settings, read_settings};
-use metis_mesh_ui::{ContactItem, ConversationItem, MessageItem, RxHeardEntry};
+use metis_mesh_ui::{ContactItem, ConversationItem, MessageItem, PktGraphPoint, RxHeardEntry};
 use radio::Sx1262Radio;
 use storage::{
     load_identity, load_settings, save_identity, save_settings, ContactStore, InternalFlash,
@@ -252,6 +252,7 @@ async fn main(spawner: Spawner) {
         };
     }
     let peripherals = esp_hal::init(config);
+    let rtc = esp_hal::rtc_cntl::Rtc::new(peripherals.LPWR);
     println!("Metis Mesh OS: esp_hal init OK");
 
     // 1. Heap for Slint + allocations. Without PSRAM the internal SRAM heap is enlarged.
@@ -676,8 +677,10 @@ async fn main(spawner: Spawner) {
 
     // Live #Public channel state & callbacks.
     let public_secret = ChannelSecret::public();
+    const DEFAULT_VISIBLE_MESSAGES: usize = 24;
     let public_messages: Rc<RefCell<alloc::vec::Vec<MessageItem>>> =
         Rc::new(RefCell::new(alloc::vec::Vec::new()));
+    let public_visible_limit: Rc<Cell<usize>> = Rc::new(Cell::new(DEFAULT_VISIBLE_MESSAGES));
     let public_unread: Rc<Cell<i32>> = Rc::new(Cell::new(0));
     let mention_unread: Rc<Cell<i32>> = Rc::new(Cell::new(0));
     ui.set_unread_channels(0);
@@ -727,17 +730,27 @@ async fn main(spawner: Spawner) {
     {
         let ui_weak = ui.as_weak();
         let public_messages = public_messages.clone();
+        let public_visible_limit = public_visible_limit.clone();
         let public_unread = public_unread.clone();
         let mention_unread = mention_unread.clone();
         ui.on_open_conversation(move |conv_id| {
             if let Some(ui) = ui_weak.upgrade() {
+                ui.set_conv_mute_messages(csv_contains_id(
+                    ui.get_muted_convs_csv().as_str(),
+                    conv_id,
+                ));
+                ui.set_conv_mute_mentions(csv_contains_id(
+                    ui.get_muted_mentions_csv().as_str(),
+                    conv_id,
+                ));
                 if conv_id == 0 {
+                    public_visible_limit.set(DEFAULT_VISIBLE_MESSAGES);
                     public_unread.set(0);
                     mention_unread.set(0);
                     ui.set_open_conversation_id(0);
                     ui.set_open_conversation_title(SharedString::from("#Public"));
                     ui.set_open_conversation_scope(SharedString::from("Flood"));
-                    let msgs = public_messages.borrow().clone();
+                    let msgs = public_messages.borrow();
                     let preview = msgs
                         .last()
                         .map(|m| format!("{}: {}", m.sender_name, m.body))
@@ -746,7 +759,7 @@ async fn main(spawner: Spawner) {
                         .last()
                         .map(|m| m.timestamp.clone())
                         .unwrap_or_else(|| SharedString::from(""));
-                    ui.set_messages(ModelRc::new(VecModel::from(msgs)));
+                    sync_public_messages_to_ui(&ui, &msgs, public_visible_limit.get());
                     let conv = ConversationItem {
                         id: 0,
                         node_id: 0,
@@ -763,8 +776,45 @@ async fn main(spawner: Spawner) {
                     ui.set_channels(ModelRc::new(VecModel::from(alloc::vec![conv])));
                     ui.set_unread_channels(0);
                     ui.set_unread_mentions(0);
+                    ui.set_latest_rx_source(SharedString::new());
+                    ui.set_latest_rx_sender(SharedString::new());
+                    ui.set_latest_rx_body(SharedString::new());
                     ui.set_latest_rx_count(0);
                 }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let public_messages = public_messages.clone();
+        let public_visible_limit = public_visible_limit.clone();
+        ui.on_load_older_messages(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                if ui.get_open_conversation_id() == 0 {
+                    let next_lim = public_visible_limit.get().saturating_add(20).min(64);
+                    public_visible_limit.set(next_lim);
+                    sync_public_messages_to_ui(&ui, &public_messages.borrow(), next_lim);
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_toggle_conv_mute(move |conv_id, muted| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let updated = csv_set_id(ui.get_muted_convs_csv().as_str(), conv_id, muted);
+                ui.set_muted_convs_csv(SharedString::from(updated.as_str()));
+                ui.set_conv_mute_messages(muted);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_toggle_conv_mute_mentions(move |conv_id, muted| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let updated = csv_set_id(ui.get_muted_mentions_csv().as_str(), conv_id, muted);
+                ui.set_muted_mentions_csv(SharedString::from(updated.as_str()));
+                ui.set_conv_mute_mentions(muted);
             }
         });
     }
@@ -778,31 +828,13 @@ async fn main(spawner: Spawner) {
     }
     let emoji_registry: Rc<RefCell<EmojiRegistry>> =
         Rc::new(RefCell::new(EmojiRegistry::from_ui(&ui)));
-    let pending_composer_emojis: Rc<RefCell<alloc::vec::Vec<metis_mesh_ui::EmojiPickerEntry>>> =
-        Rc::new(RefCell::new(alloc::vec::Vec::new()));
     {
         let ui_weak = ui.as_weak();
-        let pending = pending_composer_emojis.clone();
-        ui.on_add_composer_emoji(move |ch, icon| {
-            let mut list = pending.borrow_mut();
-            if list.len() < 12 {
-                list.push(metis_mesh_ui::EmojiPickerEntry { ch, icon });
-            }
+        let emoji_registry = emoji_registry.clone();
+        ui.on_composer_text_changed(move |text| {
             if let Some(ui) = ui_weak.upgrade() {
-                ui.set_composer_pending_emojis(ModelRc::new(VecModel::from(list.clone())));
-            }
-        });
-    }
-    {
-        let ui_weak = ui.as_weak();
-        let pending = pending_composer_emojis.clone();
-        ui.on_remove_composer_emoji(move |idx| {
-            let mut list = pending.borrow_mut();
-            if idx >= 0 && (idx as usize) < list.len() {
-                list.remove(idx as usize);
-            }
-            if let Some(ui) = ui_weak.upgrade() {
-                ui.set_composer_pending_emojis(ModelRc::new(VecModel::from(list.clone())));
+                let runs = emoji_registry.borrow().to_composer_runs(text.as_str());
+                ui.set_composer_runs(ModelRc::new(VecModel::from(runs)));
             }
         });
     }
@@ -819,23 +851,13 @@ async fn main(spawner: Spawner) {
     {
         let ui_weak = ui.as_weak();
         let pending_chat_tx = pending_chat_tx.clone();
-        let pending_emojis = pending_composer_emojis.clone();
         ui.on_send_message(move |text| {
-            let mut combined = alloc::string::String::from(text.trim());
-            let mut emojis = pending_emojis.borrow_mut();
-            if !emojis.is_empty() {
-                if !combined.is_empty() {
-                    combined.push(' ');
-                }
-                for e in emojis.drain(..) {
-                    combined.push_str(e.ch.as_str());
-                }
-                if let Some(ui) = ui_weak.upgrade() {
-                    ui.set_composer_pending_emojis(ModelRc::new(VecModel::from(alloc::vec::Vec::new())));
-                }
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                *pending_chat_tx.borrow_mut() = Some(alloc::string::String::from(trimmed));
             }
-            if !combined.is_empty() {
-                *pending_chat_tx.borrow_mut() = Some(combined);
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_composer_runs(ModelRc::new(VecModel::from(alloc::vec::Vec::new())));
             }
         });
     }
@@ -989,9 +1011,26 @@ async fn main(spawner: Spawner) {
     let mut dedup: DedupCache<64> = DedupCache::new();
     // Maps outgoing #Public packet dedup_hash -> MessageItem.id so repeated copies increment heard_count.
     let mut recent_tx_hashes: alloc::vec::Vec<([u8; 8], i32)> = alloc::vec::Vec::new();
-    // Wall clock synced from GPS UTC (preferred) or plausible MeshCore packet timestamps (>= 2023):
-    // (unix_secs_at_sync, instant_at_sync, from_gps).
-    let mut wall_clock: Option<(u32, Instant, bool)> = None;
+    // Wall clock with WADAMESH-style source hierarchy:
+    //   0 = Floor (cold-boot restored message) / single unconfirmed peer
+    //   1 = PeerConsensus (2+ distinct peers agreeing within +/-5 min)
+    //   2 = GpsUtc (authoritative GNSS time — always wins)
+    let mut wall_clock: Option<(u32, Instant, u8)> = None;
+    let mut peer_clock_votes: alloc::vec::Vec<([u8; 32], u32, Instant)> = alloc::vec::Vec::new();
+    let boot_tz_str = ui.get_timezone();
+    println!(
+        "Metis Mesh OS: clock tz='{}' (offset={}s)",
+        boot_tz_str.as_str(),
+        parse_tz_offset_secs(boot_tz_str.as_str())
+    );
+    if let Some(rtc_unix) = rtc_load_wall_clock(&rtc) {
+        wall_clock = Some((rtc_unix, Instant::now(), 1));
+        apply_clock_to_ui(&ui, rtc_unix);
+        println!("Metis Mesh OS: clock preloaded from ESP32-S3 RTC ({})", rtc_unix);
+    } else {
+        ui.set_time_str(SharedString::from("--:--"));
+        ui.set_ampm_str(SharedString::new());
+    }
     let mut last_clock_ui_update = Instant::now();
     let mut heard_nodes: alloc::vec::Vec<([u8; 32], NodeRole)> = alloc::vec::Vec::new();
     // Each entry tracks (stored_contact, ui_item, last_flash_persist_time).
@@ -1010,6 +1049,7 @@ async fn main(spawner: Spawner) {
         let boot_24h = ui.get_use_24h();
         let restored = msg_store.load(&mut kv, 64);
         let mut max_id: u32 = 0;
+        let mut max_ts: u32 = 0;
         let mut last_preview: Option<(
             alloc::string::String,
             alloc::string::String,
@@ -1022,8 +1062,12 @@ async fn main(spawner: Spawner) {
                 if m.id > max_id {
                     max_id = m.id;
                 }
+                if m.timestamp_s >= 1_700_000_000 && m.timestamp_s > max_ts {
+                    max_ts = m.timestamp_s;
+                }
                 if m.conversation_id == 0 {
-                    let mut item = stored_message_to_item(m, &emoji_registry.borrow());
+                    let local_name = ui.get_node_name();
+                    let mut item = stored_message_to_item(m, &emoji_registry.borrow(), local_name.as_str());
                     let display_t = if m.timestamp_s >= 1_700_000_000 {
                         let t = format_time_hm(m.timestamp_s, boot_tz, boot_24h);
                         item.timestamp = SharedString::from(t.as_str());
@@ -1046,13 +1090,15 @@ async fn main(spawner: Spawner) {
         if max_id > 0 {
             next_msg_id.set((max_id as i32).saturating_add(1).max(1));
         }
-        if let Some((preview, time_lbl, sender, body)) = last_preview {
+        if let Some((preview, time_lbl, _sender, _body)) = last_preview {
             refresh_public_conv(&ui, &preview, time_lbl.as_str(), 0);
-            ui.set_latest_rx_source(SharedString::from("#Public"));
-            ui.set_latest_rx_sender(SharedString::from(sender.as_str()));
-            ui.set_latest_rx_body(SharedString::from(body.as_str()));
-            ui.set_latest_rx_count(0);
-            ui.set_latest_rx_is_dm(false);
+        }
+        // Cold-boot fallback: if RTC RAM was cleared (full power-off), seed the clock from
+        // the newest persisted message timestamp so the Lock Screen shows time immediately
+        // until GPS UTC or a newer mesh packet arrives.
+        if wall_clock.is_none() && max_ts >= 1_700_000_000 {
+            wall_clock = Some((max_ts, Instant::now(), 0));
+            apply_clock_to_ui(&ui, max_ts);
         }
     }
 
@@ -1103,8 +1149,9 @@ async fn main(spawner: Spawner) {
     }
 
     let mut packets_heard_total: i32 = 0;
-    let mut pkt_buckets: [u32; 7] = [0; 7];
-    let mut last_pkt_bucket_shift = Instant::now();
+    let mut pkt_hours: [u32; 24] = [0; 24];
+    let mut pkt_day_num: Option<i64> = None;
+    let mut last_pkt_use_24h: bool = ui.get_use_24h();
     let mut smoothed_rssi_dbm: Option<i16> = None;
     let mut smoothed_snr_x10: Option<i16> = None;
     let mut tx_flood_total: i32 = 0;
@@ -1112,17 +1159,17 @@ async fn main(spawner: Spawner) {
     let mut rx_flood_total: i32 = 0;
     let mut rx_direct_total: i32 = 0;
 
-    // T-Deck Plus GNSS receiver on UART1 (GPIO43 TX, GPIO44 RX, 9600 baud).
+    // T-Deck Plus GNSS receiver on UART1 (GPIO43 TX, GPIO44 RX, auto-baud 38400 -> 9600).
     if let Ok(gnss_uart) = Uart::new(
         peripherals.UART1,
-        UartConfig::default().with_baudrate(9_600),
+        UartConfig::default().with_baudrate(38_400),
     ) {
         let gnss_uart = gnss_uart
             .with_tx(peripherals.GPIO43)
             .with_rx(peripherals.GPIO44)
             .into_async();
         let _ = spawner.spawn(gps::gps_task(gnss_uart));
-        println!("Metis Mesh OS: GNSS UART1 started (GPIO43/44 @ 9600 baud)");
+        println!("Metis Mesh OS: GNSS UART1 started (GPIO43/44 @ 38400 baud, 9600 fallback)");
     }
 
     // GPS auto-detect preset state (runs once on first valid fix if !lora_preset_locked,
@@ -1169,8 +1216,10 @@ async fn main(spawner: Spawner) {
     loop {
         let now_ms = Instant::now().as_millis();
 
-        // Drain GT911 touch events into the Slint window. A real touch clears any
-        // lingering trackball focus ring so touch and trackball never fight.
+        // Drain GT911 touch events into the Slint window, coalescing consecutive
+        // `Move` frames so slow software-rendered views (e.g. Flickable) never jump
+        // from a burst of stale moves, while always preserving `Down`/`Up` in order.
+        let mut pending_move: Option<TouchEvent> = None;
         while let Ok(event) = TOUCH_EVENTS.try_receive() {
             if screen_timeout.record_activity(now_ms) {
                 backlight
@@ -1178,12 +1227,30 @@ async fn main(spawner: Spawner) {
                     .set_level(saved_brightness.get().max(1), &delay);
                 ui.set_screen_asleep(false);
                 println!("Metis Mesh OS: wake from screen timeout (touch)");
+                pending_move = None;
                 continue;
             }
-            if matches!(event, TouchEvent::Down(_, _)) {
-                focus.clear_focus();
+            match event {
+                TouchEvent::Move(_, _) => {
+                    pending_move = Some(event);
+                }
+                TouchEvent::Down(_, _) => {
+                    if let Some(mv) = pending_move.take() {
+                        dispatch_touch(&window, mv);
+                    }
+                    focus.clear_focus();
+                    dispatch_touch(&window, event);
+                }
+                TouchEvent::Up(_, _) => {
+                    if let Some(mv) = pending_move.take() {
+                        dispatch_touch(&window, mv);
+                    }
+                    dispatch_touch(&window, event);
+                }
             }
-            dispatch_touch(&window, event);
+        }
+        if let Some(mv) = pending_move {
+            dispatch_touch(&window, mv);
         }
 
         // Drain Q10 keyboard events into the Slint window.
@@ -1275,6 +1342,9 @@ async fn main(spawner: Spawner) {
             mention_unread.set(0);
             ui.set_unread_channels(0);
             ui.set_unread_mentions(0);
+            ui.set_latest_rx_source(SharedString::new());
+            ui.set_latest_rx_sender(SharedString::new());
+            ui.set_latest_rx_body(SharedString::new());
             ui.set_latest_rx_count(0);
             let (preview, last_time) = {
                 let msgs = public_messages.borrow();
@@ -1342,7 +1412,7 @@ async fn main(spawner: Spawner) {
                                     }
                                     Err(e) => println!("Metis Mesh OS: invalid emoji.pack ({:?})", e),
                                 },
-                                None => println!("Metis Mesh OS: no emoji.pack on SD (/emoji/emoji.pack or /emoji.pack); using 48 built-in emojis"),
+                                None => println!("Metis Mesh OS: no emoji.pack on SD (/emoji/emoji.pack or /emoji.pack); using 24 built-in emojis"),
                             }
                         }
                     }
@@ -1383,7 +1453,9 @@ async fn main(spawner: Spawner) {
         if let Some(fix) = gps::GPS_FIX.try_take() {
             latest_gps_fix = Some(fix);
             if let Some(unix) = fix.utc_unix_secs {
-                wall_clock = Some((unix, Instant::now(), true));
+                wall_clock = Some((unix, Instant::now(), 2));
+                rtc_save_wall_clock(&rtc, unix);
+                apply_clock_to_ui(&ui, unix);
             }
             ui.set_gps_has_fix(fix.has_fix);
             ui.set_gps_fix_type(SharedString::from(if fix.has_fix {
@@ -1512,11 +1584,20 @@ async fn main(spawner: Spawner) {
             last_clock_ui_update = Instant::now();
             if let Some((base_unix, synced_at, _)) = wall_clock {
                 let now_unix = base_unix.saturating_add(synced_at.elapsed().as_secs() as u32);
-                let tz = parse_tz_offset_secs(ui.get_timezone().as_str());
-                let t_str = format_time_hm(now_unix, tz, ui.get_use_24h());
-                let d_str = format_date_long(now_unix, tz);
-                ui.set_time_str(SharedString::from(t_str.as_str()));
-                ui.set_date_str(SharedString::from(d_str.as_str()));
+                apply_clock_to_ui(&ui, now_unix);
+                let tz = parse_tz_offset_secs(ui.get_timezone().as_str()) as i64;
+                let cur_day = (now_unix as i64 + tz).div_euclid(86_400);
+                let use_24h_now = ui.get_use_24h();
+                if pkt_day_num.is_some_and(|prev| prev != cur_day) {
+                    pkt_hours = [0; 24];
+                    packets_heard_total = 0;
+                    pkt_day_num = Some(cur_day);
+                    ui.set_packets_heard(0);
+                    apply_pkt_graph_to_ui(&ui, &pkt_hours);
+                } else if use_24h_now != last_pkt_use_24h {
+                    last_pkt_use_24h = use_24h_now;
+                    apply_pkt_graph_to_ui(&ui, &pkt_hours);
+                }
             }
         }
 
@@ -1544,6 +1625,43 @@ async fn main(spawner: Spawner) {
             let payload = grp.encrypt(&public_secret);
             let pkt = Packet::new(RouteType::Flood, PayloadType::GrpTxt, payload);
             let tx_hash = pkt.dedup_hash();
+            let id = next_msg_id.get();
+            next_msg_id.set(id + 1);
+            // Optimistic UI: show the outgoing bubble immediately before blocking on LoRa TX.
+            let mut stored = StoredMessage {
+                id: id as u32,
+                conversation_id: 0,
+                timestamp_s: ts,
+                outgoing: true,
+                tx_ok: true,
+                has_self_mention: false,
+                hops: 0,
+                byte_len: body.len().min(u16::MAX as usize) as u16,
+                rssi_dbm: 0,
+                snr_x10: 0,
+                sender_name: alloc::string::String::from(sender.as_str()),
+                body: body.clone(),
+                channel_tag: alloc::string::String::from("#Public"),
+                time_label: time_label.clone(),
+            };
+            let mut item = stored_message_to_item(&stored, &emoji_registry.borrow(), ui.get_node_name().as_str());
+            item.status = SharedString::from("sending");
+            {
+                let mut msgs = public_messages.borrow_mut();
+                if msgs.len() >= 64 {
+                    msgs.remove(0);
+                }
+                msgs.push(item);
+                if ui.get_open_conversation_id() == 0 {
+                    sync_public_messages_to_ui(&ui, &msgs, public_visible_limit.get());
+                }
+            }
+            // Render one frame right away so the user sees their bubble with zero TX wait.
+            slint::platform::update_timers_and_animations();
+            window.draw_if_needed(|renderer| {
+                frame_buffer.render_and_flush(renderer);
+            });
+
             let mut tx_ok = false;
             let mut wire_len = 0usize;
             match (radio.as_mut(), pkt.encode()) {
@@ -1575,45 +1693,28 @@ async fn main(spawner: Spawner) {
                     println!("Metis Mesh OS: #Public encode failed ({e:?})");
                 }
             }
-            let id = next_msg_id.get();
-            next_msg_id.set(id + 1);
             if tx_ok {
                 if recent_tx_hashes.len() >= 32 {
                     recent_tx_hashes.remove(0);
                 }
                 recent_tx_hashes.push((tx_hash, id));
             }
-            let stored = StoredMessage {
-                id: id as u32,
-                conversation_id: 0,
-                timestamp_s: ts,
-                outgoing: true,
-                tx_ok,
-                has_self_mention: false,
-                hops: 0,
-                byte_len: wire_len.min(u16::MAX as usize) as u16,
-                rssi_dbm: 0,
-                snr_x10: 0,
-                sender_name: alloc::string::String::from(sender.as_str()),
-                body: body.clone(),
-                channel_tag: alloc::string::String::from("#Public"),
-                time_label: time_label.clone(),
-            };
+            stored.tx_ok = tx_ok;
+            stored.byte_len = wire_len.min(u16::MAX as usize) as u16;
             let _ = msg_store.append(&mut kv, &stored);
             if ui.get_save_to_sd() {
                 if let Some(service) = sd.as_mut().filter(|s| s.is_mounted()) {
                     let _ = sd_msg_archive.append_message(service, &stored);
                 }
             }
-            let item = stored_message_to_item(&stored, &emoji_registry.borrow());
             {
                 let mut msgs = public_messages.borrow_mut();
-                if msgs.len() >= 64 {
-                    msgs.remove(0);
+                if let Some(last) = msgs.iter_mut().rev().find(|m| m.id == id) {
+                    last.status = SharedString::from(if tx_ok { "sent" } else { "failed" });
+                    last.byte_len = stored.byte_len as i32;
                 }
-                msgs.push(item);
                 if ui.get_open_conversation_id() == 0 {
-                    ui.set_messages(ModelRc::new(VecModel::from(msgs.clone())));
+                    sync_public_messages_to_ui(&ui, &msgs, public_visible_limit.get());
                 }
             }
             refresh_public_conv(
@@ -1821,23 +1922,6 @@ async fn main(spawner: Spawner) {
         if let Some(r) = radio.as_mut() {
             match r.poll_rx(&mut rx_buf) {
                 Ok(Some(meta)) => {
-                    packets_heard_total += 1;
-                    ui.set_packets_heard(packets_heard_total);
-                    if last_pkt_bucket_shift.elapsed() >= Duration::from_secs(3600) {
-                        last_pkt_bucket_shift = Instant::now();
-                        pkt_buckets.rotate_left(1);
-                        pkt_buckets[6] = 0;
-                    }
-                    pkt_buckets[6] = pkt_buckets[6].saturating_add(1);
-                    let max_b = pkt_buckets.iter().copied().max().unwrap_or(1).max(1);
-                    let to_pct = |v: u32| -> i32 { ((v.saturating_mul(100)) / max_b).min(100) as i32 };
-                    ui.set_pkt_day0_pct(to_pct(pkt_buckets[0]));
-                    ui.set_pkt_day1_pct(to_pct(pkt_buckets[1]));
-                    ui.set_pkt_day2_pct(to_pct(pkt_buckets[2]));
-                    ui.set_pkt_day3_pct(to_pct(pkt_buckets[3]));
-                    ui.set_pkt_day4_pct(to_pct(pkt_buckets[4]));
-                    ui.set_pkt_day5_pct(to_pct(pkt_buckets[5]));
-                    ui.set_pkt_day6_pct(to_pct(pkt_buckets[6]));
                     // Smooth top-bar RSSI/SNR (75% previous + 25% new) so distant nodes don't
                     // make the signal bars flicker wildly between local and far repeaters.
                     let disp_rssi = match smoothed_rssi_dbm {
@@ -1898,9 +1982,24 @@ async fn main(spawner: Spawner) {
                                 match NodeAdvert::parse_and_verify(&pkt.payload) {
                                     Ok(adv) => {
                                         if adv.timestamp >= 1_700_000_000
-                                            && !matches!(wall_clock, Some((_, _, true)))
+                                            && !matches!(wall_clock, Some((_, _, 2)))
                                         {
-                                            wall_clock = Some((adv.timestamp, Instant::now(), false));
+                                            if let Some(consensus) = record_peer_clock_vote(
+                                                &mut peer_clock_votes,
+                                                adv.public_key,
+                                                adv.timestamp,
+                                            ) {
+                                                wall_clock = Some((consensus, Instant::now(), 1));
+                                                rtc_save_wall_clock(&rtc, consensus);
+                                                apply_clock_to_ui(&ui, consensus);
+                                                println!(
+                                                    "Metis Mesh OS: clock synced from mesh consensus (unix={})",
+                                                    consensus
+                                                );
+                                            } else if !matches!(wall_clock, Some((_, _, 1))) {
+                                                wall_clock = Some((adv.timestamp, Instant::now(), 0));
+                                                apply_clock_to_ui(&ui, adv.timestamp);
+                                            }
                                         }
                                         if let Some(slot) = heard_nodes
                                             .iter_mut()
@@ -2055,9 +2154,11 @@ async fn main(spawner: Spawner) {
                                         let hc = m.heard_count;
                                         let hp = m.hops;
                                         if ui.get_open_conversation_id() == 0 {
-                                            ui.set_messages(ModelRc::new(VecModel::from(
-                                                msgs.clone(),
-                                            )));
+                                            sync_public_messages_to_ui(
+                                                &ui,
+                                                &msgs,
+                                                public_visible_limit.get(),
+                                            );
                                         }
                                         println!(
                                             "Metis Mesh OS: #Public TX id={} repeated by '{}' (heard={}, hops={})",
@@ -2080,9 +2181,28 @@ async fn main(spawner: Spawner) {
                                             continue;
                                         }
                                         if grp.timestamp >= 1_700_000_000
-                                            && !matches!(wall_clock, Some((_, _, true)))
+                                            && !matches!(wall_clock, Some((_, _, 2)))
                                         {
-                                            wall_clock = Some((grp.timestamp, Instant::now(), false));
+                                            let mut sender_key = [0u8; 32];
+                                            let sb = grp.sender.as_bytes();
+                                            let n = sb.len().min(32);
+                                            sender_key[..n].copy_from_slice(&sb[..n]);
+                                            if let Some(consensus) = record_peer_clock_vote(
+                                                &mut peer_clock_votes,
+                                                sender_key,
+                                                grp.timestamp,
+                                            ) {
+                                                wall_clock = Some((consensus, Instant::now(), 1));
+                                                rtc_save_wall_clock(&rtc, consensus);
+                                                apply_clock_to_ui(&ui, consensus);
+                                                println!(
+                                                    "Metis Mesh OS: clock synced from mesh consensus (unix={})",
+                                                    consensus
+                                                );
+                                            } else if !matches!(wall_clock, Some((_, _, 1))) {
+                                                wall_clock = Some((grp.timestamp, Instant::now(), 0));
+                                                apply_clock_to_ui(&ui, grp.timestamp);
+                                            }
                                         }
                                         let msg_ts = if grp.timestamp >= 1_700_000_000 {
                                             grp.timestamp
@@ -2127,7 +2247,7 @@ async fn main(spawner: Spawner) {
                                                     .append_message(service, &stored);
                                             }
                                         }
-                                        let item = stored_message_to_item(&stored, &emoji_registry.borrow());
+                                        let item = stored_message_to_item(&stored, &emoji_registry.borrow(), ui.get_node_name().as_str());
                                         let actively_viewing = !ui.get_locked()
                                             && ui.get_active_app().as_str() == "chat"
                                             && ui.get_open_conversation_id() == 0;
@@ -2138,9 +2258,11 @@ async fn main(spawner: Spawner) {
                                             }
                                             msgs.push(item);
                                             if ui.get_open_conversation_id() == 0 {
-                                                ui.set_messages(ModelRc::new(VecModel::from(
-                                                    msgs.clone(),
-                                                )));
+                                                sync_public_messages_to_ui(
+                                                    &ui,
+                                                    &msgs,
+                                                    public_visible_limit.get(),
+                                                );
                                             }
                                         }
                                         if !actively_viewing {
@@ -2149,19 +2271,25 @@ async fn main(spawner: Spawner) {
                                                 mention_unread.set(mention_unread.get() + 1);
                                                 ui.set_unread_mentions(mention_unread.get());
                                             }
+                                            ui.set_latest_rx_source(SharedString::from("#Public"));
+                                            ui.set_latest_rx_sender(SharedString::from(grp.sender.as_str()));
+                                            ui.set_latest_rx_body(SharedString::from(grp.body.as_str()));
+                                            ui.set_latest_rx_count(public_unread.get());
+                                            ui.set_latest_rx_is_dm(false);
                                         }
-                                        ui.set_latest_rx_source(SharedString::from("#Public"));
-                                        ui.set_latest_rx_sender(SharedString::from(grp.sender.as_str()));
-                                        ui.set_latest_rx_body(SharedString::from(grp.body.as_str()));
-                                        ui.set_latest_rx_count(public_unread.get());
-                                        ui.set_latest_rx_is_dm(false);
                                         refresh_public_conv(
                                             &ui,
                                             &format!("{}: {}", grp.sender, grp.body),
                                             time_label.as_str(),
                                             public_unread.get(),
                                         );
-                                        audio::play(Cue::DirectMessage);
+                                        if has_mention {
+                                            if !csv_contains_id(ui.get_muted_mentions_csv().as_str(), 0) {
+                                                audio::play(Cue::Mention);
+                                            }
+                                        } else if !csv_contains_id(ui.get_muted_convs_csv().as_str(), 0) {
+                                            audio::play(Cue::ChannelMessage);
+                                        }
                                         println!(
                                             "Metis Mesh OS: #Public RX from '{}': {}",
                                             grp.sender, grp.body
@@ -2181,6 +2309,26 @@ async fn main(spawner: Spawner) {
                                 meta.len, meta.rssi_dbm
                             );
                         }
+                    }
+
+                    // Per-hour 24h packet graph for today (drops hours with 0 packets; resets at local midnight).
+                    // Runs after Packet::decode so any clock sync from this packet is already reflected.
+                    packets_heard_total += 1;
+                    ui.set_packets_heard(packets_heard_total);
+                    if let Some((base_unix, synced_at, _)) = wall_clock {
+                        let now_u = base_unix.saturating_add(synced_at.elapsed().as_secs() as u32) as i64;
+                        let tz = parse_tz_offset_secs(ui.get_timezone().as_str()) as i64;
+                        let local = now_u + tz;
+                        let cur_day = local.div_euclid(86_400);
+                        let cur_hour = (local.rem_euclid(86_400) / 3600) as usize;
+                        if pkt_day_num.is_some_and(|prev| prev != cur_day) {
+                            pkt_hours = [0; 24];
+                            packets_heard_total = 1;
+                            ui.set_packets_heard(1);
+                        }
+                        pkt_day_num = Some(cur_day);
+                        pkt_hours[cur_hour.min(23)] = pkt_hours[cur_hour.min(23)].saturating_add(1);
+                        apply_pkt_graph_to_ui(&ui, &pkt_hours);
                     }
                 }
                 Ok(None) => {}
@@ -2479,6 +2627,47 @@ impl EmojiRegistry {
         (text, ModelRc::new(VecModel::from(imgs)))
     }
 
+    /// Converts `input` into ordered inline [`metis_mesh_ui::ComposerRun`]s so text and
+    /// full-color emojis render strictly inline in exact typing order.
+    fn to_composer_runs(&self, input: &str) -> alloc::vec::Vec<metis_mesh_ui::ComposerRun> {
+        let runs = metis_mesh_core::emoji::split_emoji_runs(input);
+        let mut out = alloc::vec::Vec::with_capacity(runs.len());
+        for r in runs {
+            match r {
+                metis_mesh_core::emoji::EmojiRun::Text(t) => {
+                    // Split out trailing spaces so Slint's Text layout doesn't collapse them
+                    // and every spacebar press visibly advances the cursor caret.
+                    let trimmed_end = t.trim_end_matches(' ');
+                    let trailing_spaces = t.len() - trimmed_end.len();
+                    if !trimmed_end.is_empty() {
+                        out.push(metis_mesh_ui::ComposerRun {
+                            is_emoji: false,
+                            text: SharedString::from(trimmed_end),
+                            icon: slint::Image::default(),
+                        });
+                    }
+                    for _ in 0..trailing_spaces {
+                        out.push(metis_mesh_ui::ComposerRun {
+                            is_emoji: false,
+                            text: SharedString::from(" "),
+                            icon: slint::Image::default(),
+                        });
+                    }
+                }
+                metis_mesh_core::emoji::EmojiRun::Emoji(key) => {
+                    if let Some(icon) = self.lookup_image(key) {
+                        out.push(metis_mesh_ui::ComposerRun {
+                            is_emoji: true,
+                            text: SharedString::new(),
+                            icon,
+                        });
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Returns picker items for `cat` (`-1` = built-in 16 Quick emojis; `0..=10` = `emoji.pack` category).
     fn picker_entries(&self, cat: i32) -> alloc::vec::Vec<metis_mesh_ui::EmojiPickerEntry> {
         if cat < 0 {
@@ -2502,6 +2691,179 @@ impl EmojiRegistry {
         }
         out
     }
+}
+
+/// Records a peer's advertised/message timestamp and returns a consensus Unix time once
+/// at least 2 distinct peers agree within +/-5 minutes, preventing a single misconfigured
+/// repeater from poisoning the local clock.
+fn record_peer_clock_vote(
+    votes: &mut alloc::vec::Vec<([u8; 32], u32, Instant)>,
+    peer_key: [u8; 32],
+    ts: u32,
+) -> Option<u32> {
+    let now = Instant::now();
+    if let Some(existing) = votes.iter_mut().find(|(k, _, _)| *k == peer_key) {
+        existing.1 = ts;
+        existing.2 = now;
+    } else {
+        if votes.len() >= 8 {
+            votes.remove(0);
+        }
+        votes.push((peer_key, ts, now));
+    }
+    // Check if the newest vote agrees with at least 1 other distinct peer within 300 seconds.
+    let mut agree_count = 0usize;
+    for &(k, v_ts, v_at) in votes.iter() {
+        if k == peer_key {
+            continue;
+        }
+        let proj = v_ts.saturating_add(v_at.elapsed().as_secs() as u32);
+        if proj.abs_diff(ts) <= 300 {
+            agree_count += 1;
+        }
+    }
+    if agree_count >= 1 {
+        Some(ts)
+    } else {
+        None
+    }
+}
+
+const RTC_CLOCK_MAGIC: u32 = 0x4D54_434B; // "MTCK"
+
+#[esp_hal::ram(rtc_fast)]
+static mut RTC_CLOCK_STATE: (u32, u32, u64) = (0, 0, 0);
+
+fn rtc_save_wall_clock(rtc: &esp_hal::rtc_cntl::Rtc<'_>, unix_secs: u32) {
+    let now_us = rtc.time_since_boot().to_micros();
+    unsafe {
+        RTC_CLOCK_STATE = (RTC_CLOCK_MAGIC, unix_secs, now_us);
+    }
+}
+
+fn rtc_load_wall_clock(rtc: &esp_hal::rtc_cntl::Rtc<'_>) -> Option<u32> {
+    let (magic, base_unix, base_us) = unsafe { RTC_CLOCK_STATE };
+    if magic != RTC_CLOCK_MAGIC || base_unix < 1_700_000_000 {
+        return None;
+    }
+    let now_us = rtc.time_since_boot().to_micros();
+    let elapsed_s = now_us.saturating_sub(base_us) / 1_000_000;
+    base_unix.checked_add(elapsed_s as u32)
+}
+
+fn sync_public_messages_to_ui(
+    ui: &MetisMeshWindow,
+    msgs: &[MessageItem],
+    visible_limit: usize,
+) {
+    let total = msgs.len();
+    let start = total.saturating_sub(visible_limit);
+    ui.set_has_older_messages(start > 0);
+    ui.set_messages(ModelRc::new(VecModel::from(msgs[start..].to_vec())));
+}
+
+fn apply_clock_to_ui(ui: &MetisMeshWindow, now_unix: u32) {
+    let tz = parse_tz_offset_secs(ui.get_timezone().as_str());
+    let use_24h = ui.get_use_24h();
+    let t_full = format_time_hm(now_unix, tz, use_24h);
+    let (t_hm, t_ampm) = if use_24h {
+        (t_full.as_str(), "")
+    } else if let Some((hm, ap)) = t_full.rsplit_once(' ') {
+        (hm, ap)
+    } else {
+        (t_full.as_str(), "")
+    };
+    let d_str = format_date_long(now_unix, tz);
+    ui.set_time_str(SharedString::from(t_hm));
+    ui.set_ampm_str(SharedString::from(t_ampm));
+    ui.set_date_str(SharedString::from(d_str.as_str()));
+}
+
+fn format_pkt_hour_label(hour: usize, use_24h: bool) -> SharedString {
+    if use_24h {
+        SharedString::from(format!("{hour}h").as_str())
+    } else {
+        let s = match hour % 24 {
+            0 => alloc::string::String::from("12a"),
+            1..=11 => format!("{hour}a"),
+            12 => alloc::string::String::from("12p"),
+            h => format!("{}p", h - 12),
+        };
+        SharedString::from(s.as_str())
+    }
+}
+
+/// Build the lock-screen packet line graph strictly from hours with >0 packets.
+/// Hours with zero packets are omitted so data never piles into arbitrary fixed buckets.
+fn apply_pkt_graph_to_ui(ui: &MetisMeshWindow, pkt_hours: &[u32; 24]) {
+    let mut active: alloc::vec::Vec<(usize, u32)> = alloc::vec::Vec::new();
+    for (h, &count) in pkt_hours.iter().enumerate() {
+        if count > 0 {
+            active.push((h, count));
+        }
+    }
+    if active.is_empty() {
+        ui.set_pkt_line_path(SharedString::new());
+        ui.set_pkt_points(ModelRc::new(VecModel::default()));
+        return;
+    }
+
+    let use_24h = ui.get_use_24h();
+    let n = active.len();
+    if n == 1 {
+        let (h, _) = active[0];
+        let pt = PktGraphPoint {
+            x_px: 122.0,
+            y_px: 10.0,
+            label: format_pkt_hour_label(h, use_24h),
+            is_latest: true,
+        };
+        ui.set_pkt_line_path(SharedString::new());
+        ui.set_pkt_points(ModelRc::new(VecModel::from(alloc::vec![pt])));
+        return;
+    }
+
+    let max_c = active.iter().map(|&(_, c)| c).max().unwrap_or(1).max(1);
+    let min_c = active.iter().map(|&(_, c)| c).min().unwrap_or(0);
+    let x_start: f32 = 14.0;
+    let x_end: f32 = 230.0;
+    let step = (x_end - x_start) / (n - 1) as f32;
+    let label_stride = ((n + 6) / 7).max(1);
+
+    let mut path = alloc::string::String::with_capacity(n * 16);
+    let mut points: alloc::vec::Vec<PktGraphPoint> = alloc::vec::Vec::with_capacity(n);
+    let mut last_labeled_x: f32 = -100.0;
+
+    for (i, &(h, c)) in active.iter().enumerate() {
+        let x = x_start + step * i as f32;
+        let y = if max_c == min_c {
+            10.0
+        } else {
+            23.0 - (c as f32 / max_c as f32) * 19.0
+        };
+        if i == 0 {
+            let _ = core::fmt::write(&mut path, format_args!("M {x:.1} {y:.1}"));
+        } else {
+            let _ = core::fmt::write(&mut path, format_args!(" L {x:.1} {y:.1}"));
+        }
+        let is_latest = i + 1 == n;
+        let want_label = is_latest || (i % label_stride == 0);
+        let label = if want_label && (x - last_labeled_x >= 26.0 || i == 0) {
+            last_labeled_x = x;
+            format_pkt_hour_label(h, use_24h)
+        } else {
+            SharedString::new()
+        };
+        points.push(PktGraphPoint {
+            x_px: x,
+            y_px: y,
+            label,
+            is_latest,
+        });
+    }
+
+    ui.set_pkt_line_path(SharedString::from(path.as_str()));
+    ui.set_pkt_points(ModelRc::new(VecModel::from(points)));
 }
 
 fn contains_mention_ci(body: &str, name: &str) -> bool {
@@ -2546,8 +2908,38 @@ fn contact_role_to_node_role(role: u8) -> NodeRole {
     }
 }
 
-fn stored_message_to_item(m: &StoredMessage, emojis: &EmojiRegistry) -> MessageItem {
-    let (display_text, emoji_images) = emojis.resolve_text(&m.body, true);
+fn stored_message_to_item(
+    m: &StoredMessage,
+    emojis: &EmojiRegistry,
+    local_node_name: &str,
+) -> MessageItem {
+    let parsed = metis_mesh_core::parser::parse_message(&m.body, local_node_name);
+    let (body_without_mention, mention_before_body) = if let Some(ref pill) = parsed.mention_pill {
+        let trimmed = m.body.trim_start();
+        let name = pill.trim_start_matches('@');
+        let bracketed = format!("@[{name}]");
+        let before = trimmed.starts_with(&bracketed) || trimmed.starts_with(pill.as_str());
+        let stripped = if m.body.contains(&bracketed) {
+            m.body.replacen(&bracketed, "", 1)
+        } else if m.body.contains(pill.as_str()) {
+            m.body.replacen(pill.as_str(), "", 1)
+        } else {
+            m.body.clone()
+        };
+        (alloc::string::String::from(stripped.trim()), before)
+    } else {
+        (m.body.clone(), false)
+    };
+    let (display_text, emoji_images) = emojis.resolve_text(&body_without_mention, true);
+    let contact_share = parsed.shared_contact_name.unwrap_or_default();
+    let (gps_label, gps_lat, gps_lon) = match parsed.gps_coords {
+        Some((lat, lon)) => (
+            format!("{:.4}, {:.4}", lat, lon),
+            lat as f32,
+            lon as f32,
+        ),
+        None => (alloc::string::String::new(), 0.0, 0.0),
+    };
     let status = if m.outgoing {
         if m.tx_ok { "sent" } else { "failed" }
     } else {
@@ -2578,15 +2970,15 @@ fn stored_message_to_item(m: &StoredMessage, emojis: &EmojiRegistry) -> MessageI
         rssi: i32::from(m.rssi_dbm),
         snr,
         outgoing: m.outgoing,
-        has_self_mention: m.has_self_mention,
-        mention_pill: SharedString::new(),
-        mention_before_body: false,
+        has_self_mention: m.has_self_mention || parsed.has_self_mention,
+        mention_pill: SharedString::from(parsed.mention_pill.as_deref().unwrap_or("")),
+        mention_before_body,
         channel_tag: SharedString::from(m.channel_tag.as_str()),
-        contact_share: SharedString::new(),
+        contact_share: SharedString::from(contact_share.as_str()),
         contact_saved: false,
-        gps_label: SharedString::new(),
-        gps_lat: 0.0,
-        gps_lon: 0.0,
+        gps_label: SharedString::from(gps_label.as_str()),
+        gps_lat,
+        gps_lon,
         reaction: SharedString::new(),
     }
 }

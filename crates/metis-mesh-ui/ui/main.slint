@@ -1,7 +1,7 @@
 // import "../assets/fonts/NotoEmoji-Subset.ttf";
 import { Theme } from "theme.slint";
 import { I18n } from "i18n.slint";
-import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, EmojiPickerEntry } from "types.slint";
+import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, EmojiPickerEntry, ComposerRun, PktGraphPoint } from "types.slint";
 import { LockScreen } from "lock_screen.slint";
 import { TopActionBar, QuickSettingsShade } from "top_bar.slint";
 import { HomeKpiView } from "home_kpi.slint";
@@ -25,7 +25,7 @@ import { ToastOverlay } from "components.slint";
 import { FocusRegistry, FocusTarget } from "focus_target.slint";
 export { FocusRegistry, Theme, I18n }
 
-export { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode }
+export { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, PktGraphPoint }
 
 export component MetisMeshWindow inherits Window {
     forward-focus: key-scope;
@@ -45,7 +45,7 @@ export component MetisMeshWindow inherits Window {
     in-out property <bool> drawer-open: false;
     in-out property <bool> emoji-picker-open: false;
     in-out property <bool> emoji-pack-loaded: false;
-    in-out property <[EmojiPickerEntry]> composer-pending-emojis: [];
+    in-out property <[ComposerRun]> composer-runs: [];
     in-out property <[EmojiPickerEntry]> emoji-picker-items: root.builtin-emojis;
     out property <[EmojiPickerEntry]> builtin-emojis: [
         { ch: "👍", icon: @image-url("../assets/emojis/1f44d.svg") },
@@ -55,50 +55,25 @@ export component MetisMeshWindow inherits Window {
         { ch: "🔥", icon: @image-url("../assets/emojis/1f525.svg") },
         { ch: "🎉", icon: @image-url("../assets/emojis/1f389.svg") },
         { ch: "😊", icon: @image-url("../assets/emojis/1f60a.svg") },
-        { ch: "😀", icon: @image-url("../assets/emojis/1f600.svg") },
-        { ch: "😄", icon: @image-url("../assets/emojis/1f604.svg") },
-        { ch: "😉", icon: @image-url("../assets/emojis/1f609.svg") },
         { ch: "😎", icon: @image-url("../assets/emojis/1f60e.svg") },
         { ch: "🤔", icon: @image-url("../assets/emojis/1f914.svg") },
-        { ch: "😢", icon: @image-url("../assets/emojis/1f622.svg") },
         { ch: "😭", icon: @image-url("../assets/emojis/1f62d.svg") },
         { ch: "👋", icon: @image-url("../assets/emojis/1f44b.svg") },
-        { ch: "👏", icon: @image-url("../assets/emojis/1f44f.svg") },
         { ch: "🙏", icon: @image-url("../assets/emojis/1f64f.svg") },
-        { ch: "💪", icon: @image-url("../assets/emojis/1f4aa.svg") },
         { ch: "💯", icon: @image-url("../assets/emojis/1f4af.svg") },
-        { ch: "💚", icon: @image-url("../assets/emojis/1f49a.svg") },
-        { ch: "💙", icon: @image-url("../assets/emojis/1f499.svg") },
         { ch: "⭐", icon: @image-url("../assets/emojis/2b50.svg") },
         { ch: "⚡", icon: @image-url("../assets/emojis/26a1.svg") },
-        { ch: "☀️", icon: @image-url("../assets/emojis/2600.svg") },
-        { ch: "🌙", icon: @image-url("../assets/emojis/1f319.svg") },
         { ch: "🌲", icon: @image-url("../assets/emojis/1f332.svg") },
         { ch: "⛰️", icon: @image-url("../assets/emojis/26f0.svg") },
-        { ch: "🏔️", icon: @image-url("../assets/emojis/1f3d4.svg") },
-        { ch: "🌊", icon: @image-url("../assets/emojis/1f30a.svg") },
         { ch: "📡", icon: @image-url("../assets/emojis/1f4e1.svg") },
-        { ch: "🛰️", icon: @image-url("../assets/emojis/1f6f0.svg") },
-        { ch: "📻", icon: @image-url("../assets/emojis/1f4fb.svg") },
         { ch: "🔋", icon: @image-url("../assets/emojis/1f50b.svg") },
         { ch: "✅", icon: @image-url("../assets/emojis/2705.svg") },
         { ch: "⚠️", icon: @image-url("../assets/emojis/26a0.svg") },
-        { ch: "🚨", icon: @image-url("../assets/emojis/1f6a8.svg") },
-        { ch: "🆘", icon: @image-url("../assets/emojis/1f198.svg") },
-        { ch: "❗", icon: @image-url("../assets/emojis/2757.svg") },
-        { ch: "❓", icon: @image-url("../assets/emojis/2753.svg") },
         { ch: "📍", icon: @image-url("../assets/emojis/1f4cd.svg") },
-        { ch: "🗺️", icon: @image-url("../assets/emojis/1f5fa.svg") },
+        { ch: "🆘", icon: @image-url("../assets/emojis/1f198.svg") },
         { ch: "🚀", icon: @image-url("../assets/emojis/1f680.svg") },
-        { ch: "🚗", icon: @image-url("../assets/emojis/1f697.svg") },
-        { ch: "🏠", icon: @image-url("../assets/emojis/1f3e0.svg") },
-        { ch: "💡", icon: @image-url("../assets/emojis/1f4a1.svg") },
-        { ch: "🎯", icon: @image-url("../assets/emojis/1f3af.svg") },
-        { ch: "☕", icon: @image-url("../assets/emojis/2615.svg") },
-        { ch: "🍺", icon: @image-url("../assets/emojis/1f37a.svg") },
     ];
-    callback add-composer-emoji(string, image);
-    callback remove-composer-emoji(int);
+    callback composer-text-changed(string);
     callback select-emoji-category(int);
     in-out property <string> active-app: "home";
     in-out property <string> settings-active-page: ""; // home, chat, contacts, map, settings, ...
@@ -119,13 +94,8 @@ export component MetisMeshWindow inherits Window {
     in property <string> latest-rx-body: "";
     in property <int> latest-rx-count: 0;
     in property <bool> latest-rx-is-dm: false;
-    in property <int> pkt-day0-pct: 0;
-    in property <int> pkt-day1-pct: 0;
-    in property <int> pkt-day2-pct: 0;
-    in property <int> pkt-day3-pct: 0;
-    in property <int> pkt-day4-pct: 0;
-    in property <int> pkt-day5-pct: 0;
-    in property <int> pkt-day6-pct: 0;
+    in property <string> pkt-line-path: "";
+    in property <[PktGraphPoint]> pkt-points;
 
     // Quick settings state
     in-out property <bool> gps-on: true;
@@ -144,7 +114,7 @@ export component MetisMeshWindow inherits Window {
     in property <int> nodes-heard: 24;
     in property <int> repeaters-heard: 6;
     in property <int> airtime-pct: 4;
-    in property <int> packets-heard: 142;
+    in property <int> packets-heard: 0;
     in property <string> battery-v: "4.04 V";
     // Battery: raw ADC-derived reading -> calibrated, clamped 0..100 value shared by every indicator
     in property <int> battery-raw-pct: 84;
@@ -178,6 +148,17 @@ export component MetisMeshWindow inherits Window {
     in-out property <string> cr-val: "5";
     in-out property <string> tx-dbm-str: "22";
     in-out property <bool> lora-preset-locked: false;
+    in-out property <string> muted-convs-csv: "";
+    in-out property <string> muted-mentions-csv: "";
+    in-out property <bool> hide-device-name: false;
+    in-out property <string> chat-composer-text: "";
+    in-out property <int> chat-composer-focus-seq: 0;
+    in-out property <bool> conv-mute-messages: false;
+    in-out property <bool> conv-mute-mentions: false;
+    in property <bool> has-older-messages: false;
+    callback toggle-conv-mute(int, bool);
+    callback toggle-conv-mute-mentions(int, bool);
+    callback load-older-messages();
     callback gps-detect-preset();
     in-out property <bool> audio-chime: true;
     in-out property <string> language: "English (US)";
@@ -452,6 +433,17 @@ export component MetisMeshWindow inherits Window {
                 if (ev.text == Key.RightArrow) { FocusRegistry.step("right"); return accept; }
                 if (ev.text == Key.Return && FocusRegistry.ring-visible) { FocusRegistry.activate-pressed(); return accept; }
             }
+            // Auto-focus the chat composer when typing on the Q10 keyboard in an open channel/DM.
+            if (!root.locked && !root.emoji-picker-open && root.active-app == "chat" && root.open-conversation-id >= 0) {
+                if (ev.text != "" && ev.text != Key.Escape && ev.text != Key.Return && ev.text != Key.Tab
+                    && ev.text != Key.Backspace && ev.text != Key.UpArrow && ev.text != Key.DownArrow
+                    && ev.text != Key.LeftArrow && ev.text != Key.RightArrow) {
+                    root.chat-composer-text = root.chat-composer-text + ev.text;
+                    root.composer-text-changed(root.chat-composer-text);
+                    root.chat-composer-focus-seq += 1;
+                    return accept;
+                }
+            }
             if (!root.locked && ev.text == Key.Escape) {
                 if (root.shade-open) {
                     root.shade-open = false;
@@ -541,7 +533,7 @@ export component MetisMeshWindow inherits Window {
             if root.active-app != "chat" : TopActionBar {
                 x: 0px;
                 y: 0px;
-                title: root.node-name;
+                title: root.hide-device-name ? "" : root.node-name;
                 wifi-on: root.wifi-on;
                 bt-on: root.bt-on;
                 gps-on: root.gps-on;
@@ -596,12 +588,19 @@ export component MetisMeshWindow inherits Window {
                 rx-heard-log: root.rx-heard-log;
                 active-tab <=> root.chat-tab;
                 open-conversation-id <=> root.open-conversation-id;
+                composer-text <=> root.chat-composer-text;
+                composer-focus-seq <=> root.chat-composer-focus-seq;
                 emoji-picker-open <=> root.emoji-picker-open;
-                composer-pending-emojis: root.composer-pending-emojis;
+                conv-mute-messages <=> root.conv-mute-messages;
+                conv-mute-mentions <=> root.conv-mute-mentions;
+                has-older-messages: root.has-older-messages;
+                toggle-conv-mute(id, muted) => { root.toggle-conv-mute(id, muted); }
+                toggle-conv-mute-mentions(id, muted) => { root.toggle-conv-mute-mentions(id, muted); }
+                load-older-messages => { root.load-older-messages(); }
+                composer-runs: root.composer-runs;
                 emoji-picker-items: root.emoji-picker-items;
                 emoji-pack-loaded: root.emoji-pack-loaded;
-                add-composer-emoji(ch, icon) => { root.add-composer-emoji(ch, icon); }
-                remove-composer-emoji(idx) => { root.remove-composer-emoji(idx); }
+                composer-text-changed(txt) => { root.composer-text-changed(txt); }
                 select-emoji-category(cat) => { root.select-emoji-category(cat); }
                 open-conversation-title: root.open-conversation-title;
                 open-conversation-scope: root.open-conversation-scope;
@@ -686,6 +685,7 @@ export component MetisMeshWindow inherits Window {
                 y: Theme.top-bar-h;
                 active-page <=> root.settings-active-page;
                 node-name <=> root.node-name;
+                hide-device-name <=> root.hide-device-name;
                 public-key: root.public-key;
                 use-24h <=> root.use-24h;
                 wifi-on <=> root.wifi-on;
@@ -1138,13 +1138,8 @@ export component MetisMeshWindow inherits Window {
             latest-rx-count: root.latest-rx-count;
             latest-rx-is-dm: root.latest-rx-is-dm;
             packets-heard: root.packets-heard;
-            day0-pct: root.pkt-day0-pct;
-            day1-pct: root.pkt-day1-pct;
-            day2-pct: root.pkt-day2-pct;
-            day3-pct: root.pkt-day3-pct;
-            day4-pct: root.pkt-day4-pct;
-            day5-pct: root.pkt-day5-pct;
-            day6-pct: root.pkt-day6-pct;
+            pkt-line-path: root.pkt-line-path;
+            pkt-points: root.pkt-points;
             unlock-holding: root.unlock-holding;
             unlock-secs-left: root.unlock-secs-left;
             unlock-progress: root.unlock-progress;

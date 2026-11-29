@@ -90,6 +90,39 @@ pub struct Settings {
     pub tx_dbm_str: String,
     /// `true` once a LoRa preset has been auto-detected via GPS or manually chosen by the user.
     pub lora_preset_locked: bool,
+    /// Comma-separated conversation IDs whose message alerts are muted (e.g. `"0,3"`).
+    pub muted_convs_csv: String,
+    /// Comma-separated channel IDs whose `@mention` alerts are muted (e.g. `"0"`).
+    pub muted_mentions_csv: String,
+    /// Hide the node name from the top status bar.
+    pub hide_device_name: bool,
+}
+
+/// Returns `true` if `csv` (comma-separated decimal IDs) contains `id`.
+pub fn csv_contains_id(csv: &str, id: i32) -> bool {
+    csv.split(',').any(|tok| tok.trim().parse::<i32>() == Ok(id))
+}
+
+/// Returns a new CSV string with `id` added (`present == true`) or removed (`present == false`).
+pub fn csv_set_id(csv: &str, id: i32, present: bool) -> String {
+    let mut ids: Vec<i32> = csv
+        .split(',')
+        .filter_map(|tok| tok.trim().parse::<i32>().ok())
+        .filter(|&v| v != id)
+        .collect();
+    if present {
+        ids.push(id);
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    let mut out = String::new();
+    for (i, v) in ids.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let _ = core::fmt::write(&mut out, format_args!("{v}"));
+    }
+    out
 }
 
 impl Default for Settings {
@@ -151,6 +184,9 @@ impl Default for Settings {
             cr_val: String::from("5"),
             tx_dbm_str: String::from("22"),
             lora_preset_locked: false,
+            muted_convs_csv: String::new(),
+            muted_mentions_csv: String::new(),
+            hide_device_name: false,
         }
     }
 }
@@ -274,6 +310,9 @@ mod tag {
     pub const CR_VAL: u8 = 48;
     pub const TX_DBM_STR: u8 = 49;
     pub const LORA_PRESET_LOCKED: u8 = 50;
+    pub const MUTED_CONVS_CSV: u8 = 51;
+    pub const MUTED_MENTIONS_CSV: u8 = 52;
+    pub const HIDE_DEVICE_NAME: u8 = 53;
 }
 
 impl Settings {
@@ -334,6 +373,9 @@ impl Settings {
         put_str(&mut out, tag::CR_VAL, &self.cr_val, MAX_HISTORY);
         put_str(&mut out, tag::TX_DBM_STR, &self.tx_dbm_str, MAX_HISTORY);
         put_bool(&mut out, tag::LORA_PRESET_LOCKED, self.lora_preset_locked);
+        put_str(&mut out, tag::MUTED_CONVS_CSV, &self.muted_convs_csv, MAX_PINNED_CSV);
+        put_str(&mut out, tag::MUTED_MENTIONS_CSV, &self.muted_mentions_csv, MAX_PINNED_CSV);
+        put_bool(&mut out, tag::HIDE_DEVICE_NAME, self.hide_device_name);
 
         let crc = crc32(&out);
         out.extend_from_slice(&crc.to_le_bytes());
@@ -464,6 +506,9 @@ impl Settings {
             tag::CR_VAL => set_str(&mut self.cr_val, v, MAX_HISTORY),
             tag::TX_DBM_STR => set_str(&mut self.tx_dbm_str, v, MAX_HISTORY),
             tag::LORA_PRESET_LOCKED => set_bool(&mut self.lora_preset_locked, v),
+            tag::MUTED_CONVS_CSV => set_str(&mut self.muted_convs_csv, v, MAX_PINNED_CSV),
+            tag::MUTED_MENTIONS_CSV => set_str(&mut self.muted_mentions_csv, v, MAX_PINNED_CSV),
+            tag::HIDE_DEVICE_NAME => set_bool(&mut self.hide_device_name, v),
             _ => {} // Unknown tag from a newer image: skip.
         }
     }
@@ -687,5 +732,25 @@ mod tests {
         let back = Settings::decode(&s.encode()).expect("valid record");
         assert!(back.node_name.len() <= MAX_NODE_NAME);
         assert!(core::str::from_utf8(back.node_name.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn muted_conversations_round_trip_and_csv_helpers() {
+        let mut s = Settings::default();
+        assert!(!csv_contains_id(&s.muted_convs_csv, 0));
+        s.muted_convs_csv = csv_set_id(&s.muted_convs_csv, 0, true);
+        s.muted_convs_csv = csv_set_id(&s.muted_convs_csv, 4, true);
+        s.muted_mentions_csv = csv_set_id(&s.muted_mentions_csv, 0, true);
+        assert!(csv_contains_id(&s.muted_convs_csv, 0));
+        assert!(csv_contains_id(&s.muted_convs_csv, 4));
+        assert!(!csv_contains_id(&s.muted_convs_csv, 2));
+
+        let back = Settings::decode(&s.encode()).expect("valid record");
+        assert_eq!(back.muted_convs_csv, "0,4");
+        assert_eq!(back.muted_mentions_csv, "0");
+
+        let unmuted = csv_set_id(&back.muted_convs_csv, 0, false);
+        assert_eq!(unmuted, "4");
+        assert!(!csv_contains_id(&unmuted, 0));
     }
 }

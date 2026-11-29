@@ -53,7 +53,7 @@ pub enum TouchEvent {
 }
 
 /// Touch event queue drained by the main Slint render loop.
-pub static TOUCH_EVENTS: Channel<CriticalSectionRawMutex, TouchEvent, 16> = Channel::new();
+pub static TOUCH_EVENTS: Channel<CriticalSectionRawMutex, TouchEvent, 32> = Channel::new();
 
 /// Events dropped because the channel was full. Diagnostic counter.
 pub static DROPPED_TOUCH_EVENTS: AtomicU32 = AtomicU32::new(0);
