@@ -118,15 +118,21 @@ export component MetisMeshWindow inherits Window {
     in property <string> battery-v: "4.04 V";
     // Battery: raw ADC-derived reading -> calibrated, clamped 0..100 value shared by every indicator
     in property <int> battery-raw-pct: 84;
-    in-out property <int> battery-cal-ref-pct: 0; // raw reading captured as "100% full" (0 = uncalibrated)
+    // True while the battery voltage trend indicates USB charging (see ChargeDetector)
+    in property <bool> battery-charging: false;
+    // Calibration: resting cell voltage (mV) saved as "100% full" (0 = uncalibrated).
+    in-out property <int> battery-full-mv: 0;
+    // Firmware-supplied calibration state for the Settings card.
+    in property <int> battery-resting-mv: 0;
+    in property <bool> battery-cal-ready: false;
+    in property <string> battery-cal-status: "Not set";
+    in property <string> battery-cal-hint: "";
     in property <string> battery-line-path: "";
     in property <int> battery-awake-cycles: 0;
     in property <int> battery-screen-on-pct: 0;
     in property <int> battery-sleep-pct: 0;
-    out property <int> battery-pct:
-        battery-cal-ref-pct <= 0
-            ? battery-raw-pct
-            : max(0, min(100, round(battery-raw-pct * 100.0 / battery-cal-ref-pct)));
+    // Already calibrated by firmware (see `calibrated_mv` in metis-mesh-core).
+    out property <int> battery-pct: battery-raw-pct;
     in property <string> region-label: "US-West";
     // Screen idle timeout (0=30s, 1=60s, 2=2m, 3=5m, 4=10m, 5=Never) & auto-lock on sleep
     in-out property <int> screen-timeout-idx: 1;
@@ -539,6 +545,7 @@ export component MetisMeshWindow inherits Window {
                 gps-on: root.gps-on;
                 dnd-on: root.dnd-on;
                 battery-pct: root.battery-pct;
+                battery-charging: root.battery-charging;
                 signal-bars: root.signal-bars;
                 time-str: root.time-str;
                 ampm-str: root.ampm-str;
@@ -700,7 +707,11 @@ export component MetisMeshWindow inherits Window {
                 kb-light-label: root.kb-light-label;
                 battery-saver <=> root.battery-saver;
                 battery-raw-pct: root.battery-raw-pct;
-                battery-cal-ref-pct <=> root.battery-cal-ref-pct;
+                battery-full-mv <=> root.battery-full-mv;
+                battery-resting-mv: root.battery-resting-mv;
+                battery-cal-ready: root.battery-cal-ready;
+                battery-cal-status: root.battery-cal-status;
+                battery-cal-hint: root.battery-cal-hint;
                 battery-line-path: root.battery-line-path;
                 battery-awake-cycles: root.battery-awake-cycles;
                 battery-screen-on-pct: root.battery-screen-on-pct;
@@ -1129,6 +1140,7 @@ export component MetisMeshWindow inherits Window {
             ampm-str: root.ampm-str;
             date-str: root.date-str;
             battery-pct: root.battery-pct;
+            battery-charging: root.battery-charging;
             unread-channels: root.unread-channels;
             unread-dms: root.unread-dms;
             unread-mentions: root.unread-mentions;

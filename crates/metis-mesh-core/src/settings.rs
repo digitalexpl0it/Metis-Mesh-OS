@@ -61,7 +61,8 @@ pub struct Settings {
     pub timezone: String,
     pub theme_accent: String,
     pub keep_chat_history: String,
-    pub battery_cal_ref_pct: u8,
+    /// Resting cell voltage (mV) the user saved as "100% full". `0` = uncalibrated.
+    pub battery_full_mv: u32,
     pub pinned_apps: Vec<String>,
     pub text_size: String,
     pub light_mode: bool,
@@ -96,6 +97,14 @@ pub struct Settings {
     pub muted_mentions_csv: String,
     /// Hide the node name from the top status bar.
     pub hide_device_name: bool,
+    /// Custom theme solid background color (0xAARRGGBB).
+    pub bg_solid_argb: u32,
+    /// Custom theme gradient start color (0xAARRGGBB).
+    pub bg_grad_start_argb: u32,
+    /// Custom theme gradient end color (0xAARRGGBB).
+    pub bg_grad_end_argb: u32,
+    /// Custom theme card tint color (0xAARRGGBB).
+    pub card_tint_argb: u32,
 }
 
 /// Returns `true` if `csv` (comma-separated decimal IDs) contains `id`.
@@ -152,7 +161,7 @@ impl Default for Settings {
             timezone: String::from("America/Los_Angeles (UTC-8)"),
             theme_accent: String::from("Cyan Steel"),
             keep_chat_history: String::from("Forever"),
-            battery_cal_ref_pct: 0,
+            battery_full_mv: 0,
             pinned_apps: alloc::vec![
                 String::from("chat"),
                 String::from("contacts"),
@@ -187,6 +196,10 @@ impl Default for Settings {
             muted_convs_csv: String::new(),
             muted_mentions_csv: String::new(),
             hide_device_name: false,
+            bg_solid_argb: 0xFF0E_2140,
+            bg_grad_start_argb: 0xFF16_335E,
+            bg_grad_end_argb: 0xFF08_1224,
+            card_tint_argb: 0xCC0D_1D38,
         }
     }
 }
@@ -283,7 +296,8 @@ mod tag {
     pub const TIMEZONE: u8 = 21;
     pub const THEME_ACCENT: u8 = 22;
     pub const KEEP_CHAT_HISTORY: u8 = 23;
-    pub const BATTERY_CAL_REF: u8 = 24;
+    // 24 was `battery_cal_ref_pct` (percent-based calibration). Retired: never reuse it.
+    pub const BATTERY_FULL_MV: u8 = 58;
     pub const PINNED_APPS: u8 = 25;
     pub const TEXT_SIZE: u8 = 26;
     pub const LIGHT_MODE: u8 = 27;
@@ -313,6 +327,10 @@ mod tag {
     pub const MUTED_CONVS_CSV: u8 = 51;
     pub const MUTED_MENTIONS_CSV: u8 = 52;
     pub const HIDE_DEVICE_NAME: u8 = 53;
+    pub const BG_SOLID_ARGB: u8 = 54;
+    pub const BG_GRAD_START_ARGB: u8 = 55;
+    pub const BG_GRAD_END_ARGB: u8 = 56;
+    pub const CARD_TINT_ARGB: u8 = 57;
 }
 
 impl Settings {
@@ -345,7 +363,7 @@ impl Settings {
         put_str(&mut out, tag::TIMEZONE, &self.timezone, MAX_TIMEZONE);
         put_str(&mut out, tag::THEME_ACCENT, &self.theme_accent, MAX_ACCENT);
         put_str(&mut out, tag::KEEP_CHAT_HISTORY, &self.keep_chat_history, MAX_HISTORY);
-        put_u8(&mut out, tag::BATTERY_CAL_REF, self.battery_cal_ref_pct);
+        put_u32(&mut out, tag::BATTERY_FULL_MV, self.battery_full_mv);
         let pinned_csv = self.pinned_apps.join(",");
         put_str(&mut out, tag::PINNED_APPS, &pinned_csv, MAX_PINNED_CSV);
         put_str(&mut out, tag::TEXT_SIZE, &self.text_size, MAX_SHORT_LABEL);
@@ -376,6 +394,10 @@ impl Settings {
         put_str(&mut out, tag::MUTED_CONVS_CSV, &self.muted_convs_csv, MAX_PINNED_CSV);
         put_str(&mut out, tag::MUTED_MENTIONS_CSV, &self.muted_mentions_csv, MAX_PINNED_CSV);
         put_bool(&mut out, tag::HIDE_DEVICE_NAME, self.hide_device_name);
+        put_u32(&mut out, tag::BG_SOLID_ARGB, self.bg_solid_argb);
+        put_u32(&mut out, tag::BG_GRAD_START_ARGB, self.bg_grad_start_argb);
+        put_u32(&mut out, tag::BG_GRAD_END_ARGB, self.bg_grad_end_argb);
+        put_u32(&mut out, tag::CARD_TINT_ARGB, self.card_tint_argb);
 
         let crc = crc32(&out);
         out.extend_from_slice(&crc.to_le_bytes());
@@ -460,9 +482,11 @@ impl Settings {
             tag::TIMEZONE => set_str(&mut self.timezone, v, MAX_TIMEZONE),
             tag::THEME_ACCENT => set_str(&mut self.theme_accent, v, MAX_ACCENT),
             tag::KEEP_CHAT_HISTORY => set_str(&mut self.keep_chat_history, v, MAX_HISTORY),
-            tag::BATTERY_CAL_REF => {
-                if let Some(b) = one_byte(v) {
-                    self.battery_cal_ref_pct = b.min(100);
+            tag::BATTERY_FULL_MV => {
+                if v.len() == 4 {
+                    let mv = u32::from_le_bytes([v[0], v[1], v[2], v[3]]);
+                    // Out-of-range values are dropped to 0 (uncalibrated), never kept.
+                    self.battery_full_mv = if crate::battery::is_valid_full_mv(mv) { mv } else { 0 };
                 }
             }
             tag::PINNED_APPS => {
@@ -509,6 +533,10 @@ impl Settings {
             tag::MUTED_CONVS_CSV => set_str(&mut self.muted_convs_csv, v, MAX_PINNED_CSV),
             tag::MUTED_MENTIONS_CSV => set_str(&mut self.muted_mentions_csv, v, MAX_PINNED_CSV),
             tag::HIDE_DEVICE_NAME => set_bool(&mut self.hide_device_name, v),
+            tag::BG_SOLID_ARGB => set_u32(&mut self.bg_solid_argb, v),
+            tag::BG_GRAD_START_ARGB => set_u32(&mut self.bg_grad_start_argb, v),
+            tag::BG_GRAD_END_ARGB => set_u32(&mut self.bg_grad_end_argb, v),
+            tag::CARD_TINT_ARGB => set_u32(&mut self.card_tint_argb, v),
             _ => {} // Unknown tag from a newer image: skip.
         }
     }
@@ -529,6 +557,17 @@ fn put_bool(out: &mut Vec<u8>, t: u8, v: bool) {
 fn put_u8(out: &mut Vec<u8>, t: u8, v: u8) {
     put_header(out, t, 1);
     out.push(v);
+}
+
+fn put_u32(out: &mut Vec<u8>, t: u8, v: u32) {
+    put_header(out, t, 4);
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+fn set_u32(dst: &mut u32, v: &[u8]) {
+    if v.len() == 4 {
+        *dst = u32::from_le_bytes([v[0], v[1], v[2], v[3]]);
+    }
 }
 
 fn put_str(out: &mut Vec<u8>, t: u8, v: &str, max: usize) {
@@ -597,7 +636,7 @@ mod tests {
             speaker_volume: 30,
             kb_key_click: true,
             language: String::from("Français"),
-            battery_cal_ref_pct: 88,
+            battery_full_mv: 4150,
             ..Settings::default()
         }
     }
@@ -752,5 +791,39 @@ mod tests {
         let unmuted = csv_set_id(&back.muted_convs_csv, 0, false);
         assert_eq!(unmuted, "4");
         assert!(!csv_contains_id(&unmuted, 0));
+    }
+
+    #[test]
+    fn battery_full_mv_round_trips_and_rejects_out_of_range() {
+        let s = Settings {
+            battery_full_mv: 4123,
+            ..Settings::default()
+        };
+        let back = Settings::decode(&s.encode()).expect("valid record");
+        assert_eq!(back.battery_full_mv, 4123);
+
+        // A nonsense stored value must load as uncalibrated, not as a bogus 100% point.
+        let bad = Settings {
+            battery_full_mv: 9999,
+            ..Settings::default()
+        };
+        let back = Settings::decode(&bad.encode()).expect("valid record");
+        assert_eq!(back.battery_full_mv, 0);
+    }
+
+    #[test]
+    fn custom_theme_colors_round_trip() {
+        let s = Settings {
+            bg_solid_argb: 0xFF1A_2B3C,
+            bg_grad_start_argb: 0xFF22_3344,
+            bg_grad_end_argb: 0xFF05_0A10,
+            card_tint_argb: 0xCC22_1233,
+            ..Settings::default()
+        };
+        let back = Settings::decode(&s.encode()).expect("valid record");
+        assert_eq!(back.bg_solid_argb, 0xFF1A_2B3C);
+        assert_eq!(back.bg_grad_start_argb, 0xFF22_3344);
+        assert_eq!(back.bg_grad_end_argb, 0xFF05_0A10);
+        assert_eq!(back.card_tint_argb, 0xCC22_1233);
     }
 }

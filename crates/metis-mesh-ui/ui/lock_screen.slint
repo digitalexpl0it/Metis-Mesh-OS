@@ -4,6 +4,7 @@ import { PktGraphPoint } from "types.slint";
 
 component BatteryGlyph inherits Rectangle {
     in property <int> pct: 84;
+    in property <bool> charging: false;
 
     width: 28px;
     height: 14px;
@@ -17,7 +18,7 @@ component BatteryGlyph inherits Rectangle {
         height: 12px;
         border-radius: 2.5px;
         border-width: 1.5px;
-        border-color: root.pct <= 20 ? Theme.unread-red : Theme.text-secondary;
+        border-color: root.charging ? Theme.good-green : (root.pct <= 20 ? Theme.unread-red : Theme.text-secondary);
         background: #090e18aa;
 
         // Dynamic inner charge fill
@@ -27,7 +28,7 @@ component BatteryGlyph inherits Rectangle {
             height: 7px;
             width: max(2px, 19px * max(0.0, min(1.0, root.pct / 100)));
             border-radius: 1px;
-            background: root.pct <= 20 ? Theme.unread-red : (root.pct <= 45 ? Theme.warn-amber : Theme.good-green);
+            background: root.charging ? Theme.good-green : (root.pct <= 20 ? Theme.unread-red : (root.pct <= 45 ? Theme.warn-amber : Theme.good-green));
         }
     }
 
@@ -38,7 +39,23 @@ component BatteryGlyph inherits Rectangle {
         width: 2.5px;
         height: 6px;
         border-radius: 1px;
-        background: root.pct <= 20 ? Theme.unread-red : Theme.text-secondary;
+        background: root.charging ? Theme.good-green : (root.pct <= 20 ? Theme.unread-red : Theme.text-secondary);
+    }
+
+    // Lightning bolt overlay painted ON TOP of the battery body & fill when charging
+    if root.charging : Path {
+        x: 8px;
+        y: 1px;
+        width: 9px;
+        height: 12px;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 8;
+        viewbox-height: 11;
+        commands: "M 5 0 L 0 6 L 3.5 6 L 2.5 11 L 8 4.5 L 4.5 4.5 Z";
+        fill: #ffffff;
+        stroke: #090e18;
+        stroke-width: 0.7px;
     }
 }
 
@@ -114,6 +131,7 @@ export component LockScreen inherits Rectangle {
     in property <string> ampm-str: "AM";
     in property <string> date-str: "November 24th, 2026";
     in property <int> battery-pct: 84;
+    in property <bool> battery-charging: false;
     in property <int> unread-channels: 4;
     in property <int> unread-dms: 2;
     in property <int> unread-mentions: 1;
@@ -180,12 +198,15 @@ export component LockScreen inherits Rectangle {
             x: 10px;
             y: 8px;
             pct: root.battery-pct;
+            charging: root.battery-charging;
         }
+        // Hidden while on USB (bolt only), matching the top bar.
         Text {
             x: 0px;
             y: 25px;
             width: 48px;
             height: 20px;
+            visible: !root.battery-charging;
             text: root.battery-pct + "%";
             color: root.battery-pct <= 20 ? Theme.unread-red : Theme.text-secondary;
             font-size: 11.5px * Theme.font-scale;

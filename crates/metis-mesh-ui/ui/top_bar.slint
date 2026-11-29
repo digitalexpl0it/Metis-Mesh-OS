@@ -5,6 +5,7 @@ import { FocusTarget } from "focus_target.slint";
 
 component TopBatteryGlyph inherits Rectangle {
     in property <int> pct: 84;
+    in property <bool> charging: false;
 
     width: 21px;
     height: 11px;
@@ -17,7 +18,7 @@ component TopBatteryGlyph inherits Rectangle {
         height: 10px;
         border-radius: 2px;
         border-width: 1.25px;
-        border-color: root.pct <= 20 ? Theme.unread-red : Theme.text-secondary;
+        border-color: root.charging ? Theme.good-green : (root.pct <= 20 ? Theme.unread-red : Theme.text-secondary);
         background: #090e18aa;
 
         // Dynamic draining charge fill
@@ -27,7 +28,7 @@ component TopBatteryGlyph inherits Rectangle {
             height: 6px;
             width: max(1.5px, 14px * max(0.0, min(1.0, root.pct / 100)));
             border-radius: 1px;
-            background: root.pct <= 20 ? Theme.unread-red : (root.pct <= 45 ? Theme.warn-amber : Theme.good-green);
+            background: root.charging ? Theme.good-green : (root.pct <= 20 ? Theme.unread-red : (root.pct <= 45 ? Theme.warn-amber : Theme.good-green));
         }
     }
 
@@ -38,7 +39,23 @@ component TopBatteryGlyph inherits Rectangle {
         width: 2px;
         height: 5px;
         border-radius: 1px;
-        background: root.pct <= 20 ? Theme.unread-red : Theme.text-secondary;
+        background: root.charging ? Theme.good-green : (root.pct <= 20 ? Theme.unread-red : Theme.text-secondary);
+    }
+
+    // Lightning bolt overlay painted ON TOP of the battery body & fill when charging
+    if root.charging : Path {
+        x: 5px;
+        y: 0px;
+        width: 8px;
+        height: 11px;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 8;
+        viewbox-height: 11;
+        commands: "M 5 0 L 0 6 L 3.5 6 L 2.5 11 L 8 4.5 L 4.5 4.5 Z";
+        fill: #ffffff;
+        stroke: #090e18;
+        stroke-width: 0.7px;
     }
 }
 
@@ -49,6 +66,7 @@ export component TopActionBar inherits Rectangle {
     in property <bool> gps-on: true;
     in property <bool> dnd-on: false;
     in property <int> battery-pct: 84;
+    in property <bool> battery-charging: false;
     in property <int> signal-bars: 4;
     in property <string> time-str: "11:16";
     in property <string> ampm-str: "AM";
@@ -157,9 +175,13 @@ export component TopActionBar inherits Rectangle {
                     alignment: center;
                     TopBatteryGlyph {
                         pct: root.battery-pct;
+                        charging: root.battery-charging;
                     }
                 }
+                // Hidden while on USB: the voltage then comes from the charger, so the bolt
+                // alone is shown until the cable is removed.
                 Text {
+                    visible: !root.battery-charging;
                     text: root.battery-pct + "%";
                     color: root.battery-pct <= 20 ? Theme.unread-red : (root.battery-pct <= 45 ? Theme.warn-amber : Theme.text-secondary);
                     font-size: 11px * Theme.font-scale;

@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 
 use metis_mesh_core::models::KeyboardBacklightMode;
 use metis_mesh_core::settings::{Settings, BRIGHTNESS_MAX, BRIGHTNESS_MIN, SCREEN_TIMEOUT_MAX_IDX};
-use slint::{ComponentHandle, Model, SharedString};
+use slint::{Color, ComponentHandle, Model, SharedString};
 
 use crate::{I18n, MetisMeshWindow, Theme};
 
@@ -53,7 +53,8 @@ pub fn read_settings(ui: &MetisMeshWindow, kb_backlight: KeyboardBacklightMode) 
         timezone: ui.get_timezone().to_string(),
         theme_accent: ui.get_theme_accent().to_string(),
         keep_chat_history: ui.get_keep_chat_history().to_string(),
-        battery_cal_ref_pct: ui.get_battery_cal_ref_pct().clamp(0, 100) as u8,
+        // Out-of-range values are stored as 0 (uncalibrated) by the core decoder too.
+        battery_full_mv: u32::try_from(ui.get_battery_full_mv()).unwrap_or(0),
         pinned_apps,
         text_size: theme.get_text_size().to_string(),
         light_mode: theme.get_light_mode(),
@@ -83,6 +84,10 @@ pub fn read_settings(ui: &MetisMeshWindow, kb_backlight: KeyboardBacklightMode) 
         muted_convs_csv: ui.get_muted_convs_csv().to_string(),
         muted_mentions_csv: ui.get_muted_mentions_csv().to_string(),
         hide_device_name: ui.get_hide_device_name(),
+        bg_solid_argb: theme.get_bg_solid_color().as_argb_encoded(),
+        bg_grad_start_argb: theme.get_bg_grad_start().as_argb_encoded(),
+        bg_grad_end_argb: theme.get_bg_grad_end().as_argb_encoded(),
+        card_tint_argb: theme.get_card_tint_color().as_argb_encoded(),
     }
 }
 
@@ -117,14 +122,18 @@ pub fn apply_settings(ui: &MetisMeshWindow, s: &Settings) {
     ui.set_timezone(SharedString::from(s.timezone.as_str()));
     ui.set_theme_accent(SharedString::from(s.theme_accent.as_str()));
     ui.set_keep_chat_history(SharedString::from(s.keep_chat_history.as_str()));
-    ui.set_battery_cal_ref_pct(i32::from(s.battery_cal_ref_pct));
+    ui.set_battery_full_mv(i32::try_from(s.battery_full_mv).unwrap_or(0));
 
     theme.set_text_size(SharedString::from(s.text_size.as_str()));
     theme.set_light_mode(s.light_mode);
     theme.set_high_contrast(s.high_contrast);
     theme.set_accent_name(SharedString::from(s.accent_name.as_str()));
     theme.set_bg_mode(SharedString::from(s.bg_mode.as_str()));
+    theme.set_bg_solid_color(Color::from_argb_encoded(s.bg_solid_argb));
+    theme.set_bg_grad_start(Color::from_argb_encoded(s.bg_grad_start_argb));
+    theme.set_bg_grad_end(Color::from_argb_encoded(s.bg_grad_end_argb));
     theme.set_bg_image_name(SharedString::from(s.bg_image_name.as_str()));
+    theme.set_card_tint_color(Color::from_argb_encoded(s.card_tint_argb));
     theme.set_card_gradient(s.card_gradient);
     theme.set_color_chat_bubbles(s.color_chat_bubbles);
     theme.set_compact_messages(s.compact_messages);

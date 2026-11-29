@@ -21,7 +21,7 @@ All notable changes to **Metis Mesh OS** are documented here.
 
 ### Known limits (see `crates/metis-mesh-firmware/README.md` hardware checklist)
 - Rollback, otadata CRC, flash timing, PBKDF2 duration on the S3, speaker output, and RNG entropy are host-tested or reasoned about, but not yet verified on hardware.
-- No charger-detect input, so charging is never reported.
+- No charger-status pin or VBUS sense is wired, so charging is inferred from the battery voltage trend (`ChargeDetector`, 5-minute least-squares slope with hysteresis). It is an estimate: it needs a few minutes after plug-in or unplug, and it reads not-charging once the cell is held flat at full. Thresholds need tuning on hardware.
 - No DM or `@mention` chime trigger until the Phase 5 radio exists.
 
 ## [Unreleased] — Phase 2 & Phase 3 Hardware Bring-Up (T-Deck Plus)

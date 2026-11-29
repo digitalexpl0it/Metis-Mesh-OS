@@ -11,6 +11,7 @@
 //! Bus sharing: every SPI transaction drops SPI2 to 8 MHz (SX1262 limit is 16 MHz)
 //! and restores 40 MHz for the ST7789 LCD before returning.
 
+use embassy_time::{Duration, Instant};
 use esp_hal::{
     delay::Delay,
     gpio::{Input, Output},
@@ -92,6 +93,7 @@ pub struct Sx1262Radio<'a, 'b> {
     dio1: Input<'a>,
     delay: Delay,
     cfg: RadioConfig,
+    last_tx_at: Option<Instant>,
 }
 
 impl<'a, 'b> Sx1262Radio<'a, 'b> {
@@ -120,6 +122,7 @@ impl<'a, 'b> Sx1262Radio<'a, 'b> {
             dio1,
             delay,
             cfg,
+            last_tx_at: None,
         };
 
         radio.init_chip()?;
@@ -286,6 +289,7 @@ impl<'a, 'b> Sx1262Radio<'a, 'b> {
         let mut waited_ms = 0u32;
         while self.dio1.is_low() {
             if waited_ms >= 4200 {
+                self.last_tx_at = Some(Instant::now());
                 let _ = self.start_rx();
                 return Err(RadioError::TxTimeout);
             }
@@ -293,6 +297,7 @@ impl<'a, 'b> Sx1262Radio<'a, 'b> {
             waited_ms += 2;
         }
 
+        self.last_tx_at = Some(Instant::now());
         let irq = self.get_irq()?;
         self.clear_irq(IRQ_ALL)?;
         let _ = self.start_rx();
@@ -302,6 +307,12 @@ impl<'a, 'b> Sx1262Radio<'a, 'b> {
         } else {
             Err(RadioError::TxTimeout)
         }
+    }
+
+    /// Returns `true` when at least `cooldown` has elapsed since the last LoRa TX finished.
+    /// Used to avoid sampling the battery ADC while the cell is still recovering from TX sag.
+    pub fn tx_settled(&self, cooldown: Duration) -> bool {
+        self.last_tx_at.map_or(true, |t| t.elapsed() >= cooldown)
     }
 
     /// Reads instantaneous RSSI in dBm while in RX mode (useful for noise floor / spectrum).

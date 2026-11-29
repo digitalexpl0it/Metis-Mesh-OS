@@ -124,9 +124,14 @@ export component SettingsView inherits Rectangle {
     in-out property <int> brightness: 12;
     in property <string> kb-light-label: "AUTO";
     in-out property <bool> battery-saver: false;
-    // Battery calibration: raw reading is supplied by the device; cal-ref is the raw value saved as "100%"
+    // Battery calibration: the device supplies the resting cell voltage (mV) and whether it is
+    // safe to calibrate. `battery-full-mv` is the saved 100% point (0 = uncalibrated).
     in property <int> battery-raw-pct: 0;
-    in-out property <int> battery-cal-ref-pct: 0;
+    in property <int> battery-resting-mv: 0;
+    in property <bool> battery-cal-ready: false;
+    in property <string> battery-cal-status: "Not set";
+    in property <string> battery-cal-hint: "";
+    in-out property <int> battery-full-mv: 0;
     // System: chat history retention, SD storage, backups, factory reset
     in-out property <string> keep-chat-history: "Forever"; // Forever, 1 hour, 6 hours, 12 hours, 1 day, 7 days, 30 days
     in-out property <bool> save-to-sd: false;
@@ -1889,17 +1894,19 @@ export component SettingsView inherits Rectangle {
                         toggled => { root.battery-saver = !root.battery-saver; }
                     }
 
-                    // Calibrate Battery as Full: saves the current raw reading as 100%.
-                    // Every indicator uses battery-pct = raw * 100 / ref, clamped to 0..100.
+                    // Calibrate Battery as Full: saves the resting cell voltage (mV) as 100%.
+                    // Only allowed after USB has been unplugged long enough for the cell to settle.
                     Rectangle {
                         height: 52px; border-radius: 7px;
-                        background: root.battery-cal-ref-pct > 0 ? Theme.accent-soft : Theme.card-bg;
+                        background: root.battery-full-mv > 0 ? Theme.accent-soft : Theme.card-bg;
                         border-width: 1px;
-                        border-color: root.battery-cal-ref-pct > 0 ? Theme.good-green : Theme.card-border;
+                        border-color: root.battery-full-mv > 0
+                            ? Theme.good-green
+                            : (root.battery-cal-ready ? Theme.accent : Theme.card-border);
                         TouchArea {
                             clicked => {
-                                if (root.battery-raw-pct > 0) {
-                                    root.battery-cal-ref-pct = root.battery-raw-pct;
+                                if (root.battery-cal-ready && root.battery-resting-mv >= 3900 && root.battery-resting-mv <= 4400) {
+                                    root.battery-full-mv = root.battery-resting-mv;
                                 }
                             }
                         }
@@ -1911,17 +1918,32 @@ export component SettingsView inherits Rectangle {
                                 spacing: 2px;
                                 Text { text: "Calibrate as Full (100%)"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 600; overflow: elide; }
                                 MarqueeText {
-                                    text: root.battery-cal-ref-pct > 0
-                                        ? ("Full = raw " + root.battery-cal-ref-pct + "% • capped at 100%")
-                                        : (root.battery-raw-pct > 0 ? "Tap when fully charged on USB" : "Waiting for battery reading");
-                                    text-color: root.battery-cal-ref-pct > 0 ? Theme.good-green : Theme.text-secondary;
+                                    text: root.battery-cal-hint;
+                                    text-color: root.battery-cal-ready ? Theme.good-green : Theme.text-secondary;
                                     font-size: 10px * Theme.font-scale;
                                 }
                             }
-                            Text {
-                                text: root.battery-cal-ref-pct > 0 ? "✓ Calibrated" : (root.battery-raw-pct > 0 ? "Calibrate" : "No reading");
-                                color: root.battery-cal-ref-pct > 0 ? Theme.good-green : (root.battery-raw-pct > 0 ? Theme.accent : Theme.text-muted);
-                                font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: end;
+                                if root.battery-full-mv > 0 : Rectangle {
+                                    width: 40px; height: 18px; border-radius: 5px;
+                                    background: Theme.card-bg;
+                                    border-width: 1px; border-color: Theme.card-border;
+                                    TouchArea { clicked => { root.battery-full-mv = 0; } }
+                                    Text {
+                                        text: "Reset";
+                                        color: Theme.text-secondary; font-size: 9.5px * Theme.font-scale; font-weight: 700;
+                                        horizontal-alignment: center; vertical-alignment: center;
+                                    }
+                                }
+                                Text {
+                                    text: root.battery-full-mv > 0
+                                        ? ("✓ " + root.battery-cal-status)
+                                        : (root.battery-cal-ready ? "Calibrate" : "Not ready");
+                                    color: root.battery-full-mv > 0 ? Theme.good-green : (root.battery-cal-ready ? Theme.accent : Theme.text-muted);
+                                    font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center;
+                                }
                             }
                         }
                     }
@@ -3210,7 +3232,7 @@ export component SettingsView inherits Rectangle {
                                 root.keep-chat-history = "Forever";
                                 root.save-to-sd = false;
                                 root.sd-storage-notice = "";
-                                root.battery-cal-ref-pct = 0;
+                                root.battery-full-mv = 0;
                                 root.factory-reset-requested();
                             }
                         }
@@ -3296,13 +3318,19 @@ export component SettingsView inherits Rectangle {
                         horizontal-alignment: right; vertical-alignment: center;
                     }
 
-                    Path {
+                    if root.battery-line-path != "" : Path {
                         x: 30px; y: 6px; width: 244px; height: 72px;
                         viewbox-x: 0; viewbox-y: 0; viewbox-width: 244; viewbox-height: 72;
                         commands: root.battery-line-path;
                         stroke: Theme.accent;
-                        stroke-width: 1.8px;
+                        stroke-width: 2px;
                         fill: transparent;
+                    }
+                    if root.battery-line-path == "" : Text {
+                        x: 30px; y: 32px; width: 244px; height: 18px;
+                        text: "Collecting battery history...";
+                        color: Theme.text-muted; font-size: 10.5px * Theme.font-scale;
+                        horizontal-alignment: center; vertical-alignment: center;
                     }
                 }
 

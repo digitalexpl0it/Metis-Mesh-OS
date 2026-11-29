@@ -5,6 +5,7 @@
 
 use embedded_hal::digital::OutputPin;
 use esp_hal::delay::Delay;
+use metis_mesh_core::battery::calibrated_mv;
 
 /// Verified LILYGO T-Deck Plus GPIO assignments (ESP32-S3FN16R8).
 #[allow(dead_code)]
@@ -130,26 +131,60 @@ impl BatteryMonitor {
         Self { ema_mv: None }
     }
 
-    /// Feeds a raw ADC pin millivolt reading (before 2x divider compensation)
-    /// and returns `(battery_mv, percentage_0_to_100)`.
-    pub fn update(&mut self, adc_pin_mv: u32) -> (u32, u8) {
+    /// Snaps the EMA directly to `adc_pin_mv` (used on USB unplug so the level shows
+    /// immediately at the real resting cell voltage instead of ticking down over ~40 s).
+    pub fn snap(&mut self, adc_pin_mv: u32, full_mv: u32) -> (u32, u8) {
+        let raw_bat_mv = adc_pin_mv.saturating_mul(2);
+        self.ema_mv = Some(raw_bat_mv);
+        (raw_bat_mv, lipo_mv_to_pct(calibrated_mv(raw_bat_mv, full_mv)))
+    }
+
+    /// Feeds a raw ADC pin millivolt reading (before 2x divider compensation).
+    ///
+    /// Returns `(raw_battery_mv, percentage_0_to_100)`. `raw_battery_mv` is the smoothed
+    /// uncalibrated cell voltage and drives the charge detector. The percentage applies
+    /// the user's `full_mv` calibration (`0` = default curve).
+    pub fn update(&mut self, adc_pin_mv: u32, full_mv: u32) -> (u32, u8) {
         let raw_bat_mv = adc_pin_mv.saturating_mul(2);
         let smoothed = match self.ema_mv {
-            Some(prev) => (prev * 7 + raw_bat_mv) / 8,
+            Some(prev) => (prev.saturating_mul(15).saturating_add(raw_bat_mv)) / 16,
             None => raw_bat_mv,
         };
         self.ema_mv = Some(smoothed);
-        (smoothed, lipo_mv_to_pct(smoothed))
+        (smoothed, lipo_mv_to_pct(calibrated_mv(smoothed, full_mv)))
     }
+
 }
 
-/// Maps a single-cell LiPo voltage (`3300 mV ..= 4200 mV`) to `0..=100%`.
+/// Maps a single-cell LiPo voltage (`3300 mV ..= 4200 mV`) to `0..=100%`
+/// using a 10-point piecewise-linear discharge curve.
 pub fn lipo_mv_to_pct(mv: u32) -> u8 {
-    if mv <= 3300 {
-        0
-    } else if mv >= 4200 {
-        100
-    } else {
-        (((mv - 3300) * 100) / (4200 - 3300)) as u8
+    const CURVE: [(u32, u8); 10] = [
+        (3300, 0),
+        (3550, 5),
+        (3680, 12),
+        (3740, 25),
+        (3790, 40),
+        (3850, 55),
+        (3920, 68),
+        (3980, 78),
+        (4100, 92),
+        (4200, 100),
+    ];
+    if mv <= CURVE[0].0 {
+        return 0;
     }
+    if mv >= CURVE[CURVE.len() - 1].0 {
+        return 100;
+    }
+    for w in CURVE.windows(2) {
+        let (v0, p0) = w[0];
+        let (v1, p1) = w[1];
+        if mv <= v1 {
+            let num = (mv - v0) * u32::from(p1 - p0);
+            let den = v1 - v0;
+            return p0 + (num / den) as u8;
+        }
+    }
+    100
 }

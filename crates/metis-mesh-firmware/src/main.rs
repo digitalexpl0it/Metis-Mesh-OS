@@ -70,7 +70,7 @@ use embedded_graphics_core::{
 };
 use esp_backtrace as _;
 use esp_hal::{
-    analog::adc::{Adc, AdcConfig, Attenuation},
+    analog::adc::{Adc, AdcCalCurve, AdcConfig, Attenuation},
     clock::CpuClock,
     delay::Delay,
     dma::{DmaRxBuf, DmaTxBuf},
@@ -294,11 +294,18 @@ async fn main(spawner: Spawner) {
         Level::Low,
     ))));
 
-    // 6. Initialize GPIO4 Battery ADC (100k/100k 1:2 divider, 11 dB attenuation).
+    // 6. Initialize GPIO4 Battery ADC (100k/100k 1:2 divider, 11 dB attenuation,
+    //    factory eFuse curve calibration -> calibrated mV directly).
     let mut adc1_config = AdcConfig::new();
-    let mut bat_pin = adc1_config.enable_pin(peripherals.GPIO4, Attenuation::_11dB);
+    let mut bat_pin = adc1_config
+        .enable_pin_with_cal::<_, AdcCalCurve<esp_hal::peripherals::ADC1>>(
+            peripherals.GPIO4,
+            Attenuation::_11dB,
+        );
     let mut adc1 = Adc::new(peripherals.ADC1, adc1_config);
     let mut battery = BatteryMonitor::new();
+    // Charging is inferred from the battery voltage trend (no charger status pin on this board).
+    let mut charge_detector = metis_mesh_core::battery::ChargeDetector::new();
 
     // 7. Initialize DMA-backed SPI2 at 40 MHz behind a shared RefCell bus so
     //    ST7789 (GPIO12), SX1262 (GPIO9), and microSD (GPIO39) can share SPI2.
@@ -1205,6 +1212,46 @@ async fn main(spawner: Spawner) {
     let mut last_history_write = Instant::now();
 
     let mut last_bat_poll = Instant::now();
+    let mut charge_anchor: Option<(u8, Instant)> = None;
+    let mut discharge_ratchet = metis_mesh_core::battery::DischargeRatchet::new();
+    let mut last_cal_full_mv = battery_full_mv(&ui);
+    // When the charging state last changed (boot counts as a change, so calibration waits).
+    let mut last_charge_edge = Instant::now();
+    let mut battery_samples: alloc::vec::Vec<metis_mesh_core::battery::BatterySample> =
+        alloc::vec::Vec::new();
+    if let Some(adc_mv) = read_battery_adc_mv(&mut adc1, &mut bat_pin) {
+        let (bat_mv, pct) = battery.update(adc_mv, last_cal_full_mv);
+        let charging = charge_detector.update(bat_mv);
+        let shown_pct = discharge_ratchet.update(pct, charging);
+        ui.set_battery_charging(charging);
+        ui.set_battery_raw_pct(shown_pct as i32);
+        ui.set_battery_v(SharedString::from(format!(
+            "{}.{:02} V",
+            bat_mv / 1000,
+            (bat_mv % 1000) / 10
+        )));
+        publish_calibration(&ui, bat_mv, charging, 0);
+        battery_samples.push(metis_mesh_core::battery::BatterySample {
+            pct: ui.get_battery_pct().clamp(0, 100) as u8,
+            charging,
+            awake: true,
+            screen_on: true,
+        });
+        let summary = history::summarize(&battery_samples);
+        ui.set_battery_line_path(SharedString::from(summary.graph));
+        ui.set_battery_awake_cycles(summary.stats.awake_cycles as i32);
+        ui.set_battery_screen_on_pct(i32::from(summary.stats.screen_on_pct));
+        ui.set_battery_sleep_pct(i32::from(summary.stats.sleep_pct));
+        println!(
+            "Metis Mesh OS: battery initial = {}.{:02} V ({}% shown, cal_full={} mV, chg={}, adc={} mV)",
+            bat_mv / 1000,
+            (bat_mv % 1000) / 10,
+            pct,
+            battery_full_mv(&ui),
+            charging,
+            adc_mv
+        );
+    }
     let mut steps_total: u32 = 0;
     let mut clicks_total: u32 = 0;
     let mut last_tb_report = Instant::now();
@@ -1316,19 +1363,77 @@ async fn main(spawner: Spawner) {
             );
         }
 
-        // Poll GPIO4 Battery ADC every 5 seconds (12-bit raw -> approx mV at 11 dB).
-        if last_bat_poll.elapsed() >= Duration::from_secs(5) {
+        // Poll GPIO4 Battery ADC every 5 seconds (8-sample trimmed mean, eFuse-calibrated mV),
+        // skipping reads for 3 s after any LoRa TX so +22 dBm current sag doesn't bias the reading.
+        let tx_settled = radio
+            .as_ref()
+            .map_or(true, |r| r.tx_settled(Duration::from_secs(3)));
+        if last_bat_poll.elapsed() >= Duration::from_secs(5) && tx_settled {
             last_bat_poll = Instant::now();
-            if let Ok(raw) = nb::block!(adc1.read_oneshot(&mut bat_pin)) {
-                // ESP32-S3 11 dB full-scale ~3100 mV across 4095 counts
-                let adc_mv = (raw as u32 * 3100) / 4095;
-                let (bat_mv, pct) = battery.update(adc_mv);
-                ui.set_battery_raw_pct(pct as i32);
+            if let Some(adc_mv) = read_battery_adc_mv(&mut adc1, &mut bat_pin) {
+                let full_mv = battery_full_mv(&ui);
+                if full_mv != last_cal_full_mv {
+                    // User changed or reset battery calibration; allow percentage to move freely.
+                    discharge_ratchet.reset();
+                    last_cal_full_mv = full_mv;
+                }
+                let prev_charging = ui.get_battery_charging();
+                let prev_shown_pct = ui.get_battery_raw_pct().clamp(0, 100) as u8;
+                let (mut bat_mv, mut raw_pct) = battery.update(adc_mv, full_mv);
+                let charging = charge_detector.update(bat_mv);
+
+                if prev_charging && !charging {
+                    // USB unplugged: snap the EMA directly to the real resting cell voltage so
+                    // the level shows straight away instead of ticking down over ~80 s.
+                    let (snapped_mv, snapped_pct) = battery.snap(adc_mv, full_mv);
+                    bat_mv = snapped_mv;
+                    raw_pct = snapped_pct;
+                    charge_anchor = None;
+                    discharge_ratchet.reset();
+                    println!(
+                        "Metis Mesh OS: USB unplugged, resting {}.{:02} V ({}%)",
+                        bat_mv / 1000,
+                        (bat_mv % 1000) / 10,
+                        raw_pct
+                    );
+                } else if !prev_charging && charging {
+                    // USB plugged in: anchor to the true resting % so TP4065B IR-drop boost
+                    // doesn't falsely shoot the percentage straight to 100% in 30 seconds.
+                    // The percentage is not shown on screen while charging (bolt only).
+                    charge_anchor = Some((prev_shown_pct, Instant::now()));
+                    discharge_ratchet.reset();
+                }
+                if charging != prev_charging {
+                    last_charge_edge = Instant::now();
+                }
+
+                let shown_pct = match (charging, charge_anchor) {
+                    (true, Some((base_pct, started_at))) => {
+                        let max_pct = base_pct
+                            .saturating_add((started_at.elapsed().as_secs() / 60).min(100) as u8)
+                            .min(100);
+                        discharge_ratchet.update(raw_pct.min(max_pct), true)
+                    }
+                    _ => discharge_ratchet.update(raw_pct, charging),
+                };
+
+                if charging != prev_charging {
+                    println!(
+                        "Metis Mesh OS: battery trend -> {} ({}.{:02} V, {}%)",
+                        if charging { "charging" } else { "not charging" },
+                        bat_mv / 1000,
+                        (bat_mv % 1000) / 10,
+                        shown_pct
+                    );
+                }
+                ui.set_battery_charging(charging);
+                ui.set_battery_raw_pct(shown_pct as i32);
                 ui.set_battery_v(SharedString::from(format!(
                     "{}.{:02} V",
                     bat_mv / 1000,
                     (bat_mv % 1000) / 10
                 )));
+                publish_calibration(&ui, bat_mv, charging, last_charge_edge.elapsed().as_secs());
             }
         }
 
@@ -1379,14 +1484,18 @@ async fn main(spawner: Spawner) {
                         // Fill the Battery Stats overlay from the card's history.
                         match history::load(service) {
                             Ok(samples) => {
-                                let summary = history::summarize(&samples);
+                                if !samples.is_empty() {
+                                    let keep_from = samples.len().saturating_sub(144);
+                                    battery_samples = samples[keep_from..].to_vec();
+                                }
+                                let summary = history::summarize(&battery_samples);
                                 ui.set_battery_line_path(SharedString::from(summary.graph));
                                 ui.set_battery_awake_cycles(summary.stats.awake_cycles as i32);
                                 ui.set_battery_screen_on_pct(i32::from(summary.stats.screen_on_pct));
                                 ui.set_battery_sleep_pct(i32::from(summary.stats.sleep_pct));
                                 println!(
                                     "Metis Mesh OS: battery history loaded ({} samples)",
-                                    summary.samples
+                                    samples.len()
                                 );
                             }
                             Err(e) => println!("Metis Mesh OS: battery history unreadable ({:?})", e),
@@ -1427,18 +1536,28 @@ async fn main(spawner: Spawner) {
             }
         }
 
-        // Battery history: one sample every 10 minutes while a card is mounted.
-        if last_history_write.elapsed() >= history::SAMPLE_INTERVAL {
+        // Battery history: record every 2 minutes, OR immediately (rate-limited to 15 s)
+        // when charging state changes or battery percentage moves by >= 5% so unplug/plug
+        // events and real discharge drops show up promptly on the Battery Stats graph.
+        let cur_batt_pct = ui.get_battery_pct().clamp(0, 100) as u8;
+        let cur_charging = ui.get_battery_charging();
+        let last_sample = battery_samples.last();
+        let significant_change = last_sample.is_some_and(|prev| {
+            prev.charging != cur_charging || prev.pct.abs_diff(cur_batt_pct) >= 5
+        });
+        let due_periodic = last_history_write.elapsed() >= history::SAMPLE_INTERVAL;
+        let due_event =
+            significant_change && last_history_write.elapsed() >= history::MIN_EVENT_SAMPLE_INTERVAL;
+        if due_periodic || due_event {
+            last_history_write = Instant::now();
+            let sample = metis_mesh_core::battery::BatterySample {
+                pct: cur_batt_pct,
+                charging: cur_charging,
+                // The firmware does not enter deep sleep, so it is always awake here.
+                awake: true,
+                screen_on: !ui.get_screen_asleep(),
+            };
             if let Some(service) = sd.as_mut().filter(|s| s.is_mounted()) {
-                last_history_write = Instant::now();
-                let sample = metis_mesh_core::battery::BatterySample {
-                    pct: ui.get_battery_pct().clamp(0, 100) as u8,
-                    // No charger-detect input is wired in this build; see SPEC section 4.
-                    charging: false,
-                    // The firmware does not enter deep sleep, so it is always awake here.
-                    awake: true,
-                    screen_on: !ui.get_screen_asleep(),
-                };
                 match history::record(service, sample) {
                     Ok(discarded) if discarded > 0 => println!(
                         "Metis Mesh OS: battery history appended (recovered {discarded} torn bytes)"
@@ -1447,6 +1566,15 @@ async fn main(spawner: Spawner) {
                     Err(e) => println!("Metis Mesh OS: battery history write failed ({:?})", e),
                 }
             }
+            if battery_samples.len() >= 144 {
+                battery_samples.remove(0);
+            }
+            battery_samples.push(sample);
+            let summary = history::summarize(&battery_samples);
+            ui.set_battery_line_path(SharedString::from(summary.graph));
+            ui.set_battery_awake_cycles(summary.stats.awake_cycles as i32);
+            ui.set_battery_screen_on_pct(i32::from(summary.stats.screen_on_pct));
+            ui.set_battery_sleep_pct(i32::from(summary.stats.sleep_pct));
         }
 
         // Poll live GNSS fix from UART1 task -> update GPS UI + wall clock + first-fix LoRa preset auto-detect.
@@ -2749,6 +2877,71 @@ fn rtc_load_wall_clock(rtc: &esp_hal::rtc_cntl::Rtc<'_>) -> Option<u32> {
     let now_us = rtc.time_since_boot().to_micros();
     let elapsed_s = now_us.saturating_sub(base_us) / 1_000_000;
     base_unix.checked_add(elapsed_s as u32)
+}
+
+/// Settle time after USB is removed before the cell voltage may be calibrated.
+const CAL_SETTLE_SECS: u64 = metis_mesh_core::battery::CAL_SETTLE_SECS;
+
+/// Reads the user's saved "100% full" calibration (mV) from the UI. `0` = uncalibrated.
+fn battery_full_mv(ui: &MetisMeshWindow) -> u32 {
+    ui.get_battery_full_mv().max(0) as u32
+}
+
+/// Publishes the resting voltage and calibration readiness to the Settings card.
+///
+/// Calibration is only allowed once USB has been unplugged for `CAL_SETTLE_SECS`, so the
+/// stored reference is the true resting cell voltage rather than the charger-boosted one.
+fn publish_calibration(ui: &MetisMeshWindow, raw_mv: u32, charging: bool, settled_secs: u64) {
+    let full_mv = battery_full_mv(ui);
+    let ready = !charging && settled_secs >= CAL_SETTLE_SECS;
+
+    ui.set_battery_resting_mv(raw_mv as i32);
+    ui.set_battery_cal_ready(ready);
+    ui.set_battery_cal_status(SharedString::from(if full_mv > 0 {
+        format!("{}.{:02} V", full_mv / 1000, (full_mv % 1000) / 10)
+    } else {
+        alloc::string::String::from("Not set")
+    }));
+
+    let hint = if charging {
+        format!("Unplug USB, then wait {} min", CAL_SETTLE_SECS / 60)
+    } else if !ready {
+        format!("Settling, ready in {}s", CAL_SETTLE_SECS - settled_secs)
+    } else {
+        alloc::string::String::from("Ready: tap to save as 100%")
+    };
+    ui.set_battery_cal_hint(SharedString::from(hint));
+}
+
+fn read_battery_adc_mv(
+    adc: &mut Adc<'_, esp_hal::peripherals::ADC1>,
+    pin: &mut esp_hal::analog::adc::AdcPin<
+        esp_hal::gpio::GpioPin<4>,
+        esp_hal::peripherals::ADC1,
+        AdcCalCurve<esp_hal::peripherals::ADC1>,
+    >,
+) -> Option<u32> {
+    // 8-sample trimmed mean (drop min and max) to reject SPI/LoRa switching spikes.
+    let mut sum: u32 = 0;
+    let mut min_v: u32 = u32::MAX;
+    let mut max_v: u32 = 0;
+    let mut count: u32 = 0;
+    for _ in 0..8 {
+        if let Ok(mv) = nb::block!(adc.read_oneshot(pin)) {
+            let v = u32::from(mv);
+            sum += v;
+            if v < min_v { min_v = v; }
+            if v > max_v { max_v = v; }
+            count += 1;
+        }
+    }
+    if count >= 3 {
+        Some((sum - min_v - max_v) / (count - 2))
+    } else if count > 0 {
+        Some(sum / count)
+    } else {
+        None
+    }
 }
 
 fn sync_public_messages_to_ui(

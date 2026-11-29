@@ -1380,7 +1380,7 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
                 ui.set_unread_dms(0);
                 ui.set_unread_mentions(0);
                 ui.set_battery_saver(false);
-                ui.set_battery_cal_ref_pct(0);
+                ui.set_battery_full_mv(0);
             }
         });
         // Encrypted backups: the same passphrase overlay and rules as the device. The work

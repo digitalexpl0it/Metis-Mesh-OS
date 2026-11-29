@@ -24,7 +24,8 @@ use metis_mesh_core::store::{
 
 use crate::sd::SdService;
 
-pub const SAMPLE_INTERVAL: Duration = Duration::from_secs(10 * 60);
+pub const SAMPLE_INTERVAL: Duration = Duration::from_secs(2 * 60);
+pub const MIN_EVENT_SAMPLE_INTERVAL: Duration = Duration::from_secs(15);
 
 const SEGMENT_A: &str = "DATA/BATTA.LOG";
 const SEGMENT_B: &str = "DATA/BATTB.LOG";
@@ -36,7 +37,6 @@ pub const GRAPH_H: f32 = 72.0;
 
 /// Everything the Battery Stats overlay shows, derived from the stored history.
 pub struct HistorySummary {
-    pub samples: usize,
     pub stats: BatteryStats,
     pub graph: alloc::string::String,
 }
@@ -63,7 +63,6 @@ pub fn record(sd: &mut SdService<'_, '_>, sample: BatterySample) -> Result<usize
 /// Builds the overlay summary from loaded samples.
 pub fn summarize(samples: &[BatterySample]) -> HistorySummary {
     HistorySummary {
-        samples: samples.len(),
         stats: compute_stats(samples),
         graph: graph_path(samples, GRAPH_W, GRAPH_H),
     }
