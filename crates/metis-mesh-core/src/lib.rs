@@ -9,6 +9,7 @@ pub mod battery;
 pub mod crc;
 pub mod emoji;
 pub mod emoji_pack;
+pub mod flash_blob;
 pub mod flash_kv;
 pub mod flash_log;
 pub mod gps;

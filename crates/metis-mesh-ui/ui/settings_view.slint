@@ -240,116 +240,48 @@ export component SettingsView inherits Rectangle {
 
                     Text { text: "MESHCORE"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
 
-                    HorizontalLayout {
-                        height: 52px; spacing: 6px;
-                        Rectangle {
-                            width: 149px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
-                            TouchArea { clicked => { root.active-page = "general"; settings-flick.content-y = 0px; } }
+                    Rectangle {
+                        height: 109px;
+                        for tile[idx] in [
+                            { page: "general",     title: "☺ " + I18n.profile-general, sub: I18n.sub-profile },
+                            { page: "radio",       title: "▲ " + I18n.radio-mesh,      sub: I18n.sub-radio },
+                            { page: "contacts",    title: "★ " + I18n.contact-mgmt,    sub: I18n.sub-contacts },
+                            { page: "connections", title: "▂ " + I18n.connections,     sub: "Wi-Fi, BT, GPS, USB" },
+                        ] : Rectangle {
+                            x: Math.mod(idx, 2) * 155px;
+                            y: Math.floor(idx / 2) * 57px;
+                            width: 149px; height: 52px; clip: true;
+                            border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                            TouchArea { clicked => { root.active-page = tile.page; settings-flick.content-y = 0px; } }
                             VerticalLayout {
                                 padding: 6px; alignment: center; spacing: 2px;
-                                Text { text: "☺ " + I18n.profile-general; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
-                                MarqueeText { text: I18n.sub-profile; text-color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
-                            }
-                        }
-                        Rectangle {
-                            width: 149px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
-                            TouchArea { clicked => { root.active-page = "radio"; settings-flick.content-y = 0px; } }
-                            VerticalLayout {
-                                padding: 6px; alignment: center; spacing: 2px;
-                                Text { text: "▲ " + I18n.radio-mesh; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
-                                MarqueeText { text: I18n.sub-radio; text-color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
-                            }
-                        }
-                    }
-
-                    HorizontalLayout {
-                        height: 52px; spacing: 6px;
-                        Rectangle {
-                            width: 149px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
-                            TouchArea { clicked => { root.active-page = "contacts"; settings-flick.content-y = 0px; } }
-                            VerticalLayout {
-                                padding: 6px; alignment: center; spacing: 2px;
-                                Text { text: "★ " + I18n.contact-mgmt; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
-                                MarqueeText { text: I18n.sub-contacts; text-color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
-                            }
-                        }
-                        Rectangle {
-                            width: 149px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
-                            TouchArea { clicked => { root.active-page = "connections"; settings-flick.content-y = 0px; } }
-                            VerticalLayout {
-                                padding: 6px; alignment: center; spacing: 2px;
-                                Text { text: "▂ " + I18n.connections; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
-                                MarqueeText { text: "Wi-Fi, BT, GPS, USB"; text-color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
+                                Text { text: tile.title; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
+                                MarqueeText { text: tile.sub; text-color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                     }
 
                     Text { text: I18n.sec-display-lock; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
 
-                    HorizontalLayout {
-                        height: 52px; spacing: 6px;
-                        Rectangle {
-                            width: 149px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
-                            TouchArea { clicked => { root.active-page = "display"; settings-flick.content-y = 0px; } }
-                            VerticalLayout {
-                                padding: 6px; alignment: center; spacing: 2px;
-                                Text { text: "☀ " + I18n.display-theme; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
-                                MarqueeText { text: I18n.sub-display; text-color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
-                            }
-                        }
-                        Rectangle {
-                            width: 149px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
-                            TouchArea { clicked => { root.active-page = "lock"; settings-flick.content-y = 0px; } }
-                            VerticalLayout {
-                                padding: 6px; alignment: center; spacing: 2px;
-                                Text { text: "■ " + I18n.lock-screen; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
-                                MarqueeText { text: I18n.sub-lock; text-color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
-                            }
-                        }
-                    }
-
-                    HorizontalLayout {
-                        height: 52px; spacing: 6px;
-                        Rectangle {
-                            width: 149px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
-                            TouchArea { clicked => { root.active-page = "sound_kb"; settings-flick.content-y = 0px; } }
-                            VerticalLayout {
-                                padding: 6px; alignment: center; spacing: 2px;
-                                Text { text: "♪ " + I18n.sound-keyboard; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
-                                MarqueeText { text: I18n.sub-sound; text-color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
-                            }
-                        }
-                        Rectangle {
-                            width: 149px; border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
-                            TouchArea { clicked => { root.active-page = "clock_lang"; settings-flick.content-y = 0px; } }
-                            VerticalLayout {
-                                padding: 6px; alignment: center; spacing: 2px;
-                                Text { text: "◷ " + I18n.clock-time-lang; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
-                                MarqueeText { text: I18n.sub-clock; text-color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
-                            }
-                        }
-                    }
-
-                    HorizontalLayout {
-                        height: 52px; spacing: 5px;
-                        Rectangle {
-                            horizontal-stretch: 1; preferred-width: 0px; clip: true;
+                    Rectangle {
+                        height: 166px;
+                        for tile[idx] in [
+                            { page: "display",    title: "☀ " + I18n.display-theme,   sub: I18n.sub-display },
+                            { page: "lock",       title: "■ " + I18n.lock-screen,     sub: I18n.sub-lock },
+                            { page: "sound_kb",   title: "♪ " + I18n.sound-keyboard,  sub: I18n.sub-sound },
+                            { page: "clock_lang", title: "◷ " + I18n.clock-time-lang, sub: I18n.sub-clock },
+                            { page: "battery",    title: "⚡ " + I18n.battery-device,  sub: I18n.sub-battery },
+                            { page: "system",     title: "⚙ " + I18n.system,          sub: I18n.sub-system },
+                        ] : Rectangle {
+                            x: Math.mod(idx, 2) * 155px;
+                            y: Math.floor(idx / 2) * 57px;
+                            width: 149px; height: 52px; clip: true;
                             border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
-                            TouchArea { clicked => { root.active-page = "battery"; settings-flick.content-y = 0px; } }
+                            TouchArea { clicked => { root.active-page = tile.page; settings-flick.content-y = 0px; } }
                             VerticalLayout {
                                 padding: 6px; alignment: center; spacing: 2px;
-                                Text { text: "⚡ " + I18n.battery-device; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
-                                MarqueeText { text: I18n.sub-battery; text-color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
-                            }
-                        }
-                        Rectangle {
-                            horizontal-stretch: 1; preferred-width: 0px; clip: true;
-                            border-radius: 7px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
-                            TouchArea { clicked => { root.active-page = "system"; settings-flick.content-y = 0px; } }
-                            VerticalLayout {
-                                padding: 6px; alignment: center; spacing: 2px;
-                                Text { text: "⚙ " + I18n.system; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
-                                MarqueeText { text: I18n.sub-system; text-color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
+                                Text { text: tile.title; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
+                                MarqueeText { text: tile.sub; text-color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                     }
@@ -468,83 +400,36 @@ export component SettingsView inherits Rectangle {
                     }
 
                     // 2x2 Button Cards with Top-Right Status Pills
-                    HorizontalLayout {
-                        spacing: 6px; height: 52px;
-                        // Share Location in Advert
-                        Rectangle {
-                            width: 149px; border-radius: 7px;
-                            background: root.share-location-advert ? Theme.accent-soft : Theme.card-bg;
-                            border-width: 1px; border-color: root.share-location-advert ? Theme.accent : Theme.card-border;
-                            TouchArea { clicked => { root.share-location-advert = !root.share-location-advert; } }
-                            Rectangle {
-                                x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
-                                background: root.share-location-advert ? Theme.good-green : #24324a;
-                                Text { text: root.share-location-advert ? "ON" : "OFF"; color: root.share-location-advert ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                            }
-                            VerticalLayout {
-                                padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Share Location"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
-                                Text { text: "Include in advert"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
-                            }
-                        }
-                        // Clock Format (12H / 24H)
-                        Rectangle {
-                            width: 149px; border-radius: 7px;
-                            background: Theme.accent-soft;
-                            border-width: 1px; border-color: Theme.accent;
+                    Rectangle {
+                        height: 109px;
+                        for gt[idx] in [
+                            { id: 0, title: "Share Location",   sub: "Include in advert",                        on: root.share-location-advert, accent-pill: false, pill: root.share-location-advert ? "ON" : "OFF" },
+                            { id: 1, title: I18n.clock-format,  sub: root.use-24h ? "24-Hour clock" : "12h AM/PM", on: true,                      accent-pill: true,  pill: root.use-24h ? "24H" : "12H" },
+                            { id: 2, title: "Offline City",     sub: "GNSS city lookup",                         on: root.offline-city-locator,  accent-pill: false, pill: root.offline-city-locator ? "ON" : "OFF" },
+                            { id: 3, title: "Alert Chimes",     sub: "MAX98357A I2S",                            on: root.audio-chime,           accent-pill: false, pill: root.audio-chime ? "ON" : "OFF" },
+                        ] : Rectangle {
+                            x: Math.mod(idx, 2) * 155px;
+                            y: Math.floor(idx / 2) * 57px;
+                            width: 149px; height: 52px; border-radius: 7px;
+                            background: gt.on ? Theme.accent-soft : Theme.card-bg;
+                            border-width: 1px; border-color: gt.on ? Theme.accent : Theme.card-border;
                             TouchArea {
                                 clicked => {
-                                    root.use-24h = !root.use-24h;
-                                    root.clock-format-changed(root.use-24h);
+                                    if (gt.id == 0) { root.share-location-advert = !root.share-location-advert; }
+                                    else if (gt.id == 1) { root.use-24h = !root.use-24h; root.clock-format-changed(root.use-24h); }
+                                    else if (gt.id == 2) { root.offline-city-locator = !root.offline-city-locator; }
+                                    else { root.audio-chime = !root.audio-chime; }
                                 }
                             }
                             Rectangle {
                                 x: parent.width - 32px; y: 5px; width: 27px; height: 13px; border-radius: 6.5px;
-                                background: Theme.accent;
-                                Text { text: root.use-24h ? "24H" : "12H"; color: #090e18; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                background: gt.accent-pill ? Theme.accent : (gt.on ? Theme.good-green : #24324a);
+                                Text { text: gt.pill; color: gt.accent-pill ? #090e18 : (gt.on ? #051610 : Theme.text-muted); font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                             VerticalLayout {
                                 padding-left: 8px; padding-right: 36px; padding-top: 5px; padding-bottom: 5px; alignment: end;
-                                Text { text: I18n.clock-format; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
-                                Text { text: root.use-24h ? "24-Hour clock" : "12h AM/PM"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
-                            }
-                        }
-                    }
-
-                    HorizontalLayout {
-                        spacing: 6px; height: 52px;
-                        // Offline City Locator
-                        Rectangle {
-                            width: 149px; border-radius: 7px;
-                            background: root.offline-city-locator ? Theme.accent-soft : Theme.card-bg;
-                            border-width: 1px; border-color: root.offline-city-locator ? Theme.accent : Theme.card-border;
-                            TouchArea { clicked => { root.offline-city-locator = !root.offline-city-locator; } }
-                            Rectangle {
-                                x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
-                                background: root.offline-city-locator ? Theme.good-green : #24324a;
-                                Text { text: root.offline-city-locator ? "ON" : "OFF"; color: root.offline-city-locator ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                            }
-                            VerticalLayout {
-                                padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Offline City"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
-                                Text { text: "GNSS city lookup"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
-                            }
-                        }
-                        // Speaker Chimes (I2S)
-                        Rectangle {
-                            width: 149px; border-radius: 7px;
-                            background: root.audio-chime ? Theme.accent-soft : Theme.card-bg;
-                            border-width: 1px; border-color: root.audio-chime ? Theme.accent : Theme.card-border;
-                            TouchArea { clicked => { root.audio-chime = !root.audio-chime; } }
-                            Rectangle {
-                                x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
-                                background: root.audio-chime ? Theme.good-green : #24324a;
-                                Text { text: root.audio-chime ? "ON" : "OFF"; color: root.audio-chime ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                            }
-                            VerticalLayout {
-                                padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Alert Chimes"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
-                                Text { text: "MAX98357A I2S"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
+                                Text { text: gt.title; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
+                                Text { text: gt.sub; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                     }
@@ -726,39 +611,26 @@ export component SettingsView inherits Rectangle {
                     // --- MESH ---
                     Text { text: "MESH"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
 
-                    HorizontalLayout {
-                        spacing: 6px; height: 52px;
-                        PillToggleCard {
-                            width: 149px;
-                            title: "Answer Telemetry";
-                            subtitle: "Respond to requests";
-                            checked: root.answer-telemetry;
-                            toggled => { root.answer-telemetry = !root.answer-telemetry; }
-                        }
-                        PillToggleCard {
-                            width: 149px;
-                            title: "Ignore 1-Char";
-                            subtitle: "Filter 1-char msgs";
-                            checked: root.ignore-one-char;
-                            toggled => { root.ignore-one-char = !root.ignore-one-char; }
-                        }
-                    }
-
-                    HorizontalLayout {
-                        spacing: 6px; height: 52px;
-                        PillToggleCard {
-                            width: 149px;
-                            title: "Hide Media/TAK";
-                            subtitle: "Filter TAK & MediaMesh";
-                            checked: root.hide-mediamesh-tak;
-                            toggled => { root.hide-mediamesh-tak = !root.hide-mediamesh-tak; }
-                        }
-                        PillToggleCard {
-                            width: 149px;
-                            title: "Exact Position";
-                            subtitle: "Share exact coords";
-                            checked: root.exact-position;
-                            toggled => { root.exact-position = !root.exact-position; }
+                    Rectangle {
+                        height: 109px;
+                        for mt[idx] in [
+                            { id: 0, title: "Answer Telemetry", sub: "Respond to requests",   on: root.answer-telemetry },
+                            { id: 1, title: "Ignore 1-Char",    sub: "Filter 1-char msgs",    on: root.ignore-one-char },
+                            { id: 2, title: "Hide Media/TAK",   sub: "Filter TAK & MediaMesh", on: root.hide-mediamesh-tak },
+                            { id: 3, title: "Exact Position",   sub: "Share exact coords",    on: root.exact-position },
+                        ] : PillToggleCard {
+                            x: Math.mod(idx, 2) * 155px;
+                            y: Math.floor(idx / 2) * 57px;
+                            width: 149px; height: 52px;
+                            title: mt.title;
+                            subtitle: mt.sub;
+                            checked: mt.on;
+                            toggled => {
+                                if (mt.id == 0) { root.answer-telemetry = !root.answer-telemetry; }
+                                else if (mt.id == 1) { root.ignore-one-char = !root.ignore-one-char; }
+                                else if (mt.id == 2) { root.hide-mediamesh-tak = !root.hide-mediamesh-tak; }
+                                else { root.exact-position = !root.exact-position; }
+                            }
                         }
                     }
 
@@ -1188,38 +1060,24 @@ export component SettingsView inherits Rectangle {
                             }
                             HorizontalLayout {
                                 spacing: 4px; height: 18px;
-                                Rectangle {
-                                    horizontal-stretch: 1; border-radius: 4px;
-                                    background: Theme.bg-mode == "Gradient" ? Theme.accent-soft : Theme.bg-mid;
-                                    border-width: 1px; border-color: Theme.bg-mode == "Gradient" ? Theme.accent : Theme.card-border;
-                                    TouchArea { clicked => { Theme.bg-mode = "Gradient"; } }
-                                    Text { text: "Gradient"; color: Theme.bg-mode == "Gradient" ? Theme.accent : Theme.text-secondary; font-size: 10px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                                }
-                                Rectangle {
-                                    horizontal-stretch: 1; border-radius: 4px;
-                                    background: Theme.bg-mode == "Color" ? Theme.accent-soft : Theme.bg-mid;
-                                    border-width: 1px; border-color: Theme.bg-mode == "Color" ? Theme.accent : Theme.card-border;
-                                    TouchArea { clicked => { Theme.bg-mode = "Color"; } }
-                                    Text { text: "Color"; color: Theme.bg-mode == "Color" ? Theme.accent : Theme.text-secondary; font-size: 10px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                                }
-                                if root.sd-card-mounted : Rectangle {
-                                    horizontal-stretch: 1; border-radius: 4px;
-                                    background: Theme.bg-mode == "Image" ? Theme.accent-soft : Theme.bg-mid;
-                                    border-width: 1px; border-color: Theme.bg-mode == "Image" ? Theme.accent : Theme.card-border;
+                                for bm in [
+                                    { mode: "Gradient", label: "Gradient", show: true },
+                                    { mode: "Color",    label: "Color",    show: true },
+                                    { mode: "Image",    label: "Image",    show: root.sd-card-mounted },
+                                    { mode: "Black",    label: "None",     show: true },
+                                ] : Rectangle {
+                                    visible: bm.show;
+                                    horizontal-stretch: 1;
+                                    border-radius: 4px;
+                                    background: Theme.bg-mode == bm.mode ? Theme.accent-soft : Theme.bg-mid;
+                                    border-width: 1px; border-color: Theme.bg-mode == bm.mode ? Theme.accent : Theme.card-border;
                                     TouchArea {
                                         clicked => {
-                                            Theme.bg-mode = "Image";
-                                            root.bg-image-picker-open = true;
+                                            Theme.bg-mode = bm.mode;
+                                            if (bm.mode == "Image") { root.bg-image-picker-open = true; }
                                         }
                                     }
-                                    Text { text: "Image"; color: Theme.bg-mode == "Image" ? Theme.accent : Theme.text-secondary; font-size: 10px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                                }
-                                Rectangle {
-                                    horizontal-stretch: 1; border-radius: 4px;
-                                    background: Theme.bg-mode == "Black" ? Theme.accent-soft : Theme.bg-mid;
-                                    border-width: 1px; border-color: Theme.bg-mode == "Black" ? Theme.accent : Theme.card-border;
-                                    TouchArea { clicked => { Theme.bg-mode = "Black"; } }
-                                    Text { text: "None"; color: Theme.bg-mode == "Black" ? Theme.accent : Theme.text-secondary; font-size: 10px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                    Text { text: bm.label; color: Theme.bg-mode == bm.mode ? Theme.accent : Theme.text-secondary; font-size: 10px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                                 }
                             }
 
@@ -1338,116 +1196,40 @@ export component SettingsView inherits Rectangle {
                     }
 
                     // 2-Column Toggle Tile Grid (Layout & Units)
-                    HorizontalLayout {
-                        spacing: 6px; height: 52px;
-                        // Color Chat Bubbles
-                        Rectangle {
-                            width: 149px; border-radius: 7px;
-                            background: Theme.color-chat-bubbles ? Theme.accent-soft : Theme.card-bg;
-                            border-width: 1px; border-color: Theme.color-chat-bubbles ? Theme.accent : Theme.card-border;
-                            TouchArea { clicked => { Theme.color-chat-bubbles = !Theme.color-chat-bubbles; } }
+                    Rectangle {
+                        height: 166px;
+                        for dt[idx] in [
+                            { id: 0, title: "Color Bubbles", sub: "Off = theme card",                               on: Theme.color-chat-bubbles, pill: Theme.color-chat-bubbles ? "ON" : "OFF" },
+                            { id: 1, title: "Compact Msgs",  sub: "Tighter chat rows",                              on: Theme.compact-messages,   pill: Theme.compact-messages ? "ON" : "OFF" },
+                            { id: 2, title: "Distance",      sub: root.distance-miles ? "Miles (mi)" : "Kilometers (km)", on: root.distance-miles, pill: root.distance-miles ? "MI" : "KM" },
+                            { id: 3, title: "Temperature",   sub: root.temp-fahrenheit ? "Fahrenheit (°F)" : "Celsius (°C)", on: root.temp-fahrenheit, pill: root.temp-fahrenheit ? "°F" : "°C" },
+                            { id: 4, title: "Hide Name",     sub: "Hide device title",                              on: root.hide-device-name,    pill: root.hide-device-name ? "ON" : "OFF" },
+                            { id: 5, title: "Lock Messages", sub: "Show on lock",                                   on: root.show-new-msgs-lock,  pill: root.show-new-msgs-lock ? "ON" : "OFF" },
+                        ] : Rectangle {
+                            x: Math.mod(idx, 2) * 155px;
+                            y: Math.floor(idx / 2) * 57px;
+                            width: 149px; height: 52px; border-radius: 7px;
+                            background: dt.on ? Theme.accent-soft : Theme.card-bg;
+                            border-width: 1px; border-color: dt.on ? Theme.accent : Theme.card-border;
+                            TouchArea {
+                                clicked => {
+                                    if (dt.id == 0) { Theme.color-chat-bubbles = !Theme.color-chat-bubbles; }
+                                    else if (dt.id == 1) { Theme.compact-messages = !Theme.compact-messages; }
+                                    else if (dt.id == 2) { root.distance-miles = !root.distance-miles; }
+                                    else if (dt.id == 3) { root.temp-fahrenheit = !root.temp-fahrenheit; }
+                                    else if (dt.id == 4) { root.hide-device-name = !root.hide-device-name; }
+                                    else { root.show-new-msgs-lock = !root.show-new-msgs-lock; }
+                                }
+                            }
                             Rectangle {
                                 x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
-                                background: Theme.color-chat-bubbles ? Theme.good-green : #24324a;
-                                Text { text: Theme.color-chat-bubbles ? "ON" : "OFF"; color: Theme.color-chat-bubbles ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                background: dt.on ? Theme.good-green : #24324a;
+                                Text { text: dt.pill; color: dt.on ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                             VerticalLayout {
                                 padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Color Bubbles"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
-                                Text { text: "Off = theme card"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
-                            }
-                        }
-                        // Compact Messages
-                        Rectangle {
-                            width: 149px; border-radius: 7px;
-                            background: Theme.compact-messages ? Theme.accent-soft : Theme.card-bg;
-                            border-width: 1px; border-color: Theme.compact-messages ? Theme.accent : Theme.card-border;
-                            TouchArea { clicked => { Theme.compact-messages = !Theme.compact-messages; } }
-                            Rectangle {
-                                x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
-                                background: Theme.compact-messages ? Theme.good-green : #24324a;
-                                Text { text: Theme.compact-messages ? "ON" : "OFF"; color: Theme.compact-messages ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                            }
-                            VerticalLayout {
-                                padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Compact Msgs"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
-                                Text { text: "Tighter chat rows"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
-                            }
-                        }
-                    }
-
-                    HorizontalLayout {
-                        spacing: 6px; height: 52px;
-                        // Distance in Miles
-                        Rectangle {
-                            width: 149px; border-radius: 7px;
-                            background: root.distance-miles ? Theme.accent-soft : Theme.card-bg;
-                            border-width: 1px; border-color: root.distance-miles ? Theme.accent : Theme.card-border;
-                            TouchArea { clicked => { root.distance-miles = !root.distance-miles; } }
-                            Rectangle {
-                                x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
-                                background: root.distance-miles ? Theme.good-green : #24324a;
-                                Text { text: root.distance-miles ? "MI" : "KM"; color: root.distance-miles ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                            }
-                            VerticalLayout {
-                                padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Distance"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
-                                Text { text: root.distance-miles ? "Miles (mi)" : "Kilometers (km)"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
-                            }
-                        }
-                        // Temperature in Fahrenheit
-                        Rectangle {
-                            width: 149px; border-radius: 7px;
-                            background: root.temp-fahrenheit ? Theme.accent-soft : Theme.card-bg;
-                            border-width: 1px; border-color: root.temp-fahrenheit ? Theme.accent : Theme.card-border;
-                            TouchArea { clicked => { root.temp-fahrenheit = !root.temp-fahrenheit; } }
-                            Rectangle {
-                                x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
-                                background: root.temp-fahrenheit ? Theme.good-green : #24324a;
-                                Text { text: root.temp-fahrenheit ? "°F" : "°C"; color: root.temp-fahrenheit ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                            }
-                            VerticalLayout {
-                                padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Temperature"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
-                                Text { text: root.temp-fahrenheit ? "Fahrenheit (°F)" : "Celsius (°C)"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
-                            }
-                        }
-                    }
-
-                    HorizontalLayout {
-                        spacing: 6px; height: 52px;
-                        // Hide Device Name
-                        Rectangle {
-                            width: 149px; border-radius: 7px;
-                            background: root.hide-device-name ? Theme.accent-soft : Theme.card-bg;
-                            border-width: 1px; border-color: root.hide-device-name ? Theme.accent : Theme.card-border;
-                            TouchArea { clicked => { root.hide-device-name = !root.hide-device-name; } }
-                            Rectangle {
-                                x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
-                                background: root.hide-device-name ? Theme.good-green : #24324a;
-                                Text { text: root.hide-device-name ? "ON" : "OFF"; color: root.hide-device-name ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                            }
-                            VerticalLayout {
-                                padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Hide Name"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
-                                Text { text: "Hide device title"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
-                            }
-                        }
-                        // Show New Messages on Lock Screen
-                        Rectangle {
-                            width: 149px; border-radius: 7px;
-                            background: root.show-new-msgs-lock ? Theme.accent-soft : Theme.card-bg;
-                            border-width: 1px; border-color: root.show-new-msgs-lock ? Theme.accent : Theme.card-border;
-                            TouchArea { clicked => { root.show-new-msgs-lock = !root.show-new-msgs-lock; } }
-                            Rectangle {
-                                x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
-                                background: root.show-new-msgs-lock ? Theme.good-green : #24324a;
-                                Text { text: root.show-new-msgs-lock ? "ON" : "OFF"; color: root.show-new-msgs-lock ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                            }
-                            VerticalLayout {
-                                padding-left: 8px; padding-right: 34px; padding-top: 5px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Lock Messages"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
-                                Text { text: "Show on lock"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
+                                Text { text: dt.title; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
+                                Text { text: dt.sub; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                     }
@@ -1558,88 +1340,37 @@ export component SettingsView inherits Rectangle {
                     Text { text: "SOUND (MAX98357A I2S)"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
 
                     // 2x2 Sound Alert Tile Grid with Top-Right ON/OFF Pills
-                    HorizontalLayout {
-                        spacing: 6px;
-                        height: 52px;
-
-                        // Channel Message Sound
-                        Rectangle {
-                            width: 149px; border-radius: 7px;
-                            background: root.audio-chime ? Theme.accent-soft : Theme.card-bg;
+                    Rectangle {
+                        height: 109px;
+                        for st[idx] in [
+                            { id: 0, title: "Channel Msg",    sub: "Chime on RX",     on: root.audio-chime,   gold: false, dnd: false },
+                            { id: 1, title: "Direct Msg",     sub: "DM alert tone",   on: root.sound-dm,      gold: false, dnd: false },
+                            { id: 2, title: "@Mention",       sub: "Priority chime",  on: root.sound-mention, gold: true,  dnd: false },
+                            { id: 3, title: "Do Not Disturb", sub: "Mute all alerts", on: root.dnd-on,        gold: true,  dnd: true },
+                        ] : Rectangle {
+                            x: Math.mod(idx, 2) * 155px;
+                            y: Math.floor(idx / 2) * 57px;
+                            width: 149px; height: 52px; border-radius: 7px;
+                            background: st.on ? (st.dnd ? #3b240c88 : Theme.accent-soft) : Theme.card-bg;
                             border-width: 1px;
-                            border-color: root.audio-chime ? Theme.accent : Theme.card-border;
-                            TouchArea { clicked => { root.audio-chime = !root.audio-chime; } }
+                            border-color: st.on ? (st.gold ? Theme.mention-gold : Theme.accent) : Theme.card-border;
+                            TouchArea {
+                                clicked => {
+                                    if (st.id == 0) { root.audio-chime = !root.audio-chime; }
+                                    else if (st.id == 1) { root.sound-dm = !root.sound-dm; }
+                                    else if (st.id == 2) { root.sound-mention = !root.sound-mention; }
+                                    else { root.dnd-on = !root.dnd-on; }
+                                }
+                            }
                             Rectangle {
                                 x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
-                                background: root.audio-chime ? Theme.good-green : #24324a;
-                                Text { text: root.audio-chime ? "ON" : "OFF"; color: root.audio-chime ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                background: st.on ? (st.gold ? Theme.mention-gold : Theme.good-green) : #24324a;
+                                Text { text: st.on ? "ON" : "OFF"; color: st.on ? (st.gold ? #1c1002 : #051610) : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                             VerticalLayout {
                                 padding-left: 8px; padding-right: 34px; padding-top: 6px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Channel Msg"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; }
-                                Text { text: "Chime on RX"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
-                            }
-                        }
-
-                        // Direct Message (DM) Sound
-                        Rectangle {
-                            width: 149px; border-radius: 7px;
-                            background: root.sound-dm ? Theme.accent-soft : Theme.card-bg;
-                            border-width: 1px;
-                            border-color: root.sound-dm ? Theme.accent : Theme.card-border;
-                            TouchArea { clicked => { root.sound-dm = !root.sound-dm; } }
-                            Rectangle {
-                                x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
-                                background: root.sound-dm ? Theme.good-green : #24324a;
-                                Text { text: root.sound-dm ? "ON" : "OFF"; color: root.sound-dm ? #051610 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                            }
-                            VerticalLayout {
-                                padding-left: 8px; padding-right: 34px; padding-top: 6px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Direct Msg"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; }
-                                Text { text: "DM alert tone"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
-                            }
-                        }
-                    }
-
-                    HorizontalLayout {
-                        spacing: 6px;
-                        height: 52px;
-
-                        // @Mention Alert Sound
-                        Rectangle {
-                            width: 149px; border-radius: 7px;
-                            background: root.sound-mention ? Theme.accent-soft : Theme.card-bg;
-                            border-width: 1px;
-                            border-color: root.sound-mention ? Theme.mention-gold : Theme.card-border;
-                            TouchArea { clicked => { root.sound-mention = !root.sound-mention; } }
-                            Rectangle {
-                                x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
-                                background: root.sound-mention ? Theme.mention-gold : #24324a;
-                                Text { text: root.sound-mention ? "ON" : "OFF"; color: root.sound-mention ? #1c1002 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                            }
-                            VerticalLayout {
-                                padding-left: 8px; padding-right: 34px; padding-top: 6px; padding-bottom: 5px; alignment: end;
-                                Text { text: "@Mention"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; }
-                                Text { text: "Priority chime"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
-                            }
-                        }
-
-                        // Do Not Disturb (DND)
-                        Rectangle {
-                            width: 149px; border-radius: 7px;
-                            background: root.dnd-on ? #3b240c88 : Theme.card-bg;
-                            border-width: 1px;
-                            border-color: root.dnd-on ? Theme.mention-gold : Theme.card-border;
-                            TouchArea { clicked => { root.dnd-on = !root.dnd-on; } }
-                            Rectangle {
-                                x: parent.width - 30px; y: 5px; width: 25px; height: 13px; border-radius: 6.5px;
-                                background: root.dnd-on ? Theme.mention-gold : #24324a;
-                                Text { text: root.dnd-on ? "ON" : "OFF"; color: root.dnd-on ? #1c1002 : Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                            }
-                            VerticalLayout {
-                                padding-left: 8px; padding-right: 34px; padding-top: 6px; padding-bottom: 5px; alignment: end;
-                                Text { text: "Do Not Disturb"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; }
-                                Text { text: "Mute all alerts"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
+                                Text { text: st.title; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; }
+                                Text { text: st.sub; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
                             }
                         }
                     }
@@ -1861,13 +1592,13 @@ export component SettingsView inherits Rectangle {
                                 Rectangle {
                                     width: 24px; border-radius: 4px; background: Theme.bg-mid;
                                     TouchArea { clicked => { root.brightness = max(1, root.brightness - 2); root.brightness-changed(root.brightness); } }
-                                    Text { text: "−"; color: Theme.text-primary; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                    Text { text: "−"; color: Theme.text-primary; font-size: 13px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                                 }
                                 Text { text: root.brightness + "/16"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                                 Rectangle {
                                     width: 24px; border-radius: 4px; background: Theme.bg-mid;
                                     TouchArea { clicked => { root.brightness = min(16, root.brightness + 2); root.brightness-changed(root.brightness); } }
-                                    Text { text: "+"; color: Theme.text-primary; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                    Text { text: "+"; color: Theme.text-primary; font-size: 13px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                                 }
                             }
                         }

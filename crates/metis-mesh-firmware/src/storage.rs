@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 use embedded_storage::nor_flash::{NorFlash, ReadNorFlash};
 use esp_println::println;
 use esp_storage::{FlashStorage, FlashStorageError};
+use metis_mesh_core::flash_blob::{BlobError, BlobInfo, FlashBlob};
 use metis_mesh_core::flash_kv::{DualSlot, FlashIo, KvError};
 use metis_mesh_core::flash_log::FlashRingLog;
 use metis_mesh_core::identity::{IdentityError, NodeIdentity};
@@ -16,8 +17,8 @@ use metis_mesh_core::ota::{
     OTA_ENTRY_LEN,
 };
 use metis_mesh_core::records::{
-    decode_stored_contact, decode_stored_message, encode_stored_contact, encode_stored_message,
-    StoredContact, StoredMessage,
+    decode_stored_channels, decode_stored_contact, decode_stored_message, encode_stored_channels,
+    encode_stored_contact, encode_stored_message, StoredChannel, StoredContact, StoredMessage,
 };
 use metis_mesh_core::settings::{Settings, SettingsError};
 
@@ -32,6 +33,8 @@ const SETTINGS_SLOT: DualSlot = DualSlot::new(KV_OFFSET);
 const BOOT_RECORD_SLOT: DualSlot = DualSlot::new(KV_OFFSET + 2 * FlashStorage::SECTOR_SIZE);
 /// Persistent Ed25519 node identity keypair. Third pair in `kv`.
 const IDENTITY_SLOT: DualSlot = DualSlot::new(KV_OFFSET + 4 * FlashStorage::SECTOR_SIZE);
+/// Persistent user-joined channels (`#hashtag` + Private AES-128). Fourth pair in `kv`.
+const CHANNELS_SLOT: DualSlot = DualSlot::new(KV_OFFSET + 6 * FlashStorage::SECTOR_SIZE);
 
 /// Absolute offset of the `otadata` partition (two 4 KiB sectors). Must match `partitions.csv`.
 pub const OTADATA_OFFSET: u32 = 0x9000;
@@ -40,9 +43,9 @@ pub const OTADATA_SECTOR: u32 = 0x1000;
 /// Absolute offsets of the two app slots. Must match `partitions.csv`.
 pub const OTA_SLOT_OFFSETS: [u32; 2] = [0x60000, 0x560000];
 
-// The settings, boot-record, and identity pairs must all fit inside the kv partition, and the
-// otadata partition must start on a sector boundary.
-const _: () = assert!(KV_SIZE >= 6 * FlashStorage::SECTOR_SIZE);
+// The settings, boot-record, identity, and channels pairs must all fit inside the kv partition,
+// and the otadata partition must start on a sector boundary.
+const _: () = assert!(KV_SIZE >= 8 * FlashStorage::SECTOR_SIZE);
 const _: () = assert!(OTADATA_OFFSET % FlashStorage::SECTOR_SIZE == 0);
 
 /// Adapts `esp-storage` (absolute offsets, 4-byte writes, 4 KiB erase) to [`FlashIo`].
@@ -240,6 +243,34 @@ pub fn save_identity(
     IDENTITY_SLOT.save(flash, &id.encode()).map(|_seq| ())
 }
 
+/// Loads saved user channels (`#hashtag` and Private) from internal flash (`kv` partition).
+pub fn load_channels(flash: &mut InternalFlash) -> Vec<StoredChannel> {
+    match CHANNELS_SLOT.load(flash) {
+        Ok(Some(bytes)) => match decode_stored_channels(&bytes) {
+            Ok(list) => list,
+            Err(e) => {
+                println!("channels: stored record rejected ({e:?}), starting empty");
+                Vec::new()
+            }
+        },
+        Ok(None) => Vec::new(),
+        Err(e) => {
+            println!("channels: flash read failed ({e:?})");
+            Vec::new()
+        }
+    }
+}
+
+/// Persists user-joined channels to internal flash (`kv` partition, CRC + ping-pong safe).
+pub fn save_channels(
+    flash: &mut InternalFlash,
+    channels: &[StoredChannel],
+) -> Result<(), KvError<FlashStorageError>> {
+    CHANNELS_SLOT
+        .save(flash, &encode_stored_channels(channels))
+        .map(|_seq| ())
+}
+
 // ---------------------------------------------------------------------------------------------
 // Internal `storage` partition (0xA60000, 5.625 MiB): wear-leveled message & contact ring logs
 // ---------------------------------------------------------------------------------------------
@@ -250,16 +281,64 @@ pub const STORAGE_OFFSET: u32 = 0xA60000;
 pub const STORAGE_SIZE: u32 = 0x5A0000;
 
 /// Messages ring: 64 × 4 KiB = 256 KiB (~2,000+ chat messages, 64× wear leveling).
-const MSG_LOG_SECTORS: u32 = 64;
+pub const MSG_LOG_SECTORS: u32 = 64;
 const MSG_LOG_OFFSET: u32 = STORAGE_OFFSET;
 
 /// Contacts ring: 32 × 4 KiB = 128 KiB (append-only upserts + tombstones + look-ahead GC).
-const CONTACT_LOG_SECTORS: u32 = 32;
+pub const CONTACT_LOG_SECTORS: u32 = 32;
 const CONTACT_LOG_OFFSET: u32 = MSG_LOG_OFFSET + MSG_LOG_SECTORS * FlashStorage::SECTOR_SIZE;
 
+/// Cached `emoji.pack` blob: 224 × 4 KiB = 896 KiB (CRC32 + power-cut safe; loaded into
+/// PSRAM at boot so full-color emojis work with no microSD card inserted).
+pub const EMOJI_PACK_SECTORS: u32 = 224;
+const EMOJI_PACK_OFFSET: u32 = CONTACT_LOG_OFFSET + CONTACT_LOG_SECTORS * FlashStorage::SECTOR_SIZE;
+const EMOJI_PACK_BLOB: FlashBlob = FlashBlob::new(EMOJI_PACK_OFFSET, EMOJI_PACK_SECTORS);
+
+/// Remaining 1,120 × 4 KiB = 4.375 MiB reserved for offline map tiles & bulk assets.
+pub const MAP_TILES_SECTORS: u32 = 1120;
+pub const MAP_TILES_OFFSET: u32 = EMOJI_PACK_OFFSET + EMOJI_PACK_SECTORS * FlashStorage::SECTOR_SIZE;
+pub const MAP_TILES_SIZE_BYTES: u64 =
+    (MAP_TILES_SECTORS as u64) * (FlashStorage::SECTOR_SIZE as u64);
+
 const _: () = assert!(
-    (MSG_LOG_SECTORS + CONTACT_LOG_SECTORS) * FlashStorage::SECTOR_SIZE <= STORAGE_SIZE
+    (MSG_LOG_SECTORS + CONTACT_LOG_SECTORS + EMOJI_PACK_SECTORS + MAP_TILES_SECTORS)
+        * FlashStorage::SECTOR_SIZE
+        == STORAGE_SIZE
 );
+
+/// Reads only the 16-byte header of the internal-flash `emoji.pack` cache (fast).
+pub fn peek_emoji_pack_flash(flash: &mut InternalFlash) -> Option<BlobInfo> {
+    match EMOJI_PACK_BLOB.peek_info(flash) {
+        Ok(info) => info,
+        Err(e) => {
+            println!("storage: emoji.pack peek failed ({e:?})");
+            None
+        }
+    }
+}
+
+/// Loads and CRC32-verifies the cached `emoji.pack` from internal flash into PSRAM.
+pub fn load_emoji_pack_flash(flash: &mut InternalFlash) -> Option<Vec<u8>> {
+    match EMOJI_PACK_BLOB.load(flash) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            println!("storage: emoji.pack load failed ({e:?})");
+            None
+        }
+    }
+}
+
+/// Caches a validated `emoji.pack` into internal flash so it survives SD removal & reboots.
+pub fn save_emoji_pack_flash(
+    flash: &mut InternalFlash,
+    raw: &[u8],
+) -> Result<BlobInfo, BlobError<FlashStorageError>> {
+    let res = EMOJI_PACK_BLOB.save(flash, raw);
+    if let Err(ref e) = res {
+        println!("storage: emoji.pack cache save failed ({e:?})");
+    }
+    res
+}
 
 /// Power-cut-safe, wear-leveled chat message store backed by internal NOR flash.
 pub struct MessageStore {

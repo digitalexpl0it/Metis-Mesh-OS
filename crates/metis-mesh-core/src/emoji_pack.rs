@@ -137,6 +137,10 @@ impl EmojiPack {
         self.data.len()
     }
 
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.data
+    }
+
     /// Binary-searches the sorted index for `key` and returns the byte offset inside `blobs`.
     pub fn lookup_blob_offset(&self, key: u32) -> Option<usize> {
         let mut lo = 0usize;

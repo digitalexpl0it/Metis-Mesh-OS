@@ -574,6 +574,47 @@ impl ChannelSecret {
         let digest = Sha256::digest(self.0);
         digest[0]
     }
+
+    /// Parses a 32-character hex string (ignoring spaces/colons) into a 16-byte secret.
+    pub fn from_hex(hex: &str) -> Option<Self> {
+        let mut nibbles = [0u8; 32];
+        let mut count = 0usize;
+        for b in hex.bytes() {
+            if b == b' ' || b == b':' || b == b'-' {
+                continue;
+            }
+            let val = match b {
+                b'0'..=b'9' => b - b'0',
+                b'a'..=b'f' => b - b'a' + 10,
+                b'A'..=b'F' => b - b'A' + 10,
+                _ => return None,
+            };
+            if count >= 32 {
+                return None;
+            }
+            nibbles[count] = val;
+            count += 1;
+        }
+        if count != 32 {
+            return None;
+        }
+        let mut key = [0u8; 16];
+        for i in 0..16 {
+            key[i] = (nibbles[i * 2] << 4) | nibbles[i * 2 + 1];
+        }
+        Some(Self(key))
+    }
+
+    /// Encodes this 16-byte secret as 32 lowercase hex characters.
+    pub fn to_hex(&self) -> String {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut out = String::with_capacity(32);
+        for &b in &self.0 {
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0F) as usize] as char);
+        }
+        out
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -912,6 +953,22 @@ mod tests {
             GroupMessage::decrypt(&tampered, &secret),
             Err(GroupMsgError::BadMac)
         );
+    }
+
+    #[test]
+    fn channel_secret_hex_round_trip_and_validation() {
+        let pub_key = ChannelSecret::public();
+        let hex = pub_key.to_hex();
+        assert_eq!(hex.len(), 32);
+        assert_eq!(ChannelSecret::from_hex(&hex), Some(pub_key));
+        // Accepts uppercase and spaces/colons.
+        assert_eq!(
+            ChannelSecret::from_hex("8B33 87E9:C5CD-EA6A C9E5 EDBA A115 CD72"),
+            Some(pub_key)
+        );
+        // Rejects wrong length or non-hex.
+        assert_eq!(ChannelSecret::from_hex("abcd"), None);
+        assert_eq!(ChannelSecret::from_hex("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"), None);
     }
 
     #[test]

@@ -134,60 +134,91 @@ pub fn calibrated_mv(raw_mv: u32, full_mv: u32) -> u32 {
     scaled.min(u64::from(u32::MAX)) as u32
 }
 
-/// Cell/rail voltage at or above this (mV) means USB power is present. The T-Deck Plus
-/// TP4065B holds `BAT_ADC` at roughly 4.25-4.30 V while on USB (this matches WADAMESH's
-/// `full + 50 mV` threshold). A resting LiPo never reads this high.
-pub const CHARGE_VOLTAGE_ON_MV: u32 = 4250;
-/// While charging, the state stays on until the reading falls below this (mV).
-pub const CHARGE_VOLTAGE_OFF_MV: u32 = 4220;
-/// A drop of at least this much (mV) between recent readings, landing below
-/// [`CHARGE_VOLTAGE_ON_MV`], is treated as an unplug. A full cell resting at 4.23 V after
-/// the cable is pulled still clears this way.
-pub const CHARGE_STEP_OFF_MV: i32 = -35;
+/// A USB plug-in is a rise of at least this much (mV) over the lowest level seen on battery
+/// since the last unplug. Plugging in lifts the sense node far more than a discharging cell
+/// ever moves, so the rule is relative rather than tied to one absolute voltage.
+pub const CHARGE_RISE_MV: u32 = 250;
+/// An unplug is a fall of at least this much (mV) below the highest level seen on USB.
+pub const CHARGE_DROP_MV: u32 = 200;
+/// No resting 1S LiPo reads this high, so a reading at or above it means USB even with no
+/// step to see (booting with the charger already attached). Set to 4280 mV: well above a
+/// full resting cell (~4.20 V) with 60 mV hysteresis above [`CHARGE_FLOOR_MV`], while
+/// catching T-Deck Plus USB boots (which read ~4.30–4.35 V on GPIO4).
+pub const CHARGE_ABS_ON_MV: u32 = 4280;
+/// While charging, a reading below this (mV) means the cable is gone. A T-Deck Plus on USB
+/// reads roughly 4.25-4.30 V, so this catches unplugs to a full cell whose relative drop is
+/// smaller than `CHARGE_DROP_MV`.
+pub const CHARGE_FLOOR_MV: u32 = 4220;
 
-/// Detects USB power from battery voltage alone.
+/// Samples in the median window. Three readings reject a single glitch or TX-sag sample.
+const MEDIAN_WINDOW: usize = 3;
+
+/// Detects USB power from battery-sense readings alone.
 ///
-/// The T-Deck Plus `CHRG` pin only drives an LED and is not routed to the ESP32, and there
-/// is no VBUS sense, so the cell reading is the only signal. Two rules apply:
+/// The T-Deck Plus `CHRG` pin only drives an LED and is not routed to the ESP32, and there is
+/// no VBUS sense, so the voltage is the only signal. Rules, applied to the median of the last
+/// three raw readings:
 ///
-/// - Charging turns on at or above 4.25 V and stays on while at or above 4.22 V.
-/// - A sharp drop that lands below 4.25 V (an unplug) turns charging off immediately.
+/// - Plug-in: the median rises [`CHARGE_RISE_MV`] above the trough, or reaches
+///   [`CHARGE_ABS_ON_MV`].
+/// - Unplug: the median falls [`CHARGE_DROP_MV`] below the peak, or drops under
+///   [`CHARGE_FLOOR_MV`].
 ///
-/// Slow voltage trends are deliberately ignored. A cell relaxing after the cable is pulled
-/// rises by a few mV per minute, and that must not read as charging.
-#[derive(Clone, Debug, Default)]
+/// Slow trends are ignored. A cell relaxing after the cable is pulled creeps up a few mV per
+/// minute, which is far below the rise threshold.
+#[derive(Clone, Debug)]
 pub struct ChargeDetector {
-    /// The last three readings (mV), oldest first. Only used for the unplug step check.
-    recent: [u16; 3],
-    /// Number of valid entries in `recent`, at most 3.
-    len: usize,
+    /// Last `MEDIAN_WINDOW` raw readings in mV, used as a ring buffer.
+    window: [u32; MEDIAN_WINDOW],
+    next: usize,
+    initialized: bool,
+    /// Lowest median seen while on battery since the last unplug.
+    trough: u32,
+    /// Highest median seen while on USB since the last plug-in.
+    peak: u32,
     charging: bool,
 }
 
 impl ChargeDetector {
     pub const fn new() -> Self {
         Self {
-            recent: [0; 3],
-            len: 0,
+            window: [0; MEDIAN_WINDOW],
+            next: 0,
+            initialized: false,
+            trough: 0,
+            peak: 0,
             charging: false,
         }
     }
 
-    /// Feeds one smoothed battery reading (mV) and returns whether USB power is present.
+    /// Feeds one **raw, unsmoothed** battery-sense reading in mV (already scaled by the 2x
+    /// divider) and returns whether USB power is present.
     pub fn update(&mut self, mv: u32) -> bool {
-        let clamped = mv.min(u32::from(u16::MAX)) as u16;
-        let step = self.largest_recent_delta(i32::from(clamped));
-        self.push(clamped);
+        if !self.initialized {
+            // Pre-fill so the first decision is not driven by a single sample.
+            self.window = [mv; MEDIAN_WINDOW];
+            self.initialized = true;
+            self.trough = mv;
+            self.peak = mv;
+            self.charging = mv >= CHARGE_ABS_ON_MV;
+            return self.charging;
+        }
 
-        if step <= CHARGE_STEP_OFF_MV && mv < CHARGE_VOLTAGE_ON_MV {
-            self.charging = false;
+        let med = self.push_median(mv);
+        if self.charging {
+            self.peak = self.peak.max(med);
+            let relative_drop = med.saturating_add(CHARGE_DROP_MV) <= self.peak;
+            if relative_drop || med < CHARGE_FLOOR_MV {
+                self.charging = false;
+                self.trough = med;
+            }
         } else {
-            let threshold = if self.charging {
-                CHARGE_VOLTAGE_OFF_MV
-            } else {
-                CHARGE_VOLTAGE_ON_MV
-            };
-            self.charging = mv >= threshold;
+            self.trough = self.trough.min(med);
+            let rose = med >= self.trough.saturating_add(CHARGE_RISE_MV);
+            if rose || med >= CHARGE_ABS_ON_MV {
+                self.charging = true;
+                self.peak = med;
+            }
         }
         self.charging
     }
@@ -197,26 +228,29 @@ impl ChargeDetector {
         self.charging
     }
 
-    fn push(&mut self, mv: u16) {
-        if self.len < self.recent.len() {
-            self.recent[self.len] = mv;
-            self.len += 1;
-        } else {
-            self.recent.rotate_left(1);
-            self.recent[self.recent.len() - 1] = mv;
+    /// Stores `mv` in the window and returns the median of the three most recent readings.
+    fn push_median(&mut self, mv: u32) -> u32 {
+        self.window[self.next] = mv;
+        self.next = (self.next + 1) % MEDIAN_WINDOW;
+        let mut a = self.window[0];
+        let mut b = self.window[1];
+        let mut c = self.window[2];
+        if a > b {
+            core::mem::swap(&mut a, &mut b);
         }
+        if b > c {
+            core::mem::swap(&mut b, &mut c);
+        }
+        if a > b {
+            core::mem::swap(&mut a, &mut b);
+        }
+        b
     }
+}
 
-    /// Largest signed delta between `mv` and the stored readings (up to 15 s old).
-    fn largest_recent_delta(&self, mv: i32) -> i32 {
-        let mut best: i32 = 0;
-        for &prev in &self.recent[..self.len] {
-            let diff = mv - i32::from(prev);
-            if diff.abs() > best.abs() {
-                best = diff;
-            }
-        }
-        best
+impl Default for ChargeDetector {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -351,60 +385,100 @@ mod charge_tests {
     }
 
     #[test]
-    fn usb_voltage_turns_charging_on_immediately() {
+    fn boot_above_absolute_ceiling_is_charging() {
         let mut d = ChargeDetector::new();
-        assert!(!d.update(3900));
-        assert!(d.update(4290));
+        assert!(d.update(4340));
         assert!(d.is_charging());
+    }
+
+    #[test]
+    fn boot_at_resting_full_cell_is_not_charging() {
+        let mut d = ChargeDetector::new();
+        assert!(!d.update(4200));
+        assert!(!d.is_charging());
+    }
+
+    #[test]
+    fn boot_on_battery_is_not_charging() {
+        let mut d = ChargeDetector::new();
+        assert!(!feed(&mut d, core::iter::repeat(3950).take(20)));
+    }
+
+    #[test]
+    fn plug_in_is_detected_once_the_median_confirms_it() {
+        let mut d = ChargeDetector::new();
+        feed(&mut d, [3800, 3800, 3800]);
+        // One high sample is not enough: the median of [3800, 3800, 4300] is still 3800.
+        assert!(!d.update(4300));
+        // The second high sample moves the median to 4300, a rise of 500 mV.
+        assert!(d.update(4300));
+    }
+
+    #[test]
+    fn single_glitch_on_battery_is_ignored() {
+        let mut d = ChargeDetector::new();
+        feed(&mut d, [3800, 3800, 3800]);
+        assert!(!d.update(4500));
+        assert!(!d.update(3800));
+        assert!(!d.is_charging());
     }
 
     #[test]
     fn gentle_cv_taper_on_usb_stays_charging() {
         let mut d = ChargeDetector::new();
-        assert!(d.update(4290));
-        // A slow taper (10 mV per poll) keeps the state on while above 4.22 V.
-        for mv in [4280, 4270, 4260, 4250, 4240, 4230] {
+        feed(&mut d, [3800, 3800, 4300, 4300]);
+        assert!(d.is_charging());
+        for mv in [4290, 4280, 4270, 4260, 4250, 4240, 4230] {
             assert!(d.update(mv), "taper at {mv} mV should keep charging");
         }
     }
 
     #[test]
-    fn unplug_to_a_resting_full_cell_clears_charging() {
+    fn unplug_relative_drop_clears_charging() {
         let mut d = ChargeDetector::new();
-        assert!(d.update(4290));
-        // A full cell that rests at 4.23 V after unplug is above the 4.22 V release, but the
-        // sharp drop still clears it.
-        assert!(!d.update(4230));
+        assert!(feed(&mut d, [3800, 3800, 4300, 4300, 4300]));
+        // Median of [4300, 4300, 3850] is 4300. The next sample makes it 3850.
+        assert!(d.update(3850));
+        assert!(!d.update(3850));
+        assert!(!d.is_charging());
+    }
+
+    #[test]
+    fn unplug_to_a_resting_full_cell_clears_via_floor() {
+        // A 120 mV drop is below the relative threshold, but the cell is under the floor.
+        let mut d = ChargeDetector::new();
+        assert!(feed(&mut d, [3800, 3800, 4300, 4300, 4300]));
+        assert!(d.update(4180));
+        assert!(!d.update(4180));
         assert!(!d.is_charging());
     }
 
     #[test]
     fn unplug_to_a_low_cell_clears_charging() {
         let mut d = ChargeDetector::new();
-        assert!(d.update(4290));
-        assert!(!d.update(4180));
-        assert!(!d.update(3800));
+        assert!(feed(&mut d, [3800, 3800, 4300, 4300, 4300]));
+        assert!(!feed(&mut d, [3800, 3800]));
         assert!(!d.is_charging());
     }
 
     #[test]
     fn replug_turns_charging_back_on() {
         let mut d = ChargeDetector::new();
-        assert!(d.update(4290));
-        assert!(!d.update(3800));
-        assert!(d.update(4290));
-        assert!(d.is_charging());
+        assert!(feed(&mut d, [3800, 3800, 4300, 4300, 4300]));
+        assert!(!feed(&mut d, [3800, 3800, 3800]));
+        assert!(!d.update(4300));
+        assert!(d.update(4300));
     }
 
     #[test]
     fn relaxation_rise_after_unplug_is_not_charging() {
-        // Regression: after the cable is pulled the cell relaxes upward by about 2 mV per
+        // Regression: after the cable is pulled the cell creeps upward by about 2 mV per
         // minute. A slope-based rule read that as charging about 5 minutes after unplug.
         let mut d = ChargeDetector::new();
-        assert!(d.update(4290));
-        assert!(!d.update(3720));
-        let relax = (0..240u32).map(|i| 3720 + i / 6);
-        for mv in relax {
+        assert!(feed(&mut d, [3800, 3800, 4300, 4300, 4300]));
+        assert!(!feed(&mut d, [3720, 3720]));
+        for i in 0..240u32 {
+            let mv = 3720 + i / 6;
             assert!(!d.update(mv), "relaxing cell at {mv} mV must not read as charging");
         }
     }
@@ -424,7 +498,7 @@ mod charge_tests {
 
     #[test]
     fn small_step_on_battery_is_not_charging() {
-        // A 50 mV rise that stays below the 4.25 V USB level is not treated as a plug-in.
+        // A 50 mV rise is well under the 250 mV plug-in rule.
         let mut d = ChargeDetector::new();
         assert!(!feed(&mut d, core::iter::repeat(3900).take(20)));
         assert!(!feed(&mut d, core::iter::repeat(3950).take(20)));

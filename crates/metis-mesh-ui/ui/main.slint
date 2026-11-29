@@ -1,7 +1,7 @@
 // import "../assets/fonts/NotoEmoji-Subset.ttf";
 import { Theme } from "theme.slint";
 import { I18n } from "i18n.slint";
-import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, EmojiPickerEntry, ComposerRun, PktGraphPoint } from "types.slint";
+import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, EmojiPickerEntry, ComposerRun, PktGraphPoint, SatDot } from "types.slint";
 import { LockScreen } from "lock_screen.slint";
 import { TopActionBar, QuickSettingsShade } from "top_bar.slint";
 import { HomeKpiView } from "home_kpi.slint";
@@ -25,7 +25,7 @@ import { ToastOverlay } from "components.slint";
 import { FocusRegistry, FocusTarget } from "focus_target.slint";
 export { FocusRegistry, Theme, I18n }
 
-export { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, PktGraphPoint }
+export { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, PktGraphPoint, SatDot }
 
 export component MetisMeshWindow inherits Window {
     forward-focus: key-scope;
@@ -49,29 +49,7 @@ export component MetisMeshWindow inherits Window {
     in-out property <[EmojiPickerEntry]> emoji-picker-items: root.builtin-emojis;
     out property <[EmojiPickerEntry]> builtin-emojis: [
         { ch: "👍", icon: @image-url("../assets/emojis/1f44d.svg") },
-        { ch: "👎", icon: @image-url("../assets/emojis/1f44e.svg") },
         { ch: "❤️", icon: @image-url("../assets/emojis/2764.svg") },
-        { ch: "😂", icon: @image-url("../assets/emojis/1f602.svg") },
-        { ch: "🔥", icon: @image-url("../assets/emojis/1f525.svg") },
-        { ch: "🎉", icon: @image-url("../assets/emojis/1f389.svg") },
-        { ch: "😊", icon: @image-url("../assets/emojis/1f60a.svg") },
-        { ch: "😎", icon: @image-url("../assets/emojis/1f60e.svg") },
-        { ch: "🤔", icon: @image-url("../assets/emojis/1f914.svg") },
-        { ch: "😭", icon: @image-url("../assets/emojis/1f62d.svg") },
-        { ch: "👋", icon: @image-url("../assets/emojis/1f44b.svg") },
-        { ch: "🙏", icon: @image-url("../assets/emojis/1f64f.svg") },
-        { ch: "💯", icon: @image-url("../assets/emojis/1f4af.svg") },
-        { ch: "⭐", icon: @image-url("../assets/emojis/2b50.svg") },
-        { ch: "⚡", icon: @image-url("../assets/emojis/26a1.svg") },
-        { ch: "🌲", icon: @image-url("../assets/emojis/1f332.svg") },
-        { ch: "⛰️", icon: @image-url("../assets/emojis/26f0.svg") },
-        { ch: "📡", icon: @image-url("../assets/emojis/1f4e1.svg") },
-        { ch: "🔋", icon: @image-url("../assets/emojis/1f50b.svg") },
-        { ch: "✅", icon: @image-url("../assets/emojis/2705.svg") },
-        { ch: "⚠️", icon: @image-url("../assets/emojis/26a0.svg") },
-        { ch: "📍", icon: @image-url("../assets/emojis/1f4cd.svg") },
-        { ch: "🆘", icon: @image-url("../assets/emojis/1f198.svg") },
-        { ch: "🚀", icon: @image-url("../assets/emojis/1f680.svg") },
     ];
     callback composer-text-changed(string);
     callback select-emoji-category(int);
@@ -186,6 +164,7 @@ export component MetisMeshWindow inherits Window {
     in-out property <int> open-conversation-id: -1;
     in property <string> open-conversation-title: "";
     in property <string> open-conversation-scope: "";
+    in property <string> open-conversation-secret: "";
     in property <[ContactItem]> contacts;
     in property <[ContactItem]> map-contacts;
     in property <int> total-contacts: 0;
@@ -225,6 +204,8 @@ export component MetisMeshWindow inherits Window {
     callback open-conversation(int);
     callback close-conversation();
     callback delete-conversation(int);
+    callback join-channel(string, bool, string);
+    callback new-dm();
     callback send-message(string);
     callback message-action(int, string);
     callback conv-action(int, string);
@@ -350,17 +331,17 @@ export component MetisMeshWindow inherits Window {
     in property <string> air-graph-path: "";
 
     // GPS & Compass app live state
-    in property <bool> gps-has-fix: true;
-    in property <string> gps-fix-type: "3D Fix";
-    in property <string> gps-sats-str: "9 / 12";
-    in property <string> gps-hdop-str: "0.9";
-    in property <string> gps-lat-str: "38.6780° N";
-    in property <string> gps-lon-str: "121.1761° W";
-    in property <string> gps-alt-str: "67 m";
-    in property <string> gps-speed-str: "1.4 km/h";
-    in property <string> gps-heading-str: "042° NE";
-    in property <string> gps-needle-north: "M 48 48 L 48 16";
-    in property <string> gps-needle-south: "M 48 48 L 48 76";
+    in property <bool> gps-has-fix: false;
+    in property <string> gps-fix-type: "Searching...";
+    in property <string> gps-sats-str: "0 / 0";
+    in property <string> gps-hdop-str: "--";
+    in property <string> gps-lat-str: "--";
+    in property <string> gps-lon-str: "--";
+    in property <string> gps-alt-str: "--";
+    in property <string> gps-speed-str: "--";
+    in property <string> gps-heading-str: "--";
+    in property <string> gps-sky-summary: "0 used • 0 view";
+    in property <[SatDot]> gps-satellites: [];
     callback gps-share-location();
 
     // Transfer app (BLE T-Deck <-> T-Deck + LAN Web UI)
@@ -611,11 +592,17 @@ export component MetisMeshWindow inherits Window {
                 select-emoji-category(cat) => { root.select-emoji-category(cat); }
                 open-conversation-title: root.open-conversation-title;
                 open-conversation-scope: root.open-conversation-scope;
+                open-conversation-secret: root.open-conversation-secret;
                 channels-unread: root.unread-channels;
                 dms-unread: root.unread-dms;
                 open-conversation(id) => { root.open-conversation(id); }
                 close-conversation => { root.close-conversation(); }
                 delete-conversation(id) => { root.delete-conversation(id); }
+                join-channel(name, is-priv, secret) => { root.join-channel(name, is-priv, secret); }
+                new-dm => {
+                    root.active-app = "contacts";
+                    root.new-dm();
+                }
                 send-message(txt) => { root.send-message(txt); }
                 message-action(msg-id, act) => { root.message-action(msg-id, act); }
                 conv-action(conv-id, act) => { root.conv-action(conv-id, act); }
@@ -898,8 +885,8 @@ export component MetisMeshWindow inherits Window {
                 alt-str: root.gps-alt-str;
                 speed-str: root.gps-speed-str;
                 heading-str: root.gps-heading-str;
-                needle-north-path: root.gps-needle-north;
-                needle-south-path: root.gps-needle-south;
+                sky-summary: root.gps-sky-summary;
+                satellites: root.gps-satellites;
                 back-home => { root.active-app = "home"; }
                 share-location => { root.gps-share-location(); }
             }
@@ -941,7 +928,7 @@ export component MetisMeshWindow inherits Window {
                     Text {
                         text: root.active-app;
                         color: Theme.accent;
-                        font-size: 16px;
+                        font-size: 15px;
                         font-weight: 700;
                         horizontal-alignment: center;
                     }

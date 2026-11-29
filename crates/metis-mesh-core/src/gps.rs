@@ -1,5 +1,89 @@
-//! Lightweight `no_std` NMEA 0183 parser (`GGA` + `RMC`) for the T-Deck Plus GNSS receiver
-//! (u-blox MIA-M10Q / Quectel L76K on UART1).
+//! Lightweight `no_std` NMEA 0183 parser (`GGA` + `RMC` + `GSA` + `GSV`) for the T-Deck Plus
+//! GNSS receiver (u-blox MIA-M10Q / Quectel L76K on UART1).
+
+/// Maximum satellites tracked simultaneously on the live skyplot radar.
+pub const MAX_SKYPLOT_SATS: usize = 24;
+
+/// One tracked GNSS satellite parsed from `$xxGSV` and cross-referenced with `$xxGSA`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SatInfo {
+    /// PRN / SV ID (e.g. 1..=32 GPS, 65..=96 GLONASS, 1..=36 Galileo, etc.).
+    pub prn: u16,
+    /// Elevation in degrees above the horizon (`0..=90`, 90 = directly overhead).
+    pub elev_deg: u8,
+    /// Azimuth in degrees clockwise from true North (`0..=359`).
+    pub azim_deg: u16,
+    /// Signal-to-noise ratio (C/N0) in dB-Hz (`0` = no carrier lock).
+    pub snr_db: u8,
+    /// True when this satellite is actively used in the current navigation fix (`$xxGSA`).
+    pub used_in_fix: bool,
+    /// Constellation ID: 0 = GPS, 1 = GLONASS, 2 = Galileo, 3 = BeiDou, 4 = Other.
+    pub constellation: u8,
+}
+
+/// Fixed-size snapshot of visible GNSS satellites for the skyplot radar (no heap allocation).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GpsSkyplot {
+    pub count: u8,
+    pub in_view: u8,
+    pub in_use: u8,
+    pub sats: [SatInfo; MAX_SKYPLOT_SATS],
+}
+
+impl Default for GpsSkyplot {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GpsSkyplot {
+    pub const fn new() -> Self {
+        Self {
+            count: 0,
+            in_view: 0,
+            in_use: 0,
+            sats: [SatInfo {
+                prn: 0,
+                elev_deg: 0,
+                azim_deg: 0,
+                snr_db: 0,
+                used_in_fix: false,
+                constellation: 0,
+            }; MAX_SKYPLOT_SATS],
+        }
+    }
+
+    pub fn satellites(&self) -> &[SatInfo] {
+        &self.sats[..(self.count as usize).min(MAX_SKYPLOT_SATS)]
+    }
+}
+
+/// Converts satellite `(elev_deg, azim_deg)` to `(x, y)` pixel coordinates inside a square
+/// skyplot radar centered at `(center_px, center_px)` with horizon radius `radius_px`.
+///
+/// - `elev_deg = 90` (zenith) maps to `(center_px, center_px)`.
+/// - `elev_deg = 0` (horizon) maps to distance `radius_px` from center.
+/// - `azim_deg = 0` is North (top), `90` is East (right), `180` is South (bottom), `270` is West (left).
+pub fn skyplot_xy(elev_deg: u8, azim_deg: u16, center_px: f32, radius_px: f32) -> (f32, f32) {
+    let r = radius_px * f32::from(90u8.saturating_sub(elev_deg.min(90))) / 90.0;
+    let a = azim_deg % 360;
+    let sin_a = sin_deg_approx(a);
+    let cos_a = sin_deg_approx((a + 90) % 360);
+    (center_px + r * sin_a, center_px - r * cos_a)
+}
+
+/// Fast `no_std` sine approximation for integer degrees `0..360` (Bhaskara I, max error < 0.002).
+fn sin_deg_approx(deg: u16) -> f32 {
+    let d = deg % 360;
+    let (sign, x) = if d <= 180 {
+        (1.0_f32, f32::from(d))
+    } else {
+        (-1.0_f32, f32::from(d - 180))
+    };
+    let num = 4.0 * x * (180.0 - x);
+    let den = 40_500.0 - x * (180.0 - x);
+    sign * (num / den)
+}
 
 /// Snapshot of the latest GNSS fix decoded from NMEA sentences.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -37,6 +121,11 @@ pub struct NmeaParser {
     len: usize,
     in_sentence: bool,
     fix: GpsFix,
+    skyplot: GpsSkyplot,
+    skyplot_dirty: bool,
+    /// PRNs reported as actively used in the current epoch's `$xxGSA` sentences.
+    gsa_used_prns: [u16; MAX_SKYPLOT_SATS],
+    gsa_used_count: usize,
 }
 
 impl NmeaParser {
@@ -57,11 +146,30 @@ impl NmeaParser {
                 course_deg: 0.0,
                 utc_unix_secs: None,
             },
+            skyplot: GpsSkyplot::new(),
+            skyplot_dirty: false,
+            gsa_used_prns: [0; MAX_SKYPLOT_SATS],
+            gsa_used_count: 0,
         }
     }
 
     pub fn fix(&self) -> GpsFix {
         self.fix
+    }
+
+    pub fn skyplot(&self) -> GpsSkyplot {
+        self.skyplot
+    }
+
+    /// Returns `Some(GpsSkyplot)` once per completed `$xxGSV` sequence (or `$xxGSA` update),
+    /// clearing the dirty flag so callers only refresh UI models when satellite positions change.
+    pub fn take_skyplot_if_updated(&mut self) -> Option<GpsSkyplot> {
+        if self.skyplot_dirty {
+            self.skyplot_dirty = false;
+            Some(self.skyplot)
+        } else {
+            None
+        }
     }
 
     /// Feed a single UART byte. Returns `Some(GpsFix)` whenever a valid `GGA` or `RMC`
@@ -121,12 +229,119 @@ impl NmeaParser {
         let mut fields = body.split(',');
         let tag = fields.next().unwrap_or("");
         if tag.ends_with("GGA") {
+            // New fix epoch: reset GSA active-PRN accumulator so stale PRNs don't linger.
+            self.gsa_used_count = 0;
             self.parse_gga(fields)
         } else if tag.ends_with("RMC") {
             self.parse_rmc(fields)
+        } else if tag.ends_with("GSA") {
+            self.parse_gsa(fields);
+            false
+        } else if tag.ends_with("GSV") {
+            let constellation = constellation_from_talker(tag);
+            self.parse_gsv(constellation, fields);
+            false
         } else {
             false
         }
+    }
+
+    fn parse_gsa<'a>(&mut self, mut f: impl Iterator<Item = &'a str>) {
+        let _mode = f.next();
+        let _fix_type = f.next();
+        // Fields 3..=14 are up to 12 active PRNs used in the navigation solution.
+        for _ in 0..12 {
+            let Some(tok) = f.next() else { break };
+            if let Ok(prn) = tok.parse::<u16>() {
+                if prn > 0 && !self.is_prn_in_gsa(prn) && self.gsa_used_count < MAX_SKYPLOT_SATS {
+                    self.gsa_used_prns[self.gsa_used_count] = prn;
+                    self.gsa_used_count += 1;
+                }
+            }
+        }
+        // Refresh `used_in_fix` flags on already-parsed skyplot entries.
+        let mut in_use = 0u8;
+        let count = (self.skyplot.count as usize).min(MAX_SKYPLOT_SATS);
+        for i in 0..count {
+            let used = self.is_prn_in_gsa(self.skyplot.sats[i].prn);
+            self.skyplot.sats[i].used_in_fix = used;
+            if used {
+                in_use = in_use.saturating_add(1);
+            }
+        }
+        self.skyplot.in_use = in_use;
+    }
+
+    fn parse_gsv<'a>(&mut self, constellation: u8, mut f: impl Iterator<Item = &'a str>) {
+        let num_msgs: u8 = f.next().unwrap_or("0").parse().unwrap_or(0);
+        let msg_num: u8 = f.next().unwrap_or("0").parse().unwrap_or(0);
+        let _sats_in_view_constellation: u8 = f.next().unwrap_or("0").parse().unwrap_or(0);
+        if num_msgs == 0 || msg_num == 0 || msg_num > num_msgs {
+            return;
+        }
+
+        // Start of a new GSV sequence for this constellation: evict stale entries for it.
+        if msg_num == 1 {
+            let mut write_idx = 0usize;
+            let count = (self.skyplot.count as usize).min(MAX_SKYPLOT_SATS);
+            for read_idx in 0..count {
+                if self.skyplot.sats[read_idx].constellation != constellation {
+                    self.skyplot.sats[write_idx] = self.skyplot.sats[read_idx];
+                    write_idx += 1;
+                }
+            }
+            self.skyplot.count = write_idx as u8;
+        }
+
+        // Up to 4 satellite tuples (PRN, elevation, azimuth, SNR) per GSV sentence.
+        for _ in 0..4 {
+            let Some(prn_s) = f.next() else { break };
+            let Some(elev_s) = f.next() else { break };
+            let Some(azim_s) = f.next() else { break };
+            let snr_s = f.next().unwrap_or("");
+            let Ok(prn) = prn_s.parse::<u16>() else { continue };
+            let Ok(elev) = elev_s.parse::<u8>() else { continue };
+            let Ok(azim) = azim_s.parse::<u16>() else { continue };
+            if prn == 0 || elev > 90 {
+                continue;
+            }
+            let snr: u8 = snr_s.parse().unwrap_or(0);
+            let used = self.is_prn_in_gsa(prn);
+            let info = SatInfo {
+                prn,
+                elev_deg: elev,
+                azim_deg: azim % 360,
+                snr_db: snr,
+                used_in_fix: used,
+                constellation,
+            };
+
+            let count = (self.skyplot.count as usize).min(MAX_SKYPLOT_SATS);
+            if let Some(slot) = self.skyplot.sats[..count]
+                .iter_mut()
+                .find(|s| s.prn == prn && s.constellation == constellation)
+            {
+                *slot = info;
+            } else if count < MAX_SKYPLOT_SATS {
+                self.skyplot.sats[count] = info;
+                self.skyplot.count = (count + 1) as u8;
+            }
+        }
+
+        let count = (self.skyplot.count as usize).min(MAX_SKYPLOT_SATS);
+        self.skyplot.in_view = count as u8;
+        self.skyplot.in_use = self.skyplot.sats[..count]
+            .iter()
+            .filter(|s| s.used_in_fix)
+            .count() as u8;
+
+        if msg_num == num_msgs {
+            self.skyplot_dirty = true;
+        }
+    }
+
+    fn is_prn_in_gsa(&self, prn: u16) -> bool {
+        self.gsa_used_prns[..self.gsa_used_count].contains(&prn)
     }
 
     fn parse_gga<'a>(&mut self, mut f: impl Iterator<Item = &'a str>) -> bool {
@@ -191,6 +406,21 @@ impl NmeaParser {
 impl Default for NmeaParser {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Maps a 2-letter NMEA talker prefix (`GP`, `GL`, `GA`, `GB`/`BD`, `GN`) to a constellation ID.
+fn constellation_from_talker(tag: &str) -> u8 {
+    if tag.starts_with("GP") {
+        0
+    } else if tag.starts_with("GL") {
+        1
+    } else if tag.starts_with("GA") {
+        2
+    } else if tag.starts_with("GB") || tag.starts_with("BD") {
+        3
+    } else {
+        4
     }
 }
 
@@ -441,5 +671,63 @@ mod tests {
             assert!(p.push_byte(b).is_none());
         }
         assert!(!p.fix().has_fix);
+    }
+
+    fn feed_nmea(p: &mut NmeaParser, body: &str) {
+        let cs = body.bytes().fold(0u8, |acc, b| acc ^ b);
+        let sentence = alloc::format!("${body}*{cs:02X}\r\n");
+        for &b in sentence.as_bytes() {
+            let _ = p.push_byte(b);
+        }
+    }
+
+    #[test]
+    fn parses_multi_constellation_gsv_and_gsa_into_skyplot() {
+        let mut p = NmeaParser::new();
+        // GSA marks PRNs 10 and 23 (GPS) + 71 (GLONASS) as used in the fix.
+        feed_nmea(&mut p, "GNGSA,A,3,10,23,,,,,,,,,,,1.8,0.9,1.5,1");
+        feed_nmea(&mut p, "GNGSA,A,3,71,,,,,,,,,,,,1.8,0.9,1.5,2");
+        // Two-part GPGSV + single-part GLGSV.
+        feed_nmea(&mut p, "GPGSV,2,1,05,10,65,045,42,14,20,180,25,23,40,310,38,27,10,250,");
+        assert!(p.take_skyplot_if_updated().is_none(), "not complete until msg 2/2");
+        feed_nmea(&mut p, "GPGSV,2,2,05,31,80,090,30");
+        let sky1 = p.take_skyplot_if_updated().expect("skyplot updated on msg 2/2");
+        assert_eq!(sky1.in_view, 5);
+        assert_eq!(sky1.in_use, 2);
+
+        feed_nmea(&mut p, "GLGSV,1,1,01,71,50,120,35");
+        let sky2 = p.take_skyplot_if_updated().expect("skyplot updated with GLONASS");
+        assert_eq!(sky2.in_view, 6);
+        assert_eq!(sky2.in_use, 3);
+        let gl = sky2.satellites().iter().find(|s| s.prn == 71).unwrap();
+        assert_eq!(gl.constellation, 1);
+        assert!(gl.used_in_fix);
+        assert_eq!(gl.elev_deg, 50);
+        assert_eq!(gl.azim_deg, 120);
+        assert_eq!(gl.snr_db, 35);
+
+        // Next GPGSV seq replaces GPS entries without wiping GLONASS.
+        feed_nmea(&mut p, "GPGSV,1,1,01,10,70,050,44");
+        let sky3 = p.take_skyplot_if_updated().expect("updated GPS seq");
+        assert_eq!(sky3.in_view, 2);
+        assert!(sky3.satellites().iter().any(|s| s.prn == 71));
+    }
+
+    #[test]
+    fn skyplot_xy_maps_cardinal_directions_and_zenith() {
+        let (cx, cy) = skyplot_xy(90, 0, 48.0, 40.0);
+        assert!((cx - 48.0).abs() < 0.1 && (cy - 48.0).abs() < 0.1);
+
+        let (nx, ny) = skyplot_xy(0, 0, 48.0, 40.0);
+        assert!((nx - 48.0).abs() < 0.2 && (ny - 8.0).abs() < 0.2);
+
+        let (ex, ey) = skyplot_xy(0, 90, 48.0, 40.0);
+        assert!((ex - 88.0).abs() < 0.2 && (ey - 48.0).abs() < 0.2);
+
+        let (sx, sy) = skyplot_xy(0, 180, 48.0, 40.0);
+        assert!((sx - 48.0).abs() < 0.2 && (sy - 88.0).abs() < 0.2);
+
+        let (wx, wy) = skyplot_xy(0, 270, 48.0, 40.0);
+        assert!((wx - 8.0).abs() < 0.2 && (wy - 48.0).abs() < 0.2);
     }
 }

@@ -96,6 +96,14 @@ pub struct DirFile {
     pub size: u32,
 }
 
+/// One directory or file entry from [`SdService::list_entries`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirEntryInfo {
+    pub name: String,
+    pub size: u32,
+    pub is_dir: bool,
+}
+
 pub struct SdService<'b, 'a> {
     bus: &'b SharedSpi<'a>,
     vmgr: Option<Vmgr<'b, 'a>>,
@@ -318,6 +326,59 @@ impl<'b, 'a> SdService<'b, 'a> {
             let _ = vm.close_volume(vol);
             result
         })
+    }
+
+    /// Lists both subdirectories and files in `path` (skipping `.` and `..`), sorted
+    /// directories-first then by name.
+    pub fn list_entries(&mut self, path: &str) -> Result<Vec<DirEntryInfo>, SdError> {
+        let dirs: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+        self.run(|vm| {
+            let vol = fs(vm.open_raw_volume(VolumeIdx(0)))?;
+            let result = with_dir(vm, vol, &dirs, |vm, dir| {
+                let mut out = Vec::new();
+                fs(vm.iterate_dir(dir, |entry| {
+                    let name = format!("{}", entry.name);
+                    if name == "." || name == ".." || entry.attributes.is_volume() {
+                        return;
+                    }
+                    out.push(DirEntryInfo {
+                        name,
+                        size: entry.size,
+                        is_dir: entry.attributes.is_directory(),
+                    });
+                }))?;
+                out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
+                Ok(out)
+            });
+            let _ = vm.close_volume(vol);
+            result
+        })
+    }
+
+    /// Fast 2-level sum of file bytes on the card (root + immediate subdirectories).
+    pub fn used_bytes_shallow(&mut self) -> u64 {
+        let Ok(root) = self.list_entries("") else {
+            return 0;
+        };
+        let mut total: u64 = 0;
+        let mut subdirs: Vec<String> = Vec::new();
+        for e in root {
+            if e.is_dir {
+                subdirs.push(e.name);
+            } else {
+                total = total.saturating_add(u64::from(e.size));
+            }
+        }
+        for sub in subdirs.iter().take(16) {
+            if let Ok(children) = self.list_entries(sub) {
+                for c in children {
+                    if !c.is_dir {
+                        total = total.saturating_add(u64::from(c.size));
+                    }
+                }
+            }
+        }
+        total
     }
 
     /// Locates and loads a WADAMESH-compatible `emoji.pack` from `/emoji/` or `/` on the

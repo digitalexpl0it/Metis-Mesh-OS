@@ -994,6 +994,59 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    // Join / Create Channel from the `+` button in Channels inbox
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_join_channel(move |raw_name, is_private, secret_hex| {
+            let trimmed = raw_name.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            if is_private && !secret_hex.trim().is_empty()
+                && metis_mesh_core::meshcore::ChannelSecret::from_hex(secret_hex.trim()).is_none()
+            {
+                return;
+            }
+            let title = if !is_private && !trimmed.starts_with('#') {
+                format!("#{trimmed}")
+            } else {
+                trimmed.to_string()
+            };
+            let mut st = state.borrow_mut();
+            let id = if let Some(existing) = st
+                .conversations
+                .iter()
+                .find(|c| c.kind == ConversationKind::Channel && c.title.eq_ignore_ascii_case(&title))
+            {
+                existing.id as i32
+            } else {
+                let next_id = st.conversations.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+                st.conversations.push(Conversation {
+                    id: next_id,
+                    node_id: 0,
+                    kind: ConversationKind::Channel,
+                    title: title.clone(),
+                    region_scope: if is_private { "Private".into() } else { "Flood".into() },
+                    last_preview: if is_private {
+                        "Private AES-128 channel".into()
+                    } else {
+                        format!("Joined {title}")
+                    },
+                    last_time: "now".into(),
+                    unread: 0,
+                    has_mention: false,
+                });
+                next_id as i32
+            };
+            st.open_conv_id = id;
+            if let Some(ui) = ui_weak.upgrade() {
+                sync_conversations(&ui, &st);
+                sync_open_thread(&ui, &st);
+            }
+        });
+    }
+
     // Send outgoing message from Q10 composer bar
     {
         let ui_weak = ui.as_weak();
@@ -1666,12 +1719,6 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
             let deg = (*gps_heading_deg.borrow()).rem_euclid(360.0);
             let dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
             let dir = dirs[((deg + 22.5) / 45.0).floor() as usize % 8];
-            let rad = deg.to_radians();
-            // 96x96 compass dial centered at (48, 48)
-            let nx = 48.0 + 30.0 * rad.sin();
-            let ny = 48.0 - 30.0 * rad.cos();
-            let sx = 48.0 - 24.0 * rad.sin();
-            let sy = 48.0 + 24.0 * rad.cos();
 
             let t = *gps_tick.borrow();
             let lat = 38.6780 + ((t % 10) as f32 - 5.0) * 0.0001;
@@ -1689,8 +1736,33 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
             ui.set_gps_alt_str(SharedString::from(format!("{alt} m")));
             ui.set_gps_speed_str(SharedString::from(format!("{spd:.1} km/h")));
             ui.set_gps_heading_str(SharedString::from(format!("{:03.0}° {dir}", deg)));
-            ui.set_gps_needle_north(SharedString::from(format!("M 48 48 L {nx:.1} {ny:.1}")));
-            ui.set_gps_needle_south(SharedString::from(format!("M 48 48 L {sx:.1} {sy:.1}")));
+            let demo_sats: &[(u16, u8, u16, bool, i32)] = &[
+                (10, 72, (35 + (t as u16)) % 360, true, 44),
+                (14, 48, (115 + (t as u16)) % 360, true, 39),
+                (18, 60, (210 + (t as u16)) % 360, true, 41),
+                (23, 35, (305 + (t as u16)) % 360, true, 36),
+                (27, 25, (15 + (t as u16)) % 360, true, 32),
+                (31, 52, (260 + (t as u16)) % 360, true, 37),
+                (68, 40, (165 + (t as u16)) % 360, true, 34),
+                (71, 18, (80 + (t as u16)) % 360, false, 26),
+                (75, 12, (240 + (t as u16)) % 360, false, 16),
+                (82, 8, (340 + (t as u16)) % 360, false, 0),
+            ];
+            let dots: Vec<metis_mesh_ui::SatDot> = demo_sats
+                .iter()
+                .map(|&(prn, elev, azim, used, snr)| {
+                    let (x_px, y_px) = metis_mesh_core::gps::skyplot_xy(elev, azim, 48.0, 40.0);
+                    metis_mesh_ui::SatDot {
+                        x_px,
+                        y_px,
+                        prn: SharedString::from(format!("{prn}")),
+                        used,
+                        snr,
+                    }
+                })
+                .collect();
+            ui.set_gps_satellites(ModelRc::new(VecModel::from(dots)));
+            ui.set_gps_sky_summary(SharedString::from(format!("{sats} used • 10 view")));
         }
     };
     sync_gps(&ui);

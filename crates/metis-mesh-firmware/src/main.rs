@@ -114,15 +114,18 @@ use metis_mesh_core::meshcore::{
     PayloadType, RadioConfig, RouteType, MAX_PACKET_LEN,
 };
 use metis_mesh_core::ota::Notice;
-use metis_mesh_core::records::{StoredContact, StoredMessage};
+use metis_mesh_core::records::{StoredChannel, StoredContact, StoredMessage};
 use metis_mesh_core::settings::{csv_contains_id, csv_set_id, Settings, SettingsDebouncer};
 use metis_mesh_ui::passphrase::{self as passphrase_ui, EntrySlot, Purpose, QueueSlot};
 use metis_mesh_ui::settings_bridge::{apply_settings, read_settings};
-use metis_mesh_ui::{ContactItem, ConversationItem, MessageItem, PktGraphPoint, RxHeardEntry};
+use metis_mesh_ui::{
+    ContactItem, ConversationItem, MessageItem, PktGraphPoint, RxHeardEntry, SatDot, SdEntry,
+};
 use radio::Sx1262Radio;
 use storage::{
-    load_identity, load_settings, save_identity, save_settings, ContactStore, InternalFlash,
-    MessageStore, SettingsLoad,
+    load_channels, load_emoji_pack_flash, load_identity, load_settings, peek_emoji_pack_flash,
+    save_channels, save_emoji_pack_flash, save_identity, save_settings, ContactStore,
+    InternalFlash, MessageStore, SettingsLoad, MAP_TILES_SIZE_BYTES,
 };
 use touch::{prepare_i2c_pins, touch_task, TouchEvent, TOUCH_EVENTS};
 use trackball::{axis_task, click_task, Dir, TrackballEvent, TRACKBALL_EVENTS};
@@ -603,6 +606,51 @@ async fn main(spawner: Spawner) {
         }
     };
     ui.set_sd_card_mounted(false);
+    ui.set_sd_used_pct(0);
+    ui.set_sd_used_label(SharedString::from("0 B"));
+    ui.set_sd_free_label(SharedString::from("Not inserted"));
+    ui.set_sd_total_label(SharedString::from("No microSD card"));
+    let mut emoji_flash_bytes: u64 = peek_emoji_pack_flash(&mut kv)
+        .map(|info| u64::from(info.len))
+        .unwrap_or(0);
+    publish_flash_usage(&ui, 0, 0, emoji_flash_bytes);
+
+    // Files app (Internal Flash & microSD) state + pending actions processed on main loop.
+    enum FileAction {
+        OpenPath(alloc::string::String),
+        NavigateUp,
+        OpenDir(i32),
+        DeleteEntry(i32),
+    }
+    let pending_file_action: Rc<RefCell<Option<FileAction>>> = Rc::new(RefCell::new(None));
+    let mut current_files_path = alloc::string::String::from("/sd");
+    let mut current_sd_listing: alloc::vec::Vec<sd::DirEntryInfo> = alloc::vec::Vec::new();
+    {
+        let pending = pending_file_action.clone();
+        ui.on_sd_open_explorer(move |path| {
+            *pending.borrow_mut() = Some(FileAction::OpenPath(alloc::string::String::from(
+                path.as_str(),
+            )));
+        });
+    }
+    {
+        let pending = pending_file_action.clone();
+        ui.on_sd_navigate_up(move || {
+            *pending.borrow_mut() = Some(FileAction::NavigateUp);
+        });
+    }
+    {
+        let pending = pending_file_action.clone();
+        ui.on_sd_open_dir(move |id| {
+            *pending.borrow_mut() = Some(FileAction::OpenDir(id));
+        });
+    }
+    {
+        let pending = pending_file_action.clone();
+        ui.on_sd_delete_entry(move |id| {
+            *pending.borrow_mut() = Some(FileAction::DeleteEntry(id));
+        });
+    }
     // Salt and nonce source for backups and first-boot Ed25519 identity generation.
     let mut rng = Rng::new(peripherals.RNG);
 
@@ -682,11 +730,43 @@ async fn main(spawner: Spawner) {
         });
     }
 
-    // Live #Public channel state & callbacks.
+    // Live #Public + user-joined channels state & callbacks.
+    struct ExtraChannel {
+        id: i32,
+        name: alloc::string::String,
+        secret: ChannelSecret,
+        is_private: bool,
+        messages: alloc::vec::Vec<MessageItem>,
+        unread: i32,
+    }
     let public_secret = ChannelSecret::public();
     const DEFAULT_VISIBLE_MESSAGES: usize = 24;
     let public_messages: Rc<RefCell<alloc::vec::Vec<MessageItem>>> =
         Rc::new(RefCell::new(alloc::vec::Vec::new()));
+    let extra_channels: Rc<RefCell<alloc::vec::Vec<ExtraChannel>>> =
+        Rc::new(RefCell::new(alloc::vec::Vec::new()));
+    let next_channel_id: Rc<Cell<i32>> = Rc::new(Cell::new(1));
+    let channels_dirty: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    {
+        let restored = load_channels(&mut kv);
+        if !restored.is_empty() {
+            let mut chs = extra_channels.borrow_mut();
+            let mut id = 1i32;
+            for sc in restored {
+                chs.push(ExtraChannel {
+                    id,
+                    name: sc.name,
+                    secret: ChannelSecret(sc.secret),
+                    is_private: sc.is_private,
+                    messages: alloc::vec::Vec::new(),
+                    unread: 0,
+                });
+                id += 1;
+            }
+            next_channel_id.set(id);
+            println!("Metis Mesh OS: restored {} saved channel(s) from flash", chs.len());
+        }
+    }
     let public_visible_limit: Rc<Cell<usize>> = Rc::new(Cell::new(DEFAULT_VISIBLE_MESSAGES));
     let public_unread: Rc<Cell<i32>> = Rc::new(Cell::new(0));
     let mention_unread: Rc<Cell<i32>> = Rc::new(Cell::new(0));
@@ -715,31 +795,70 @@ async fn main(spawner: Spawner) {
     let rgb_color = |rgb: u32| -> Color {
         Color::from_rgb_u8(((rgb >> 16) & 0xFF) as u8, ((rgb >> 8) & 0xFF) as u8, (rgb & 0xFF) as u8)
     };
-    let refresh_public_conv = |ui: &MetisMeshWindow, preview: &str, time: &str, unread: i32| {
-        let conv = ConversationItem {
-            id: 0,
-            node_id: 0,
-            title: SharedString::from("#Public"),
-            avatar: SharedString::from(avatar_glyph("#Public").as_str()),
-            accent: rgb_color(accent_rgb_for_name("#Public")),
-            is_dm: false,
-            region_scope: SharedString::from("Flood"),
-            preview: SharedString::from(preview),
-            time: SharedString::from(time),
-            unread,
-            has_mention: false,
-        };
-        ui.set_channels(ModelRc::new(VecModel::from(alloc::vec![conv])));
-        ui.set_unread_channels(unread);
+    let refresh_public_conv = {
+        let extra_channels = extra_channels.clone();
+        move |ui: &MetisMeshWindow, preview: &str, time: &str, unread: i32| {
+            let mut items = alloc::vec::Vec::new();
+            items.push(ConversationItem {
+                id: 0,
+                node_id: 0,
+                title: SharedString::from("#Public"),
+                avatar: SharedString::from(avatar_glyph("#Public").as_str()),
+                accent: rgb_color(accent_rgb_for_name("#Public")),
+                is_dm: false,
+                region_scope: SharedString::from("Flood"),
+                preview: SharedString::from(preview),
+                time: SharedString::from(time),
+                unread,
+                has_mention: false,
+            });
+            let mut total_unread = unread;
+            for ch in extra_channels.borrow().iter() {
+                total_unread += ch.unread;
+                let ch_preview = ch
+                    .messages
+                    .last()
+                    .map(|m| format!("{}: {}", m.sender_name, m.body))
+                    .unwrap_or_else(|| {
+                        if ch.is_private {
+                            alloc::string::String::from("Private AES-128 channel")
+                        } else {
+                            format!("MeshCore {} channel", ch.name)
+                        }
+                    });
+                let ch_time = ch
+                    .messages
+                    .last()
+                    .map(|m| m.timestamp.clone())
+                    .unwrap_or_else(|| SharedString::from("now"));
+                items.push(ConversationItem {
+                    id: ch.id,
+                    node_id: 0,
+                    title: SharedString::from(ch.name.as_str()),
+                    avatar: SharedString::from(avatar_glyph(&ch.name).as_str()),
+                    accent: rgb_color(accent_rgb_for_name(&ch.name)),
+                    is_dm: false,
+                    region_scope: SharedString::from(if ch.is_private { "Private" } else { "Flood" }),
+                    preview: SharedString::from(ch_preview.as_str()),
+                    time: ch_time,
+                    unread: ch.unread,
+                    has_mention: false,
+                });
+            }
+            ui.set_channels(ModelRc::new(VecModel::from(items)));
+            ui.set_unread_channels(total_unread);
+        }
     };
     refresh_public_conv(&ui, "MeshCore #Public channel — tap to chat", "now", 0);
 
     {
         let ui_weak = ui.as_weak();
         let public_messages = public_messages.clone();
+        let extra_channels = extra_channels.clone();
         let public_visible_limit = public_visible_limit.clone();
         let public_unread = public_unread.clone();
         let mention_unread = mention_unread.clone();
+        let refresh_public_conv = refresh_public_conv.clone();
         ui.on_open_conversation(move |conv_id| {
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_conv_mute_messages(csv_contains_id(
@@ -757,6 +876,7 @@ async fn main(spawner: Spawner) {
                     ui.set_open_conversation_id(0);
                     ui.set_open_conversation_title(SharedString::from("#Public"));
                     ui.set_open_conversation_scope(SharedString::from("Flood"));
+                    ui.set_open_conversation_secret(SharedString::from(public_secret.to_hex().as_str()));
                     let msgs = public_messages.borrow();
                     let preview = msgs
                         .last()
@@ -767,28 +887,134 @@ async fn main(spawner: Spawner) {
                         .map(|m| m.timestamp.clone())
                         .unwrap_or_else(|| SharedString::from(""));
                     sync_public_messages_to_ui(&ui, &msgs, public_visible_limit.get());
-                    let conv = ConversationItem {
-                        id: 0,
-                        node_id: 0,
-                        title: SharedString::from("#Public"),
-                        avatar: SharedString::from(avatar_glyph("#Public").as_str()),
-                        accent: rgb_color(accent_rgb_for_name("#Public")),
-                        is_dm: false,
-                        region_scope: SharedString::from("Flood"),
-                        preview: SharedString::from(preview.as_str()),
-                        time: last_time,
-                        unread: 0,
-                        has_mention: false,
-                    };
-                    ui.set_channels(ModelRc::new(VecModel::from(alloc::vec![conv])));
-                    ui.set_unread_channels(0);
+                    refresh_public_conv(&ui, &preview, last_time.as_str(), 0);
                     ui.set_unread_mentions(0);
                     ui.set_latest_rx_source(SharedString::new());
                     ui.set_latest_rx_sender(SharedString::new());
                     ui.set_latest_rx_body(SharedString::new());
                     ui.set_latest_rx_count(0);
+                } else {
+                    let mut found = false;
+                    {
+                        let mut chs = extra_channels.borrow_mut();
+                        if let Some(ch) = chs.iter_mut().find(|c| c.id == conv_id) {
+                            ch.unread = 0;
+                            ui.set_open_conversation_id(ch.id);
+                            ui.set_open_conversation_title(SharedString::from(ch.name.as_str()));
+                            ui.set_open_conversation_scope(SharedString::from(if ch.is_private {
+                                "Private"
+                            } else {
+                                "Flood"
+                            }));
+                            ui.set_open_conversation_secret(SharedString::from(ch.secret.to_hex().as_str()));
+                            sync_public_messages_to_ui(&ui, &ch.messages, DEFAULT_VISIBLE_MESSAGES);
+                            found = true;
+                        }
+                    }
+                    if found {
+                        let msgs = public_messages.borrow();
+                        let preview = msgs
+                            .last()
+                            .map(|m| format!("{}: {}", m.sender_name, m.body))
+                            .unwrap_or_else(|| alloc::string::String::from("MeshCore #Public channel"));
+                        let last_time = msgs
+                            .last()
+                            .map(|m| m.timestamp.clone())
+                            .unwrap_or_else(|| SharedString::from(""));
+                        refresh_public_conv(&ui, &preview, last_time.as_str(), public_unread.get());
+                    }
                 }
             }
+        });
+    }
+
+    // Join / Create Channel from the `+` button in Channels inbox.
+    {
+        let ui_weak = ui.as_weak();
+        let public_messages = public_messages.clone();
+        let public_unread = public_unread.clone();
+        let extra_channels = extra_channels.clone();
+        let next_channel_id = next_channel_id.clone();
+        let channels_dirty = channels_dirty.clone();
+        let refresh_public_conv = refresh_public_conv.clone();
+        ui.on_join_channel(move |raw_name, is_private, secret_hex| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let trimmed = raw_name.trim();
+            if trimmed.is_empty() {
+                show_toast(&ui, "error", "Channel Name", "Enter a channel name.");
+                return;
+            }
+            // In Private mode, allow "Name:32hexkey" in the single input box.
+            let (raw_title, inline_hex) = if is_private && secret_hex.trim().is_empty() {
+                if let Some((n, k)) = trimmed.split_once(':') {
+                    (n.trim(), k.trim())
+                } else {
+                    (trimmed, "")
+                }
+            } else {
+                (trimmed, secret_hex.trim())
+            };
+            let name = if !is_private && !raw_title.starts_with('#') {
+                format!("#{raw_title}")
+            } else {
+                alloc::string::String::from(raw_title)
+            };
+            if name.eq_ignore_ascii_case("#public") {
+                ui.invoke_open_conversation(0);
+                return;
+            }
+            if let Some(existing_id) = extra_channels
+                .borrow()
+                .iter()
+                .find(|c| c.name.eq_ignore_ascii_case(&name))
+                .map(|c| c.id)
+            {
+                show_toast(&ui, "info", "Channel", &format!("Already in {name}"));
+                ui.invoke_open_conversation(existing_id);
+                return;
+            }
+            let secret = if !is_private {
+                ChannelSecret::from_hashtag(&name)
+            } else if inline_hex.is_empty() {
+                let seed = format!("{}:{}", name, Instant::now().as_ticks());
+                ChannelSecret::from_hashtag(&seed)
+            } else {
+                match ChannelSecret::from_hex(inline_hex) {
+                    Some(s) => s,
+                    None => {
+                        show_toast(&ui, "error", "Invalid Key", "Private key must be 32 hex chars.");
+                        return;
+                    }
+                }
+            };
+            let id = next_channel_id.get();
+            next_channel_id.set(id + 1);
+            extra_channels.borrow_mut().push(ExtraChannel {
+                id,
+                name: name.clone(),
+                secret,
+                is_private,
+                messages: alloc::vec::Vec::new(),
+                unread: 0,
+            });
+            channels_dirty.set(true);
+            let msgs = public_messages.borrow();
+            let preview = msgs
+                .last()
+                .map(|m| format!("{}: {}", m.sender_name, m.body))
+                .unwrap_or_else(|| alloc::string::String::from("MeshCore #Public channel"));
+            let last_time = msgs
+                .last()
+                .map(|m| m.timestamp.clone())
+                .unwrap_or_else(|| SharedString::from(""));
+            refresh_public_conv(&ui, &preview, last_time.as_str(), public_unread.get());
+            show_toast(
+                &ui,
+                "success",
+                if is_private { "Private Channel" } else { "Channel Joined" },
+                &name,
+            );
+            ui.invoke_open_conversation(id);
         });
     }
     {
@@ -835,6 +1061,24 @@ async fn main(spawner: Spawner) {
     }
     let emoji_registry: Rc<RefCell<EmojiRegistry>> =
         Rc::new(RefCell::new(EmojiRegistry::from_ui(&ui)));
+    // Load cached emoji.pack from internal flash into PSRAM at boot (no SD card required).
+    if let Some(raw) = load_emoji_pack_flash(&mut kv) {
+        let byte_len = raw.len() as u64;
+        match metis_mesh_core::emoji_pack::EmojiPack::from_bytes(raw) {
+            Ok(pack) => {
+                println!(
+                    "Metis Mesh OS: loaded emoji.pack from internal flash ({} glyphs, {}px, {} KB in PSRAM)",
+                    pack.glyph_count(),
+                    pack.px(),
+                    pack.byte_len() / 1024
+                );
+                emoji_registry.borrow_mut().set_pack(pack);
+                ui.set_emoji_pack_loaded(true);
+                emoji_flash_bytes = byte_len;
+            }
+            Err(e) => println!("Metis Mesh OS: cached internal emoji.pack invalid ({:?})", e),
+        }
+    }
     {
         let ui_weak = ui.as_weak();
         let emoji_registry = emoji_registry.clone();
@@ -969,12 +1213,36 @@ async fn main(spawner: Spawner) {
             }
         });
     }
-    // Swipe-delete or "Remove Channel" on #Public clears history & resets unread.
+    // Swipe-delete or "Remove Channel": clears #Public history, or removes user-joined channels.
     {
+        let ui_weak = ui.as_weak();
         let pending_clear_history = pending_clear_history.clone();
+        let extra_channels = extra_channels.clone();
+        let channels_dirty = channels_dirty.clone();
+        let public_messages = public_messages.clone();
+        let public_unread = public_unread.clone();
+        let refresh_public_conv = refresh_public_conv.clone();
         ui.on_delete_conversation(move |conv_id| {
             if conv_id == 0 {
                 pending_clear_history.set(true);
+            } else {
+                extra_channels.borrow_mut().retain(|c| c.id != conv_id);
+                channels_dirty.set(true);
+                if let Some(ui) = ui_weak.upgrade() {
+                    if ui.get_open_conversation_id() == conv_id {
+                        ui.set_open_conversation_id(-1);
+                    }
+                    let msgs = public_messages.borrow();
+                    let preview = msgs
+                        .last()
+                        .map(|m| format!("{}: {}", m.sender_name, m.body))
+                        .unwrap_or_else(|| alloc::string::String::from("MeshCore #Public channel"));
+                    let last_time = msgs
+                        .last()
+                        .map(|m| m.timestamp.clone())
+                        .unwrap_or_else(|| SharedString::from(""));
+                    refresh_public_conv(&ui, &preview, last_time.as_str(), public_unread.get());
+                }
             }
         });
     }
@@ -1221,7 +1489,8 @@ async fn main(spawner: Spawner) {
         alloc::vec::Vec::new();
     if let Some(adc_mv) = read_battery_adc_mv(&mut adc1, &mut bat_pin) {
         let (bat_mv, pct) = battery.update(adc_mv, last_cal_full_mv);
-        let charging = charge_detector.update(bat_mv);
+        // Detector uses the raw reading: the EMA would blunt the fast plug/unplug step.
+        let charging = charge_detector.update(adc_mv.saturating_mul(2));
         let shown_pct = discharge_ratchet.update(pct, charging);
         ui.set_battery_charging(charging);
         ui.set_battery_raw_pct(shown_pct as i32);
@@ -1380,7 +1649,8 @@ async fn main(spawner: Spawner) {
                 let prev_charging = ui.get_battery_charging();
                 let prev_shown_pct = ui.get_battery_raw_pct().clamp(0, 100) as u8;
                 let (mut bat_mv, mut raw_pct) = battery.update(adc_mv, full_mv);
-                let charging = charge_detector.update(bat_mv);
+                // Detector uses the raw reading: the EMA would blunt the fast plug/unplug step.
+                let charging = charge_detector.update(adc_mv.saturating_mul(2));
 
                 if prev_charging && !charging {
                     // USB unplugged: snap the EMA directly to the real resting cell voltage so
@@ -1481,6 +1751,7 @@ async fn main(spawner: Spawner) {
                             service.capacity_bytes() / (1024 * 1024)
                         );
                         ui.set_sd_card_mounted(true);
+                        publish_sd_usage(&ui, Some(service));
                         // Fill the Battery Stats overlay from the card's history.
                         match history::load(service) {
                             Ok(samples) => {
@@ -1506,12 +1777,39 @@ async fn main(spawner: Spawner) {
                         if let Ok(n) = sd_contact_archive.sync_mount(service) {
                             println!("Metis Mesh OS: SD contact archive synced ({n} records)");
                         }
-                        if !emoji_registry.borrow().has_pack() {
-                            match service.load_emoji_pack() {
-                                Some(raw) => match metis_mesh_core::emoji_pack::EmojiPack::from_bytes(raw) {
-                                    Ok(pack) => {
+                        match service.load_emoji_pack() {
+                            Some(raw) => match metis_mesh_core::emoji_pack::EmojiPack::from_bytes(raw) {
+                                Ok(pack) => {
+                                    let raw_bytes = pack.as_bytes();
+                                    let raw_len = raw_bytes.len() as u32;
+                                    let raw_crc = metis_mesh_core::crc::crc32(raw_bytes);
+                                    let already_cached = peek_emoji_pack_flash(&mut kv)
+                                        .map(|info| info.len == raw_len && info.crc32 == raw_crc)
+                                        .unwrap_or(false);
+                                    if !already_cached {
+                                        match save_emoji_pack_flash(&mut kv, raw_bytes) {
+                                            Ok(info) => {
+                                                emoji_flash_bytes = u64::from(info.len);
+                                                println!(
+                                                    "Metis Mesh OS: cached emoji.pack to internal flash ({} KB)",
+                                                    info.len / 1024
+                                                );
+                                                publish_flash_usage(
+                                                    &ui,
+                                                    public_messages.borrow().len(),
+                                                    heard_contacts.len(),
+                                                    emoji_flash_bytes,
+                                                );
+                                            }
+                                            Err(e) => println!(
+                                                "Metis Mesh OS: could not cache emoji.pack to flash ({:?})",
+                                                e
+                                            ),
+                                        }
+                                    }
+                                    if !emoji_registry.borrow().has_pack() || !already_cached {
                                         println!(
-                                            "Metis Mesh OS: loaded emoji.pack ({} glyphs, {}px, {} KB in PSRAM)",
+                                            "Metis Mesh OS: loaded emoji.pack from SD ({} glyphs, {}px, {} KB in PSRAM)",
                                             pack.glyph_count(),
                                             pack.px(),
                                             pack.byte_len() / 1024
@@ -1519,9 +1817,13 @@ async fn main(spawner: Spawner) {
                                         emoji_registry.borrow_mut().set_pack(pack);
                                         ui.set_emoji_pack_loaded(true);
                                     }
-                                    Err(e) => println!("Metis Mesh OS: invalid emoji.pack ({:?})", e),
-                                },
-                                None => println!("Metis Mesh OS: no emoji.pack on SD (/emoji/emoji.pack or /emoji.pack); using 24 built-in emojis"),
+                                }
+                                Err(e) => println!("Metis Mesh OS: invalid emoji.pack on SD ({:?})", e),
+                            },
+                            None => {
+                                if !emoji_registry.borrow().has_pack() {
+                                    println!("Metis Mesh OS: no emoji.pack on flash or SD; using built-in emojis");
+                                }
                             }
                         }
                     }
@@ -1530,8 +1832,151 @@ async fn main(spawner: Spawner) {
                         sd_msg_archive.reset();
                         sd_contact_archive.reset();
                         ui.set_sd_card_mounted(false);
+                        publish_sd_usage(&ui, None);
                     }
                     sd::SdEvent::NoChange => {}
+                }
+            }
+        }
+
+        // Persist user-joined channels to internal flash (`kv` partition) on add/remove.
+        if channels_dirty.replace(false) {
+            let snapshot: alloc::vec::Vec<StoredChannel> = extra_channels
+                .borrow()
+                .iter()
+                .map(|c| StoredChannel {
+                    name: c.name.clone(),
+                    secret: c.secret.0,
+                    is_private: c.is_private,
+                })
+                .collect();
+            match save_channels(&mut kv, &snapshot) {
+                Ok(()) => println!(
+                    "Metis Mesh OS: saved {} channel(s) to internal flash",
+                    snapshot.len()
+                ),
+                Err(e) => println!("Metis Mesh OS: failed to save channels ({e:?})"),
+            }
+        }
+
+        // Files app actions: browse Internal Flash or microSD and delete microSD files.
+        if let Some(action) = pending_file_action.borrow_mut().take() {
+            let mut needs_refresh = false;
+            match action {
+                FileAction::OpenPath(path) => {
+                    current_files_path = path;
+                    needs_refresh = true;
+                }
+                FileAction::NavigateUp => {
+                    if let Some((parent, _)) = current_files_path.rsplit_once('/') {
+                        current_files_path = if parent.is_empty() {
+                            alloc::string::String::from("/sd")
+                        } else {
+                            alloc::string::String::from(parent)
+                        };
+                    }
+                    needs_refresh = true;
+                }
+                FileAction::OpenDir(id) => {
+                    if let Some(entry) = current_sd_listing.get(id as usize) {
+                        if entry.is_dir {
+                            if current_files_path.ends_with('/') {
+                                current_files_path.push_str(&entry.name);
+                            } else {
+                                current_files_path.push('/');
+                                current_files_path.push_str(&entry.name);
+                            }
+                            needs_refresh = true;
+                        }
+                    }
+                }
+                FileAction::DeleteEntry(id) => {
+                    if current_files_path.starts_with("/sd") {
+                        if let Some(entry) = current_sd_listing.get(id as usize).cloned() {
+                            if !entry.is_dir {
+                                let rel = current_files_path
+                                    .strip_prefix("/sd")
+                                    .unwrap_or("")
+                                    .trim_start_matches('/');
+                                let full = if rel.is_empty() {
+                                    entry.name.clone()
+                                } else {
+                                    format!("{}/{}", rel, entry.name)
+                                };
+                                if let Some(service) = sd.as_mut() {
+                                    match service.remove_file(&full) {
+                                        Ok(()) => {
+                                            show_toast(&ui, "success", "Deleted", &entry.name);
+                                            publish_sd_usage(&ui, Some(service));
+                                            needs_refresh = true;
+                                        }
+                                        Err(e) => {
+                                            show_toast(&ui, "error", "Delete Failed", &format!("{e:?}"));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        show_toast(&ui, "info", "Internal Flash", "System partitions are read-only.");
+                    }
+                }
+            }
+            if needs_refresh {
+                publish_flash_usage(
+                    &ui,
+                    public_messages.borrow().len(),
+                    heard_contacts.len(),
+                    emoji_flash_bytes,
+                );
+                ui.set_sd_current_path(SharedString::from(current_files_path.as_str()));
+                if current_files_path == "/flash" {
+                    current_sd_listing.clear();
+                    let fw_bytes = firmware_image_bytes();
+                    let msg_bytes = (public_messages.borrow().len() as u64) * 256;
+                    let contact_bytes = (heard_contacts.len() as u64) * 128;
+                    let emoji_label = if emoji_flash_bytes > 0 {
+                        format_bytes_label(emoji_flash_bytes)
+                    } else {
+                        alloc::string::String::from("Not cached")
+                    };
+                    let tiles_label = format!("{} free", format_bytes_label(MAP_TILES_SIZE_BYTES));
+                    let flash_entries = alloc::vec![
+                        SdEntry { id: 0, name: SharedString::from("firmware.ota0"), is_dir: false, size_label: SharedString::from(format_bytes_label(fw_bytes).as_str()), item_count: 0 },
+                        SdEntry { id: 1, name: SharedString::from("ota1.slot"), is_dir: false, size_label: SharedString::from("5.0 MB rsv"), item_count: 0 },
+                        SdEntry { id: 2, name: SharedString::from("settings.kv"), is_dir: false, size_label: SharedString::from("32.0 KB"), item_count: 0 },
+                        SdEntry { id: 3, name: SharedString::from("messages.log"), is_dir: false, size_label: SharedString::from(format_bytes_label(msg_bytes).as_str()), item_count: 0 },
+                        SdEntry { id: 4, name: SharedString::from("contacts.log"), is_dir: false, size_label: SharedString::from(format_bytes_label(contact_bytes).as_str()), item_count: 0 },
+                        SdEntry { id: 5, name: SharedString::from("emoji.pack"), is_dir: false, size_label: SharedString::from(emoji_label.as_str()), item_count: 0 },
+                        SdEntry { id: 6, name: SharedString::from("tiles.region"), is_dir: false, size_label: SharedString::from(tiles_label.as_str()), item_count: 0 },
+                    ];
+                    ui.set_sd_entries(ModelRc::new(VecModel::from(flash_entries)));
+                } else if current_files_path.starts_with("/sd") {
+                    let rel = current_files_path
+                        .strip_prefix("/sd")
+                        .unwrap_or("")
+                        .trim_start_matches('/');
+                    let mut ui_entries = alloc::vec::Vec::new();
+                    current_sd_listing.clear();
+                    if let Some(service) = sd.as_mut() {
+                        if let Ok(list) = service.list_entries(rel) {
+                            for (idx, e) in list.iter().enumerate() {
+                                ui_entries.push(SdEntry {
+                                    id: idx as i32,
+                                    name: SharedString::from(e.name.as_str()),
+                                    is_dir: e.is_dir,
+                                    size_label: SharedString::from(if e.is_dir {
+                                        alloc::string::String::from("DIR")
+                                    } else {
+                                        format_bytes_label(u64::from(e.size))
+                                    }.as_str()),
+                                    item_count: 0,
+                                });
+                            }
+                            current_sd_listing = list;
+                        }
+                    }
+                    ui.set_sd_entries(ModelRc::new(VecModel::from(ui_entries)));
                 }
             }
         }
@@ -1616,6 +2061,39 @@ async fn main(spawner: Spawner) {
                 ));
                 ui.set_gps_heading_str(SharedString::from(
                     format!("{:03}°", (fix.course_deg as i32).rem_euclid(360)).as_str(),
+                ));
+            }
+        }
+        // Poll live satellite skyplot (`$xxGSV` + `$xxGSA`) and update radar dots only on change.
+        if let Some(sky) = gps::GPS_SKYPLOT.try_take() {
+            let mut dots = alloc::vec::Vec::with_capacity(sky.satellites().len());
+            for sat in sky.satellites() {
+                let (x_px, y_px) = metis_mesh_core::gps::skyplot_xy(
+                    sat.elev_deg,
+                    sat.azim_deg,
+                    48.0,
+                    40.0,
+                );
+                dots.push(SatDot {
+                    x_px,
+                    y_px,
+                    prn: SharedString::from(format!("{}", sat.prn).as_str()),
+                    used: sat.used_in_fix,
+                    snr: i32::from(sat.snr_db),
+                });
+            }
+            ui.set_gps_satellites(ModelRc::new(VecModel::from(dots)));
+            let used = if sky.in_use > 0 {
+                sky.in_use
+            } else {
+                latest_gps_fix.map(|f| f.satellites).unwrap_or(0)
+            };
+            ui.set_gps_sky_summary(SharedString::from(
+                format!("{} used • {} view", used, sky.in_view).as_str(),
+            ));
+            if sky.in_view > 0 {
+                ui.set_gps_sats_str(SharedString::from(
+                    format!("{} / {}", used, sky.in_view).as_str(),
                 ));
             }
         }
@@ -1729,8 +2207,19 @@ async fn main(spawner: Spawner) {
             }
         }
 
-        // Outgoing #Public channel message TX.
+        // Outgoing channel message TX (#Public or any user-joined channel).
         if let Some(body) = pending_chat_tx.borrow_mut().take() {
+            let active_conv_id = ui.get_open_conversation_id().max(0);
+            let (tx_secret, tx_channel_tag) = if active_conv_id == 0 {
+                (public_secret, alloc::string::String::from("#Public"))
+            } else {
+                extra_channels
+                    .borrow()
+                    .iter()
+                    .find(|c| c.id == active_conv_id)
+                    .map(|c| (c.secret, c.name.clone()))
+                    .unwrap_or_else(|| (public_secret, alloc::string::String::from("#Public")))
+            };
             let sender = ui.get_node_name();
             let ts = match wall_clock {
                 Some((base_unix, synced_at, _)) => {
@@ -1750,7 +2239,7 @@ async fn main(spawner: Spawner) {
                 sender: alloc::string::String::from(sender.as_str()),
                 body: body.clone(),
             };
-            let payload = grp.encrypt(&public_secret);
+            let payload = grp.encrypt(&tx_secret);
             let pkt = Packet::new(RouteType::Flood, PayloadType::GrpTxt, payload);
             let tx_hash = pkt.dedup_hash();
             let id = next_msg_id.get();
@@ -1758,7 +2247,7 @@ async fn main(spawner: Spawner) {
             // Optimistic UI: show the outgoing bubble immediately before blocking on LoRa TX.
             let mut stored = StoredMessage {
                 id: id as u32,
-                conversation_id: 0,
+                conversation_id: active_conv_id as u32,
                 timestamp_s: ts,
                 outgoing: true,
                 tx_ok: true,
@@ -1769,12 +2258,12 @@ async fn main(spawner: Spawner) {
                 snr_x10: 0,
                 sender_name: alloc::string::String::from(sender.as_str()),
                 body: body.clone(),
-                channel_tag: alloc::string::String::from("#Public"),
+                channel_tag: tx_channel_tag,
                 time_label: time_label.clone(),
             };
             let mut item = stored_message_to_item(&stored, &emoji_registry.borrow(), ui.get_node_name().as_str());
             item.status = SharedString::from("sending");
-            {
+            if active_conv_id == 0 {
                 let mut msgs = public_messages.borrow_mut();
                 if msgs.len() >= 64 {
                     msgs.remove(0);
@@ -1782,6 +2271,17 @@ async fn main(spawner: Spawner) {
                 msgs.push(item);
                 if ui.get_open_conversation_id() == 0 {
                     sync_public_messages_to_ui(&ui, &msgs, public_visible_limit.get());
+                }
+            } else {
+                let mut chs = extra_channels.borrow_mut();
+                if let Some(ch) = chs.iter_mut().find(|c| c.id == active_conv_id) {
+                    if ch.messages.len() >= 64 {
+                        ch.messages.remove(0);
+                    }
+                    ch.messages.push(item);
+                    if ui.get_open_conversation_id() == active_conv_id {
+                        sync_public_messages_to_ui(&ui, &ch.messages, DEFAULT_VISIBLE_MESSAGES);
+                    }
                 }
             }
             // Render one frame right away so the user sees their bubble with zero TX wait.
@@ -2424,9 +2924,77 @@ async fn main(spawner: Spawner) {
                                         );
                                     }
                                     Err(e) => {
-                                        println!(
-                                            "Metis Mesh OS: GrpTxt not #Public or invalid ({e:?})"
-                                        );
+                                        // Try any user-joined channel whose 1-byte hash matches.
+                                        let mut matched = false;
+                                        if let Some(&hdr_hash) = pkt.payload.first() {
+                                            let mut chs = extra_channels.borrow_mut();
+                                            for ch in chs.iter_mut() {
+                                                if ch.secret.channel_hash() != hdr_hash {
+                                                    continue;
+                                                }
+                                                if let Ok(grp) = GroupMessage::decrypt(&pkt.payload, &ch.secret) {
+                                                    let id = next_msg_id.get();
+                                                    next_msg_id.set(id + 1);
+                                                    let time_label = if grp.timestamp >= 1_700_000_000 {
+                                                        let tz = parse_tz_offset_secs(ui.get_timezone().as_str());
+                                                        format_time_hm(grp.timestamp, tz, ui.get_use_24h())
+                                                    } else {
+                                                        alloc::string::String::from("now")
+                                                    };
+                                                    let stored = StoredMessage {
+                                                        id: id as u32,
+                                                        conversation_id: ch.id as u32,
+                                                        timestamp_s: grp.timestamp,
+                                                        outgoing: false,
+                                                        tx_ok: true,
+                                                        has_self_mention: false,
+                                                        hops: pkt.path.len().min(u8::MAX as usize) as u8,
+                                                        byte_len: meta.len.min(u16::MAX as usize) as u16,
+                                                        rssi_dbm: meta.rssi_dbm,
+                                                        snr_x10: meta.snr_x10,
+                                                        sender_name: grp.sender.clone(),
+                                                        body: grp.body.clone(),
+                                                        channel_tag: ch.name.clone(),
+                                                        time_label,
+                                                    };
+                                                    let item = stored_message_to_item(&stored, &emoji_registry.borrow(), ui.get_node_name().as_str());
+                                                    if ch.messages.len() >= 64 {
+                                                        ch.messages.remove(0);
+                                                    }
+                                                    ch.messages.push(item);
+                                                    let is_open = !ui.get_locked()
+                                                        && ui.get_active_app().as_str() == "chat"
+                                                        && ui.get_open_conversation_id() == ch.id;
+                                                    if is_open {
+                                                        sync_public_messages_to_ui(&ui, &ch.messages, DEFAULT_VISIBLE_MESSAGES);
+                                                    } else {
+                                                        ch.unread = ch.unread.saturating_add(1);
+                                                    }
+                                                    println!(
+                                                        "Metis Mesh OS: {} RX from '{}': {}",
+                                                        ch.name, grp.sender, grp.body
+                                                    );
+                                                    matched = true;
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                        if matched {
+                                            let msgs = public_messages.borrow();
+                                            let preview = msgs
+                                                .last()
+                                                .map(|m| format!("{}: {}", m.sender_name, m.body))
+                                                .unwrap_or_else(|| alloc::string::String::from("MeshCore #Public channel"));
+                                            let last_time = msgs
+                                                .last()
+                                                .map(|m| m.timestamp.clone())
+                                                .unwrap_or_else(|| SharedString::from(""));
+                                            refresh_public_conv(&ui, &preview, last_time.as_str(), public_unread.get());
+                                        } else {
+                                            println!(
+                                                "Metis Mesh OS: GrpTxt not #Public or invalid ({e:?})"
+                                            );
+                                        }
                                     }
                                 }
                             }
@@ -3213,6 +3781,90 @@ fn stored_contact_to_item(c: &StoredContact) -> ContactItem {
 
 /// Parses a 64-hex-character Ed25519 public key, or derives a deterministic 32-byte key from
 /// `raw_key` + `raw_name` if the user entered a short label/prefix.
+fn format_bytes_label(bytes: u64) -> alloc::string::String {
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * 1024;
+    const GB: u64 = 1024 * 1024 * 1024;
+    if bytes >= GB {
+        let tenths = (bytes * 10) / GB;
+        format!("{}.{} GB", tenths / 10, tenths % 10)
+    } else if bytes >= MB {
+        let tenths = (bytes * 10) / MB;
+        format!("{}.{} MB", tenths / 10, tenths % 10)
+    } else if bytes >= KB {
+        let tenths = (bytes * 10) / KB;
+        format!("{}.{} KB", tenths / 10, tenths % 10)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+/// Returns the actual flash footprint (`.text` + `.rodata`) of the running firmware image
+/// directly from the linker's `_rodata_end` symbol (no hard-coded estimate).
+fn firmware_image_bytes() -> u64 {
+    extern "C" {
+        static _rodata_end: u8;
+    }
+    const EXTMEM_ORIGIN: u64 = 0x3C00_0000;
+    let end = core::ptr::addr_of!(_rodata_end) as u64;
+    end.saturating_sub(EXTMEM_ORIGIN)
+}
+
+fn publish_flash_usage(
+    ui: &MetisMeshWindow,
+    msg_count: usize,
+    contact_count: usize,
+    emoji_flash_bytes: u64,
+) {
+    // 16 MB ESP32-S3FN16R8:
+    //   bootloader + partition table + otadata (64 KB)
+    // + active firmware image (real linker `_rodata_end - 0x3C00_0000`)
+    // + active kv ping-pong slots (32 KB)
+    // + live storage partition usage (messages + contacts + cached emoji.pack)
+    const FLASH_TOTAL: u64 = 16 * 1024 * 1024;
+    const SYSTEM_FIXED: u64 = 0x10000 + 8 * 4096;
+    let fw_bytes = firmware_image_bytes();
+    let log_bytes = (msg_count as u64) * 256 + (contact_count as u64) * 128;
+    let used = SYSTEM_FIXED
+        .saturating_add(fw_bytes)
+        .saturating_add(log_bytes)
+        .saturating_add(emoji_flash_bytes)
+        .min(FLASH_TOTAL);
+    let free = FLASH_TOTAL.saturating_sub(used);
+    let pct = ((used * 100) / FLASH_TOTAL).min(100) as i32;
+    ui.set_flash_used_pct(pct);
+    ui.set_flash_used_label(SharedString::from(format_bytes_label(used).as_str()));
+    ui.set_flash_free_label(SharedString::from(format_bytes_label(free).as_str()));
+    ui.set_flash_total_label(SharedString::from("16.0 MB Internal Flash"));
+}
+
+fn publish_sd_usage(ui: &MetisMeshWindow, service: Option<&mut sd::SdService<'_, '_>>) {
+    match service {
+        Some(sd) => {
+            let cap = sd.capacity_bytes();
+            let used = sd.used_bytes_shallow().min(cap);
+            let free = cap.saturating_sub(used);
+            let pct = if cap > 0 {
+                ((used * 100) / cap).min(100) as i32
+            } else {
+                0
+            };
+            ui.set_sd_used_pct(pct);
+            ui.set_sd_used_label(SharedString::from(format_bytes_label(used).as_str()));
+            ui.set_sd_free_label(SharedString::from(format_bytes_label(free).as_str()));
+            ui.set_sd_total_label(SharedString::from(
+                format!("{} microSD", format_bytes_label(cap)).as_str(),
+            ));
+        }
+        None => {
+            ui.set_sd_used_pct(0);
+            ui.set_sd_used_label(SharedString::from("0 B"));
+            ui.set_sd_free_label(SharedString::from("Not inserted"));
+            ui.set_sd_total_label(SharedString::from("No microSD card"));
+        }
+    }
+}
+
 fn parse_or_derive_pubkey(raw_key: &str, raw_name: &str) -> [u8; 32] {
     let hex_chars: alloc::vec::Vec<u8> = raw_key
         .bytes()

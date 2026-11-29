@@ -1,4 +1,4 @@
-INCLUDE "memory.x"
+INCLUDE "memory_5m.x"
 INCLUDE "alias.x"
 
 ENTRY(ESP32Reset)

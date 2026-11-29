@@ -11,10 +11,13 @@ use esp_hal::{
     uart::{Config as UartConfig, Uart},
     Async,
 };
-use metis_mesh_core::gps::{GpsFix, NmeaParser};
+use metis_mesh_core::gps::{GpsFix, GpsSkyplot, NmeaParser};
 
 /// Latest decoded GNSS fix published by [`gps_task`].
 pub static GPS_FIX: Signal<CriticalSectionRawMutex, GpsFix> = Signal::new();
+
+/// Latest decoded GNSS satellite skyplot (`$xxGSV` + `$xxGSA`) published by [`gps_task`].
+pub static GPS_SKYPLOT: Signal<CriticalSectionRawMutex, GpsSkyplot> = Signal::new();
 
 const BAUD_CANDIDATES: [u32; 2] = [38_400, 9_600];
 
@@ -56,6 +59,9 @@ pub async fn gps_task(mut uart: Uart<'static, Async>) {
                 }
                 if let Some(fix) = updated {
                     GPS_FIX.signal(fix);
+                }
+                if let Some(sky) = parser.take_skyplot_if_updated() {
+                    GPS_SKYPLOT.signal(sky);
                 }
             }
             Either::First(Ok(_)) => {

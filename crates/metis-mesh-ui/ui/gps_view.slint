@@ -1,18 +1,18 @@
 import { Theme } from "theme.slint";
+import { SatDot } from "types.slint";
 
 export component GpsView inherits Rectangle {
-    in property <bool> has-fix: true;
-    in property <string> fix-type: "3D Fix";
-    in property <string> sats-str: "9 / 12";
-    in property <string> hdop-str: "0.9";
-    in property <string> lat-str: "38.6780° N";
-    in property <string> lon-str: "121.1761° W";
-    in property <string> alt-str: "67 m";
-    in property <string> speed-str: "1.4 km/h";
-    in property <string> heading-str: "042° NE";
-    // Fixed 96x96 viewbox SVG paths for live compass needle (north red tip + south tail)
-    in property <string> needle-north-path: "M 48 48 L 48 16";
-    in property <string> needle-south-path: "M 48 48 L 48 76";
+    in property <bool> has-fix: false;
+    in property <string> fix-type: "Searching...";
+    in property <string> sats-str: "0 / 0";
+    in property <string> hdop-str: "--";
+    in property <string> lat-str: "--";
+    in property <string> lon-str: "--";
+    in property <string> alt-str: "--";
+    in property <string> speed-str: "--";
+    in property <string> heading-str: "--";
+    in property <string> sky-summary: "0 used • 0 view";
+    in property <[SatDot]> satellites: [];
 
     callback back-home();
     callback share-location();
@@ -49,7 +49,7 @@ export component GpsView inherits Rectangle {
 
             Text {
                 horizontal-stretch: 1;
-                text: "GPS & Compass";
+                text: "GPS & Skyplot";
                 color: Theme.text-primary;
                 font-size: 12px * Theme.font-scale;
                 font-weight: 700;
@@ -77,12 +77,12 @@ export component GpsView inherits Rectangle {
             }
         }
 
-        // Main 2-column content: Live Compass Dial (left) + GPS Fix & Coords (right)
+        // Main 2-column content: Live Satellite Skyplot (left) + GPS Fix & Coords (right)
         HorizontalLayout {
             height: 136px;
             spacing: 5px;
 
-            // Live Compass Card
+            // Live Satellite Skyplot Radar Card
             Rectangle {
                 width: 126px;
                 border-radius: 8px;
@@ -91,18 +91,18 @@ export component GpsView inherits Rectangle {
                 border-color: Theme.card-border;
                 clip: true;
 
-                // Compass ring (96x96 centered horizontally, y: 8px)
+                // Sonar skyplot dial (96x96 centered horizontally, y: 6px)
                 Rectangle {
                     x: 15px;
                     y: 6px;
                     width: 96px;
                     height: 96px;
                     border-radius: 48px;
-                    background: Theme.bg-mid;
+                    background: #071324;
                     border-width: 1.5px;
-                    border-color: Theme.card-border;
+                    border-color: Theme.accent;
 
-                    // Inner ring
+                    // 30 deg elevation ring
                     Rectangle {
                         x: 16px;
                         y: 16px;
@@ -111,74 +111,68 @@ export component GpsView inherits Rectangle {
                         border-radius: 32px;
                         background: transparent;
                         border-width: 1px;
-                        border-color: Theme.card-border;
+                        border-color: #38bdf833;
+                    }
+
+                    // 60 deg elevation ring
+                    Rectangle {
+                        x: 32px;
+                        y: 32px;
+                        width: 32px;
+                        height: 32px;
+                        border-radius: 16px;
+                        background: transparent;
+                        border-width: 1px;
+                        border-color: #38bdf833;
+                    }
+
+                    // Crosshairs (N-S and E-W)
+                    Rectangle { x: 47.5px; y: 12px; width: 1px; height: 72px; background: #38bdf822; }
+                    Rectangle { x: 12px; y: 47.5px; width: 72px; height: 1px; background: #38bdf822; }
+
+                    // Center zenith dot
+                    Rectangle {
+                        x: 46px;
+                        y: 46px;
+                        width: 4px;
+                        height: 4px;
+                        border-radius: 2px;
+                        background: #38bdf866;
                     }
 
                     // Cardinal markers
-                    Text { x: 40px; y: 3px; width: 16px; height: 11px; text: "N"; color: #f87171; font-size: 10.5px * Theme.font-scale; font-weight: 800; horizontal-alignment: center; }
-                    Text { x: 40px; y: 82px; width: 16px; height: 11px; text: "S"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; }
-                    Text { x: 83px; y: 42px; width: 11px; height: 12px; text: "E"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; }
-                    Text { x: 2px; y: 42px; width: 11px; height: 12px; text: "W"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; }
+                    Text { x: 40px; y: 2px; width: 16px; height: 11px; text: "N"; color: #f87171; font-size: 9.5px * Theme.font-scale; font-weight: 800; horizontal-alignment: center; }
+                    Text { x: 40px; y: 83px; width: 16px; height: 11px; text: "S"; color: Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; }
+                    Text { x: 84px; y: 42px; width: 11px; height: 12px; text: "E"; color: Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; }
+                    Text { x: 1px; y: 42px; width: 11px; height: 12px; text: "W"; color: Theme.text-muted; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; }
 
-                    // South tail needle
-                    Path {
-                        x: 0px;
-                        y: 0px;
-                        width: 96px;
-                        height: 96px;
-                        viewbox-x: 0;
-                        viewbox-y: 0;
-                        viewbox-width: 96;
-                        viewbox-height: 96;
-                        commands: root.needle-south-path;
-                        stroke: Theme.text-muted;
-                        stroke-width: 2.2px;
-                        fill: transparent;
-                    }
-
-                    // North heading needle
-                    Path {
-                        x: 0px;
-                        y: 0px;
-                        width: 96px;
-                        height: 96px;
-                        viewbox-x: 0;
-                        viewbox-y: 0;
-                        viewbox-width: 96;
-                        viewbox-height: 96;
-                        commands: root.needle-north-path;
-                        stroke: #f87171;
-                        stroke-width: 2.8px;
-                        fill: transparent;
-                    }
-
-                    // Center pivot dot
-                    Rectangle {
-                        x: 44px;
-                        y: 44px;
+                    // Live plotted satellites from $xxGSV + $xxGSA
+                    for sat in root.satellites : Rectangle {
+                        x: sat.x-px * 1px - 4px;
+                        y: sat.y-px * 1px - 4px;
                         width: 8px;
                         height: 8px;
                         border-radius: 4px;
-                        background: Theme.accent;
+                        background: sat.used ? #22c55e : (sat.snr >= 20 ? #38bdf8 : (sat.snr > 0 ? #f59e0b : #475569));
                         border-width: 1px;
-                        border-color: Theme.bg-mid;
+                        border-color: sat.used ? #dcfce7 : #091322;
                     }
                 }
 
-                // Heading readout pill at bottom of compass card
+                // Satellite summary pill at bottom of skyplot card
                 Rectangle {
-                    x: 12px;
+                    x: 8px;
                     y: 108px;
-                    width: 102px;
+                    width: 110px;
                     height: 20px;
                     border-radius: 6px;
                     background: Theme.bg-mid;
                     border-width: 1px;
                     border-color: Theme.card-border;
                     Text {
-                        text: root.heading-str;
-                        color: Theme.accent;
-                        font-size: 11.5px * Theme.font-scale;
+                        text: root.sky-summary;
+                        color: root.has-fix ? Theme.good-green : Theme.accent;
+                        font-size: 10px * Theme.font-scale;
                         font-weight: 700;
                         horizontal-alignment: center;
                         vertical-alignment: center;

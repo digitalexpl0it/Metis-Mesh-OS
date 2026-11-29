@@ -651,4 +651,104 @@ mod tests {
         assert!(dec_tomb.deleted);
         assert_eq!(dec_tomb.location_e6, None);
     }
+
+    #[test]
+    fn stored_channels_round_trip_and_reject_corrupt() {
+        let list = alloc::vec![
+            StoredChannel {
+                name: "#socal".into(),
+                secret: [0xAA; 16],
+                is_private: false,
+            },
+            StoredChannel {
+                name: "Ops".into(),
+                secret: [0x11; 16],
+                is_private: true,
+            },
+        ];
+        let enc = encode_stored_channels(&list);
+        assert_eq!(decode_stored_channels(&enc).unwrap(), list);
+        assert_eq!(
+            decode_stored_channels(&encode_stored_channels(&[])).unwrap(),
+            alloc::vec![]
+        );
+        assert!(decode_stored_channels(&[]).is_err());
+        let mut bad_ver = enc.clone();
+        bad_ver[0] = 99;
+        assert_eq!(
+            decode_stored_channels(&bad_ver),
+            Err(RecordError::BadVersion(99))
+        );
+        assert!(decode_stored_channels(&enc[..enc.len() - 1]).is_err());
+    }
+}
+
+/// Persistent user-joined channel (`#hashtag` or Private AES-128) stored in the `kv` partition.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredChannel {
+    pub name: String,
+    pub secret: [u8; 16],
+    pub is_private: bool,
+}
+
+const CHANNELS_VERSION: u8 = 1;
+const MAX_STORED_CHANNELS: usize = 32;
+const MAX_CHANNEL_NAME_BYTES: usize = 48;
+
+pub fn encode_stored_channels(channels: &[StoredChannel]) -> Vec<u8> {
+    let count = channels.len().min(MAX_STORED_CHANNELS);
+    let mut out = Vec::with_capacity(2 + count * 32);
+    out.push(CHANNELS_VERSION);
+    out.push(count as u8);
+    for ch in channels.iter().take(count) {
+        out.push(u8::from(ch.is_private));
+        out.extend_from_slice(&ch.secret);
+        let mut name_bytes = ch.name.as_bytes();
+        if name_bytes.len() > MAX_CHANNEL_NAME_BYTES {
+            let mut end = MAX_CHANNEL_NAME_BYTES;
+            while end > 0 && !ch.name.is_char_boundary(end) {
+                end -= 1;
+            }
+            name_bytes = &name_bytes[..end];
+        }
+        out.push(name_bytes.len() as u8);
+        out.extend_from_slice(name_bytes);
+    }
+    out
+}
+
+pub fn decode_stored_channels(data: &[u8]) -> Result<Vec<StoredChannel>, RecordError> {
+    if data.len() < 2 {
+        return Err(RecordError::Truncated);
+    }
+    if data[0] != CHANNELS_VERSION {
+        return Err(RecordError::BadVersion(data[0]));
+    }
+    let count = usize::from(data[1]).min(MAX_STORED_CHANNELS);
+    let mut pos = 2usize;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        if pos + 18 > data.len() {
+            return Err(RecordError::Truncated);
+        }
+        let is_private = (data[pos] & 1) != 0;
+        pos += 1;
+        let mut secret = [0u8; 16];
+        secret.copy_from_slice(&data[pos..pos + 16]);
+        pos += 16;
+        let name_len = usize::from(data[pos]);
+        pos += 1;
+        if pos + name_len > data.len() {
+            return Err(RecordError::Truncated);
+        }
+        let name = core::str::from_utf8(&data[pos..pos + name_len])
+            .map_err(|_| RecordError::BadUtf8)?;
+        pos += name_len;
+        out.push(StoredChannel {
+            name: String::from(name),
+            secret,
+            is_private,
+        });
+    }
+    Ok(out)
 }
