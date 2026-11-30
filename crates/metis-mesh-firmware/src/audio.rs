@@ -10,18 +10,17 @@
 
 use core::cell::Cell;
 
-use alloc::vec::Vec;
 use embassy_sync::{
     blocking_mutex::{raw::CriticalSectionRawMutex, Mutex},
     channel::Channel,
 };
-use esp_hal::{i2s::master::I2sTx, Async};
+use esp_hal::{dma::DmaTxBuf, i2s::master::I2sTx, Async};
 use esp_println::println;
 use metis_mesh_core::audio::{AudioPrefs, Cue, Player, Request, CHANNELS};
 
 /// Frames per DMA write. 256 frames of stereo 16-bit is 1 KB, about 16 ms at 16 kHz.
 const FRAMES_PER_WRITE: usize = 256;
-const WRITE_BYTES: usize = FRAMES_PER_WRITE * CHANNELS * 2;
+pub const WRITE_BYTES: usize = FRAMES_PER_WRITE * CHANNELS * 2;
 
 /// Cues waiting for the DMA task. A full queue drops new cues: a chime is never worth
 /// blocking the render loop for.
@@ -54,20 +53,34 @@ pub fn play(cue: Cue) -> bool {
 }
 
 /// Owns the I2S transmitter and plays queued cues one after another.
+///
+/// `dma` is the DMA-visible (internal RAM) buffer the transmitter streams from. esp-hal 1.x moves
+/// the transmitter into each transfer and hands it back on completion, so both are threaded
+/// through the loop explicitly.
 #[embassy_executor::task]
-pub async fn audio_task(mut tx: I2sTx<'static, Async>) {
-    // DMA reads this buffer, so it must come from internal RAM. The global allocator is the
-    // internal heap (see `main`), so a plain Vec qualifies.
-    let mut buf: Vec<u8> = alloc::vec![0u8; WRITE_BYTES];
+pub async fn audio_task(mut tx: I2sTx<'static, Async>, mut dma: DmaTxBuf) {
     loop {
         let request = REQUESTS.receive().await;
         let mut player = Player::new(request);
         while !player.is_done() {
-            player.fill_le_bytes(&mut buf);
-            if let Err(e) = tx.write_dma_async(&mut buf).await {
-                // Drop the rest of this cue. The next one starts from a clean state.
-                println!("Metis Mesh OS: audio DMA write failed ({:?})", e);
-                break;
+            player.fill_le_bytes(dma.as_mut_slice());
+            match tx.write(dma) {
+                Ok(transfer) => {
+                    let (result, returned_tx, returned_dma) = transfer.wait_async().await;
+                    tx = returned_tx;
+                    dma = returned_dma;
+                    if let Err(e) = result {
+                        // Drop the rest of this cue. The next one starts from a clean state.
+                        println!("Metis Mesh OS: audio DMA write failed ({:?})", e);
+                        break;
+                    }
+                }
+                Err((e, returned_tx, returned_dma)) => {
+                    println!("Metis Mesh OS: audio DMA start failed ({:?})", e);
+                    tx = returned_tx;
+                    dma = returned_dma;
+                    break;
+                }
             }
         }
     }

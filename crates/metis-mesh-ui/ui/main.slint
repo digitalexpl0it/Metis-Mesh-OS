@@ -1,7 +1,7 @@
 // import "../assets/fonts/NotoEmoji-Subset.ttf";
 import { Theme } from "theme.slint";
 import { I18n } from "i18n.slint";
-import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, EmojiPickerEntry, ComposerRun, PktGraphPoint, SatDot } from "types.slint";
+import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, EmojiPickerEntry, ComposerRun, PktGraphPoint, SatDot, WifiNetworkItem, BleDeviceItem } from "types.slint";
 import { LockScreen } from "lock_screen.slint";
 import { TopActionBar, QuickSettingsShade } from "top_bar.slint";
 import { HomeKpiView } from "home_kpi.slint";
@@ -25,7 +25,7 @@ import { ToastOverlay } from "components.slint";
 import { FocusRegistry, FocusTarget } from "focus_target.slint";
 export { FocusRegistry, Theme, I18n }
 
-export { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, PktGraphPoint, SatDot }
+export { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, PktGraphPoint, SatDot, WifiNetworkItem, BleDeviceItem }
 
 export component MetisMeshWindow inherits Window {
     forward-focus: key-scope;
@@ -80,6 +80,25 @@ export component MetisMeshWindow inherits Window {
     in-out property <bool> gps-on: true;
     in-out property <bool> wifi-on: false;
     in-out property <bool> bt-on: false;
+    in-out property <string> wifi-ssid: "";
+    in-out property <string> wifi-saved-passphrase: "";
+    in-out property <string> wifi-status: "";
+    in-out property <bool> wifi-scanning: false;
+    in property <[WifiNetworkItem]> wifi-networks: [];
+    in-out property <bool> bt-companion-ble: true;
+    in-out property <string> bt-pin: "123456";
+    in-out property <string> bt-paired-device: "None";
+    in-out property <string> bt-status: "";
+    in-out property <bool> bt-connected: false;
+    in-out property <int> bt-bond-count: 0;
+    callback bt-forget();
+    in-out property <bool> bt-scanning: false;
+    in property <[BleDeviceItem]> bt-devices: [];
+    callback wifi-scan();
+    callback wifi-connect(string, string);
+    callback wifi-disconnect();
+    callback bt-scan();
+    callback bt-pair(string, string);
     in-out property <bool> battery-saver: false;
     in-out property <bool> dnd-on: false;
     in property <string> kb-light-label: "AUTO";
@@ -149,6 +168,10 @@ export component MetisMeshWindow inherits Window {
     in-out property <string> language: "English (US)";
     in-out property <string> timezone: "America/Los_Angeles (UTC-8)";
     in-out property <string> theme-accent: "Cyan Steel";
+    in-out property <string> theme-pack: "";
+    in property <[string]> installed-theme-packs: [];
+    in property <[string]> installed-lang-packs: [];
+    callback cycle-theme-pack();
     in-out property <bool> distance-miles: true;
     in-out property <bool> temp-fahrenheit: true;
     in-out property <string> keep-chat-history: "Forever";
@@ -528,6 +551,7 @@ export component MetisMeshWindow inherits Window {
                 title: root.hide-device-name ? "" : root.node-name;
                 wifi-on: root.wifi-on;
                 bt-on: root.bt-on;
+                bt-connected: root.bt-connected;
                 gps-on: root.gps-on;
                 dnd-on: root.dnd-on;
                 battery-pct: root.battery-pct;
@@ -613,7 +637,7 @@ export component MetisMeshWindow inherits Window {
                 message-action(msg-id, act) => { root.message-action(msg-id, act); }
                 conv-action(conv-id, act) => { root.conv-action(conv-id, act); }
                 open-blocked-users => {
-                    root.settings-active-page = "contacts";
+                    root.settings-active-page = "profile";
                     root.active-app = "settings";
                 }
                 load-heard-log(msg-id) => { root.load-heard-log(msg-id); }
@@ -689,7 +713,25 @@ export component MetisMeshWindow inherits Window {
                 public-key: root.public-key;
                 use-24h <=> root.use-24h;
                 wifi-on <=> root.wifi-on;
+                wifi-ssid <=> root.wifi-ssid;
+                wifi-status: root.wifi-status;
+                wifi-scanning: root.wifi-scanning;
+                wifi-networks: root.wifi-networks;
+                wifi-scan => { root.wifi-scan(); }
+                wifi-connect(ssid, pass) => { root.wifi-connect(ssid, pass); }
+                wifi-disconnect => { root.wifi-disconnect(); }
                 bt-on <=> root.bt-on;
+                bt-companion-ble <=> root.bt-companion-ble;
+                bt-pin <=> root.bt-pin;
+                bt-paired-device <=> root.bt-paired-device;
+                bt-status: root.bt-status;
+                bt-connected: root.bt-connected;
+                bt-bond-count: root.bt-bond-count;
+                bt-forget => { root.bt-forget(); }
+                bt-scanning: root.bt-scanning;
+                bt-devices: root.bt-devices;
+                bt-scan => { root.bt-scan(); }
+                bt-pair(name, pin) => { root.bt-pair(name, pin); }
                 gps-on <=> root.gps-on;
                 dnd-on <=> root.dnd-on;
                 blocked-users: root.blocked-users;
@@ -728,6 +770,10 @@ export component MetisMeshWindow inherits Window {
                 language <=> root.language;
                 timezone <=> root.timezone;
                 theme-accent <=> root.theme-accent;
+                theme-pack <=> root.theme-pack;
+                installed-theme-packs: root.installed-theme-packs;
+                installed-lang-packs: root.installed-lang-packs;
+                cycle-theme-pack => { root.cycle-theme-pack(); }
                 distance-miles <=> root.distance-miles;
                 temp-fahrenheit <=> root.temp-fahrenheit;
                 keep-chat-history <=> root.keep-chat-history;

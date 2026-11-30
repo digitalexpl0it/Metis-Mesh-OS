@@ -1,7 +1,7 @@
 import { Theme } from "theme.slint";
 import { I18n } from "i18n.slint";
 import { ConversationItem, MessageItem, RxHeardEntry, EmojiPickerEntry, ComposerRun } from "types.slint";
-import { AvatarBadge, PillToggleCard } from "components.slint";
+import { AvatarBadge, PillToggleCard, MarqueeText } from "components.slint";
 import { FocusTarget } from "focus_target.slint";
 
 component ConversationRow inherits Rectangle {
@@ -507,14 +507,12 @@ export component ChatView inherits Rectangle {
                 }
             }
 
-            Text {
+            MarqueeText {
                 horizontal-stretch: 1;
                 text: root.open-conversation-title;
-                color: Theme.text-primary;
+                text-color: Theme.text-primary;
                 font-size: 13px;
                 font-weight: 700;
-                vertical-alignment: center;
-                overflow: elide;
             }
 
             // Auto-Scroll Toggle Switch
@@ -1628,10 +1626,10 @@ export component ChatView inherits Rectangle {
                 HorizontalLayout {
                     height: 24px;
                     alignment: space-between;
-                    Text {
+                    MarqueeText {
                         text: (root.active-tab == 0 ? "Channel Settings • " : "DM Settings • ") + root.open-conversation-title;
-                        color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 700;
-                        vertical-alignment: center; overflow: elide; horizontal-stretch: 1;
+                        text-color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 700;
+                        horizontal-stretch: 1;
                     }
                     Rectangle {
                         width: 26px; height: 22px; border-radius: 6px;
@@ -1890,13 +1888,12 @@ export component ChatView inherits Rectangle {
                         }
                         Text { text: "◀"; color: Theme.text-secondary; font-size: 11.5px * Theme.font-scale; horizontal-alignment: center; vertical-alignment: center; }
                     }
-                    Text {
+                    MarqueeText {
                         horizontal-stretch: 1;
                         text: root.known-regions-open
                             ? "Known Regions (Settings)"
                             : ("Region & Scope • " + root.open-conversation-title);
-                        color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 700;
-                        vertical-alignment: center; overflow: elide;
+                        text-color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 700;
                     }
                 }
 

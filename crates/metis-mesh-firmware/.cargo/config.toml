@@ -5,8 +5,10 @@
 # The layout adds otadata, kv, ota_0/ota_1 and storage. Moving to it needs a one-time
 # full reflash over USB; it cannot be applied as an OTA update.
 runner = "espflash flash --monitor --flash-size 16mb --flash-mode qio --flash-freq 80mhz --partition-table partitions.csv"
+# esp-hal 1.x ships its own ESP32-S3 memory map and section layout (`linkall.x`). The 5 MB OTA
+# slot in partitions.csv is the real flash ceiling; check the image size after each build.
 rustflags = [
-  "-C", "link-arg=-Trodata_desc.x",
+  "-C", "link-arg=-Tlinkall.x",
   "-C", "link-arg=-nostartfiles",
 ]
 

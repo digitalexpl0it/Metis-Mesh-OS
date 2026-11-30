@@ -16,7 +16,7 @@ use esp_hal::{
     delay::Delay,
     gpio::{Input, Output},
     spi::master::Config as SpiConfig,
-    time::RateExtU32,
+    time::Rate,
 };
 use metis_mesh_core::meshcore::RadioConfig;
 
@@ -358,16 +358,16 @@ impl<'a, 'b> Sx1262Radio<'a, 'b> {
 
     fn with_bus<T, F>(&mut self, f: F) -> Result<T, RadioError>
     where
-        F: FnOnce(&mut esp_hal::spi::master::SpiDmaBus<'a, esp_hal::Blocking>) -> Result<T, RadioError>,
+        F: FnOnce(&mut esp_hal::spi::master::SpiDma<'a, esp_hal::Blocking>) -> Result<T, RadioError>,
     {
         self.wait_busy(25)?;
         let mut spi = self.spi.try_borrow_mut().map_err(|_| RadioError::BusBusy)?;
-        spi.apply_config(&SpiConfig::default().with_frequency(RADIO_HZ.Hz()))
+        spi.apply_config(&SpiConfig::default().with_frequency(Rate::from_hz(RADIO_HZ)))
             .map_err(|_| RadioError::Spi)?;
         self.cs.set_low();
         let res = f(&mut spi);
         self.cs.set_high();
-        let _ = spi.apply_config(&SpiConfig::default().with_frequency(LCD_HZ.Hz()));
+        let _ = spi.apply_config(&SpiConfig::default().with_frequency(Rate::from_hz(LCD_HZ)));
         res
     }
 

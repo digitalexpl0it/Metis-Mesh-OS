@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { I18n } from "i18n.slint";
-import { QuickToggleTile, GrabHandle } from "components.slint";
+import { QuickToggleTile, GrabHandle, MarqueeText } from "components.slint";
 import { FocusTarget } from "focus_target.slint";
 
 component TopBatteryGlyph inherits Rectangle {
@@ -63,6 +63,7 @@ export component TopActionBar inherits Rectangle {
     in property <string> title: "Metis";
     in property <bool> wifi-on: false;
     in property <bool> bt-on: false;
+    in property <bool> bt-connected: false;
     in property <bool> gps-on: true;
     in property <bool> dnd-on: false;
     in property <int> battery-pct: 84;
@@ -112,16 +113,18 @@ export component TopActionBar inherits Rectangle {
     HorizontalLayout {
         padding-left: 8px;
         padding-right: 8px;
-        alignment: space-between;
+        spacing: 6px;
 
         // Left: Companion/Node name (or slim non-blocking ticker)
-        Text {
-            text: root.ticker-text != "" ? root.ticker-text : root.title;
-            color: root.ticker-text != "" ? Theme.mention-gold : Theme.text-primary;
-            font-size: 12px * Theme.font-scale;
-            font-weight: 700;
-            vertical-alignment: center;
-            overflow: elide;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            MarqueeText {
+                text: root.ticker-text != "" ? root.ticker-text : root.title;
+                text-color: root.ticker-text != "" ? Theme.mention-gold : Theme.text-primary;
+                font-size: 12px * Theme.font-scale;
+                font-weight: 700;
+            }
         }
 
         // Right: Conditional SVG icons + Battery + 12h/24h Time
@@ -153,7 +156,7 @@ export component TopActionBar inherits Rectangle {
                     width: 12px;
                     height: 12px;
                     source: @image-url("../assets/icons/bluetooth.svg");
-                    colorize: Theme.accent;
+                    colorize: root.bt-connected ? Theme.good-green : Theme.accent;
                 }
             }
             if root.gps-on : VerticalLayout {

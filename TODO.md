@@ -19,7 +19,7 @@
   - [x] **Airtime** duty-cycle & TX budget tracker app (live KPIs, 60s graph & TX/RX utilization bar)
   - [x] **GPS** satellite status, coordinates, fix & live compass app
   - [x] **Transfer** BLE (T-Deck ↔ T-Deck) & LAN Web UI upload/download server app
-- [ ] Marquee text overflow: instead of truncating long single-line labels with `...` (`overflow: elide`), smoothly scroll the text horizontally, pause at the end, and reset/scroll again (reusable Slint component).
+- [ ] Marquee text overflow: instead of truncating long single-line labels with `...` (`overflow: elide`), smoothly scroll the text horizontally, pause at the end, and reset/scroll again (reusable Slint component). Done for single labels (top bar ticker, screen headers, chat and region titles, settings tiles and values, sd Files cards and paths, toasts, terminal, transfer, spectrum). Still elided: list rows (chat list, contacts, mentions, discover, file rows, language picker). Each overflowing row would run its own 60 ms timer on the MCU, so these need a focus gate (`MarqueeText { active: row is focused }`) before converting.
 
 ## Phase 2: ESP32-S3 HAL & Display Bring-Up (`metis-mesh-firmware`)
 - [x] Scaffold `crates/metis-mesh-firmware` (`esp-hal` + `embassy` dual-core runtime)
@@ -52,10 +52,24 @@
 - [ ] Wi-Fi Transfer local HTTP server & NVS-preserving HTTP OTA
 - [ ] 80 MHz / 240 MHz clock scaling, light sleep, and SX1262 duty-cycle RX
 
-## Phase 7: Metis Market (SD-Card App & Pack Store)
+## Phase 7: Metis Market (Internal Flash & SD-Card App & Pack Store)
+- [ ] **Installable App Runtime & `.mapp` Framework (`/flash/APPS/` + `/sd/APPS/`):**
+  - Keep core OS shell built-in (Home, Dock/Launcher, Chat, Contacts, Settings, Lock Screen, Files, App Runtime, Market) and move non-core apps (**GPS, Discover, Advertise, Spectrum, Signal, Airtime, Transfer, Terminal**) out of compiled firmware into installable `.mapp` bundles so the core firmware stays lean inside the 5 MB OTA slot.
+  - **Runtime:** Sandboxed `no_std` WebAssembly runtime (e.g. `wasmi`) running in 8 MB PSRAM with a versioned Host API (native Slint host widgets inheriting active `Theme`/`I18n` + permission-gated hardware/OS services: GPS, radio, Wi-Fi, scoped storage, audio cues).
+  - **Bundle format & verification:** Self-contained `.mapp` file (magic/version/CRC32 header, manifest with app ID/version/icon/permissions, `.wasm` payload, Ed25519 signature). Atomic temp-file write + verify + rename on install.
+  - **Storage & `save_to_sd` integration:** Default apps pre-populated in internal LittleFS `/flash/APPS/` on fresh install (works with no SD card). Launcher merges `/flash/APPS/` and `/sd/APPS/`. When `save_to_sd` is enabled and SD is mounted, new installs target `/sd/APPS/` and existing apps can be migrated between internal flash and microSD (copy + CRC verify + remove).
 - [ ] **Market App** to browse, install, update, and remove add-on apps and asset packs (including the full WADAMESH-compatible `emoji.pack` ~1,350-emoji Noto pack).
-  - **microSD required:** All installed apps and packs live on the microSD card (e.g. `APPS/`, `EMOJI/EMOJI.PACK`); if no microSD card is mounted, Market shows a clear "microSD card required" notice and disables installs.
+  - **Storage routing:** Installs to `/flash/APPS/` (or `/flash/LANG/`, `/flash/THEMES/`) by default, or to `/sd/` when `save_to_sd` is enabled and a microSD card is mounted; large packs (e.g. map tiles, `cities.bin`) require microSD.
   - **Wi-Fi + GitHub catalog:** Uses Wi-Fi to fetch a JSON catalog manifest and signed/checksummed app & pack bundles directly from our GitHub repository so new apps and packs can be published and installed over-the-air without reflashing firmware.
+- [x] **Storage policy: internal flash first, SD second (standing rule):** Packs and assets are read from `/flash` first. microSD is an optional second source that is never the default and is never required to boot.
+  - Built-in packs (ES/DE/FR `.LPK`, SOLAR/NORDIC/EMERALD `.THE`) are seeded into `/flash/LANG/` and `/flash/THEMES/` on every boot via `packs::seed_builtin_packs` (write only if missing or different).
+  - SD import only fills names that are not already on `/flash` and never overwrites an existing flash pack.
+  - Emoji: the SD `emoji.pack` seeds the flash cache only when the flash cache is empty; a different SD pack never replaces the cached one.
+  - [ ] Wallpapers & map tiles: wallpapers will be installed via Metis Market (`/flash/WALLPAPERS/` default, `/sd/WALLPAPERS/` when `save_to_sd` is on) or manually dropped on microSD (`/sd/WALLPAPERS/`); replace the 4 placeholder names in Settings with live discovery. Map tiles (`/sd/maps/`) require microSD with a clear empty/no-SD state.
+  - [x] Language picker is driven by `installed-lang-packs` (with built-in `"English (US)"` fallback) instead of hardcoded names.
+- [x] **External Language Packs (`/flash/LANG/` + `/sd/LANG/` fallback):** English is built-in as the zero-dependency fallback. Other languages are compact MLPK (CRC-checked) packs loaded into `I18n` `in-out` properties on boot and on language switch. Built-in ES/DE/FR packs are seeded to internal flash so they work with no SD card. New languages can be installed via Metis Market or SD without reflashing.
+- [x] **External Theme Packs (`/flash/THEMES/` + `/sd/THEMES/` fallback):** `theme.slint` takes palette inputs from MTPK `.theme` packs (CRC-checked colors, bools, and strings), applied on boot and on switch and wired through `Settings.theme_pack`. Built-in SOLAR/NORDIC/EMERALD themes are seeded to internal flash.
+- [ ] **Firmware Size Profiling (`cargo bloat`):** Run `cargo +esp bloat --release --crates` on `metis-mesh-firmware` to quantify `.text`/`.rodata` contributors before cutting or migrating modules.
 
 ## Phase 8: Release & Web Flasher
 - [ ] **WebSerial Web Flasher (Cloudflare Pages):** Build a browser-based installer page (Chrome / Chromium / Microsoft Edge via WebSerial / `esp-web-tools`, similar to WADAMESH) hosted on Cloudflare so users can perform a one-click fresh install directly from the web page.

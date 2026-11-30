@@ -126,6 +126,15 @@ pub struct NmeaParser {
     /// PRNs reported as actively used in the current epoch's `$xxGSA` sentences.
     gsa_used_prns: [u16; MAX_SKYPLOT_SATS],
     gsa_used_count: usize,
+    /// At least one `$xxGGA` has been parsed. `GGA` is authoritative for fix quality and
+    /// satellite count, so once seen, `RMC` alone can no longer declare a fix.
+    gga_seen: bool,
+    /// At least one `$xxRMC` has been parsed.
+    rmc_seen: bool,
+    /// Latest `$xxRMC` status was `A` (valid). Only meaningful when `rmc_seen` is true.
+    rmc_active: bool,
+    /// A position was decoded from the latest sentence that reported one.
+    position_known: bool,
 }
 
 impl NmeaParser {
@@ -150,7 +159,17 @@ impl NmeaParser {
             skyplot_dirty: false,
             gsa_used_prns: [0; MAX_SKYPLOT_SATS],
             gsa_used_count: 0,
+            gga_seen: false,
+            rmc_seen: false,
+            rmc_active: false,
+            position_known: false,
         }
+    }
+
+    /// Whether a `$xxGGA` sentence has been decoded (the sentence that carries fix quality and
+    /// satellite count).
+    pub fn gga_seen(&self) -> bool {
+        self.gga_seen
     }
 
     pub fn fix(&self) -> GpsFix {
@@ -355,20 +374,34 @@ impl NmeaParser {
         let hdop: f32 = f.next().unwrap_or("0").parse().unwrap_or(0.0);
         let alt: f32 = f.next().unwrap_or("0").parse().unwrap_or(0.0);
 
+        self.gga_seen = true;
         self.fix.fix_quality = qual;
         self.fix.satellites = sats;
         self.fix.hdop = hdop;
+        self.position_known = false;
         if qual > 0 {
             if let (Some(lat), Some(lon)) = (parse_nmea_coord(lat_s, ns), parse_nmea_coord(lon_s, ew)) {
-                self.fix.has_fix = true;
                 self.fix.lat_deg = lat;
                 self.fix.lon_deg = lon;
                 self.fix.altitude_m = alt;
+                self.position_known = true;
             }
-        } else {
-            self.fix.has_fix = false;
         }
+        self.refresh_has_fix();
         true
+    }
+
+    /// Recomputes `has_fix` from every sentence seen so far. A fix needs all of:
+    /// - `GGA` quality > 0 (when `GGA` is in use),
+    /// - `RMC` status `A` (when `RMC` is in use),
+    /// - a decoded position.
+    ///
+    /// This keeps `has_fix`, `satellites`, and the position consistent even when the receiver
+    /// interleaves `RMC` and `GGA` sentences that disagree about the epoch.
+    fn refresh_has_fix(&mut self) {
+        let rmc_ok = !self.rmc_seen || self.rmc_active;
+        let gga_ok = !self.gga_seen || self.fix.fix_quality > 0;
+        self.fix.has_fix = rmc_ok && gga_ok && self.position_known;
     }
 
     fn parse_rmc<'a>(&mut self, mut f: impl Iterator<Item = &'a str>) -> bool {
@@ -388,17 +421,20 @@ impl NmeaParser {
             }
         }
 
-        if status == "A" {
+        self.rmc_seen = true;
+        self.rmc_active = status == "A";
+        if self.rmc_active {
+            self.fix.speed_kmh = speed_knots * 1.852;
+            self.fix.course_deg = course;
+            // Position from RMC is used only when it is valid; GGA still gates `has_fix`
+            // when present, so a GGA "no fix" epoch cannot be overridden by RMC.
             if let (Some(lat), Some(lon)) = (parse_nmea_coord(lat_s, ns), parse_nmea_coord(lon_s, ew)) {
-                self.fix.has_fix = true;
                 self.fix.lat_deg = lat;
                 self.fix.lon_deg = lon;
-                self.fix.speed_kmh = speed_knots * 1.852;
-                self.fix.course_deg = course;
+                self.position_known = true;
             }
-        } else {
-            self.fix.has_fix = false;
         }
+        self.refresh_has_fix();
         true
     }
 }
@@ -671,6 +707,41 @@ mod tests {
             assert!(p.push_byte(b).is_none());
         }
         assert!(!p.fix().has_fix);
+    }
+
+    #[test]
+    fn rmc_valid_cannot_declare_a_fix_when_gga_reports_none() {
+        let mut p = NmeaParser::new();
+        // GGA: no fix, zero satellites. RMC: status A (time-only / stale validity).
+        feed_nmea(&mut p, "GNGGA,181530.00,,,,,0,00,99.99,,M,,M,,");
+        feed_nmea(&mut p, "GNRMC,181530.00,A,3403.13200,N,11814.62200,W,0.5,90.0,281126,,,A");
+        assert!(!p.fix().has_fix);
+        assert_eq!(p.fix().satellites, 0);
+
+        feed_nmea(&mut p, "GNGGA,181531.00,3403.13200,N,11814.62200,W,1,09,0.92,89.4,M,-34.0,M,,");
+        assert!(p.fix().has_fix);
+        assert_eq!(p.fix().satellites, 9);
+    }
+
+    #[test]
+    fn rmc_void_clears_an_established_gga_fix() {
+        let mut p = NmeaParser::new();
+        feed_nmea(&mut p, "GNGGA,181530.00,3403.13200,N,11814.62200,W,1,09,0.92,89.4,M,-34.0,M,,");
+        assert!(p.fix().has_fix);
+        feed_nmea(&mut p, "GNRMC,181532.00,V,,,,,,,281126,,,N");
+        assert!(!p.fix().has_fix);
+        feed_nmea(&mut p, "GNRMC,181533.00,A,3403.13200,N,11814.62200,W,0.5,90.0,281126,,,A");
+        assert!(p.fix().has_fix);
+    }
+
+    #[test]
+    fn gga_no_fix_epoch_clears_has_fix_without_a_stale_position() {
+        let mut p = NmeaParser::new();
+        feed_nmea(&mut p, "GNGGA,181530.00,3403.13200,N,11814.62200,W,1,09,0.92,89.4,M,-34.0,M,,");
+        feed_nmea(&mut p, "GNGGA,181531.00,,,,,0,00,99.99,,M,,M,,");
+        assert!(!p.fix().has_fix);
+        assert_eq!(p.fix().satellites, 0);
+        assert!(p.gga_seen());
     }
 
     fn feed_nmea(p: &mut NmeaParser, body: &str) {

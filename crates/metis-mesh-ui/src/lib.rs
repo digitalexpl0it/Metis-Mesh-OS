@@ -3,6 +3,7 @@
 extern crate alloc;
 
 pub mod focus;
+pub mod pack_bridge;
 pub mod passphrase;
 pub mod screen_timeout;
 pub mod scroll;

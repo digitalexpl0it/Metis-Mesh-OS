@@ -40,6 +40,8 @@ const CHANNELS_SLOT: DualSlot = DualSlot::new(KV_OFFSET + 6 * FlashStorage::SECT
 /// successful format. With it present, a volume that stops mounting is reported as corrupt
 /// instead of being silently reformatted (see `lfs_volume` module docs). Fifth pair in `kv`.
 const FS_MARKER_SLOT: DualSlot = DualSlot::new(KV_OFFSET + 8 * FlashStorage::SECTOR_SIZE);
+/// BLE bond table (`metis_mesh_core::bonds` blob), sectors 10-11.
+const BLE_BONDS_SLOT: DualSlot = DualSlot::new(KV_OFFSET + 10 * FlashStorage::SECTOR_SIZE);
 /// Payload stored in [`FS_MARKER_SLOT`]. Only its presence matters.
 const FS_MARKER_PAYLOAD: &[u8] = b"LFS1";
 
@@ -261,6 +263,27 @@ pub fn load_identity(flash: &mut InternalFlash) -> Option<NodeIdentity> {
             None
         }
     }
+}
+
+/// Loads the persisted BLE bond blob. Returns an empty blob on first boot or damaged storage, so
+/// the phone simply pairs again instead of the node refusing to start Bluetooth.
+pub fn load_ble_bonds(flash: &mut InternalFlash) -> Vec<u8> {
+    match BLE_BONDS_SLOT.load(flash) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => Vec::new(),
+        Err(e) => {
+            println!("ble bonds: flash read failed ({e:?}), pairing starts empty");
+            Vec::new()
+        }
+    }
+}
+
+/// Saves the BLE bond blob (CRC-checked dual-slot write, power-cut safe).
+pub fn save_ble_bonds(
+    flash: &mut InternalFlash,
+    blob: &[u8],
+) -> Result<(), KvError<FlashStorageError>> {
+    BLE_BONDS_SLOT.save(flash, blob).map(|_seq| ())
 }
 
 pub fn save_identity(

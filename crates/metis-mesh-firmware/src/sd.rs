@@ -14,16 +14,17 @@
 use alloc::{format, string::String, vec::Vec};
 use core::cell::RefCell;
 
+use embedded_hal::spi::{Operation, SpiDevice};
 use embedded_hal_bus::spi::{NoDelay, RefCellDevice};
 use embedded_sdmmc::{
-    Block, BlockDevice, BlockIdx, Error as FsError, Mode, RawDirectory, RawFile, RawVolume,
-    SdCard, TimeSource, Timestamp, VolumeIdx, VolumeManager,
+    sdcard::AcquireOpts, Block, BlockDevice, BlockIdx, Error as FsError, Mode, RawDirectory,
+    RawFile, RawVolume, SdCard, TimeSource, Timestamp, VolumeIdx, VolumeManager,
 };
 use esp_hal::{
     delay::Delay,
     gpio::Output,
-    spi::master::{Config as SpiConfig, SpiDmaBus},
-    time::RateExtU32,
+    spi::master::{Config as SpiConfig, SpiDma},
+    time::Rate,
     Blocking,
 };
 use metis_mesh_core::fat32::{self, SectorWriter};
@@ -38,8 +39,32 @@ const LCD_HZ: u32 = 40_000_000;
 /// Read chunk size. Matches a FAT sector and keeps stack use small.
 const CHUNK: usize = 512;
 
-pub type SharedSpi<'a> = RefCell<SpiDmaBus<'a, Blocking>>;
-type Device<'b, 'a> = RefCellDevice<'b, SpiDmaBus<'a, Blocking>, Output<'a>, NoDelay>;
+/// SD SPI CRC7 (polynomial x^7 + x^3 + 1, shifted left with stop bit 1).
+const fn sd_crc7(data: [u8; 5]) -> u8 {
+    let mut crc = 0u8;
+    let mut i = 0;
+    while i < 5 {
+        let mut d = data[i];
+        let mut bit = 0;
+        while bit < 8 {
+            crc <<= 1;
+            if ((d & 0x80) ^ (crc & 0x80)) != 0 {
+                crc ^= 0x09;
+            }
+            d <<= 1;
+            bit += 1;
+        }
+        i += 1;
+    }
+    (crc << 1) | 1
+}
+
+const CMD0_CRC: u8 = sd_crc7([0x40, 0, 0, 0, 0]);
+const CMD13_CRC: u8 = sd_crc7([0x4D, 0, 0, 0, 0]);
+const _: () = assert!(CMD0_CRC == 0x95);
+
+pub type SharedSpi<'a> = RefCell<SpiDma<'a, Blocking>>;
+type Device<'b, 'a> = RefCellDevice<'b, SpiDma<'a, Blocking>, Output<'a>, NoDelay>;
 type Card<'b, 'a> = SdCard<Device<'b, 'a>, Delay>;
 type Vmgr<'b, 'a> = VolumeManager<Card<'b, 'a>, FatClock>;
 
@@ -120,7 +145,17 @@ pub struct SdService<'b, 'a> {
 impl<'b, 'a> SdService<'b, 'a> {
     pub fn new(bus: &'b SharedSpi<'a>, cs: Output<'a>) -> Result<Self, SdError> {
         let device = RefCellDevice::new_no_delay(bus, cs).map_err(|_| SdError::Busy)?;
-        let card = SdCard::new(device, Delay::new());
+        // Cap acquire retries: `AcquireOpts::default()` retries 50 times (~25 s of blocking
+        // busy-wait if a card stops responding mid-init). Our fast CMD0 probe runs first, so
+        // 2 retries is plenty for a real card without ever wedging the render loop.
+        let card = SdCard::new_with_options(
+            device,
+            Delay::new(),
+            AcquireOpts {
+                use_crc: true,
+                acquire_retries: 2,
+            },
+        );
         Ok(Self {
             bus,
             vmgr: Some(VolumeManager::new(card, FatClock)),
@@ -185,6 +220,11 @@ impl<'b, 'a> SdService<'b, 'a> {
 
     fn mount_inner(&mut self) -> Result<(), SdError> {
         self.set_bus_hz(INIT_HZ)?;
+        // Fast ~1 ms presence check before calling into `embedded-sdmmc` (whose `acquire()`
+        // busy-waits ~500 ms per retry if no card is inserted).
+        if !self.card_responds_to_cmd0()? {
+            return Err(SdError::NoCard);
+        }
         let vm = self.vmgr.as_mut().ok_or(SdError::Busy)?;
         // num_bytes() triggers card initialisation (CMD0/8/55/41, CID/CSD).
         let bytes = vm.device().num_bytes().map_err(|_| SdError::Card)?;
@@ -197,17 +237,106 @@ impl<'b, 'a> SdService<'b, 'a> {
         Ok(())
     }
 
+    /// Clocks `bytes` of `0xFF` onto SPI2 with all CS lines HIGH (required by SD spec: >=74
+    /// clocks before CMD0, and 8 trailing clocks after CS deasserts so the card releases MISO).
+    fn clock_idle(&self, bytes: usize) -> Result<(), SdError> {
+        let mut spi = self.bus.try_borrow_mut().map_err(|_| SdError::Busy)?;
+        let ff = [0xFFu8; 10];
+        let mut remaining = bytes;
+        while remaining > 0 {
+            let n = remaining.min(ff.len());
+            spi.write(&ff[..n]).map_err(|_| SdError::Io)?;
+            remaining -= n;
+        }
+        Ok(())
+    }
+
+    /// Fast (< 1.5 ms at 400 kHz) SD card presence probe: sends 80 idle clocks with CS high,
+    /// then up to 2 `CMD0` commands and checks for `R1_IDLE_STATE` (`0x01`) within 16 bytes.
+    /// Avoids calling `embedded-sdmmc`'s long blocking timeout loop when no card is inserted.
+    fn card_responds_to_cmd0(&mut self) -> Result<bool, SdError> {
+        self.clock_idle(10)?;
+        let mut tx = [0xFFu8; 23];
+        tx[1] = 0x40;
+        tx[2] = 0x00;
+        tx[3] = 0x00;
+        tx[4] = 0x00;
+        tx[5] = 0x00;
+        tx[6] = CMD0_CRC;
+
+        for _ in 0..2 {
+            let mut rx = [0xFFu8; 23];
+            let xfer = {
+                let vm = self.vmgr.as_mut().ok_or(SdError::Busy)?;
+                vm.device().spi(|dev| {
+                    dev.transaction(&mut [Operation::Transfer(&mut rx, &tx)])
+                        .map_err(|_| SdError::Io)
+                })
+            };
+            let _ = self.clock_idle(1);
+            xfer?;
+            if let Some(&r1) = rx[7..].iter().find(|&&b| b != 0xFF) {
+                if r1 == 0x01 {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     /// Card capacity in bytes, as reported at the last successful mount.
     pub fn capacity_bytes(&self) -> u64 {
         self.capacity
     }
 
-    /// Opens volume 0 and closes it again. A failure means the card is gone or broken.
+    /// Fast (< 0.1 ms at 20 MHz) `CMD13` (`SEND_STATUS`) health check for a mounted card.
+    /// Detects hot-removal or a swapped uninitialised card without blocking for 500 ms inside
+    /// `embedded-sdmmc`'s sector-read timeout.
     fn probe(&mut self) -> Result<(), SdError> {
-        self.run(|vm| {
-            let vol = fs(vm.open_raw_volume(VolumeIdx(0)))?;
-            fs(vm.close_volume(vol))
-        })
+        if !self.mounted {
+            return Err(SdError::NoCard);
+        }
+        self.set_bus_hz(RUN_HZ)?;
+        let mut tx = [0xFFu8; 23];
+        tx[1] = 0x4D;
+        tx[2] = 0x00;
+        tx[3] = 0x00;
+        tx[4] = 0x00;
+        tx[5] = 0x00;
+        tx[6] = CMD13_CRC;
+        let mut rx = [0xFFu8; 23];
+        let xfer = match self.vmgr.as_mut() {
+            Some(vm) => vm.device().spi(|dev| {
+                dev.transaction(&mut [Operation::Transfer(&mut rx, &tx)])
+                    .map_err(|_| SdError::Io)
+            }),
+            None => Err(SdError::Busy),
+        };
+        let _ = self.clock_idle(1);
+        let restored = self.restore_bus();
+        xfer?;
+        restored?;
+
+        // While the 6-byte command is clocked in, a healthy SD card drives MISO high (`0xFF`).
+        // Rejecting non-0xFF here catches a floating-low MISO line when no card is inserted.
+        if rx[1..7].iter().any(|&b| b != 0xFF) {
+            return Err(SdError::Card);
+        }
+        let resp = &rx[7..];
+        let Some(pos) = resp.iter().position(|&b| b != 0xFF) else {
+            return Err(SdError::Card);
+        };
+        if pos + 2 >= resp.len() {
+            return Err(SdError::Card);
+        }
+        let r1 = resp[pos];
+        let r2 = resp[pos + 1];
+        let trailing = resp[pos + 2];
+        if r1 == 0x00 && r2 == 0x00 && trailing == 0xFF {
+            Ok(())
+        } else {
+            Err(SdError::Card)
+        }
     }
 
     /// Discards the volume manager and rebuilds it, so the next access re-initialises the card.
@@ -227,6 +356,10 @@ impl<'b, 'a> SdService<'b, 'a> {
     pub fn format_card(&mut self, serial: u32) -> Result<(), SdError> {
         self.drop_mount();
         self.set_bus_hz(INIT_HZ)?;
+        if !self.card_responds_to_cmd0().unwrap_or(false) {
+            let _ = self.restore_bus();
+            return Err(SdError::Card);
+        }
         let vm = self.vmgr.as_mut().ok_or(SdError::Busy)?;
         // num_bytes() triggers card initialisation, as in `mount_inner`.
         let bytes = match vm.device().num_bytes() {
@@ -271,7 +404,7 @@ impl<'b, 'a> SdService<'b, 'a> {
 
     fn set_bus_hz(&self, hz: u32) -> Result<(), SdError> {
         let mut spi = self.bus.try_borrow_mut().map_err(|_| SdError::Busy)?;
-        spi.apply_config(&SpiConfig::default().with_frequency(hz.Hz()))
+        spi.apply_config(&SpiConfig::default().with_frequency(Rate::from_hz(hz)))
             .map_err(|_| SdError::Busy)
     }
 

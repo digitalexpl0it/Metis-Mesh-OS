@@ -15,49 +15,17 @@ mod gps;
 mod history;
 mod installer;
 mod keyboard;
+mod packs;
 mod radio;
 mod sd;
 mod storage;
 mod touch;
 mod trackball;
+mod wireless;
 
-/// Standard 256-byte ESP-IDF App Descriptor required by espflash v4 / ESP-IDF 2nd-stage bootloader.
-#[repr(C)]
-struct EspAppDesc {
-    magic_word: u32,
-    secure_version: u32,
-    reserv1: [u32; 2],
-    version: [u8; 32],
-    project_name: [u8; 32],
-    time: [u8; 16],
-    date: [u8; 16],
-    idf_ver: [u8; 32],
-    app_elf_sha256: [u8; 32],
-    min_efuse_blk_rev_full: u16,
-    max_efuse_blk_rev_full: u16,
-    mmu_page_size: u8,
-    reserv3: [u8; 3],
-    reserv2: [u32; 18],
-}
-
-#[used]
-#[link_section = ".rodata_desc"]
-static ESP_APP_DESC: EspAppDesc = EspAppDesc {
-    magic_word: 0xABCD_5432,
-    secure_version: 0,
-    reserv1: [0; 2],
-    version: *b"0.1.0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
-    project_name: *b"metis-mesh-os\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
-    time: *b"00:00:00\0\0\0\0\0\0\0\0",
-    date: *b"2026-11-27\0\0\0\0\0\0",
-    idf_ver: *b"esp-hal-0.23\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
-    app_elf_sha256: [0; 32],
-    min_efuse_blk_rev_full: 0,
-    max_efuse_blk_rev_full: 0xFFFF,
-    mmu_page_size: 0,
-    reserv3: [0; 3],
-    reserv2: [0; 18],
-};
+// Standard 256-byte ESP-IDF App Descriptor placed in `.flash.appdesc` (at 0x3c000020),
+// required by esp-hal 1.x's `linkall.x` and the ESP-IDF 2nd-stage bootloader.
+esp_bootloader_esp_idf::esp_app_desc!();
 
 use alloc::{format, rc::Rc};
 use board::{enable_peripheral_power, Aw9364Backlight, BatteryMonitor};
@@ -79,17 +47,17 @@ use esp_hal::{
     dma_buffers,
     gpio::{Input, Level, Output, Pin, Pull},
     i2c::master::{BusTimeout, Config as I2cConfig, I2c},
-    i2s::master::{DataFormat, I2s, Standard},
+    i2s::master::{DataFormat, I2s, TdmConfig},
     rng::Rng,
     spi::master::{Config as SpiConfig, Spi},
-    time::RateExtU32,
+    time::Rate,
     timer::timg::TimerGroup,
     uart::{Config as UartConfig, Uart},
 };
 use esp_println::println;
 use metis_mesh_ui::{
     focus::FocusController, screen_timeout::ScreenTimeout, unlock::UnlockController,
-    AppShortcut, MetisMeshWindow,
+    AppShortcut, BleDeviceItem, MetisMeshWindow, WifiNetworkItem,
 };
 use mipidsi::{
     interface::SpiInterface,
@@ -110,6 +78,8 @@ use metis_mesh_core::audio::{AudioPrefs, Cue, SAMPLE_RATE_HZ};
 use metis_mesh_core::avatar::{accent_rgb, accent_rgb_for_name, avatar_glyph};
 use metis_mesh_core::gps::{format_date_long, format_time_hm, parse_tz_offset_secs, GpsFix};
 use flash_fs::InitOutcome;
+use metis_mesh_core::bonds;
+use metis_mesh_core::companion::{ChannelSlot, CompanionSnapshot};
 use metis_mesh_core::identity::NodeIdentity;
 use metis_mesh_core::meshcore::{
     preset_for_location, ChannelSecret, DedupCache, GroupMessage, NodeAdvert, NodeRole, Packet,
@@ -118,6 +88,7 @@ use metis_mesh_core::meshcore::{
 use metis_mesh_core::ota::Notice;
 use metis_mesh_core::records::{StoredChannel, StoredContact, StoredMessage};
 use metis_mesh_core::settings::{csv_contains_id, csv_set_id, Settings, SettingsDebouncer};
+use metis_mesh_ui::pack_bridge::{apply_lang_pack, apply_theme_pack};
 use metis_mesh_ui::passphrase::{self as passphrase_ui, EntrySlot, Purpose, QueueSlot};
 use metis_mesh_ui::settings_bridge::{apply_settings, read_settings};
 use metis_mesh_ui::{
@@ -202,74 +173,43 @@ fn dispatch_key(window: &MinimalSoftwareWindow, byte: u8) -> bool {
     true
 }
 
-#[esp_hal_embassy::main]
+#[esp_rtos::main]
 async fn main(spawner: Spawner) {
     // Printed before any HAL init so we know the image is running and can see the
     // hardware reset reason immediately.
     println!(
         "Metis Mesh OS: boot start (last reset reason: {:?})",
-        esp_hal::reset::reset_reason()
+        esp_hal::system::reset_reason()
     );
 
-    #[allow(unused_mut)]
-    let mut config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
-    // With the `psram` feature, esp_hal::init() brings up the octal PSRAM first.
-    // Workaround for esp-hal 0.23.1 + ESP-IDF v6.1's 2nd-stage bootloader:
-    // The bootloader leaves a leftover scratch mapping at the top of the MMU table
-    // (e.g. MMU[511] = 0x00000001). esp-hal 0.23.1 scans backward from entry 511
-    // to find the last mapped page, hits entry 511, computes start = 0x3E000000
-    // (past the 32 MB EXTMEM window), and crashes in cache_dbus_mmu_set().
-    // Invalidating all MMU entries strictly above our app's `_rodata_end` clears
-    // the bootloader scratch slots so esp-hal maps PSRAM right after our DROM.
-    #[cfg(feature = "psram")]
-    {
-        extern "C" {
-            static _rodata_end: u8;
-        }
-        const EXTMEM_ORIGIN: u32 = 0x3C00_0000;
-        const MMU_PAGE_SIZE: u32 = 0x1_0000;
-        const DR_REG_MMU_TABLE: *mut u32 = 0x600C_5000 as *mut u32;
-        const MMU_TABLE_LEN: usize = 512;
-        const MMU_INVALID: u32 = 1 << 14;
-
-        let rodata_end = core::ptr::addr_of!(_rodata_end) as u32;
-        let first_free_page = ((rodata_end.saturating_sub(EXTMEM_ORIGIN) + MMU_PAGE_SIZE - 1)
-            / MMU_PAGE_SIZE) as usize;
-        let cleared = unsafe {
-            let mut cleared = 0u32;
-            for i in first_free_page..MMU_TABLE_LEN {
-                let entry = DR_REG_MMU_TABLE.add(i).read_volatile();
-                if entry != MMU_INVALID {
-                    DR_REG_MMU_TABLE.add(i).write_volatile(MMU_INVALID);
-                    cleared += 1;
-                }
-            }
-            cleared
-        };
-        println!(
-            "Metis Mesh OS: cleared {} leftover bootloader MMU entries (pages {}..512, _rodata_end=0x{:08x})",
-            cleared, first_free_page, rodata_end
-        );
-
-        config.psram = esp_hal::psram::PsramConfig {
-            size: esp_hal::psram::PsramSize::Size(8 * 1024 * 1024),
-            ..Default::default()
-        };
-    }
+    let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
+    // PSRAM is brought up explicitly by `esp_alloc::psram_allocator!` below (esp-hal 1.x
+    // skips the bootloader's top scratch MMU entry natively, and linkall.x maps .text after
+    // .rodata in EXTMEM, so we must NOT invalidate MMU entries above `_rodata_end`).
     let peripherals = esp_hal::init(config);
-    let rtc = esp_hal::rtc_cntl::Rtc::new(peripherals.LPWR);
+    let rtc = esp_hal::rtc_cntl::Rtc::new(peripherals.RTC_TIMER);
     println!("Metis Mesh OS: esp_hal init OK");
 
-    // 1. Heap for Slint + allocations. Without PSRAM the internal SRAM heap is enlarged.
+    // 1. Heap for Slint + esp-wifi.
+    //    Register 8 MB PSRAM FIRST so general Slint/Rust/emoji allocations go to PSRAM,
+    //    leaving the 112 KB internal SRAM region free for `esp-wifi` (Wi-Fi + BLE coex
+    //    calls `alloc_caps(MemoryCapability::Internal)` and crashes if internal RAM is full).
     #[cfg(feature = "psram")]
     {
-        esp_alloc::heap_allocator!(72 * 1024);
-        esp_alloc::psram_allocator!(peripherals.PSRAM, esp_hal::psram);
-        println!("Metis Mesh OS: heap ready (72 KB internal SRAM + 8 MB PSRAM)");
+        esp_alloc::psram_allocator!(
+            peripherals.PSRAM,
+            esp_hal::psram,
+            esp_hal::psram::PsramConfig {
+                size: esp_hal::psram::PsramSize::Size(8 * 1024 * 1024),
+                ..Default::default()
+            }
+        );
+        esp_alloc::heap_allocator!(size: 112 * 1024);
+        println!("Metis Mesh OS: heap ready (8 MB PSRAM primary + 112 KB internal SRAM)");
     }
     #[cfg(not(feature = "psram"))]
     {
-        esp_alloc::heap_allocator!(128 * 1024);
+        esp_alloc::heap_allocator!(size: 128 * 1024);
         println!("Metis Mesh OS: heap ready (128 KB internal SRAM, PSRAM off)");
     }
 
@@ -277,19 +217,20 @@ async fn main(spawner: Spawner) {
 
     // 2. Drive GPIO10 (BOARD_POWERON) HIGH + 100 ms stabilization delay before
     //    touching SPI, I2C, LCD, touch, keyboard, SD, or LoRa.
-    let mut board_power = Output::new(peripherals.GPIO10, Level::Low);
+    let mut board_power = Output::new(peripherals.GPIO10, Level::Low, esp_hal::gpio::OutputConfig::default());
     enable_peripheral_power(&mut board_power, &delay);
     println!("Metis Mesh OS: BOARD_POWERON enabled (100 ms settled)");
 
     // 3. Initialize Embassy time driver (TIMG0).
     let timg0 = TimerGroup::new(peripherals.TIMG0);
-    esp_hal_embassy::init(timg0.timer0);
+    // esp-rtos owns the Embassy time driver, the scheduler, and the radio's RTOS hooks.
+    esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
 
     // 4. Keep all inactive SPI2 CS lines HIGH before initializing the bus.
-    let lora_cs = Output::new(peripherals.GPIO9, Level::High);
-    let sd_cs = Output::new(peripherals.GPIO39, Level::High);
-    let lcd_cs = Output::new(peripherals.GPIO12, Level::High);
-    let lcd_dc = Output::new(peripherals.GPIO11, Level::Low);
+    let lora_cs = Output::new(peripherals.GPIO9, Level::High, esp_hal::gpio::OutputConfig::default());
+    let sd_cs = Output::new(peripherals.GPIO39, Level::High, esp_hal::gpio::OutputConfig::default());
+    let lcd_cs = Output::new(peripherals.GPIO12, Level::High, esp_hal::gpio::OutputConfig::default());
+    let lcd_dc = Output::new(peripherals.GPIO11, Level::Low, esp_hal::gpio::OutputConfig::default());
 
     // 5. Initialize AW9364 16-step backlight pulse driver on GPIO42.
     //    Keep the backlight OFF until ST7789 GRAM is cleared and the first boot
@@ -297,6 +238,7 @@ async fn main(spawner: Spawner) {
     let backlight = Rc::new(RefCell::new(Aw9364Backlight::new(Output::new(
         peripherals.GPIO42,
         Level::Low,
+        esp_hal::gpio::OutputConfig::default(),
     ))));
 
     // 6. Initialize GPIO4 Battery ADC (100k/100k 1:2 divider, 11 dB attenuation,
@@ -315,12 +257,14 @@ async fn main(spawner: Spawner) {
     // 7. Initialize DMA-backed SPI2 at 40 MHz behind a shared RefCell bus so
     //    ST7789 (GPIO12), SX1262 (GPIO9), and microSD (GPIO39) can share SPI2.
     let (rx_buffer, rx_descriptors, tx_buffer, tx_descriptors) = dma_buffers!(4096);
-    let dma_rx_buf = DmaRxBuf::new(rx_descriptors, rx_buffer).expect("DMA RX buf init failed");
-    let dma_tx_buf = DmaTxBuf::new(tx_descriptors, tx_buffer).expect("DMA TX buf init failed");
+    let dma_rx_buf = DmaRxBuf::new(aligned_dma(rx_descriptors), aligned_dma(rx_buffer))
+        .expect("DMA RX buf init failed");
+    let dma_tx_buf = DmaTxBuf::new(aligned_dma(tx_descriptors), aligned_dma(tx_buffer))
+        .expect("DMA TX buf init failed");
 
     let spi_bus = Spi::new(
         peripherals.SPI2,
-        SpiConfig::default().with_frequency(40u32.MHz()),
+        SpiConfig::default().with_frequency(Rate::from_mhz(40)),
     )
     .expect("SPI2 init failed")
     .with_sck(peripherals.GPIO40)
@@ -374,12 +318,14 @@ async fn main(spawner: Spawner) {
         Ok(InitOutcome::Formatted) => {
             storage::set_fs_marker(&mut kv);
             println!("Metis Mesh OS: internal storage formatted (first boot)");
+            packs::seed_builtin_packs(&mut flash_fs);
         }
         Ok(InitOutcome::Mounted { needs_marker }) => {
             if needs_marker {
                 storage::set_fs_marker(&mut kv);
             }
             println!("Metis Mesh OS: internal storage mounted");
+            packs::seed_builtin_packs(&mut flash_fs);
         }
         Err(e) => {
             // Nothing was erased. Battery history and backups fall back to the microSD card
@@ -405,6 +351,59 @@ async fn main(spawner: Spawner) {
     }
     let loaded = load.into_settings();
     apply_settings(&ui, &loaded);
+    {
+        let lang_names = packs::list_lang_packs(&mut flash_fs);
+        let theme_names = packs::list_theme_packs(&mut flash_fs);
+        let lang_model: alloc::vec::Vec<SharedString> = lang_names
+            .iter()
+            .map(|n| SharedString::from(n.as_str()))
+            .collect();
+        let theme_model: alloc::vec::Vec<SharedString> = theme_names
+            .iter()
+            .map(|n| SharedString::from(n.as_str()))
+            .collect();
+        ui.set_installed_lang_packs(ModelRc::new(VecModel::from(lang_model)));
+        ui.set_installed_theme_packs(ModelRc::new(VecModel::from(theme_model)));
+        let active_lang = packs::load_lang_pack(&mut flash_fs, &loaded.language);
+        apply_lang_pack(&ui, active_lang.as_ref());
+        let active_theme = packs::load_theme_pack(&mut flash_fs, &loaded.theme_pack);
+        apply_theme_pack(&ui, active_theme.as_ref());
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_cycle_theme_pack(move || {
+            use slint::Model;
+            let Some(ui) = ui_weak.upgrade() else { return; };
+            let cur = ui.get_theme_pack();
+            let model = ui.get_installed_theme_packs();
+            let count = model.row_count();
+            if count == 0 {
+                ui.set_theme_pack(SharedString::from(""));
+                return;
+            }
+            if cur.is_empty() {
+                if let Some(first) = model.row_data(0) {
+                    ui.set_theme_pack(first);
+                }
+                return;
+            }
+            for i in 0..count {
+                if model.row_data(i).as_ref() == Some(&cur) {
+                    if i + 1 < count {
+                        if let Some(next) = model.row_data(i + 1) {
+                            ui.set_theme_pack(next);
+                        }
+                    } else {
+                        ui.set_theme_pack(SharedString::from(""));
+                    }
+                    return;
+                }
+            }
+            ui.set_theme_pack(SharedString::from(""));
+        });
+    }
+    let mut last_language = loaded.language.clone();
+    let mut last_theme_pack = loaded.theme_pack.clone();
     populate_app_shortcuts(&ui, &loaded.pinned_apps);
     set_backlight_mode(loaded.kb_backlight.into());
 
@@ -563,35 +562,29 @@ async fn main(spawner: Spawner) {
         frame_buffer.render_and_flush(renderer);
     });
     let tb_axes = [
-        (Input::new(peripherals.GPIO15.degrade(), Pull::Up), Dir::Down),  // UP line
-        (Input::new(peripherals.GPIO3.degrade(), Pull::Up), Dir::Up),     // DOWN line
-        (Input::new(peripherals.GPIO2.degrade(), Pull::Up), Dir::Right),  // LEFT line
-        (Input::new(peripherals.GPIO1.degrade(), Pull::Up), Dir::Left),   // RIGHT line
+        (Input::new(peripherals.GPIO15.degrade(), esp_hal::gpio::InputConfig::default().with_pull(Pull::Up)), Dir::Down),  // UP line
+        (Input::new(peripherals.GPIO3.degrade(), esp_hal::gpio::InputConfig::default().with_pull(Pull::Up)), Dir::Up),     // DOWN line
+        (Input::new(peripherals.GPIO2.degrade(), esp_hal::gpio::InputConfig::default().with_pull(Pull::Up)), Dir::Right),  // LEFT line
+        (Input::new(peripherals.GPIO1.degrade(), esp_hal::gpio::InputConfig::default().with_pull(Pull::Up)), Dir::Left),   // RIGHT line
     ];
     for (pin, dir) in tb_axes {
-        if spawner.spawn(axis_task(pin, dir)).is_err() {
-            println!("Metis Mesh OS: trackball axis {:?} task spawn failed", dir);
-        }
+        spawn_logged(&spawner, axis_task(pin, dir), "trackball axis");
     }
-    let tb_click = Input::new(peripherals.GPIO0.degrade(), Pull::Up);
-    if spawner.spawn(click_task(tb_click)).is_err() {
-        println!("Metis Mesh OS: trackball click task spawn failed");
-    }
+    let tb_click = Input::new(peripherals.GPIO0.degrade(), esp_hal::gpio::InputConfig::default().with_pull(Pull::Up));
+    spawn_logged(&spawner, click_task(tb_click), "trackball click");
 
     // Shared I2C0 bus (SDA = GPIO18, SCL = GPIO8, 100 kHz) for GT911 touch + T-Deck keyboard.
     // BusCycles(20) (~26 ms on ESP32-S3) gives the keyboard's ESP32-C3 room to clock-stretch.
     let mut i2c_sda = peripherals.GPIO18.degrade();
     let mut i2c_scl = peripherals.GPIO8.degrade();
     prepare_i2c_pins(&mut i2c_sda, &mut i2c_scl, &delay);
-    let mut i2c_cfg = I2cConfig::default();
-    i2c_cfg.frequency = 100u32.kHz();
-    i2c_cfg.timeout = BusTimeout::BusCycles(20);
+    let i2c_cfg = I2cConfig::default()
+        .with_frequency(Rate::from_khz(100))
+        .with_timeout(BusTimeout::BusCycles(20));
     match I2c::new(peripherals.I2C0, i2c_cfg) {
         Ok(i2c) => {
             let i2c = i2c.with_sda(i2c_sda).with_scl(i2c_scl).into_async();
-            if spawner.spawn(touch_task(i2c)).is_err() {
-                println!("Metis Mesh OS: GT911 touch task spawn failed");
-            }
+            spawn_logged(&spawner, touch_task(i2c), "GT911 touch");
         }
         Err(e) => println!("Metis Mesh OS: I2C0 init failed: {:?}", e),
     }
@@ -600,25 +593,27 @@ async fn main(spawner: Spawner) {
     // 16-bit, DMA channel 1 (SPI2 uses channel 0). Chimes and key clicks are queued by
     // `audio::play` and streamed by `audio_task`. A failed init only silences the speaker.
     {
-        let (rx_descriptors, tx_descriptors) = esp_hal::dma_descriptors!(64, 4096);
-        let i2s = I2s::new(
-            peripherals.I2S0,
-            Standard::Philips,
-            DataFormat::Data16Channel16,
-            SAMPLE_RATE_HZ.Hz(),
-            peripherals.DMA_CH1,
-            rx_descriptors,
-            tx_descriptors,
-        )
-        .into_async();
-        let i2s_tx = i2s
-            .i2s_tx
-            .with_bclk(peripherals.GPIO7)
-            .with_ws(peripherals.GPIO5)
-            .with_dout(peripherals.GPIO6)
-            .build();
-        if spawner.spawn(audio::audio_task(i2s_tx)).is_err() {
-            println!("Metis Mesh OS: audio task spawn failed (speaker silent)");
+        let i2s_config = TdmConfig::new_tdm_philips()
+            .with_sample_rate(Rate::from_hz(SAMPLE_RATE_HZ))
+            .with_data_format(DataFormat::Data16Channel16);
+        match I2s::new(peripherals.I2S0, peripherals.DMA_CH1, i2s_config) {
+            Ok(i2s) => {
+                let i2s_tx = i2s
+                    .into_async()
+                    .i2s_tx
+                    .with_bclk(peripherals.GPIO7)
+                    .with_ws(peripherals.GPIO5)
+                    .with_dout(peripherals.GPIO6)
+                    .build();
+                // DMA-visible buffer for the speaker stream (internal RAM, see `dma_buffers!`).
+                let (_rx_buffer, _rx_descriptors, audio_buffer, audio_descriptors) =
+                    esp_hal::dma_buffers!(audio::WRITE_BYTES);
+                match DmaTxBuf::new(aligned_dma(audio_descriptors), aligned_dma(audio_buffer)) {
+                    Ok(dma_buf) => spawn_logged(&spawner, audio::audio_task(i2s_tx, dma_buf), "audio"),
+                    Err(e) => println!("Metis Mesh OS: audio DMA buffer failed ({e:?}), speaker silent"),
+                }
+            }
+            Err(e) => println!("Metis Mesh OS: I2S0 init failed ({e:?}), speaker silent"),
         }
     }
 
@@ -710,7 +705,90 @@ async fn main(spawner: Spawner) {
         });
     }
     // Salt and nonce source for backups and first-boot Ed25519 identity generation.
-    let mut rng = Rng::new(peripherals.RNG);
+    let mut rng = Rng::new();
+
+    // Spawn the 2.4 GHz radio tasks. Both are lazy: no radio is brought up until Wi-Fi or
+    // Bluetooth is enabled, so the idle power draw and heap use stay at zero.
+    spawn_logged(&spawner, wireless::wifi_task(peripherals.WIFI), "Wi-Fi");
+    spawn_logged(&spawner, wireless::ble_task(peripherals.BT), "BLE");
+
+    // Wire Settings > Connections callbacks directly to the non-blocking wireless command queue.
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_wifi_scan(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_wifi_scanning(true);
+            }
+            wireless::send_cmd(wireless::WirelessCmd::WifiScan);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_wifi_connect(move |ssid, pass| {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_wifi_saved_passphrase(pass.clone());
+                ui.set_wifi_status(SharedString::from(format!("Connecting to {ssid}…").as_str()));
+            }
+            wireless::send_cmd(wireless::WirelessCmd::WifiConnect {
+                ssid: alloc::string::String::from(ssid.as_str()),
+                passphrase: alloc::string::String::from(pass.as_str()),
+            });
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_wifi_disconnect(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_wifi_ssid(SharedString::from(""));
+                ui.set_wifi_saved_passphrase(SharedString::from(""));
+                ui.set_wifi_status(SharedString::from("Disconnected"));
+            }
+            wireless::send_cmd(wireless::WirelessCmd::WifiDisconnect);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_bt_scan(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_bt_scanning(true);
+            }
+            wireless::send_cmd(wireless::WirelessCmd::BtScan);
+        });
+    }
+    {
+        // Drops every stored BLE bond; the wireless task persists the empty table through
+        // `BtBondsChanged`, which refreshes the bond count in the UI.
+        ui.on_bt_forget(move || {
+            wireless::send_cmd(wireless::WirelessCmd::ForgetBonds);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_bt_pair(move |name, _pin| {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_bt_status(SharedString::from(format!("Selected: {name}").as_str()));
+                show_toast(
+                    &ui,
+                    "info",
+                    "Bluetooth LE",
+                    &format!("Advertising for {name}"),
+                );
+            }
+        });
+    }
+
+    // Honor persisted Wi-Fi / BLE settings on boot (both default false, so nothing powers up
+    // unless the user explicitly left them enabled).
+    let mut last_wifi_on = loaded.wifi_on;
+    let mut last_bt_on = loaded.bt_on;
+    let mut last_bt_companion = loaded.bt_companion_ble;
+    if last_wifi_on {
+        wireless::send_cmd(wireless::WirelessCmd::SetWifiEnabled {
+            enabled: true,
+            saved_ssid: loaded.wifi_ssid.clone(),
+            saved_passphrase: loaded.wifi_passphrase.clone(),
+        });
+    }
 
     // Persistent Ed25519 node identity in internal flash (`kv` partition, no SD needed).
     let identity = match load_identity(&mut kv) {
@@ -734,6 +812,21 @@ async fn main(spawner: Spawner) {
     };
     ui.set_public_key(SharedString::from(identity.public_key_short_hex().as_str()));
 
+    // Bluetooth bring-up order matters: PIN and saved bonds are queued before the BLE session
+    // starts, so the first session already has the right passkey and bond table.
+    let mut last_bt_pin = parse_bt_pin(&loaded.bt_pin);
+    wireless::send_cmd(wireless::WirelessCmd::SetBtPin { pin: last_bt_pin });
+    let saved_bonds = storage::load_ble_bonds(&mut kv);
+    ui.set_bt_bond_count(bond_count(&saved_bonds));
+    wireless::send_cmd(wireless::WirelessCmd::LoadBonds { blob: saved_bonds });
+    if last_bt_on {
+        wireless::send_cmd(wireless::WirelessCmd::SetBtEnabled {
+            enabled: true,
+            companion_ble: last_bt_companion,
+            device_name: loaded.node_name.clone(),
+        });
+    }
+
     // SX1262 LoRa radio on shared SPI2 (CS=GPIO9, BUSY=GPIO13, RST=GPIO17, DIO1=GPIO45,
     // 1.8 V TCXO on DIO3, US/Canada MeshCore default 910.525 MHz BW 62.5 kHz SF7 CR5).
     ui.set_boot_status(SharedString::from("Starting LoRa radio..."));
@@ -741,15 +834,23 @@ async fn main(spawner: Spawner) {
     window.draw_if_needed(|renderer| {
         frame_buffer.render_and_flush(renderer);
     });
-    let lora_busy = Input::new(peripherals.GPIO13, Pull::None);
-    let lora_rst = Output::new(peripherals.GPIO17, Level::High);
-    let lora_dio1 = Input::new(peripherals.GPIO45, Pull::Down);
+    let lora_busy = Input::new(peripherals.GPIO13, esp_hal::gpio::InputConfig::default().with_pull(Pull::None));
+    let lora_rst = Output::new(peripherals.GPIO17, Level::High, esp_hal::gpio::OutputConfig::default());
+    let lora_dio1 = Input::new(peripherals.GPIO45, esp_hal::gpio::InputConfig::default().with_pull(Pull::Down));
     let mut active_radio_cfg = RadioConfig::from_settings(
         &loaded.freq_mhz,
         &loaded.bw_khz,
         &loaded.sf_val,
         &loaded.cr_val,
         &loaded.tx_dbm_str,
+    );
+    // Node info for the MeshCore app (identity, radio, battery not yet sampled, channels).
+    send_companion_snapshot(
+        ui.get_node_name().as_str(),
+        &identity,
+        &active_radio_cfg,
+        0,
+        companion_channels(&ChannelSecret::public(), &[]),
     );
     let mut radio = match Sx1262Radio::new(
         &shared_spi,
@@ -1502,7 +1603,7 @@ async fn main(spawner: Spawner) {
             .with_tx(peripherals.GPIO43)
             .with_rx(peripherals.GPIO44)
             .into_async();
-        let _ = spawner.spawn(gps::gps_task(gnss_uart));
+        spawn_logged(&spawner, gps::gps_task(gnss_uart), "GNSS");
         println!("Metis Mesh OS: GNSS UART1 started (GPIO43/44 @ 38400 baud, 9600 fallback)");
     }
 
@@ -1774,6 +1875,21 @@ async fn main(spawner: Spawner) {
                     (bat_mv % 1000) / 10
                 )));
                 publish_calibration(&ui, bat_mv, charging, last_charge_edge.elapsed().as_secs());
+                let companion_chs = {
+                    let extra = extra_channels.borrow();
+                    let rows: alloc::vec::Vec<(&str, [u8; 16])> = extra
+                        .iter()
+                        .map(|c| (c.name.as_str(), c.secret.0))
+                        .collect();
+                    companion_channels(&public_secret, &rows)
+                };
+                send_companion_snapshot(
+                    &ui.get_node_name().as_str(),
+                    &identity,
+                    &active_radio_cfg,
+                    bat_mv,
+                    companion_chs,
+                );
             }
         }
 
@@ -1812,7 +1928,6 @@ async fn main(spawner: Spawner) {
 
         // microSD heartbeat: mounts a newly inserted card, drops a removed one.
         if last_sd_poll.elapsed() >= Duration::from_secs(3) {
-            last_sd_poll = Instant::now();
             if let Some(service) = sd.as_mut() {
                 // Live `save_to_sd` toggle: when archiving turns on with a card already mounted,
                 // catch the archives up now instead of waiting for the next mount.
@@ -1875,12 +1990,11 @@ async fn main(spawner: Spawner) {
                             Some(raw) => match metis_mesh_core::emoji_pack::EmojiPack::from_bytes(raw) {
                                 Ok(pack) => {
                                     let raw_bytes = pack.as_bytes();
-                                    let raw_len = raw_bytes.len() as u32;
-                                    let raw_crc = metis_mesh_core::crc::crc32(raw_bytes);
-                                    let already_cached = peek_emoji_pack_flash(&mut kv)
-                                        .map(|info| info.len == raw_len && info.crc32 == raw_crc)
-                                        .unwrap_or(false);
-                                    if !already_cached {
+                                    // Internal storage is the source of truth: the SD copy only
+                                    // seeds an empty flash cache. A different SD pack never
+                                    // replaces the one already in /flash.
+                                    let flash_has_cache = peek_emoji_pack_flash(&mut kv).is_some();
+                                    if !flash_has_cache {
                                         match save_emoji_pack_flash(&mut kv, raw_bytes) {
                                             Ok(info) => {
                                                 println!(
@@ -1895,7 +2009,7 @@ async fn main(spawner: Spawner) {
                                             ),
                                         }
                                     }
-                                    if !emoji_registry.borrow().has_pack() || !already_cached {
+                                    if !emoji_registry.borrow().has_pack() {
                                         println!(
                                             "Metis Mesh OS: loaded emoji.pack from SD ({} glyphs, {}px, {} KB in PSRAM)",
                                             pack.glyph_count(),
@@ -1917,6 +2031,37 @@ async fn main(spawner: Spawner) {
                                 }
                             }
                         }
+
+                        // Auto-cache any valid language (.lpk) and theme (.the/.theme) packs from
+                        // microSD (/LANG/ and /THEMES/) into internal /flash/ so they persist even
+                        // when the SD card is removed.
+                        let (lang_imp, theme_imp) = if let Some(sd_ref) = sd.as_mut() {
+                            packs::import_from_sd(sd_ref, &mut flash_fs)
+                        } else {
+                            (0, 0)
+                        };
+                        if lang_imp > 0 || theme_imp > 0 {
+                            publish_flash_usage(&ui, &mut flash_fs);
+                            let lang_names = packs::list_lang_packs(&mut flash_fs);
+                            let theme_names = packs::list_theme_packs(&mut flash_fs);
+                            ui.set_installed_lang_packs(ModelRc::new(VecModel::from(
+                                lang_names
+                                    .iter()
+                                    .map(|n| SharedString::from(n.as_str()))
+                                    .collect::<alloc::vec::Vec<_>>(),
+                            )));
+                            ui.set_installed_theme_packs(ModelRc::new(VecModel::from(
+                                theme_names
+                                    .iter()
+                                    .map(|n| SharedString::from(n.as_str()))
+                                    .collect::<alloc::vec::Vec<_>>(),
+                            )));
+                            let active_lang = packs::load_lang_pack(&mut flash_fs, &last_language);
+                            apply_lang_pack(&ui, active_lang.as_ref());
+                            let active_theme =
+                                packs::load_theme_pack(&mut flash_fs, &last_theme_pack);
+                            apply_theme_pack(&ui, active_theme.as_ref());
+                        }
                     }
                     sd::SdEvent::Unreadable => {
                         // A card is present but has no FAT volume. The Files app offers to format it.
@@ -1936,6 +2081,8 @@ async fn main(spawner: Spawner) {
                     sd::SdEvent::NoChange => {}
                 }
             }
+            // Stamp AFTER poll() finishes so slow SD ops can never trigger back-to-back polls.
+            last_sd_poll = Instant::now();
         }
 
         // Persist user-joined channels to internal flash (`kv` partition) on add/remove.
@@ -2058,6 +2205,122 @@ async fn main(spawner: Spawner) {
                     }
                 }
                 ui.set_sd_entries(ModelRc::new(VecModel::from(ui_entries)));
+            }
+        }
+
+        // Wi-Fi & Bluetooth LE: react immediately to live toggles from Quick Settings or
+        // Settings > Connections, and drain async scan/connect events from `wireless_task`.
+        let cur_wifi_on = ui.get_wifi_on();
+        if cur_wifi_on != last_wifi_on {
+            last_wifi_on = cur_wifi_on;
+            if cur_wifi_on {
+                ui.set_wifi_status(SharedString::from("Starting Wi-Fi…"));
+            } else {
+                ui.set_wifi_scanning(false);
+                ui.set_wifi_status(SharedString::from(""));
+            }
+            wireless::send_cmd(wireless::WirelessCmd::SetWifiEnabled {
+                enabled: cur_wifi_on,
+                saved_ssid: alloc::string::String::from(ui.get_wifi_ssid().as_str()),
+                saved_passphrase: alloc::string::String::from(
+                    ui.get_wifi_saved_passphrase().as_str(),
+                ),
+            });
+        }
+        let cur_language = ui.get_language();
+        if cur_language.as_str() != last_language.as_str() {
+            last_language = alloc::string::String::from(cur_language.as_str());
+            let pack = packs::load_lang_pack(&mut flash_fs, &last_language);
+            apply_lang_pack(&ui, pack.as_ref());
+        }
+        let cur_theme_pack = ui.get_theme_pack();
+        if cur_theme_pack.as_str() != last_theme_pack.as_str() {
+            last_theme_pack = alloc::string::String::from(cur_theme_pack.as_str());
+            let pack = packs::load_theme_pack(&mut flash_fs, &last_theme_pack);
+            apply_theme_pack(&ui, pack.as_ref());
+        }
+        let cur_bt_pin = parse_bt_pin(ui.get_bt_pin().as_str());
+        if cur_bt_pin != last_bt_pin {
+            last_bt_pin = cur_bt_pin;
+            wireless::send_cmd(wireless::WirelessCmd::SetBtPin { pin: cur_bt_pin });
+        }
+        let cur_bt_on = ui.get_bt_on();
+        let cur_bt_companion = ui.get_bt_companion_ble();
+        if cur_bt_on != last_bt_on || (cur_bt_on && cur_bt_companion != last_bt_companion) {
+            last_bt_on = cur_bt_on;
+            last_bt_companion = cur_bt_companion;
+            if cur_bt_on {
+                ui.set_bt_status(SharedString::from("Starting BLE…"));
+            } else {
+                ui.set_bt_scanning(false);
+                ui.set_bt_status(SharedString::from(""));
+            }
+            wireless::send_cmd(wireless::WirelessCmd::SetBtEnabled {
+                enabled: cur_bt_on,
+                companion_ble: cur_bt_companion,
+                device_name: alloc::string::String::from(ui.get_node_name().as_str()),
+            });
+        }
+        while let Ok(ev) = wireless::WIRELESS_EVENTS.try_receive() {
+            if let wireless::WirelessEvent::BtBondsChanged(blob) = &ev {
+                match storage::save_ble_bonds(&mut kv, blob) {
+                    Ok(()) => println!("Metis Mesh OS: BLE bonds saved ({} bytes)", blob.len()),
+                    Err(e) => println!("Metis Mesh OS: BLE bond save failed ({e:?})"),
+                }
+            }
+            match ev {
+                wireless::WirelessEvent::WifiState {
+                    connected,
+                    ssid,
+                    status,
+                } => {
+                    ui.set_wifi_status(SharedString::from(status.as_str()));
+                    if connected && !ssid.is_empty() {
+                        ui.set_wifi_ssid(SharedString::from(ssid.as_str()));
+                        show_toast(&ui, "success", "Wi-Fi Connected", &ssid);
+                    }
+                }
+                wireless::WirelessEvent::WifiScanResults(aps) => {
+                    ui.set_wifi_scanning(false);
+                    let rows: alloc::vec::Vec<WifiNetworkItem> = aps
+                        .into_iter()
+                        .map(|ap| WifiNetworkItem {
+                            ssid: SharedString::from(ap.ssid.as_str()),
+                            rssi: SharedString::from(format!("{} dBm", ap.rssi).as_str()),
+                            secured: ap.secured,
+                        })
+                        .collect();
+                    ui.set_wifi_networks(ModelRc::new(VecModel::from(rows)));
+                }
+                wireless::WirelessEvent::WifiError(msg) => {
+                    ui.set_wifi_scanning(false);
+                    show_toast(&ui, "error", "Wi-Fi", &msg);
+                }
+                wireless::WirelessEvent::BtState { status, connected } => {
+                    ui.set_bt_status(SharedString::from(status.as_str()));
+                    ui.set_bt_connected(connected);
+                }
+                wireless::WirelessEvent::BtScanResults(devs) => {
+                    ui.set_bt_scanning(false);
+                    let rows: alloc::vec::Vec<BleDeviceItem> = devs
+                        .into_iter()
+                        .map(|d| BleDeviceItem {
+                            name: SharedString::from(d.name.as_str()),
+                            addr: SharedString::from(d.addr.as_str()),
+                            rssi: SharedString::from(format!("{} dBm", d.rssi).as_str()),
+                            companion: d.companion,
+                        })
+                        .collect();
+                    ui.set_bt_devices(ModelRc::new(VecModel::from(rows)));
+                }
+                wireless::WirelessEvent::BtError(msg) => {
+                    ui.set_bt_scanning(false);
+                    show_toast(&ui, "error", "Bluetooth LE", &msg);
+                }
+                // Persisted above, before the match; here only the UI count is refreshed.
+                wireless::WirelessEvent::BtBondsChanged(blob) => {
+                    ui.set_bt_bond_count(bond_count(&blob));
+                }
             }
         }
 
@@ -3342,13 +3605,10 @@ async fn main(spawner: Spawner) {
     }
 }
 
-/// Restarts the device. `esp_hal::reset::software_reset` returns `()` in esp-hal 0.23, so the
+/// Restarts the device. `esp_hal::system::software_reset` returns `()` in esp-hal 0.23, so the
 /// spin loop makes the diverging type explicit for the callers.
 fn restart() -> ! {
-    esp_hal::reset::software_reset();
-    loop {
-        core::hint::spin_loop();
-    }
+    esp_hal::system::software_reset()
 }
 
 fn populate_app_shortcuts(ui: &MetisMeshWindow, pinned_ids: &[alloc::string::String]) {
@@ -3596,11 +3856,11 @@ fn record_peer_clock_vote(
 
 const RTC_CLOCK_MAGIC: u32 = 0x4D54_434B; // "MTCK"
 
-#[esp_hal::ram(rtc_fast)]
+#[esp_hal::ram(unstable(rtc_fast))]
 static mut RTC_CLOCK_STATE: (u32, u32, u64) = (0, 0, 0);
 
 fn rtc_save_wall_clock(rtc: &esp_hal::rtc_cntl::Rtc<'_>, unix_secs: u32) {
-    let now_us = rtc.time_since_boot().to_micros();
+    let now_us = rtc.time_since_power_up().as_micros();
     unsafe {
         RTC_CLOCK_STATE = (RTC_CLOCK_MAGIC, unix_secs, now_us);
     }
@@ -3611,7 +3871,7 @@ fn rtc_load_wall_clock(rtc: &esp_hal::rtc_cntl::Rtc<'_>) -> Option<u32> {
     if magic != RTC_CLOCK_MAGIC || base_unix < 1_700_000_000 {
         return None;
     }
-    let now_us = rtc.time_since_boot().to_micros();
+    let now_us = rtc.time_since_power_up().as_micros();
     let elapsed_s = now_us.saturating_sub(base_us) / 1_000_000;
     base_unix.checked_add(elapsed_s as u32)
 }
@@ -3622,6 +3882,101 @@ const CAL_SETTLE_SECS: u64 = metis_mesh_core::battery::CAL_SETTLE_SECS;
 /// Reads the user's saved "100% full" calibration (mV) from the UI. `0` = uncalibrated.
 fn battery_full_mv(ui: &MetisMeshWindow) -> u32 {
     ui.get_battery_full_mv().max(0) as u32
+}
+
+/// Wraps a `'static` DMA descriptor or buffer slice for esp-hal's DMA buffer constructors.
+/// The macro-allocated statics are already aligned, so this only validates the placement.
+fn aligned_dma<T: ?Sized>(buf: &'static mut T) -> esp_hal::dma::aligned::DmaAlignedMut<'static, T> {
+    esp_hal::dma::aligned::DmaAlignedMut::new(buf).expect("DMA buffer misaligned or outside DMA memory")
+}
+
+/// Spawns an Embassy task, logging instead of panicking when its task pool is exhausted.
+fn spawn_logged<S>(
+    spawner: &Spawner,
+    token: Result<embassy_executor::SpawnToken<S>, embassy_executor::SpawnError>,
+    name: &str,
+) {
+    match token {
+        Ok(token) => spawner.spawn(token),
+        Err(e) => println!("Metis Mesh OS: {name} task spawn failed ({e:?})"),
+    }
+}
+
+/// Highest TX power the SX1262 front end is rated for, reported to the companion app.
+const MAX_TX_DBM: u8 = 22;
+
+/// Number of bonded phones in an encoded bond table. A malformed table counts as zero, so the
+/// UI never shows a stale count when the stored blob cannot be decoded.
+fn bond_count(blob: &[u8]) -> i32 {
+    match bonds::decode_stored(blob) {
+        Ok(records) => i32::try_from(records.len()).unwrap_or(i32::MAX),
+        Err(e) => {
+            println!("Metis Mesh OS: bond table unreadable ({e:?}), showing 0");
+            0
+        }
+    }
+}
+
+/// Parses the Settings Bluetooth PIN (exactly six digits). Anything else falls back to the
+/// default so the pairing passkey is always a valid 6-digit number.
+fn parse_bt_pin(raw: &str) -> u32 {
+    let trimmed = raw.trim();
+    if trimmed.len() == 6 && trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        trimmed.parse().unwrap_or(wireless::DEFAULT_BT_PIN)
+    } else {
+        wireless::DEFAULT_BT_PIN
+    }
+}
+
+/// Builds the channel list the companion app sees: slot 0 is Public, followed by saved channels.
+fn companion_channels(
+    public: &ChannelSecret,
+    extra: &[(&str, [u8; 16])],
+) -> alloc::vec::Vec<ChannelSlot> {
+    let mut out = alloc::vec::Vec::with_capacity(extra.len() + 1);
+    out.push(ChannelSlot {
+        name: alloc::string::String::from("Public"),
+        secret: public.0,
+    });
+    for (name, secret) in extra {
+        out.push(ChannelSlot {
+            name: alloc::string::String::from(*name),
+            secret: *secret,
+        });
+    }
+    out
+}
+
+/// Pushes the node state the MeshCore companion app reads (identity, radio, battery, channels).
+/// Latitude/longitude stay zero until position sharing is wired, so the app never sees a fake
+/// location; storage totals are reported as zero (unknown) for now.
+fn send_companion_snapshot(
+    node_name: &str,
+    identity: &NodeIdentity,
+    radio: &RadioConfig,
+    battery_mv: u32,
+    channels: alloc::vec::Vec<ChannelSlot>,
+) {
+    wireless::send_cmd(wireless::WirelessCmd::SetCompanionInfo(alloc::boxed::Box::new(
+        CompanionSnapshot {
+            node_name: alloc::string::String::from(node_name),
+            public_key: identity.public_key_bytes(),
+            latitude_e6: 0,
+            longitude_e6: 0,
+            tx_power_dbm: radio.tx_dbm.clamp(0, 127) as u8,
+            max_tx_power_dbm: MAX_TX_DBM,
+            // Wire units: frequency in kHz * 1000 / bandwidth in Hz (see companion.rs docs).
+            radio_frequency_khz: radio.freq_hz / 1000,
+            radio_bandwidth_khz: radio.bw_hz,
+            radio_spreading_factor: radio.sf,
+            radio_coding_rate: radio.cr,
+            battery_mv: u16::try_from(battery_mv).unwrap_or(u16::MAX),
+            storage_used_kb: 0,
+            storage_total_kb: 0,
+            max_contacts: 0,
+            channels,
+        },
+    )));
 }
 
 /// Publishes the resting voltage and calibration readiness to the Settings card.
@@ -3651,11 +4006,11 @@ fn publish_calibration(ui: &MetisMeshWindow, raw_mv: u32, charging: bool, settle
 }
 
 fn read_battery_adc_mv(
-    adc: &mut Adc<'_, esp_hal::peripherals::ADC1>,
+    adc: &mut Adc<'static, esp_hal::peripherals::ADC1<'static>, esp_hal::Blocking>,
     pin: &mut esp_hal::analog::adc::AdcPin<
-        esp_hal::gpio::GpioPin<4>,
-        esp_hal::peripherals::ADC1,
-        AdcCalCurve<esp_hal::peripherals::ADC1>,
+        esp_hal::peripherals::GPIO4<'static>,
+        esp_hal::peripherals::ADC1<'static>,
+        AdcCalCurve<esp_hal::peripherals::ADC1<'static>>,
     >,
 ) -> Option<u32> {
     // 8-sample trimmed mean (drop min and max) to reject SPI/LoRa switching spikes.

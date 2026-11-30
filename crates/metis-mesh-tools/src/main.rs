@@ -24,6 +24,7 @@ USAGE:
   sign-firmware sign   --secret <FILE> --image <BIN> --out <SIG> [--force]
   sign-firmware verify --public <HEX-OR-FILE> --image <BIN> --sig <SIG>
   sign-firmware pack-blob --in <FILE> --out <BLOB>
+  sign-firmware build-packs --out <DIR>
 
 The secret key file is created with mode 0600 and must stay outside the repository.
 Do not commit firmware .bin files or secret keys.
@@ -55,6 +56,7 @@ fn run(argv: &[String]) -> Result<(), String> {
         "sign" => sign(&Args::parse(rest)?),
         "verify" => verify(&Args::parse(rest)?),
         "pack-blob" => pack_blob(&Args::parse(rest)?),
+        "build-packs" => build_packs(&Args::parse(rest)?),
         other => Err(format!("unknown command `{other}`\n\n{USAGE}")),
     }
 }
@@ -424,6 +426,267 @@ fn hex_nibble(c: u8) -> Result<u8, String> {
         b'A'..=b'F' => Ok(c - b'A' + 10),
         _ => Err(format!("invalid hex character `{}`", c as char)),
     }
+}
+
+/// Generates the official starter Language Packs (`LANG/ES.LPK`, `DE.LPK`, `FR.LPK`) and
+/// Theme Packs (`THEMES/SOLAR.THE`, `NORDIC.THE`, `EMERALD.THE`) into `--out <DIR>`.
+/// Filenames use 8.3-clean names so they copy cleanly onto FAT32 microSD cards as well as LittleFS.
+fn build_packs(args: &Args) -> Result<(), String> {
+    use metis_mesh_core::lang_pack::{self, LangEntry, LangPack};
+    use metis_mesh_core::theme_pack::{self, ThemePack};
+
+    let out_dir = PathBuf::from(args.require("out")?);
+    let lang_dir = out_dir.join("LANG");
+    let theme_dir = out_dir.join("THEMES");
+    fs::create_dir_all(&lang_dir).map_err(|e| format!("create {}: {e}", lang_dir.display()))?;
+    fs::create_dir_all(&theme_dir).map_err(|e| format!("create {}: {e}", theme_dir.display()))?;
+
+    let mk_lang = |code: &str, name: &str, pairs: &[(&str, &str)]| LangPack {
+        code: code.to_string(),
+        name: name.to_string(),
+        entries: pairs
+            .iter()
+            .map(|(k, v)| LangEntry {
+                key: (*k).to_string(),
+                value: (*v).to_string(),
+            })
+            .collect(),
+    };
+
+    let lang_packs = [
+        (
+            "ES.LPK",
+            mk_lang(
+                "es",
+                "Español",
+                &[
+                    ("settings", "Ajustes"),
+                    ("chats", "Mensajes"),
+                    ("channels", "Canales"),
+                    ("dms", "Directos"),
+                    ("mentions", "Menciones"),
+                    ("contacts", "Contactos"),
+                    ("map", "Mapa"),
+                    ("sec-display-lock", "PANTALLA, BLOQUEO Y EQUIPO"),
+                    ("profile-general", "Perfil e ID"),
+                    ("sub-profile", "Nombre, Clave, QR"),
+                    ("radio-mesh", "Radio y Malla"),
+                    ("sub-radio", "LoRa, Rutas, Señal"),
+                    ("contact-mgmt", "Contactos"),
+                    ("sub-contacts", "Bloqueados, Favs, Hist."),
+                    ("connections", "Conexiones"),
+                    ("display-theme", "Pantalla y Tema"),
+                    ("sub-display", "Brillo, Tiempo, Tema"),
+                    ("lock-screen", "Bloqueo"),
+                    ("sub-lock", "PIN, Mantener 3s"),
+                    ("sound-keyboard", "Sonido y Teclas"),
+                    ("sub-sound", "Alertas, Luz Teclado"),
+                    ("clock-time-lang", "Reloj e Idioma"),
+                    ("sub-clock", "12h/24h, Zona, Idioma"),
+                    ("system", "Sistema"),
+                    ("sub-system", "Historial, SD, Copias, Reset"),
+                    ("battery-device", "Batería y Equipo"),
+                    ("sub-battery", "Ahorro, SD, Firmware ESP32-S3"),
+                    ("clock-format", "Formato de Hora"),
+                    ("gnss-sync", "Sinc. GNSS"),
+                    ("gnss-sync-sub", "Auto-sinc. por GPS"),
+                    ("wifi-ntp-sub", "Sinc. Wi-Fi guardado"),
+                    ("sync-now", "Sincronizar"),
+                    ("search-label", "Buscar"),
+                    ("set-label", "Ajustar"),
+                    ("auto-clock-sub", "Usando reloj automático"),
+                    ("timezone", "Zona Horaria"),
+                    ("manual-time", "Hora Manual"),
+                    ("sync-wifi-time", "Sincronizar Hora Wi-Fi"),
+                    ("language-label", "Idioma"),
+                    ("select-language", "Seleccionar Idioma"),
+                    ("quick-settings", "Ajustes Rápidos"),
+                    ("type-message", "Escribir mensaje…"),
+                    ("filter-all", "Todos"),
+                    ("block-label", "Bloquear"),
+                    ("delete-label", "Eliminar"),
+                    ("unlock-hint", "Desliza arriba o mantén 3s"),
+                ],
+            ),
+        ),
+        (
+            "DE.LPK",
+            mk_lang(
+                "de",
+                "Deutsch",
+                &[
+                    ("settings", "Einstellungen"),
+                    ("chats", "Nachrichten"),
+                    ("channels", "Kanäle"),
+                    ("dms", "Direkt"),
+                    ("mentions", "Erwähnungen"),
+                    ("contacts", "Kontakte"),
+                    ("map", "Karte"),
+                    ("sec-display-lock", "ANZEIGE, SPERRE & GERÄT"),
+                    ("profile-general", "Profil & ID"),
+                    ("sub-profile", "Name, Schlüssel, QR"),
+                    ("radio-mesh", "Funk & Mesh"),
+                    ("sub-radio", "LoRa, Routing, Signal"),
+                    ("contact-mgmt", "Kontakte"),
+                    ("sub-contacts", "Blockiert, Favs, Verlauf"),
+                    ("connections", "Verbindungen"),
+                    ("display-theme", "Anzeige & Design"),
+                    ("sub-display", "Helligkeit, Zeit, Design"),
+                    ("lock-screen", "Sperrbildschirm"),
+                    ("sub-lock", "PIN, 3s Halten"),
+                    ("sound-keyboard", "Ton & Tasten"),
+                    ("sub-sound", "Töne, Tastaturlicht"),
+                    ("clock-time-lang", "Uhr & Sprache"),
+                    ("sub-clock", "12h/24h, Zone, Sprache"),
+                    ("system", "System"),
+                    ("sub-system", "Verlauf, SD, Backup, Reset"),
+                    ("battery-device", "Akku & Gerät"),
+                    ("sub-battery", "Sparmodus, SD, ESP32-S3 Firmware"),
+                    ("clock-format", "Zeitformat"),
+                    ("gnss-sync", "GNSS-Sync"),
+                    ("gnss-sync-sub", "Auto-Sync über GPS"),
+                    ("wifi-ntp-sub", "Sync über WLAN"),
+                    ("sync-now", "Jetzt sync."),
+                    ("search-label", "Suchen"),
+                    ("set-label", "Setzen"),
+                    ("auto-clock-sub", "Automatische Uhr aktiv"),
+                    ("timezone", "Zeitzone"),
+                    ("manual-time", "Manuelle Zeit"),
+                    ("sync-wifi-time", "Zeit über WLAN sync."),
+                    ("language-label", "Sprache"),
+                    ("select-language", "Sprache Wählen"),
+                    ("quick-settings", "Schnelleinstellungen"),
+                    ("type-message", "Nachricht schreiben…"),
+                    ("filter-all", "Alle"),
+                    ("block-label", "Blockieren"),
+                    ("delete-label", "Löschen"),
+                    ("unlock-hint", "Hochwischen oder 3s halten"),
+                ],
+            ),
+        ),
+        (
+            "FR.LPK",
+            mk_lang(
+                "fr",
+                "Français",
+                &[
+                    ("settings", "Paramètres"),
+                    ("chats", "Messages"),
+                    ("channels", "Canaux"),
+                    ("dms", "Directs"),
+                    ("mentions", "Mentions"),
+                    ("contacts", "Contacts"),
+                    ("map", "Carte"),
+                    ("sec-display-lock", "AFFICHAGE, VERROUILLAGE"),
+                    ("profile-general", "Profil & ID"),
+                    ("sub-profile", "Nom, Clé, QR"),
+                    ("radio-mesh", "Radio & Mesh"),
+                    ("sub-radio", "LoRa, Routage, Signal"),
+                    ("contact-mgmt", "Contacts"),
+                    ("sub-contacts", "Bloqués, Favs, Hist."),
+                    ("connections", "Connexions"),
+                    ("display-theme", "Affichage & Thème"),
+                    ("sub-display", "Luminosité, Thème"),
+                    ("lock-screen", "Verrouillage"),
+                    ("sub-lock", "PIN, Maintien 3s"),
+                    ("sound-keyboard", "Son & Clavier"),
+                    ("sub-sound", "Alertes, Rétroéclairage"),
+                    ("clock-time-lang", "Horloge & Langue"),
+                    ("sub-clock", "12h/24h, Fuseau, Langue"),
+                    ("system", "Système"),
+                    ("sub-system", "Historique, SD, Sauvegarde"),
+                    ("battery-device", "Batterie & Appareil"),
+                    ("sub-battery", "Éco, SD, Firmware ESP32-S3"),
+                    ("clock-format", "Format de l'Heure"),
+                    ("gnss-sync", "Synchro GNSS"),
+                    ("gnss-sync-sub", "Auto-synchro GPS"),
+                    ("wifi-ntp-sub", "Synchro Wi-Fi enregistré"),
+                    ("sync-now", "Synchroniser"),
+                    ("search-label", "Chercher"),
+                    ("set-label", "Régler"),
+                    ("auto-clock-sub", "Horloge automatique active"),
+                    ("timezone", "Fuseau Horaire"),
+                    ("manual-time", "Heure Manuelle"),
+                    ("sync-wifi-time", "Synchro Heure Wi-Fi"),
+                    ("language-label", "Langue"),
+                    ("select-language", "Choisir la Langue"),
+                    ("quick-settings", "Réglages Rapides"),
+                    ("type-message", "Écrire un message…"),
+                    ("filter-all", "Tous"),
+                    ("block-label", "Bloquer"),
+                    ("delete-label", "Supprimer"),
+                    ("unlock-hint", "Glisser ou maintenir 3s"),
+                ],
+            ),
+        ),
+    ];
+
+    for (file, pack) in &lang_packs {
+        let raw = lang_pack::encode(pack);
+        let p = lang_dir.join(file);
+        fs::write(&p, &raw).map_err(|e| format!("write {}: {e}", p.display()))?;
+        println!("wrote {} ({} bytes)", p.display(), raw.len());
+    }
+
+    let theme_packs = [
+        (
+            "SOLAR.THE",
+            ThemePack {
+                name: "Solar Amber".into(),
+                author: "Metis".into(),
+                light_mode: Some(false),
+                card_gradient: Some(true),
+                bg_mode: Some("Gradient".into()),
+                bg_grad_start: Some(0xFF2B1B0E),
+                bg_grad_end: Some(0xFF0C0804),
+                card_tint: Some(0xCC24160A),
+                accent: Some(0xFFF59E0B),
+                accent_soft: Some(0x33D97706),
+                ..ThemePack::default()
+            },
+        ),
+        (
+            "NORDIC.THE",
+            ThemePack {
+                name: "Nordic Frost".into(),
+                author: "Metis".into(),
+                light_mode: Some(false),
+                card_gradient: Some(true),
+                bg_mode: Some("Gradient".into()),
+                bg_grad_start: Some(0xFF2E3440),
+                bg_grad_end: Some(0xFF1B2028),
+                card_tint: Some(0xCC3B4252),
+                accent: Some(0xFF88C0D0),
+                accent_soft: Some(0x335E81AC),
+                ..ThemePack::default()
+            },
+        ),
+        (
+            "EMERALD.THE",
+            ThemePack {
+                name: "Emerald Night".into(),
+                author: "Metis".into(),
+                light_mode: Some(false),
+                card_gradient: Some(true),
+                bg_mode: Some("Gradient".into()),
+                bg_grad_start: Some(0xFF0B2E22),
+                bg_grad_end: Some(0xFF04120D),
+                card_tint: Some(0xCC0D281E),
+                accent: Some(0xFF22C55E),
+                accent_soft: Some(0x3316A34A),
+                ..ThemePack::default()
+            },
+        ),
+    ];
+
+    for (file, pack) in &theme_packs {
+        let raw = theme_pack::encode(pack);
+        let p = theme_dir.join(file);
+        fs::write(&p, &raw).map_err(|e| format!("write {}: {e}", p.display()))?;
+        println!("wrote {} ({} bytes)", p.display(), raw.len());
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]

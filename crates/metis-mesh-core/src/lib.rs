@@ -6,6 +6,9 @@ pub mod audio;
 pub mod avatar;
 pub mod backup;
 pub mod battery;
+pub mod ble;
+pub mod bonds;
+pub mod companion;
 pub mod crc;
 pub mod emoji;
 pub mod emoji_pack;
@@ -15,6 +18,7 @@ pub mod flash_kv;
 pub mod flash_log;
 pub mod gps;
 pub mod identity;
+pub mod lang_pack;
 #[cfg(feature = "littlefs")]
 pub mod lfs_volume;
 pub mod meshcore;
@@ -24,6 +28,7 @@ pub mod parser;
 pub mod records;
 pub mod settings;
 pub mod store;
+pub mod theme_pack;
 
 #[cfg(feature = "demo")]
 pub mod demo;

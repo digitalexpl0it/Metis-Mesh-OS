@@ -134,3 +134,16 @@ export struct SatDot {
     used: bool,
     snr: int,
 }
+
+export struct WifiNetworkItem {
+    ssid: string,
+    rssi: string,
+    secured: bool,
+}
+
+export struct BleDeviceItem {
+    name: string,
+    addr: string,
+    rssi: string,
+    companion: bool,
+}

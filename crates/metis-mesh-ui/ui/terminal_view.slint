@@ -1,4 +1,5 @@
 import { Theme } from "theme.slint";
+import { MarqueeText } from "components.slint";
 
 export component TerminalView inherits Rectangle {
     in property <[string]> lines;
@@ -55,13 +56,12 @@ export component TerminalView inherits Rectangle {
                     padding-left: 7px;
                     padding-right: 7px;
                     alignment: space-between;
-                    Text {
+                    MarqueeText {
+                        horizontal-stretch: 1;
                         text: ">_ " + root.target-name;
-                        color: root.target-name == "Local (Self)" ? Theme.accent : Theme.mention-gold;
+                        text-color: root.target-name == "Local (Self)" ? Theme.accent : Theme.mention-gold;
                         font-size: 11.5px * Theme.font-scale;
                         font-weight: 700;
-                        vertical-alignment: center;
-                        overflow: elide;
                     }
                     Text {
                         text: "▼";

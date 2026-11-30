@@ -29,6 +29,10 @@ const MAX_ACCENT: usize = 24;
 const MAX_HISTORY: usize = 16;
 const MAX_PINNED_CSV: usize = 96;
 const MAX_SHORT_LABEL: usize = 24;
+const MAX_WIFI_SSID: usize = 32;
+const MAX_WIFI_PASSPHRASE: usize = 64;
+const MAX_BT_PIN: usize = 6;
+const MAX_THEME_PACK: usize = 48;
 
 /// Brightness steps accepted by the AW9364 driver (`1..=16`).
 pub const BRIGHTNESS_MIN: u8 = 1;
@@ -105,6 +109,16 @@ pub struct Settings {
     pub bg_grad_end_argb: u32,
     /// Custom theme card tint color (0xAARRGGBB).
     pub card_tint_argb: u32,
+    /// Saved Wi-Fi SSID (empty when none configured).
+    pub wifi_ssid: String,
+    /// Saved WPA2/WPA3 passphrase for `wifi_ssid` (empty for open networks or unset).
+    pub wifi_passphrase: String,
+    /// Advertise the MeshCore BLE Companion service while Bluetooth LE is enabled.
+    pub bt_companion_ble: bool,
+    /// 6-digit BLE pairing PIN override (defaults to `"123456"`).
+    pub bt_pin: String,
+    /// Active external theme pack name (empty = built-in OS theme).
+    pub theme_pack: String,
 }
 
 /// Returns `true` if `csv` (comma-separated decimal IDs) contains `id`.
@@ -200,6 +214,11 @@ impl Default for Settings {
             bg_grad_start_argb: 0xFF16_335E,
             bg_grad_end_argb: 0xFF08_1224,
             card_tint_argb: 0xCC0D_1D38,
+            wifi_ssid: String::new(),
+            wifi_passphrase: String::new(),
+            bt_companion_ble: true,
+            bt_pin: String::from("123456"),
+            theme_pack: String::new(),
         }
     }
 }
@@ -331,6 +350,11 @@ mod tag {
     pub const BG_GRAD_START_ARGB: u8 = 55;
     pub const BG_GRAD_END_ARGB: u8 = 56;
     pub const CARD_TINT_ARGB: u8 = 57;
+    pub const WIFI_SSID: u8 = 59;
+    pub const WIFI_PASSPHRASE: u8 = 60;
+    pub const BT_COMPANION_BLE: u8 = 61;
+    pub const BT_PIN: u8 = 62;
+    pub const THEME_PACK: u8 = 63;
 }
 
 impl Settings {
@@ -398,6 +422,11 @@ impl Settings {
         put_u32(&mut out, tag::BG_GRAD_START_ARGB, self.bg_grad_start_argb);
         put_u32(&mut out, tag::BG_GRAD_END_ARGB, self.bg_grad_end_argb);
         put_u32(&mut out, tag::CARD_TINT_ARGB, self.card_tint_argb);
+        put_str(&mut out, tag::WIFI_SSID, &self.wifi_ssid, MAX_WIFI_SSID);
+        put_str(&mut out, tag::WIFI_PASSPHRASE, &self.wifi_passphrase, MAX_WIFI_PASSPHRASE);
+        put_bool(&mut out, tag::BT_COMPANION_BLE, self.bt_companion_ble);
+        put_str(&mut out, tag::BT_PIN, &self.bt_pin, MAX_BT_PIN);
+        put_str(&mut out, tag::THEME_PACK, &self.theme_pack, MAX_THEME_PACK);
 
         let crc = crc32(&out);
         out.extend_from_slice(&crc.to_le_bytes());
@@ -537,6 +566,11 @@ impl Settings {
             tag::BG_GRAD_START_ARGB => set_u32(&mut self.bg_grad_start_argb, v),
             tag::BG_GRAD_END_ARGB => set_u32(&mut self.bg_grad_end_argb, v),
             tag::CARD_TINT_ARGB => set_u32(&mut self.card_tint_argb, v),
+            tag::WIFI_SSID => set_str(&mut self.wifi_ssid, v, MAX_WIFI_SSID),
+            tag::WIFI_PASSPHRASE => set_str(&mut self.wifi_passphrase, v, MAX_WIFI_PASSPHRASE),
+            tag::BT_COMPANION_BLE => set_bool(&mut self.bt_companion_ble, v),
+            tag::BT_PIN => set_str(&mut self.bt_pin, v, MAX_BT_PIN),
+            tag::THEME_PACK => set_str(&mut self.theme_pack, v, MAX_THEME_PACK),
             _ => {} // Unknown tag from a newer image: skip.
         }
     }
@@ -637,6 +671,11 @@ mod tests {
             kb_key_click: true,
             language: String::from("Français"),
             battery_full_mv: 4150,
+            wifi_ssid: String::from("CampNet-2.4G"),
+            wifi_passphrase: String::from("correct-horse-battery-staple"),
+            bt_companion_ble: false,
+            bt_pin: String::from("654321"),
+            theme_pack: String::from("Solar Amber"),
             ..Settings::default()
         }
     }

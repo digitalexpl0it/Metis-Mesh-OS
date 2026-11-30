@@ -22,7 +22,7 @@ use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channe
 use embassy_time::{Duration, Instant, Timer};
 use esp_hal::{
     delay::Delay,
-    gpio::{Input, Level, Output, Pull},
+    gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull},
     i2c::master::I2c,
     Async,
 };
@@ -96,12 +96,12 @@ fn map_raw(rx: u16, ry: u16) -> (u16, u16) {
 
 async fn read_reg(i2c: &mut I2c<'static, Async>, addr: u8, reg: u16, buf: &mut [u8]) -> bool {
     let reg_bytes = reg.to_be_bytes();
-    i2c.write_read(addr, &reg_bytes, buf).await.is_ok()
+    i2c.write_read_async(addr, &reg_bytes, buf).await.is_ok()
 }
 
 async fn write_reg(i2c: &mut I2c<'static, Async>, addr: u8, reg: u16, val: u8) {
     let bytes = [(reg >> 8) as u8, (reg & 0xFF) as u8, val];
-    let _ = i2c.write(addr, &bytes).await;
+    let _ = i2c.write_async(addr, &bytes).await;
 }
 
 /// Probes `0x5D` and `0x14` for a GT911 controller, confirming the product ID.
@@ -270,7 +270,16 @@ pub fn prepare_i2c_pins(
     scl: &mut esp_hal::gpio::AnyPin,
     delay: &Delay,
 ) {
-    let mut sda_in = Input::new(sda, Pull::Up);
-    let mut scl_out = Output::new(scl, Level::High);
+    // SAFETY: the caller hands the pins over to I2C right after this recovery sequence, and the
+    // clones only live inside this function.
+    let mut sda_in = Input::new(
+        unsafe { sda.clone_unchecked() },
+        InputConfig::default().with_pull(Pull::Up),
+    );
+    let mut scl_out = Output::new(
+        unsafe { scl.clone_unchecked() },
+        Level::High,
+        OutputConfig::default(),
+    );
     recover_i2c_bus(&mut sda_in, &mut scl_out, delay);
 }

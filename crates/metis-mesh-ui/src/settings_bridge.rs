@@ -88,6 +88,11 @@ pub fn read_settings(ui: &MetisMeshWindow, kb_backlight: KeyboardBacklightMode) 
         bg_grad_start_argb: theme.get_bg_grad_start().as_argb_encoded(),
         bg_grad_end_argb: theme.get_bg_grad_end().as_argb_encoded(),
         card_tint_argb: theme.get_card_tint_color().as_argb_encoded(),
+        wifi_ssid: ui.get_wifi_ssid().to_string(),
+        wifi_passphrase: ui.get_wifi_saved_passphrase().to_string(),
+        bt_companion_ble: ui.get_bt_companion_ble(),
+        bt_pin: ui.get_bt_pin().to_string(),
+        theme_pack: ui.get_theme_pack().to_string(),
     }
 }
 
@@ -157,4 +162,9 @@ pub fn apply_settings(ui: &MetisMeshWindow, s: &Settings) {
     ui.set_muted_convs_csv(SharedString::from(s.muted_convs_csv.as_str()));
     ui.set_muted_mentions_csv(SharedString::from(s.muted_mentions_csv.as_str()));
     ui.set_hide_device_name(s.hide_device_name);
+    ui.set_wifi_ssid(SharedString::from(s.wifi_ssid.as_str()));
+    ui.set_wifi_saved_passphrase(SharedString::from(s.wifi_passphrase.as_str()));
+    ui.set_bt_companion_ble(s.bt_companion_ble);
+    ui.set_bt_pin(SharedString::from(if s.bt_pin.is_empty() { "123456" } else { s.bt_pin.as_str() }));
+    ui.set_theme_pack(SharedString::from(s.theme_pack.as_str()));
 }

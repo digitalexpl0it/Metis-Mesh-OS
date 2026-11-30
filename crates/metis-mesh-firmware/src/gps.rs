@@ -28,6 +28,7 @@ pub async fn gps_task(mut uart: Uart<'static, Async>) {
     let mut baud_idx: usize = 0;
     let mut locked_baud = false;
     let mut logged_utc = false;
+    let mut last_has_fix = false;
     let mut probe_started = Instant::now();
 
     loop {
@@ -39,11 +40,23 @@ pub async fn gps_task(mut uart: Uart<'static, Async>) {
                         if !locked_baud {
                             locked_baud = true;
                             esp_println::println!(
-                                "Metis Mesh OS: GNSS NMEA locked @ {} baud (sats={}, fix={})",
-                                BAUD_CANDIDATES[baud_idx],
-                                fix.satellites,
-                                fix.has_fix
+                                "Metis Mesh OS: GNSS NMEA stream locked @ {} baud",
+                                BAUD_CANDIDATES[baud_idx]
                             );
+                        }
+                        // Log fix transitions once, from the consolidated parser state, so the
+                        // log never disagrees with what the UI shows.
+                        if fix.has_fix != last_has_fix && parser.gga_seen() {
+                            last_has_fix = fix.has_fix;
+                            if fix.has_fix {
+                                esp_println::println!(
+                                    "Metis Mesh OS: GNSS fix acquired (sats={}, hdop={})",
+                                    fix.satellites,
+                                    fix.hdop
+                                );
+                            } else {
+                                esp_println::println!("Metis Mesh OS: GNSS fix lost");
+                            }
                         }
                         if !logged_utc {
                             if let Some(unix) = fix.utc_unix_secs {

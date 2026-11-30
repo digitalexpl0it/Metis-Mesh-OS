@@ -9,7 +9,7 @@ description = "Bare-metal ESP32-S3 (LILYGO T-Deck Plus) firmware for Metis Mesh 
 default = ["psram"]
 # Enables the T-Deck's 8 MB octal PSRAM (AP Memory Gen 3, 64 Mbit).
 # Verified on hardware with the bootloader MMU scratch-page cleanup in main.rs.
-psram = ["esp-hal/octal-psram"]
+psram = []
 
 [dependencies]
 # Core & Shared Slint UI (no_std + alloc)
@@ -23,17 +23,18 @@ slint = { version = "1.19", default-features = false, features = [
     "software-renderer-path",
 ] }
 
-# ESP32-S3 HAL & Embassy Async Runtime.
-esp-hal = { version = "0.23", features = ["esp32s3"] }
-esp-hal-embassy = { version = "0.6", features = ["esp32s3"] }
-esp-alloc = "0.6"
-esp-backtrace = { version = "0.15", features = ["esp32s3", "exception-handler", "panic-handler", "println"] }
-esp-println = { version = "0.13", default-features = false, features = ["esp32s3", "jtag-serial"] }
+# ESP32-S3 HAL, esp-rtos (Embassy time driver + scheduler) and allocator.
+esp-hal = { version = "1.2", features = ["esp32s3", "unstable"] }
+esp-rtos = { version = "0.4", features = ["embassy", "esp32s3", "esp-alloc", "esp-radio"] }
+esp-alloc = { version = "0.11", features = ["esp32s3"] }
+esp-bootloader-esp-idf = { version = "0.5", features = ["esp32s3"] }
+esp-backtrace = { version = "0.19", features = ["esp32s3", "panic-handler", "println"] }
+esp-println = { version = "0.17", default-features = false, features = ["esp32s3", "jtag-serial", "log-04"] }
 
-embassy-executor = { version = "0.7", features = ["task-arena-size-32768"] }
-embassy-time = "0.4"
-embassy-sync = "0.6"
-embassy-embedded-hal = "0.3"
+embassy-executor = "0.10"
+embassy-time = "0.5"
+embassy-sync = "0.8"
+embassy-embedded-hal = "0.6"
 embassy-futures = "0.1"
 
 # Display & Graphics
@@ -51,6 +52,29 @@ embedded-sdmmc = { version = "0.8", default-features = false }
 # Browsable internal filesystem (LittleFS) over the free `storage` region.
 littlefs2 = { version = "0.8", default-features = false }
 typenum = "1"
+
+# 2.4 GHz Wi-Fi + Bluetooth LE radio driver (shared radio with coexistence).
+# Kept stopped at boot unless wifi_on or bt_on is enabled in Settings.
+esp-radio = { version = "=1.0.0-beta.1", features = ["esp32s3", "wifi", "ble", "coex", "unstable", "esp-alloc"] }
+# BLE host (GATT server, SMP pairing, scanning). Matches bt-hci 0.9 used by esp-radio.
+# The vendored copy in third_party/trouble-host adds `set_fixed_passkey` so the Settings BLE PIN
+# is the pairing passkey (upstream 0.7 always generates a random one).
+trouble-host = { version = "0.7", features = [
+    "default-packet-pool-mtu-255",
+    "peripheral",
+    "central",
+    "gatt",
+    "scan",
+    "security",
+] }
+bt-hci = "0.9"
+embedded-io-async = "0.7"
+heapless = "0.9"
+# Static storage for the GATT server attribute values (used by trouble-host-macros).
+static_cell = "2"
+
+[patch.crates-io]
+trouble-host = { path = "../../third_party/trouble-host" }
 
 [profile.dev]
 opt-level = "s"

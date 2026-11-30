@@ -56,23 +56,46 @@ export component ToggleSwitch inherits Rectangle {
     }
 }
 
+// Single-line label that scrolls horizontally when its text is wider than the box, instead of
+// truncating with `...`. It pauses at each end and then scrolls again. Use it for one prominent
+// label per screen, not for every row of a long list: each overflowing instance runs its own
+// 60 ms timer. Pass `active: false` to hold a label still (for example, a row that is not
+// focused) and it snaps back to the start.
 export component MarqueeText inherits Rectangle {
     in property <string> text;
     in property <color> text-color: Theme.text-secondary;
     in property <length> font-size: 10px * Theme.font-scale;
     in property <int> font-weight: 400;
+    in property <bool> active: true;
 
     clip: true;
+    min-width: 0px;
+    preferred-width: lbl.preferred-width;
     height: lbl.preferred-height;
 
     private property <length> overflow-px: max(0px, lbl.preferred-width - root.width);
+    private property <bool> scrolling: root.active && root.overflow-px > 2px;
     private property <length> scroll-x: 0px;
     private property <int> phase: 0; // 0 = pause start, 1 = scroll left, 2 = pause end
     private property <int> ticks: 0;
 
+    function reset() {
+        root.scroll-x = 0px;
+        root.phase = 0;
+        root.ticks = 0;
+    }
+
+    // A new text or a deactivated label starts again from the beginning.
+    changed text => { root.reset(); }
+    changed active => {
+        if (!root.active) {
+            root.reset();
+        }
+    }
+
     Timer {
         interval: 60ms;
-        running: root.overflow-px > 2px;
+        running: root.scrolling;
         triggered => {
             if (root.phase == 0) {
                 root.ticks += 1;
@@ -99,7 +122,7 @@ export component MarqueeText inherits Rectangle {
     }
 
     lbl := Text {
-        x: root.overflow-px > 2px ? root.scroll-x : 0px;
+        x: root.scrolling ? root.scroll-x : 0px;
         y: 0px;
         text: root.text;
         color: root.text-color;
@@ -149,7 +172,7 @@ export component PillToggleCard inherits Rectangle {
         padding-bottom: 5px;
         alignment: center;
         spacing: 2px;
-        Text { text: root.title; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
+        MarqueeText { text: root.title; text-color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
         if root.subtitle != "" : MarqueeText { text: root.subtitle; text-color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
     }
 }
@@ -199,14 +222,13 @@ export component ToastOverlay inherits Rectangle {
         alignment: center;
         spacing: 2px;
 
-        Text {
+        MarqueeText {
             text: root.title;
-            color: root.kind == "success" ? Theme.good-green :
-                   root.kind == "warn"    ? Theme.mention-gold :
-                   root.kind == "error"   ? #fca5a5 : Theme.accent;
+            text-color: root.kind == "success" ? Theme.good-green :
+                        root.kind == "warn"    ? Theme.mention-gold :
+                        root.kind == "error"   ? #fca5a5 : Theme.accent;
             font-size: 11px;
             font-weight: 700;
-            overflow: elide;
         }
         if root.message != "" : Text {
             text: root.message;
@@ -427,6 +449,291 @@ export component QuickToggleTile inherits Rectangle {
             font-size: 11.5px * Theme.font-scale;
             font-weight: 600;
             horizontal-alignment: center;
+        }
+    }
+}
+
+export component SettingSectionHeader inherits Text {
+    color: Theme.accent;
+    font-size: 10.5px * Theme.font-scale;
+    font-weight: 700;
+}
+
+export component SettingActionRow inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle: "";
+    in property <string> value: "";
+    in property <bool> accent-value: true;
+    in property <bool> danger: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: root.subtitle != "" ? 42px : 32px;
+    border-radius: 7px;
+    background: root.danger ? #ef44441a : Theme.card-bg;
+    border-width: 1px;
+    border-color: root.danger ? #ef444488 : Theme.card-border;
+    opacity: root.enabled ? 1.0 : 0.55;
+
+    TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 6px;
+        alignment: space-between;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: root.subtitle != "" ? 1px : 0px;
+            Text {
+                text: root.title;
+                color: root.danger ? #f87171 : Theme.text-primary;
+                font-size: 11px * Theme.font-scale;
+                font-weight: 700;
+                overflow: elide;
+            }
+            Text {
+                visible: root.subtitle != "";
+                height: root.subtitle != "" ? self.preferred-height : 0px;
+                text: root.subtitle;
+                color: Theme.text-secondary;
+                font-size: 9.5px * Theme.font-scale;
+                overflow: elide;
+            }
+        }
+
+        Text {
+            text: root.value;
+            color: root.danger ? #f87171 : (root.accent-value ? Theme.accent : Theme.text-secondary);
+            font-size: 10.5px * Theme.font-scale;
+            font-weight: 700;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+export component ModalShell inherits Rectangle {
+    in property <string> title;
+    in property <length> card-width: 288px;
+    in property <length> card-height: 204px;
+    in property <color> border-accent: Theme.accent;
+    callback closed();
+
+    x: 0px;
+    y: 0px;
+    width: 320px;
+    height: Theme.full-viewport-h;
+    background: #040812cc;
+
+    TouchArea { clicked => { root.closed(); } }
+
+    Rectangle {
+        x: (320px - root.card-width) / 2;
+        y: max(4px, (Theme.full-viewport-h - root.card-height) / 2);
+        width: root.card-width;
+        height: root.card-height;
+        border-radius: 10px;
+        background: Theme.drawer-bg;
+        border-width: 1.5px;
+        border-color: root.border-accent;
+
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 9px;
+            spacing: 6px;
+
+            HorizontalLayout {
+                height: 20px;
+                alignment: space-between;
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.title;
+                    color: root.border-accent == Theme.accent ? Theme.text-primary : root.border-accent;
+                    font-size: 11.5px * Theme.font-scale;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Rectangle {
+                    width: 24px;
+                    height: 20px;
+                    border-radius: 4px;
+                    background: Theme.bg-mid;
+                    TouchArea { clicked => { root.closed(); } }
+                    Text {
+                        text: "✕";
+                        color: Theme.text-secondary;
+                        font-size: 11px * Theme.font-scale;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            @children
+        }
+    }
+}
+
+export component ListPickerModal inherits ModalShell {
+    in property <string> first-item: "";
+    in property <[string]> items: [];
+    in property <string> selected: "";
+    callback picked(string);
+
+    Flickable {
+        vertical-stretch: 1;
+        content-width: self.width;
+        content-height: list-col.preferred-height;
+
+        list-col := VerticalLayout {
+            spacing: 5px;
+            padding-bottom: 4px;
+
+            if root.first-item != "" : Rectangle {
+                height: 34px;
+                border-radius: 6px;
+                background: root.selected == root.first-item ? Theme.accent-soft : Theme.card-bg;
+                border-width: 1px;
+                border-color: root.selected == root.first-item ? Theme.accent : Theme.card-border;
+
+                TouchArea {
+                    clicked => {
+                        root.picked(root.first-item);
+                        root.closed();
+                    }
+                }
+
+                HorizontalLayout {
+                    padding-left: 9px;
+                    padding-right: 9px;
+                    alignment: space-between;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.first-item;
+                        color: root.selected == root.first-item ? Theme.accent : Theme.text-primary;
+                        font-size: 11px * Theme.font-scale;
+                        font-weight: root.selected == root.first-item ? 700 : 500;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.selected == root.first-item ? "✓" : "";
+                        color: Theme.accent;
+                        font-size: 12px * Theme.font-scale;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            for item in root.items : Rectangle {
+                height: 34px;
+                border-radius: 6px;
+                background: root.selected == item ? Theme.accent-soft : Theme.card-bg;
+                border-width: 1px;
+                border-color: root.selected == item ? Theme.accent : Theme.card-border;
+
+                TouchArea {
+                    clicked => {
+                        root.picked(item);
+                        root.closed();
+                    }
+                }
+
+                HorizontalLayout {
+                    padding-left: 9px;
+                    padding-right: 9px;
+                    alignment: space-between;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: item;
+                        color: root.selected == item ? Theme.accent : Theme.text-primary;
+                        font-size: 11px * Theme.font-scale;
+                        font-weight: root.selected == item ? 700 : 500;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.selected == item ? "✓" : "";
+                        color: Theme.accent;
+                        font-size: 12px * Theme.font-scale;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ConfirmModal inherits ModalShell {
+    in property <string> body;
+    in property <string> confirm-label: "Confirm";
+    in property <string> cancel-label: "Cancel";
+    in property <bool> danger: false;
+    callback confirmed();
+
+    card-height: 148px;
+    border-accent: root.danger ? #ef4444 : Theme.accent;
+
+    Text {
+        vertical-stretch: 1;
+        text: root.body;
+        color: Theme.text-secondary;
+        font-size: 10.5px * Theme.font-scale;
+        wrap: word-wrap;
+        vertical-alignment: center;
+    }
+
+    HorizontalLayout {
+        height: 28px;
+        spacing: 8px;
+
+        Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 6px;
+            background: Theme.card-bg;
+            border-width: 1px;
+            border-color: Theme.card-border;
+            TouchArea { clicked => { root.closed(); } }
+            Text {
+                text: root.cancel-label;
+                color: Theme.text-primary;
+                font-size: 11px * Theme.font-scale;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 6px;
+            background: root.danger ? #ef444433 : Theme.accent-soft;
+            border-width: 1px;
+            border-color: root.danger ? #ef4444 : Theme.accent;
+            TouchArea {
+                clicked => {
+                    root.confirmed();
+                    root.closed();
+                }
+            }
+            Text {
+                text: root.confirm-label;
+                color: root.danger ? #f87171 : Theme.accent;
+                font-size: 11px * Theme.font-scale;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
         }
     }
 }

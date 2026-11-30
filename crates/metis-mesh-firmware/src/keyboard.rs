@@ -206,14 +206,14 @@ impl KeyboardPoller {
         self.last_probe_at = Some(Instant::now());
 
         let mut buf = [0u8; 1];
-        match i2c.read(KB_ADDR, &mut buf).await {
+        match i2c.read_async(KB_ADDR, &mut buf).await {
             Ok(()) => {
                 self.present = true;
                 BL_DIRTY.store(true, Ordering::Release);
                 // Switch C3 keyboard MCU to 5-byte raw matrix mode (0x03) so Shift / Alt /
                 // Sym support one-shot tap latching & double-tap lock (with automatic fallback
                 // to 1-byte ASCII mode on older keyboards that ignore 0x03).
-                if i2c.write(KB_ADDR, &[CMD_MODE_RAW]).await.is_ok() {
+                if i2c.write_async(KB_ADDR, &[CMD_MODE_RAW]).await.is_ok() {
                     self.raw_mode = true;
                 }
                 println!(
@@ -247,7 +247,7 @@ impl KeyboardPoller {
         };
         let forced = BL_DIRTY.swap(false, Ordering::AcqRel);
         if forced || self.applied_level != Some(desired) {
-            if i2c.write(KB_ADDR, &[CMD_BACKLIGHT, desired]).await.is_ok() {
+            if i2c.write_async(KB_ADDR, &[CMD_BACKLIGHT, desired]).await.is_ok() {
                 self.applied_level = Some(desired);
             }
         }
@@ -261,7 +261,7 @@ impl KeyboardPoller {
         }
         if !self.raw_mode {
             let mut buf = [0u8; 1];
-            if i2c.read(KB_ADDR, &mut buf).await.is_ok() {
+            if i2c.read_async(KB_ADDR, &mut buf).await.is_ok() {
                 let key = buf[0];
                 if key != 0 {
                     self.emit_key(key);
@@ -271,7 +271,7 @@ impl KeyboardPoller {
         }
 
         let mut cols = [0u8; 5];
-        if i2c.read(KB_ADDR, &mut cols).await.is_err() {
+        if i2c.read_async(KB_ADDR, &mut cols).await.is_err() {
             return;
         }
 

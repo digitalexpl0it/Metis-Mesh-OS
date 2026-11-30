@@ -22,8 +22,8 @@ use metis_mesh_ui::passphrase::{
 };
 use metis_mesh_ui::settings_bridge::{apply_settings, read_settings};
 use metis_mesh_ui::{
-    AppShortcut, ContactItem, ConversationItem, DiscoveredNode, MentionItem, MessageItem,
-    MetisMeshWindow, RxHeardEntry, SdEntry, SparkBar,
+    AppShortcut, BleDeviceItem, ContactItem, ConversationItem, DiscoveredNode, MentionItem,
+    MessageItem, MetisMeshWindow, RxHeardEntry, SdEntry, SparkBar, WifiNetworkItem,
 };
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
@@ -1828,6 +1828,113 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
                         SharedString::from("info"),
                     );
                 }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_wifi_scan(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let demo_aps = vec![
+                    WifiNetworkItem { ssid: "MeshHome-2.4G".into(), rssi: "-54 dBm".into(), secured: true },
+                    WifiNetworkItem { ssid: "Phone-Hotspot".into(), rssi: "-61 dBm".into(), secured: true },
+                    WifiNetworkItem { ssid: "TrailCamp-AP".into(), rssi: "-68 dBm".into(), secured: false },
+                ];
+                ui.set_wifi_networks(ModelRc::new(VecModel::from(demo_aps)));
+                ui.set_wifi_scanning(false);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_wifi_connect(move |ssid, pass| {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_wifi_saved_passphrase(pass);
+                ui.set_wifi_status(SharedString::from(format!("Connected: {ssid}")));
+                ui.invoke_show_toast(
+                    SharedString::from("Wi-Fi Connected"),
+                    ssid,
+                    SharedString::from("success"),
+                );
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_wifi_disconnect(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_wifi_ssid(SharedString::from(""));
+                ui.set_wifi_saved_passphrase(SharedString::from(""));
+                ui.set_wifi_status(SharedString::from("Disconnected"));
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_bt_scan(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let demo_ble = vec![
+                    BleDeviceItem { name: "iPhone-16 (MeshCore)".into(), addr: "AA:BB:CC:11:22:33".into(), rssi: "-49 dBm".into(), companion: true },
+                    BleDeviceItem { name: "Pixel-9 (Companion)".into(), addr: "DD:EE:FF:44:55:66".into(), rssi: "-58 dBm".into(), companion: true },
+                ];
+                ui.set_bt_devices(ModelRc::new(VecModel::from(demo_ble)));
+                ui.set_bt_scanning(false);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.set_installed_theme_packs(ModelRc::new(VecModel::from(vec![
+            SharedString::from("Solar Amber"),
+        ])));
+        ui.on_cycle_theme_pack(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                if ui.get_theme_pack().is_empty() {
+                    let demo = metis_mesh_core::theme_pack::ThemePack {
+                        name: String::from("Solar Amber"),
+                        author: String::from("Metis"),
+                        light_mode: Some(false),
+                        card_gradient: Some(true),
+                        bg_mode: Some(String::from("Gradient")),
+                        bg_grad_start: Some(0xFF2B1B0E),
+                        bg_grad_end: Some(0xFF0C0804),
+                        card_tint: Some(0xCC24160A),
+                        accent: Some(0xFFF59E0B),
+                        accent_soft: Some(0x33D97706),
+                        ..Default::default()
+                    };
+                    ui.set_theme_pack(SharedString::from("Solar Amber"));
+                    metis_mesh_ui::pack_bridge::apply_theme_pack(&ui, Some(&demo));
+                } else {
+                    ui.set_theme_pack(SharedString::from(""));
+                    metis_mesh_ui::pack_bridge::apply_theme_pack(&ui, None);
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_bt_forget(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_bt_bond_count(0);
+                ui.invoke_show_toast(
+                    SharedString::from("Bluetooth LE"),
+                    SharedString::from("Bonded phones cleared"),
+                    SharedString::from("info"),
+                );
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_bt_pair(move |name, _pin| {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_bt_status(SharedString::from(format!("Paired: {name}")));
+                ui.invoke_show_toast(
+                    SharedString::from("Bluetooth LE"),
+                    SharedString::from(format!("Selected {name}")),
+                    SharedString::from("info"),
+                );
             }
         });
     }

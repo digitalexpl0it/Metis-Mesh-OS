@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { StatTile } from "components.slint";
+import { StatTile, MarqueeText } from "components.slint";
 
 export component SpectrumView inherits Rectangle {
     in property <string> peak-str: "-74 dBm";
@@ -45,14 +45,12 @@ export component SpectrumView inherits Rectangle {
                 }
             }
 
-            Text {
+            MarqueeText {
                 horizontal-stretch: 1;
                 text: root.band-mode ? "Spectrum (902–928 MHz)" : "Spectrum (910.5 MHz Ch)";
-                color: Theme.text-primary;
+                text-color: Theme.text-primary;
                 font-size: 12px * Theme.font-scale;
                 font-weight: 700;
-                vertical-alignment: center;
-                overflow: elide;
             }
 
             Rectangle {

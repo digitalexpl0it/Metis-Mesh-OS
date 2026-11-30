@@ -1,5 +1,6 @@
 import { Theme } from "theme.slint";
 import { SdEntry } from "types.slint";
+import { MarqueeText } from "components.slint";
 
 export component SdFilesView inherits Rectangle {
     in property <bool> sd-mounted: true;
@@ -83,12 +84,11 @@ export component SdFilesView inherits Rectangle {
             VerticalLayout {
                 horizontal-stretch: 1;
                 alignment: center;
-                Text {
+                MarqueeText {
                     text: root.in-explorer ? root.current-path : "Files";
-                    color: Theme.text-primary;
+                    text-color: Theme.text-primary;
                     font-size: 11px * Theme.font-scale;
                     font-weight: 700;
-                    overflow: elide;
                 }
             }
 
@@ -310,8 +310,8 @@ export component SdFilesView inherits Rectangle {
                         }
                         VerticalLayout {
                             padding: 8px; alignment: center; spacing: 2px;
-                            Text { text: "▤ Metis Data"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
-                            Text { text: (root.sd-mounted && root.save-to-sd) ? "/sd/DATA" : "/flash/DATA"; color: Theme.accent; font-size: 10px * Theme.font-scale; overflow: elide; }
+                            MarqueeText { text: "▤ Metis Data"; text-color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; }
+                            MarqueeText { text: (root.sd-mounted && root.save-to-sd) ? "/sd/DATA" : "/flash/DATA"; text-color: Theme.accent; font-size: 10px * Theme.font-scale; }
                         }
                     }
                     Rectangle {
@@ -326,8 +326,8 @@ export component SdFilesView inherits Rectangle {
                         }
                         VerticalLayout {
                             padding: 8px; alignment: center; spacing: 2px;
-                            Text { text: "◈ Backups"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
-                            Text { text: (root.sd-mounted && root.save-to-sd) ? "/sd/BACKUPS" : "/flash/BACKUPS"; color: Theme.accent; font-size: 10px * Theme.font-scale; overflow: elide; }
+                            MarqueeText { text: "◈ Backups"; text-color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; }
+                            MarqueeText { text: (root.sd-mounted && root.save-to-sd) ? "/sd/BACKUPS" : "/flash/BACKUPS"; text-color: Theme.accent; font-size: 10px * Theme.font-scale; }
                         }
                     }
                 }
@@ -347,8 +347,8 @@ export component SdFilesView inherits Rectangle {
                         }
                         VerticalLayout {
                             padding: 8px; alignment: center; spacing: 2px;
-                            Text { text: "◎ Maps"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
-                            Text { text: "/sd/maps"; color: Theme.accent; font-size: 10px * Theme.font-scale; overflow: elide; }
+                            MarqueeText { text: "◎ Maps"; text-color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; }
+                            MarqueeText { text: "/sd/maps"; text-color: Theme.accent; font-size: 10px * Theme.font-scale; }
                         }
                     }
                     Rectangle {
@@ -363,8 +363,8 @@ export component SdFilesView inherits Rectangle {
                         }
                         VerticalLayout {
                             padding: 8px; alignment: center; spacing: 2px;
-                            Text { text: "☀ Wallpapers"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
-                            Text { text: "/sd/wallpapers"; color: Theme.accent; font-size: 10px * Theme.font-scale; overflow: elide; }
+                            MarqueeText { text: "☀ Wallpapers"; text-color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; }
+                            MarqueeText { text: "/sd/wallpapers"; text-color: Theme.accent; font-size: 10px * Theme.font-scale; }
                         }
                     }
                 }
