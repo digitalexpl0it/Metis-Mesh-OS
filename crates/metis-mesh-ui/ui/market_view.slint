@@ -1,0 +1,503 @@
+import { Theme } from "theme.slint";
+import { MarketAppItem, HostWidgetItem } from "types.slint";
+import { MarqueeText } from "components.slint";
+import { AppSvgIcon } from "dock_drawer.slint";
+
+export component MarketView inherits Rectangle {
+    in property <[MarketAppItem]> installed-apps: [];
+    in property <[MarketAppItem]> sideload-apps: [];
+    in property <string> active-app-id: "";
+    in property <string> active-app-name: "";
+    in property <string> active-app-version: "";
+    in property <string> active-app-storage: "";
+    in property <[HostWidgetItem]> host-widgets: [];
+    in property <string> status-banner: "";
+    in property <bool> status-is-error: false;
+    in property <bool> sd-mounted: false;
+    in property <bool> save-to-sd: false;
+
+    callback back-home();
+    callback refresh-market();
+    callback launch-app(string);
+    callback close-app();
+    callback app-action(int);
+    callback install-sideload(string);
+    callback remove-app(string);
+    callback move-app(string);
+
+    width: 320px;
+    height: 240px - Theme.top-bar-h;
+    background: Theme.bg-deep;
+
+    // ── Header Bar ────────────────────────────────────────────────────────
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 320px;
+        height: 28px;
+        background: Theme.card-bg;
+
+        Rectangle {
+            x: 6px;
+            y: 3px;
+            width: 50px;
+            height: 22px;
+            border-radius: 6px;
+            background: Theme.bg-mid;
+            border-width: 1px;
+            border-color: Theme.card-border;
+            Text {
+                text: root.active-app-id == "" ? "‹ Home" : "‹ Back";
+                color: Theme.text-primary;
+                font-size: 9px * Theme.font-scale;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            TouchArea {
+                clicked => {
+                    if (root.active-app-id == "") {
+                        root.back-home();
+                    } else {
+                        root.close-app();
+                    }
+                }
+            }
+        }
+
+        MarqueeText {
+            x: 62px;
+            y: 5px;
+            width: 178px;
+            text: root.active-app-id == "" ? "Metis Market" : root.active-app-name;
+            text-color: Theme.text-primary;
+            font-size: 11px * Theme.font-scale;
+            font-weight: 700;
+        }
+
+        // Sync: rescans /flash/APPS and /sd/APPS, or reloads the running app.
+        Rectangle {
+            x: 248px;
+            y: 3px;
+            width: 66px;
+            height: 22px;
+            border-radius: 6px;
+            background: Theme.bg-mid;
+            border-width: 1px;
+            border-color: Theme.card-border;
+            Text {
+                text: "↻ Sync";
+                color: Theme.accent;
+                font-size: 8.5px * Theme.font-scale;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            TouchArea {
+                clicked => {
+                    if (root.active-app-id == "") {
+                        root.refresh-market();
+                    } else {
+                        root.app-action(0);
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            x: 0px;
+            y: 27px;
+            width: 320px;
+            height: 1px;
+            background: Theme.card-border;
+        }
+    }
+
+    // ── Market Mode: one list ─────────────────────────────────────────────
+    // "Ready on SD card" (files copied to /sd/MARKET/ that are not installed yet) appears only
+    // when there is something to install, followed by every installed app with its storage tag.
+    if root.active-app-id == "" : Rectangle {
+        x: 0px;
+        y: 28px;
+        width: 320px;
+        height: parent.height - 28px;
+        background: transparent;
+
+        // Optional status / error banner
+        if root.status-banner != "" : Rectangle {
+            x: 6px;
+            y: 6px;
+            width: 308px;
+            height: 20px;
+            border-radius: 5px;
+            background: root.status-is-error ? #7f1d1d : Theme.bg-mid;
+            border-width: 1px;
+            border-color: root.status-is-error ? Theme.danger-red : Theme.accent;
+            MarqueeText {
+                x: 6px;
+                y: 3px;
+                width: 296px;
+                text: root.status-banner;
+                text-color: Theme.text-primary;
+                font-size: 8.5px * Theme.font-scale;
+            }
+        }
+
+        Flickable {
+            x: 0px;
+            y: root.status-banner != "" ? 30px : 6px;
+            width: 320px;
+            height: parent.height - (root.status-banner != "" ? 30px : 6px);
+            content-width: 320px;
+
+            VerticalLayout {
+                padding-left: 6px;
+                padding-right: 6px;
+                padding-top: 2px;
+                padding-bottom: 10px;
+                spacing: 7px;
+
+                // ── Ready on SD card ──
+                if root.sideload-apps.length > 0 : Text {
+                    height: 14px;
+                    text: "READY TO INSTALL FROM SD CARD";
+                    color: Theme.accent;
+                    font-size: 8px * Theme.font-scale;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+
+                if root.sideload-apps.length > 0 : VerticalLayout {
+                    spacing: 7px;
+                    for app in root.sideload-apps : Rectangle {
+                        height: 68px;
+                        border-radius: 9px;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: Theme.accent;
+
+                        // App icon tile on the left
+                        Rectangle {
+                            x: 8px;
+                            y: 16px;
+                            width: 34px;
+                            height: 34px;
+                            border-radius: 8px;
+                            background: Theme.bg-mid;
+                            border-width: 1px;
+                            border-color: Theme.card-border;
+                            AppSvgIcon {
+                                x: 7px;
+                                y: 7px;
+                                width: 20px;
+                                height: 20px;
+                                app-id: app.id;
+                                icon-key: app.icon;
+                                tint: Theme.accent;
+                            }
+                        }
+
+                        MarqueeText {
+                            x: 50px;
+                            y: 7px;
+                            width: 168px;
+                            text: app.name + "  v" + app.version;
+                            text-color: Theme.text-primary;
+                            font-size: 10.5px * Theme.font-scale;
+                            font-weight: 700;
+                        }
+
+                        MarqueeText {
+                            x: 50px;
+                            y: 26px;
+                            width: 168px;
+                            text: app.description;
+                            text-color: Theme.text-secondary;
+                            font-size: 8.5px * Theme.font-scale;
+                        }
+
+                        MarqueeText {
+                            x: 50px;
+                            y: 44px;
+                            width: 168px;
+                            text: "By " + app.author + " · " + app.size-label;
+                            text-color: Theme.text-muted;
+                            font-size: 8px * Theme.font-scale;
+                        }
+
+                        Rectangle {
+                            x: 224px;
+                            y: 20px;
+                            width: 74px;
+                            height: 28px;
+                            border-radius: 6px;
+                            background: Theme.accent;
+                            Text {
+                                text: "Install";
+                                color: Theme.bg-deep;
+                                font-size: 9.5px * Theme.font-scale;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TouchArea { clicked => { root.install-sideload(app.id); } }
+                        }
+                    }
+                }
+
+                // ── Installed ──
+                Text {
+                    height: 14px;
+                    text: "INSTALLED (" + root.installed-apps.length + ")";
+                    color: Theme.text-muted;
+                    font-size: 8px * Theme.font-scale;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+
+                VerticalLayout {
+                    spacing: 7px;
+                    for app in root.installed-apps : Rectangle {
+                        height: 76px;
+                        border-radius: 9px;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+
+                        // App icon tile on the left
+                        Rectangle {
+                            x: 8px;
+                            y: 8px;
+                            width: 34px;
+                            height: 34px;
+                            border-radius: 8px;
+                            background: Theme.bg-mid;
+                            border-width: 1px;
+                            border-color: Theme.card-border;
+                            AppSvgIcon {
+                                x: 7px;
+                                y: 7px;
+                                width: 20px;
+                                height: 20px;
+                                app-id: app.id;
+                                icon-key: app.icon;
+                                tint: Theme.accent;
+                            }
+                        }
+
+                        MarqueeText {
+                            x: 50px;
+                            y: 7px;
+                            width: 196px;
+                            text: app.name + "  v" + app.version;
+                            text-color: Theme.text-primary;
+                            font-size: 10.5px * Theme.font-scale;
+                            font-weight: 700;
+                        }
+
+                        // Where the app lives: Flash (internal) or SD card
+                        Text {
+                            x: 250px;
+                            y: 8px;
+                            width: 48px;
+                            text: app.storage;
+                            color: app.storage == "Flash" ? Theme.text-muted : Theme.warn-amber;
+                            font-size: 7.5px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: right;
+                        }
+
+                        MarqueeText {
+                            x: 50px;
+                            y: 26px;
+                            width: 248px;
+                            text: app.description;
+                            text-color: Theme.text-secondary;
+                            font-size: 8.5px * Theme.font-scale;
+                        }
+
+                        // Action buttons row
+                        HorizontalLayout {
+                            x: 8px;
+                            y: 47px;
+                            width: 292px;
+                            height: 23px;
+                            spacing: 6px;
+
+                            Rectangle {
+                                horizontal-stretch: 2;
+                                border-radius: 6px;
+                                background: Theme.accent;
+                                Text {
+                                    text: "Open";
+                                    color: Theme.bg-deep;
+                                    font-size: 9px * Theme.font-scale;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                TouchArea { clicked => { root.launch-app(app.id); } }
+                            }
+
+                            if app.can-move : Rectangle {
+                                horizontal-stretch: 2;
+                                border-radius: 6px;
+                                background: Theme.bg-mid;
+                                border-width: 1px;
+                                border-color: Theme.card-border;
+                                Text {
+                                    text: app.storage == "Flash" ? "Move to SD" : "Move to Flash";
+                                    color: Theme.text-primary;
+                                    font-size: 8px * Theme.font-scale;
+                                    font-weight: 600;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                TouchArea { clicked => { root.move-app(app.id); } }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                border-radius: 6px;
+                                background: Theme.bg-mid;
+                                border-width: 1px;
+                                border-color: Theme.danger-red;
+                                Text {
+                                    text: "Del";
+                                    color: Theme.danger-red;
+                                    font-size: 8.5px * Theme.font-scale;
+                                    font-weight: 600;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                TouchArea { clicked => { root.remove-app(app.id); } }
+                            }
+                        }
+                    }
+                }
+
+                // Hint shown below the list so people know how to add apps by hand.
+                Text {
+                    height: 30px;
+                    text: root.sd-mounted
+                        ? "To add an app by hand, copy a .MAP file to /sd/MARKET/ on the microSD card."
+                        : "Insert a microSD card and copy .MAP files to /sd/MARKET/ to add more apps.";
+                    color: Theme.text-muted;
+                    font-size: 8px * Theme.font-scale;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    // ── Sandboxed .mapp Runtime Host Mode ─────────────────────────────────
+    if root.active-app-id != "" : Flickable {
+        x: 0px;
+        y: 28px;
+        width: 320px;
+        height: parent.height - 28px;
+        content-width: 320px;
+
+        VerticalLayout {
+            padding: 8px;
+            spacing: 7px;
+
+            if root.status-banner != "" : Rectangle {
+                height: 30px;
+                border-radius: 6px;
+                background: root.status-is-error ? #7f1d1d : Theme.bg-mid;
+                border-width: 1px;
+                border-color: root.status-is-error ? Theme.danger-red : Theme.accent;
+                MarqueeText {
+                    x: 8px;
+                    y: 7px;
+                    width: 288px;
+                    text: root.status-banner;
+                    text-color: Theme.text-primary;
+                    font-size: 9px * Theme.font-scale;
+                }
+            }
+
+            for w in root.host-widgets : Rectangle {
+                background: transparent;
+                height: w.kind == "section" ? 18px :
+                        w.kind == "kpi"     ? 48px :
+                        w.kind == "badge"   ? 34px :
+                        w.kind == "card"    ? 52px : 48px;
+
+                if w.kind == "section" : MarqueeText {
+                    x: 2px;
+                    y: 2px;
+                    width: parent.width - 4px;
+                    text: w.a;
+                    text-color: Theme.accent;
+                    font-size: 8.5px * Theme.font-scale;
+                    font-weight: 700;
+                }
+
+                if w.kind == "kpi" : HorizontalLayout {
+                    spacing: 6px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 8px;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        MarqueeText { x: 8px; y: 5px; width: parent.width - 16px; text: w.a; text-color: Theme.text-muted; font-size: 8px * Theme.font-scale; }
+                        MarqueeText { x: 8px; y: 21px; width: parent.width - 16px; text: w.b; text-color: Theme.text-primary; font-size: 11px * Theme.font-scale; font-weight: 700; }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 8px;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        MarqueeText { x: 8px; y: 5px; width: parent.width - 16px; text: w.c; text-color: Theme.text-muted; font-size: 8px * Theme.font-scale; }
+                        MarqueeText { x: 8px; y: 21px; width: parent.width - 16px; text: w.d; text-color: Theme.text-primary; font-size: 11px * Theme.font-scale; font-weight: 700; }
+                    }
+                }
+
+                if w.kind == "card" : Rectangle {
+                    border-radius: 8px;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+                    MarqueeText { x: 10px; y: 6px; width: parent.width - 20px; text: w.a; text-color: Theme.text-muted; font-size: 8.5px * Theme.font-scale; }
+                    MarqueeText { x: 10px; y: 24px; width: parent.width - 20px; text: w.b; text-color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 600; }
+                }
+
+                if w.kind == "badge" : Rectangle {
+                    border-radius: 8px;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: w.flag ? Theme.good-green : Theme.card-border;
+                    MarqueeText { x: 10px; y: 9px; width: 170px; text: w.a; text-color: Theme.text-secondary; font-size: 9.5px * Theme.font-scale; }
+                    Text { x: 184px; y: 0px; width: 110px; height: 34px; text: w.b; color: w.flag ? Theme.good-green : Theme.warn-amber; font-size: 10px * Theme.font-scale; font-weight: 700; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
+                }
+
+                if w.kind == "button" : Rectangle {
+                    border-radius: 8px;
+                    background: w.flag ? Theme.accent : Theme.card-bg;
+                    border-width: 1px;
+                    border-color: w.flag ? Theme.accent : Theme.card-border;
+                    MarqueeText { x: 10px; y: 6px; width: parent.width - 20px; text: w.a; text-color: w.flag ? Theme.bg-deep : Theme.text-primary; font-size: 10px * Theme.font-scale; font-weight: 700; }
+                    MarqueeText { x: 10px; y: 24px; width: parent.width - 20px; text: w.b; text-color: w.flag ? Theme.bg-deep : Theme.text-secondary; font-size: 8.5px * Theme.font-scale; }
+                    TouchArea { clicked => { root.app-action(w.action-id); } }
+                }
+
+                if w.kind == "toggle" : Rectangle {
+                    border-radius: 8px;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: w.flag ? Theme.accent : Theme.card-border;
+                    MarqueeText { x: 10px; y: 6px; width: 224px; text: w.a; text-color: Theme.text-primary; font-size: 10px * Theme.font-scale; font-weight: 600; }
+                    MarqueeText { x: 10px; y: 24px; width: 224px; text: w.b; text-color: Theme.text-secondary; font-size: 8.5px * Theme.font-scale; }
+                    Text { x: 244px; y: 0px; width: 50px; height: 48px; text: w.flag ? "ON" : "OFF"; color: w.flag ? Theme.accent : Theme.text-muted; font-size: 10px * Theme.font-scale; font-weight: 700; horizontal-alignment: right; vertical-alignment: center; }
+                    TouchArea { clicked => { root.app-action(w.action-id); } }
+                }
+            }
+        }
+    }
+}

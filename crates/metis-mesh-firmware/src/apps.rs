@@ -1,0 +1,600 @@
+//! Installable `.mapp` application storage manager and built-in starter app seeding.
+//!
+//! Storage policy (internal-first):
+//! - Primary store: internal LittleFS `/flash/APPS/` (always available, no SD card required).
+//! - Secondary store: microSD `/sd/APPS/` (optional; used for new installs when `save_to_sd`
+//!   is enabled and SD is mounted, or when the user moves an app to SD in Metis Market).
+//! - Sideload inbox: microSD `/sd/MARKET/` (user-copied `.MAP` / `.MAPP` bundles).
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use esp_println::println;
+use metis_mesh_core::mapp::{self, MappBundle, MappManifest};
+
+use crate::flash_fs::FlashFs;
+use crate::sd::SdService;
+
+pub const APPS_DIR: &str = "APPS";
+pub const MARKET_DIR: &str = "MARKET";
+
+const BUILTIN_APPS: &[(&str, &[u8])] = &[
+    ("NODEDIAG.MAP", include_bytes!("../assets/packs/APPS/NODEDIAG.MAP")),
+    ("PINGTOOL.MAP", include_bytes!("../assets/packs/APPS/PINGTOOL.MAP")),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppLocation {
+    Flash,
+    Sd,
+}
+
+impl AppLocation {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Flash => "Flash",
+            Self::Sd => "SD",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct InstalledApp {
+    pub manifest: MappManifest,
+    pub filename: String,
+    pub location: AppLocation,
+    pub size_bytes: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct SideloadApp {
+    pub manifest: MappManifest,
+    pub filename: String,
+    pub size_bytes: usize,
+}
+
+/// Seeds built-in starter `.mapp` bundles into `/flash/APPS/` when missing.
+/// Unchanged files are skipped to avoid unnecessary flash wear.
+pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
+    let mut written = 0usize;
+    let _ = fs.mkdir(APPS_DIR);
+    for &(file, bytes) in BUILTIN_APPS {
+        let path = format!("{APPS_DIR}/{file}");
+        if fs.read(&path).ok().flatten().as_deref() == Some(bytes) {
+            continue;
+        }
+        match fs.write(&path, bytes) {
+            Ok(()) => {
+                written += 1;
+                println!("apps: seeded built-in /flash/{path} ({} B)", bytes.len());
+            }
+            Err(e) => println!("apps: could not seed /flash/{path} ({e:?})"),
+        }
+    }
+    written
+}
+
+/// Lists all valid installed `.mapp` bundles, scanning `/flash/APPS/` first and
+/// `/sd/APPS/` second. If an app ID exists in both, the internal `/flash` copy wins.
+pub fn scan_installed(fs: &mut FlashFs, sd: Option<&mut SdService<'_, '_>>) -> Vec<InstalledApp> {
+    let mut out: Vec<InstalledApp> = Vec::new();
+
+    if let Ok(entries) = fs.list(APPS_DIR) {
+        for e in entries {
+            if e.is_dir || !is_mapp_filename(&e.name) {
+                continue;
+            }
+            let path = format!("{APPS_DIR}/{}", e.name);
+            let Ok(Some(raw)) = fs.read(&path) else { continue };
+            match mapp::decode(&raw) {
+                Ok(bundle) => {
+                    if !out.iter().any(|a| a.manifest.id == bundle.manifest.id) {
+                        out.push(InstalledApp {
+                            manifest: bundle.manifest,
+                            filename: e.name,
+                            location: AppLocation::Flash,
+                            size_bytes: raw.len(),
+                        });
+                    }
+                }
+                Err(err) => println!("apps: skipping invalid /flash/{path} ({err:?})"),
+            }
+        }
+    }
+
+    if let Some(sd) = sd {
+        if sd.is_mounted() {
+            if let Ok(files) = sd.list_dir(APPS_DIR) {
+                for f in files {
+                    if f.size == 0 || f.size as usize > mapp::MAX_MAPP_BYTES || !is_mapp_filename(&f.name) {
+                        continue;
+                    }
+                    let path = format!("{APPS_DIR}/{}", f.name);
+                    let Ok(Some(raw)) = sd.read_file(&path) else { continue };
+                    match mapp::decode(&raw) {
+                        Ok(bundle) => {
+                            if !out.iter().any(|a| a.manifest.id == bundle.manifest.id) {
+                                out.push(InstalledApp {
+                                    manifest: bundle.manifest,
+                                    filename: f.name,
+                                    location: AppLocation::Sd,
+                                    size_bytes: raw.len(),
+                                });
+                            }
+                        }
+                        Err(err) => println!("apps: skipping invalid /sd/{path} ({err:?})"),
+                    }
+                }
+            }
+        }
+    }
+
+    out.sort_by(|a, b| a.manifest.name.cmp(&b.manifest.name));
+    out
+}
+
+/// Lists valid `.MAP` / `.MAPP` bundles found in `/sd/MARKET/` ready to sideload.
+pub fn scan_sd_sideloads(sd: Option<&mut SdService<'_, '_>>) -> Vec<SideloadApp> {
+    let mut out = Vec::new();
+    let Some(sd) = sd else { return out };
+    if !sd.is_mounted() {
+        return out;
+    }
+    let Ok(files) = sd.list_dir(MARKET_DIR) else { return out };
+    for f in files {
+        if f.size == 0 || f.size as usize > mapp::MAX_MAPP_BYTES || !is_mapp_filename(&f.name) {
+            continue;
+        }
+        let path = format!("{MARKET_DIR}/{}", f.name);
+        let Ok(Some(raw)) = sd.read_file(&path) else { continue };
+        match mapp::decode(&raw) {
+            Ok(bundle) => out.push(SideloadApp {
+                manifest: bundle.manifest,
+                filename: f.name,
+                size_bytes: raw.len(),
+            }),
+            Err(err) => println!("apps: skipping invalid sideload /sd/{path} ({err:?})"),
+        }
+    }
+    out.sort_by(|a, b| a.manifest.name.cmp(&b.manifest.name));
+    out
+}
+
+/// Reads and decodes an installed `.mapp` bundle from its backing store.
+pub fn load_bundle(
+    app: &InstalledApp,
+    fs: &mut FlashFs,
+    sd: Option<&mut SdService<'_, '_>>,
+) -> Result<MappBundle, String> {
+    let path = format!("{APPS_DIR}/{}", app.filename);
+    let raw = match app.location {
+        AppLocation::Flash => fs
+            .read(&path)
+            .map_err(|e| format!("flash read error: {e:?}"))?
+            .ok_or_else(|| String::from("app file missing on /flash"))?,
+        AppLocation::Sd => {
+            let sd = sd.ok_or_else(|| String::from("SD unavailable"))?;
+            if !sd.is_mounted() {
+                return Err(String::from("microSD card not mounted"));
+            }
+            sd.read_file(&path)
+                .map_err(|e| format!("SD read error: {e:?}"))?
+                .ok_or_else(|| String::from("app file missing on /sd"))?
+        }
+    };
+    mapp::decode(&raw).map_err(|e| format!("bundle verify failed: {e:?}"))
+}
+
+/// Installs a verified `.mapp` bundle from `/sd/MARKET/<filename>` into `/flash/APPS/`
+/// (or `/sd/APPS/` when `save_to_sd` is enabled and SD is mounted).
+pub fn install_sideload(
+    filename: &str,
+    save_to_sd: bool,
+    fs: &mut FlashFs,
+    sd: Option<&mut SdService<'_, '_>>,
+) -> Result<String, String> {
+    let sd = sd.ok_or_else(|| String::from("SD unavailable"))?;
+    if !sd.is_mounted() {
+        return Err(String::from("microSD card not mounted"));
+    }
+    let src_path = format!("{MARKET_DIR}/{filename}");
+    let raw = sd
+        .read_file(&src_path)
+        .map_err(|e| format!("SD read failed: {e:?}"))?
+        .ok_or_else(|| String::from("bundle not found in /sd/MARKET/"))?;
+    let bundle = mapp::decode(&raw).map_err(|e| format!("invalid .mapp bundle: {e:?}"))?;
+
+    if save_to_sd {
+        let dst = format!("{APPS_DIR}/{filename}");
+        sd.write_file(&dst, &raw)
+            .map_err(|e| format!("SD install failed: {e:?}"))?;
+        Ok(format!("Installed {} to SD", bundle.manifest.name))
+    } else {
+        let _ = fs.mkdir(APPS_DIR);
+        let tmp = format!("{APPS_DIR}/INSTALL.TMP");
+        let dst = format!("{APPS_DIR}/{filename}");
+        fs.write(&tmp, &raw)
+            .map_err(|e| format!("flash write failed: {e:?}"))?;
+        let _ = fs.remove(&dst);
+        fs.rename(&tmp, &dst)
+            .map_err(|e| format!("flash commit failed: {e:?}"))?;
+        Ok(format!("Installed {} to Flash", bundle.manifest.name))
+    }
+}
+
+/// Removes an installed `.mapp` bundle from `/flash/APPS/` or `/sd/APPS/`.
+pub fn remove_installed(
+    app: &InstalledApp,
+    fs: &mut FlashFs,
+    sd: Option<&mut SdService<'_, '_>>,
+) -> Result<String, String> {
+    let path = format!("{APPS_DIR}/{}", app.filename);
+    match app.location {
+        AppLocation::Flash => {
+            fs.remove(&path).map_err(|e| format!("flash remove failed: {e:?}"))?;
+            Ok(format!("Removed {} from Flash", app.manifest.name))
+        }
+        AppLocation::Sd => {
+            let sd = sd.ok_or_else(|| String::from("SD unavailable"))?;
+            if !sd.is_mounted() {
+                return Err(String::from("microSD card not mounted"));
+            }
+            sd.remove_file(&path).map_err(|e| format!("SD remove failed: {e:?}"))?;
+            Ok(format!("Removed {} from SD", app.manifest.name))
+        }
+    }
+}
+
+/// Moves an installed `.mapp` bundle between `/flash/APPS/` and `/sd/APPS/`.
+/// Writes and verifies the destination before removing the source.
+pub fn move_installed(
+    app: &InstalledApp,
+    fs: &mut FlashFs,
+    sd: Option<&mut SdService<'_, '_>>,
+) -> Result<String, String> {
+    let sd = sd.ok_or_else(|| String::from("SD unavailable"))?;
+    if !sd.is_mounted() {
+        return Err(String::from("microSD card required to move app"));
+    }
+    let path = format!("{APPS_DIR}/{}", app.filename);
+    match app.location {
+        AppLocation::Flash => {
+            let raw = fs
+                .read(&path)
+                .map_err(|e| format!("flash read failed: {e:?}"))?
+                .ok_or_else(|| String::from("source missing on /flash"))?;
+            let _ = mapp::decode(&raw).map_err(|e| format!("source corrupt: {e:?}"))?;
+            sd.write_file(&path, &raw)
+                .map_err(|e| format!("SD write failed: {e:?}"))?;
+            let _ = fs.remove(&path);
+            Ok(format!("Moved {} to SD", app.manifest.name))
+        }
+        AppLocation::Sd => {
+            let raw = sd
+                .read_file(&path)
+                .map_err(|e| format!("SD read failed: {e:?}"))?
+                .ok_or_else(|| String::from("source missing on /sd"))?;
+            let _ = mapp::decode(&raw).map_err(|e| format!("source corrupt: {e:?}"))?;
+            let _ = fs.mkdir(APPS_DIR);
+            let tmp = format!("{APPS_DIR}/MOVE.TMP");
+            fs.write(&tmp, &raw)
+                .map_err(|e| format!("flash write failed: {e:?}"))?;
+            let _ = fs.remove(&path);
+            fs.rename(&tmp, &path)
+                .map_err(|e| format!("flash commit failed: {e:?}"))?;
+            let _ = sd.remove_file(&path);
+            Ok(format!("Moved {} to Flash", app.manifest.name))
+        }
+    }
+}
+
+pub fn format_size(bytes: usize) -> String {
+    if bytes >= 1024 {
+        format!("{}.{} KB", bytes / 1024, (bytes % 1024) * 10 / 1024)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+pub enum MarketAction {
+    Refresh,
+    Launch(String),
+    Close,
+    AppEvent(i32),
+    InstallSideload(String),
+    Remove(String),
+    Move(String),
+}
+
+pub struct MarketRuntime {
+    pub installed: Vec<InstalledApp>,
+    pub sideloads: Vec<SideloadApp>,
+    pub running: Option<(MappBundle, metis_mesh_core::mapp_vm::VmState, AppLocation)>,
+}
+
+impl MarketRuntime {
+    #[inline(never)]
+    pub fn new(fs: &mut FlashFs, sd: Option<&mut SdService<'_, '_>>) -> Self {
+        let (installed, sideloads) = match sd {
+            Some(s) => (scan_installed(fs, Some(s)), scan_sd_sideloads(Some(s))),
+            None => (scan_installed(fs, None), Vec::new()),
+        };
+        Self {
+            installed,
+            sideloads,
+            running: None,
+        }
+    }
+
+    #[inline(never)]
+    pub fn sync_models(&self, ui: &metis_mesh_ui::MetisMeshWindow, sd_mounted: bool) {
+        use slint::{ModelRc, SharedString, VecModel};
+        let inst_items: Vec<metis_mesh_ui::MarketAppItem> = self
+            .installed
+            .iter()
+            .map(|a| metis_mesh_ui::MarketAppItem {
+                id: SharedString::from(a.manifest.id.as_str()),
+                name: SharedString::from(a.manifest.name.as_str()),
+                version: SharedString::from(a.manifest.version.as_str()),
+                author: SharedString::from(a.manifest.author.as_str()),
+                description: SharedString::from(a.manifest.description.as_str()),
+                icon: SharedString::from(a.manifest.icon.as_str()),
+                storage: SharedString::from(a.location.label()),
+                size_label: SharedString::from(format_size(a.size_bytes).as_str()),
+                installed: true,
+                can_move: sd_mounted,
+            })
+            .collect();
+        // A bundle still sitting in /sd/MARKET/ is only "ready to install" until an app with the
+        // same ID is installed; after that it is shown in the Installed list instead.
+        let side_items: Vec<metis_mesh_ui::MarketAppItem> = self
+            .sideloads
+            .iter()
+            .filter(|a| !self.installed.iter().any(|i| i.manifest.id == a.manifest.id))
+            .map(|a| metis_mesh_ui::MarketAppItem {
+                id: SharedString::from(a.filename.as_str()),
+                name: SharedString::from(a.manifest.name.as_str()),
+                version: SharedString::from(a.manifest.version.as_str()),
+                author: SharedString::from(a.manifest.author.as_str()),
+                description: SharedString::from(a.manifest.description.as_str()),
+                icon: SharedString::from(a.manifest.icon.as_str()),
+                storage: SharedString::from("SD File"),
+                size_label: SharedString::from(format_size(a.size_bytes).as_str()),
+                installed: false,
+                can_move: false,
+            })
+            .collect();
+        ui.set_market_installed_apps(ModelRc::new(VecModel::from(inst_items)));
+        ui.set_market_sideload_apps(ModelRc::new(VecModel::from(side_items)));
+    }
+}
+
+const BUILTIN_APP_IDS: &[&str] = &[
+    "chat", "contacts", "map", "mentions", "advertise", "signal", "discover",
+    "spectrum", "terminal", "airtime", "gps", "transfer", "files", "market", "settings",
+];
+
+/// Merges installed `.mapp` apps into the App Drawer (and preserves Dock pins).
+#[inline(never)]
+pub fn sync_drawer_apps(
+    ui: &metis_mesh_ui::MetisMeshWindow,
+    launcher_apps: &alloc::rc::Rc<core::cell::RefCell<Vec<metis_mesh_ui::AppShortcut>>>,
+    installed: &[InstalledApp],
+) {
+    use slint::{Color, ModelRc, SharedString, VecModel};
+
+    let mut apps = launcher_apps.borrow_mut();
+    let prev_pinned: Vec<String> = apps
+        .iter()
+        .filter(|a| a.pinned)
+        .map(|a| String::from(a.id.as_str()))
+        .collect();
+    apps.retain(|a| BUILTIN_APP_IDS.contains(&a.id.as_str()));
+
+    for app in installed {
+        if BUILTIN_APP_IDS.contains(&app.manifest.id.as_str()) {
+            continue;
+        }
+        let accent = match app.manifest.icon.as_str() {
+            "signal" => Color::from_rgb_u8(0x22, 0xC5, 0x5E),
+            "advertise" => Color::from_rgb_u8(0xF9, 0x73, 0x16),
+            "gps" => Color::from_rgb_u8(0x34, 0xD3, 0x99),
+            "discover" => Color::from_rgb_u8(0x2D, 0xD4, 0xBF),
+            "spectrum" => Color::from_rgb_u8(0xEC, 0x48, 0x99),
+            "airtime" => Color::from_rgb_u8(0x81, 0x8C, 0xF8),
+            _ => Color::from_rgb_u8(0x38, 0xBD, 0xF8),
+        };
+        let pinned = prev_pinned.iter().any(|p| p == &app.manifest.id);
+        apps.push(metis_mesh_ui::AppShortcut {
+            id: SharedString::from(app.manifest.id.as_str()),
+            label: SharedString::from(app.manifest.name.as_str()),
+            glyph: SharedString::from(app.manifest.icon.as_str()),
+            accent,
+            badge: 0,
+            pinned,
+        });
+    }
+
+    let pinned: Vec<metis_mesh_ui::AppShortcut> = apps
+        .iter()
+        .filter(|a| a.pinned)
+        .take(8)
+        .cloned()
+        .collect();
+    ui.set_pinned_count(pinned.len() as i32);
+    ui.set_pinned_apps(ModelRc::new(VecModel::from(pinned)));
+    ui.set_apps(ModelRc::new(VecModel::from(apps.clone())));
+}
+
+pub struct HostTelemetry {
+    pub node_name: String,
+    pub pubkey_short: String,
+    pub lora_freq: String,
+    pub battery_pct: i32,
+    pub battery_mv: i32,
+    pub uptime_secs: i32,
+    pub contacts_count: i32,
+    pub messages_count: i32,
+    pub gps_has_fix: bool,
+    pub gps_sats: i32,
+    pub gps_lat_e6: i32,
+    pub gps_lon_e6: i32,
+    pub requested_advert: bool,
+}
+
+impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
+    fn node_name(&self) -> &str { &self.node_name }
+    fn public_key_short(&self) -> &str { &self.pubkey_short }
+    fn battery_pct(&self) -> i32 { self.battery_pct }
+    fn battery_mv(&self) -> i32 { self.battery_mv }
+    fn uptime_secs(&self) -> i32 { self.uptime_secs }
+    fn lora_freq_mhz(&self) -> &str { &self.lora_freq }
+    fn lora_rssi(&self) -> i32 { 0 }
+    fn lora_snr_x10(&self) -> i32 { 0 }
+    fn contacts_count(&self) -> i32 { self.contacts_count }
+    fn messages_count(&self) -> i32 { self.messages_count }
+    fn gps_has_fix(&self) -> bool { self.gps_has_fix }
+    fn gps_sats(&self) -> i32 { self.gps_sats }
+    fn gps_lat_e6(&self) -> i32 { self.gps_lat_e6 }
+    fn gps_lon_e6(&self) -> i32 { self.gps_lon_e6 }
+    fn on_play_chime(&mut self) {
+        crate::audio::play(metis_mesh_core::audio::Cue::ChannelMessage);
+    }
+    fn on_send_advert(&mut self) {
+        self.requested_advert = true;
+    }
+}
+
+/// Handles a queued Metis Market / `.mapp` runtime action. Kept `#[inline(never)]` so its
+/// literals stay in their own section outside `embassy_main_task`.
+/// Returns `(needs_flash_usage_refresh, requested_advert)`.
+#[inline(never)]
+pub fn handle_action(
+    rt: &mut MarketRuntime,
+    action: MarketAction,
+    ui: &metis_mesh_ui::MetisMeshWindow,
+    fs: &mut FlashFs,
+    mut sd: Option<&mut SdService<'_, '_>>,
+    host: &mut HostTelemetry,
+) -> (bool, bool) {
+    use slint::{ModelRc, SharedString, VecModel};
+
+    let mut needs_rescan = false;
+    match action {
+        MarketAction::Refresh => {
+            ui.set_market_status_banner(SharedString::new());
+            ui.set_market_status_is_error(false);
+            needs_rescan = true;
+        }
+        MarketAction::Launch(app_id) => {
+            if let Some(app) = rt.installed.iter().find(|a| a.manifest.id == app_id).cloned() {
+                match load_bundle(&app, fs, sd.as_deref_mut()) {
+                    Ok(bundle) => {
+                        let mut vm_state =
+                            metis_mesh_core::mapp_vm::VmState::new(bundle.manifest.permissions);
+                        match metis_mesh_core::mapp_vm::run_tick(&bundle.payload, &mut vm_state, 0, host) {
+                            Ok(widgets) => {
+                                ui.set_market_active_app_id(SharedString::from(bundle.manifest.id.as_str()));
+                                ui.set_market_active_app_name(SharedString::from(bundle.manifest.name.as_str()));
+                                ui.set_market_active_app_version(SharedString::from(bundle.manifest.version.as_str()));
+                                ui.set_market_active_app_storage(SharedString::from(app.location.label()));
+                                ui.set_market_host_widgets(metis_mesh_ui::mapp_bridge::widgets_to_model(&widgets));
+                                ui.set_market_status_banner(SharedString::new());
+                                ui.set_market_status_is_error(false);
+                                rt.running = Some((bundle, vm_state, app.location));
+                            }
+                            Err(err) => {
+                                ui.set_market_status_banner(SharedString::from(format!("App error: {err:?}").as_str()));
+                                ui.set_market_status_is_error(true);
+                            }
+                        }
+                    }
+                    Err(msg) => {
+                        ui.set_market_status_banner(SharedString::from(msg.as_str()));
+                        ui.set_market_status_is_error(true);
+                    }
+                }
+            }
+        }
+        MarketAction::Close => {
+            rt.running = None;
+            ui.set_market_active_app_id(SharedString::new());
+            ui.set_market_host_widgets(ModelRc::new(VecModel::<metis_mesh_ui::HostWidgetItem>::default()));
+            ui.set_market_status_banner(SharedString::new());
+            ui.set_market_status_is_error(false);
+        }
+        MarketAction::AppEvent(act_id) => {
+            if let Some((bundle, vm_state, _loc)) = rt.running.as_mut() {
+                match metis_mesh_core::mapp_vm::run_tick(&bundle.payload, vm_state, act_id, host) {
+                    Ok(widgets) => {
+                        ui.set_market_host_widgets(metis_mesh_ui::mapp_bridge::widgets_to_model(&widgets));
+                        ui.set_market_status_banner(SharedString::new());
+                        ui.set_market_status_is_error(false);
+                    }
+                    Err(err) => {
+                        ui.set_market_status_banner(SharedString::from(format!("VM trap: {err:?}").as_str()));
+                        ui.set_market_status_is_error(true);
+                    }
+                }
+            }
+        }
+        MarketAction::InstallSideload(filename) => {
+            let save_to_sd = ui.get_save_to_sd();
+            match install_sideload(&filename, save_to_sd, fs, sd.as_deref_mut()) {
+                Ok(msg) => {
+                    ui.set_market_status_banner(SharedString::from(msg.as_str()));
+                    ui.set_market_status_is_error(false);
+                    needs_rescan = true;
+                }
+                Err(msg) => {
+                    ui.set_market_status_banner(SharedString::from(msg.as_str()));
+                    ui.set_market_status_is_error(true);
+                }
+            }
+        }
+        MarketAction::Remove(app_id) => {
+            if let Some(app) = rt.installed.iter().find(|a| a.manifest.id == app_id).cloned() {
+                match remove_installed(&app, fs, sd.as_deref_mut()) {
+                    Ok(msg) => {
+                        ui.set_market_status_banner(SharedString::from(msg.as_str()));
+                        ui.set_market_status_is_error(false);
+                        needs_rescan = true;
+                    }
+                    Err(msg) => {
+                        ui.set_market_status_banner(SharedString::from(msg.as_str()));
+                        ui.set_market_status_is_error(true);
+                    }
+                }
+            }
+        }
+        MarketAction::Move(app_id) => {
+            if let Some(app) = rt.installed.iter().find(|a| a.manifest.id == app_id).cloned() {
+                match move_installed(&app, fs, sd.as_deref_mut()) {
+                    Ok(msg) => {
+                        ui.set_market_status_banner(SharedString::from(msg.as_str()));
+                        ui.set_market_status_is_error(false);
+                        needs_rescan = true;
+                    }
+                    Err(msg) => {
+                        ui.set_market_status_banner(SharedString::from(msg.as_str()));
+                        ui.set_market_status_is_error(true);
+                    }
+                }
+            }
+        }
+    }
+
+    if needs_rescan {
+        let sd_mounted = sd.as_ref().is_some_and(|s| s.is_mounted());
+        rt.installed = scan_installed(fs, sd.as_deref_mut());
+        rt.sideloads = scan_sd_sideloads(sd);
+        rt.sync_models(ui, sd_mounted);
+    }
+
+    (needs_rescan, host.requested_advert)
+}
+
+fn is_mapp_filename(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".map") || lower.ends_with(".mapp")
+}

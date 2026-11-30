@@ -15,6 +15,7 @@ mod gps;
 mod history;
 mod installer;
 mod keyboard;
+mod apps;
 mod packs;
 mod radio;
 mod sd;
@@ -319,6 +320,7 @@ async fn main(spawner: Spawner) {
             storage::set_fs_marker(&mut kv);
             println!("Metis Mesh OS: internal storage formatted (first boot)");
             packs::seed_builtin_packs(&mut flash_fs);
+            apps::seed_builtin_apps(&mut flash_fs);
         }
         Ok(InitOutcome::Mounted { needs_marker }) => {
             if needs_marker {
@@ -326,6 +328,7 @@ async fn main(spawner: Spawner) {
             }
             println!("Metis Mesh OS: internal storage mounted");
             packs::seed_builtin_packs(&mut flash_fs);
+            apps::seed_builtin_apps(&mut flash_fs);
         }
         Err(e) => {
             // Nothing was erased. Battery history and backups fall back to the microSD card
@@ -404,7 +407,7 @@ async fn main(spawner: Spawner) {
     }
     let mut last_language = loaded.language.clone();
     let mut last_theme_pack = loaded.theme_pack.clone();
-    populate_app_shortcuts(&ui, &loaded.pinned_apps);
+    let launcher_apps = populate_app_shortcuts(&ui, &loaded.pinned_apps);
     set_backlight_mode(loaded.kb_backlight.into());
 
     // Push the first opaque boot frame into ST7789 GRAM, then light the panel once.
@@ -690,6 +693,49 @@ async fn main(spawner: Spawner) {
                 id,
                 alloc::string::String::from(name.as_str()),
             ));
+        });
+    }
+
+    // Metis Market & .mapp runtime host callbacks (handled out-of-line in `apps::handle_action`).
+    let pending_market_action: Rc<RefCell<Option<apps::MarketAction>>> =
+        Rc::new(RefCell::new(None));
+    let mut market_rt = apps::MarketRuntime::new(&mut flash_fs, sd.as_mut());
+    market_rt.sync_models(&ui, sd.as_ref().is_some_and(|s| s.is_mounted()));
+    apps::sync_drawer_apps(&ui, &launcher_apps, &market_rt.installed);
+    {
+        let p = pending_market_action.clone();
+        ui.on_market_refresh(move || { *p.borrow_mut() = Some(apps::MarketAction::Refresh); });
+    }
+    {
+        let p = pending_market_action.clone();
+        ui.on_market_launch_app(move |id| {
+            *p.borrow_mut() = Some(apps::MarketAction::Launch(alloc::string::String::from(id.as_str())));
+        });
+    }
+    {
+        let p = pending_market_action.clone();
+        ui.on_market_close_app(move || { *p.borrow_mut() = Some(apps::MarketAction::Close); });
+    }
+    {
+        let p = pending_market_action.clone();
+        ui.on_market_app_action(move |act| { *p.borrow_mut() = Some(apps::MarketAction::AppEvent(act)); });
+    }
+    {
+        let p = pending_market_action.clone();
+        ui.on_market_install_sideload(move |file| {
+            *p.borrow_mut() = Some(apps::MarketAction::InstallSideload(alloc::string::String::from(file.as_str())));
+        });
+    }
+    {
+        let p = pending_market_action.clone();
+        ui.on_market_remove_app(move |id| {
+            *p.borrow_mut() = Some(apps::MarketAction::Remove(alloc::string::String::from(id.as_str())));
+        });
+    }
+    {
+        let p = pending_market_action.clone();
+        ui.on_market_move_app(move |id| {
+            *p.borrow_mut() = Some(apps::MarketAction::Move(alloc::string::String::from(id.as_str())));
         });
     }
     {
@@ -2208,6 +2254,41 @@ async fn main(spawner: Spawner) {
             }
         }
 
+        // Metis Market & .mapp runtime host actions (out-of-line in `apps::handle_action`).
+        if let Some(action) = pending_market_action.borrow_mut().take() {
+            let pk_full = ui.get_public_key();
+            let pk_short = if pk_full.len() >= 8 {
+                alloc::string::String::from(&pk_full.as_str()[..8])
+            } else {
+                alloc::string::String::from(pk_full.as_str())
+            };
+            let fix = latest_gps_fix;
+            let mut host = apps::HostTelemetry {
+                node_name: alloc::string::String::from(ui.get_node_name().as_str()),
+                pubkey_short: pk_short,
+                lora_freq: alloc::string::String::from(ui.get_lora_preset().as_str()),
+                battery_pct: ui.get_battery_pct(),
+                battery_mv: ui.get_battery_resting_mv(),
+                uptime_secs: Instant::now().as_secs() as i32,
+                contacts_count: slint::Model::row_count(&ui.get_contacts()) as i32,
+                messages_count: public_messages.borrow().len() as i32,
+                gps_has_fix: fix.is_some_and(|f| f.has_fix),
+                gps_sats: fix.map_or(0, |f| i32::from(f.satellites)),
+                gps_lat_e6: fix.map_or(0, |f| (f.lat_deg * 1_000_000.0) as i32),
+                gps_lon_e6: fix.map_or(0, |f| (f.lon_deg * 1_000_000.0) as i32),
+                requested_advert: false,
+            };
+            let (rescanned, want_advert) =
+                apps::handle_action(&mut market_rt, action, &ui, &mut flash_fs, sd.as_mut(), &mut host);
+            if rescanned {
+                apps::sync_drawer_apps(&ui, &launcher_apps, &market_rt.installed);
+                publish_flash_usage(&ui, &mut flash_fs);
+            }
+            if want_advert {
+                *pending_advert.borrow_mut() = Some(alloc::string::String::from("flood"));
+            }
+        }
+
         // Wi-Fi & Bluetooth LE: react immediately to live toggles from Quick Settings or
         // Settings > Connections, and drain async scan/connect events from `wireless_task`.
         let cur_wifi_on = ui.get_wifi_on();
@@ -3611,7 +3692,10 @@ fn restart() -> ! {
     esp_hal::system::software_reset()
 }
 
-fn populate_app_shortcuts(ui: &MetisMeshWindow, pinned_ids: &[alloc::string::String]) {
+fn populate_app_shortcuts(
+    ui: &MetisMeshWindow,
+    pinned_ids: &[alloc::string::String],
+) -> Rc<RefCell<alloc::vec::Vec<AppShortcut>>> {
     const MAX_PINNED_APPS: usize = 8;
     let rgb = |hex: u32| {
         Color::from_rgb_u8(
@@ -3635,6 +3719,7 @@ fn populate_app_shortcuts(ui: &MetisMeshWindow, pinned_ids: &[alloc::string::Str
         AppShortcut { id: "gps".into(), label: "GPS".into(), glyph: "✦".into(), accent: rgb(0x34D399), badge: 0, pinned: is_pinned("gps") },
         AppShortcut { id: "transfer".into(), label: "Transfer".into(), glyph: "⇅".into(), accent: rgb(0x38BDF8), badge: 0, pinned: is_pinned("transfer") },
         AppShortcut { id: "files".into(), label: "SD Files".into(), glyph: "▤".into(), accent: rgb(0xFBBF24), badge: 0, pinned: is_pinned("files") },
+        AppShortcut { id: "market".into(), label: "Market".into(), glyph: "⊞".into(), accent: rgb(0x38BDF8), badge: 0, pinned: is_pinned("market") },
         AppShortcut { id: "settings".into(), label: "Settings".into(), glyph: "⚙".into(), accent: rgb(0x94A3B8), badge: 0, pinned: is_pinned("settings") },
     ]));
 
@@ -3675,6 +3760,8 @@ fn populate_app_shortcuts(ui: &MetisMeshWindow, pinned_ids: &[alloc::string::Str
         ui.set_pinned_apps(ModelRc::new(VecModel::from(pinned)));
         ui.set_apps(ModelRc::new(VecModel::from(apps.clone())));
     });
+
+    all
 }
 
 /// Holds the 16 built-in full-color emojis plus an optional WADAMESH `emoji.pack`

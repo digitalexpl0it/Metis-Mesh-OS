@@ -21,6 +21,8 @@ pub mod identity;
 pub mod lang_pack;
 #[cfg(feature = "littlefs")]
 pub mod lfs_volume;
+pub mod mapp;
+pub mod mapp_vm;
 pub mod meshcore;
 pub mod models;
 pub mod ota;

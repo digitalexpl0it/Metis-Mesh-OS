@@ -3,25 +3,29 @@ import { AppShortcut } from "types.slint";
 import { GrabHandle } from "components.slint";
 import { FocusRegistry, FocusTarget } from "focus_target.slint";
 
-component AppSvgIcon inherits Image {
+export component AppSvgIcon inherits Image {
     in property <string> app-id;
+    in property <string> icon-key: "";
     in property <color> tint: Theme.accent;
 
-    source: app-id == "home"      ? @image-url("../assets/icons/home.svg") :
-            app-id == "chat"      ? @image-url("../assets/icons/channels.svg") :
-            app-id == "contacts"  ? @image-url("../assets/icons/contacts.svg") :
-            app-id == "map"       ? @image-url("../assets/icons/map.svg") :
-            app-id == "mentions"  ? @image-url("../assets/icons/mention.svg") :
-            app-id == "advertise" ? @image-url("../assets/icons/repeaters.svg") :
-            app-id == "signal"    ? @image-url("../assets/icons/signal_bars.svg") :
-            app-id == "discover"  ? @image-url("../assets/icons/radar.svg") :
-            app-id == "spectrum"  ? @image-url("../assets/icons/spectrum.svg") :
-            app-id == "terminal"  ? @image-url("../assets/icons/terminal.svg") :
-            app-id == "airtime"   ? @image-url("../assets/icons/airtime.svg") :
-            app-id == "gps"       ? @image-url("../assets/icons/satellite.svg") :
-            app-id == "transfer"  ? @image-url("../assets/icons/transfer.svg") :
-            app-id == "files"     ? @image-url("../assets/icons/files.svg") :
-                                    @image-url("../assets/icons/settings.svg");
+    private property <string> key: (root.app-id == "home" || root.app-id == "chat" || root.app-id == "contacts" || root.app-id == "map" || root.app-id == "mentions" || root.app-id == "advertise" || root.app-id == "signal" || root.app-id == "discover" || root.app-id == "spectrum" || root.app-id == "terminal" || root.app-id == "airtime" || root.app-id == "gps" || root.app-id == "transfer" || root.app-id == "files" || root.app-id == "settings" || root.app-id == "market") ? root.app-id : root.icon-key;
+
+    source: key == "home"      ? @image-url("../assets/icons/home.svg") :
+            key == "chat"      ? @image-url("../assets/icons/channels.svg") :
+            key == "contacts"  ? @image-url("../assets/icons/contacts.svg") :
+            key == "map"       ? @image-url("../assets/icons/map.svg") :
+            key == "mentions"  ? @image-url("../assets/icons/mention.svg") :
+            key == "advertise" ? @image-url("../assets/icons/repeaters.svg") :
+            key == "signal"    ? @image-url("../assets/icons/signal_bars.svg") :
+            key == "discover"  ? @image-url("../assets/icons/radar.svg") :
+            key == "spectrum"  ? @image-url("../assets/icons/spectrum.svg") :
+            key == "terminal"  ? @image-url("../assets/icons/terminal.svg") :
+            key == "airtime"   ? @image-url("../assets/icons/airtime.svg") :
+            key == "gps"       ? @image-url("../assets/icons/satellite.svg") :
+            key == "transfer"  ? @image-url("../assets/icons/transfer.svg") :
+            key == "files"     ? @image-url("../assets/icons/files.svg") :
+            key == "settings"  ? @image-url("../assets/icons/settings.svg") :
+                                 @image-url("../assets/icons/market.svg");
     colorize: root.tint;
 }
 
@@ -160,6 +164,7 @@ export component RipeBottomDock inherits Rectangle {
                         width: 18px;
                         height: 18px;
                         app-id: app.id;
+                        icon-key: app.glyph;
                         tint: app.accent;
                     }
                 }
@@ -459,6 +464,7 @@ export component FullAppDrawer inherits Rectangle {
                         width: 22px;
                         height: 22px;
                         app-id: app.id;
+                        icon-key: app.glyph;
                         tint: app.accent;
                     }
 

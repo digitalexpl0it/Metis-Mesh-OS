@@ -25,6 +25,8 @@ USAGE:
   sign-firmware verify --public <HEX-OR-FILE> --image <BIN> --sig <SIG>
   sign-firmware pack-blob --in <FILE> --out <BLOB>
   sign-firmware build-packs --out <DIR>
+  sign-firmware build-sample-apps --out <DIR> [--secret <FILE>]
+  sign-firmware verify-app --in <FILE> [--public <HEX-OR-FILE>]
 
 The secret key file is created with mode 0600 and must stay outside the repository.
 Do not commit firmware .bin files or secret keys.
@@ -57,6 +59,8 @@ fn run(argv: &[String]) -> Result<(), String> {
         "verify" => verify(&Args::parse(rest)?),
         "pack-blob" => pack_blob(&Args::parse(rest)?),
         "build-packs" => build_packs(&Args::parse(rest)?),
+        "build-sample-apps" => build_sample_apps(&Args::parse(rest)?),
+        "verify-app" => verify_app(&Args::parse(rest)?),
         other => Err(format!("unknown command `{other}`\n\n{USAGE}")),
     }
 }
@@ -686,6 +690,163 @@ fn build_packs(args: &Args) -> Result<(), String> {
         println!("wrote {} ({} bytes)", p.display(), raw.len());
     }
 
+    Ok(())
+}
+
+fn build_sample_apps(args: &Args) -> Result<(), String> {
+    use metis_mesh_core::mapp::{self, perm, MappManifest, RuntimeKind, CURRENT_OS_API};
+    use metis_mesh_core::mapp_vm::{sys, ProgramBuilder};
+
+    let out_dir = PathBuf::from(args.require("out")?);
+    let apps_dir = out_dir.join("APPS");
+    fs::create_dir_all(&apps_dir)
+        .map_err(|e| format!("failed to create {}: {e}", apps_dir.display()))?;
+
+    let signing_seed: Option<[u8; 32]> = if let Some((_, secret_path)) =
+        args.values.iter().find(|(k, _)| k == "secret")
+    {
+        Some(read_secret(Path::new(secret_path))?)
+    } else {
+        None
+    };
+
+    // 1. Node Diagnostics (`NODEDIAG.MAP`) — live battery, radio, contacts, and GPS telemetry
+    let mut diag = ProgramBuilder::new();
+    diag.emit_section("NODE TELEMETRY");
+    diag.push_str("Node");
+    diag.sys_str(sys::NODE_NAME);
+    diag.push_str("Key");
+    diag.sys_str(sys::PUBKEY_SHORT);
+    diag.emit_kpi();
+
+    diag.push_str("Battery");
+    diag.sys_i32(sys::BATTERY_PCT);
+    diag.fmt_int("", "%");
+    diag.push_str("Voltage");
+    diag.sys_i32(sys::BATTERY_MV);
+    diag.fmt_int("", " mV");
+    diag.emit_kpi();
+
+    diag.push_str("Last RSSI");
+    diag.sys_i32(sys::LORA_RSSI);
+    diag.fmt_int("", " dBm");
+    diag.push_str("Contacts");
+    diag.sys_i32(sys::CONTACTS_COUNT);
+    diag.fmt_int("", "");
+    diag.emit_kpi();
+
+    diag.push_str("GNSS Satellites");
+    diag.sys_i32(sys::GPS_SATS);
+    diag.fmt_int("", " sats");
+    diag.sys_i32(sys::GPS_HAS_FIX);
+    diag.emit_badge();
+
+    diag.push_str("Active LoRa Frequency");
+    diag.sys_str(sys::LORA_FREQ);
+    diag.emit_card();
+    diag.halt();
+
+    let diag_manifest = MappManifest {
+        id: "node_diag".into(),
+        name: "Node Diagnostics".into(),
+        version: "1.0.0".into(),
+        author: "Metis".into(),
+        description: "Live battery, LoRa RSSI, contacts, and GNSS lock telemetry.".into(),
+        icon: "signal".into(),
+        runtime: RuntimeKind::MetisBytecodeV1,
+        permissions: perm::GPS | perm::RADIO_RX | perm::CONTACTS,
+        min_os_api: CURRENT_OS_API,
+        signed: signing_seed.is_some(),
+    };
+    let diag_bytes = mapp::encode(&diag_manifest, &diag.finish(), signing_seed.as_ref())
+        .map_err(|e| format!("encode node_diag: {e:?}"))?;
+    let diag_path = apps_dir.join("NODEDIAG.MAP");
+    fs::write(&diag_path, &diag_bytes)
+        .map_err(|e| format!("write {}: {e}", diag_path.display()))?;
+    println!("wrote {} ({} bytes)", diag_path.display(), diag_bytes.len());
+
+    // 2. Mesh Beacon & Chime Tester (`PINGTOOL.MAP`) — interactive advert + speaker test
+    let mut ping = ProgramBuilder::new();
+    // Action 1: Send LoRa advert & increment counter reg[0]
+    ping.load_event();
+    ping.push_i32(1);
+    ping.eq();
+    let skip_adv = ping.jump_if_zero_placeholder();
+    ping.load_reg(0);
+    ping.push_i32(1);
+    ping.add();
+    ping.store_reg(0);
+    ping.sys_act(sys::SEND_ADVERT);
+    ping.patch_jump(skip_adv);
+
+    // Action 2: Play speaker chime & increment counter reg[1]
+    ping.load_event();
+    ping.push_i32(2);
+    ping.eq();
+    let skip_chime = ping.jump_if_zero_placeholder();
+    ping.load_reg(1);
+    ping.push_i32(1);
+    ping.add();
+    ping.store_reg(1);
+    ping.sys_act(sys::PLAY_CHIME);
+    ping.patch_jump(skip_chime);
+
+    ping.emit_section("FIELD BEACON & AUDIO");
+    ping.push_str("Adverts Sent");
+    ping.load_reg(0);
+    ping.fmt_int("", "");
+    ping.push_str("Chimes");
+    ping.load_reg(1);
+    ping.fmt_int("", "");
+    ping.emit_kpi();
+
+    ping.emit_button(1, "Broadcast Advert", "Transmit node presence over LoRa", true);
+    ping.emit_button(2, "Test Speaker Chime", "Play MAX98357A notification tone", false);
+    ping.halt();
+
+    let ping_manifest = MappManifest {
+        id: "beacon_tool".into(),
+        name: "Beacon & Audio".into(),
+        version: "1.0.0".into(),
+        author: "Metis".into(),
+        description: "Broadcast LoRa presence adverts and test speaker audio.".into(),
+        icon: "advertise".into(),
+        runtime: RuntimeKind::MetisBytecodeV1,
+        permissions: perm::RADIO_TX | perm::AUDIO,
+        min_os_api: CURRENT_OS_API,
+        signed: signing_seed.is_some(),
+    };
+    let ping_bytes = mapp::encode(&ping_manifest, &ping.finish(), signing_seed.as_ref())
+        .map_err(|e| format!("encode beacon_tool: {e:?}"))?;
+    let ping_path = apps_dir.join("PINGTOOL.MAP");
+    fs::write(&ping_path, &ping_bytes)
+        .map_err(|e| format!("write {}: {e}", ping_path.display()))?;
+    println!("wrote {} ({} bytes)", ping_path.display(), ping_bytes.len());
+
+    Ok(())
+}
+
+fn verify_app(args: &Args) -> Result<(), String> {
+    use metis_mesh_core::mapp;
+
+    let path = PathBuf::from(args.require("in")?);
+    let raw = fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let bundle = mapp::decode(&raw).map_err(|e| format!("decode failed: {e:?}"))?;
+    println!(
+        "OK: {} v{} ({}) — {} bytes payload, perms=0x{:08x}, signed={}",
+        bundle.manifest.name,
+        bundle.manifest.version,
+        bundle.manifest.id,
+        bundle.payload.len(),
+        bundle.manifest.permissions,
+        bundle.manifest.signed
+    );
+    if let Some((_, pub_arg)) = args.values.iter().find(|(k, _)| k == "public") {
+        let pk = parse_public(pub_arg)?;
+        mapp::verify_signature(&raw, &pk)
+            .map_err(|e| format!("signature verification failed: {e:?}"))?;
+        println!("Ed25519 signature VALID.");
+    }
     Ok(())
 }
 

@@ -1,7 +1,7 @@
 // import "../assets/fonts/NotoEmoji-Subset.ttf";
 import { Theme } from "theme.slint";
 import { I18n } from "i18n.slint";
-import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, EmojiPickerEntry, ComposerRun, PktGraphPoint, SatDot, WifiNetworkItem, BleDeviceItem } from "types.slint";
+import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, EmojiPickerEntry, ComposerRun, PktGraphPoint, SatDot, WifiNetworkItem, BleDeviceItem, MarketAppItem, HostWidgetItem } from "types.slint";
 import { LockScreen } from "lock_screen.slint";
 import { TopActionBar, QuickSettingsShade } from "top_bar.slint";
 import { HomeKpiView } from "home_kpi.slint";
@@ -11,6 +11,7 @@ import { ContactsView } from "contacts_view.slint";
 import { MapView } from "map_view.slint";
 import { SettingsView } from "settings_view.slint";
 import { SdFilesView } from "sd_files_view.slint";
+import { MarketView } from "market_view.slint";
 import { AdvertiseView } from "advertise_view.slint";
 import { MentionsView } from "mentions_view.slint";
 import { SignalView } from "signal_view.slint";
@@ -342,6 +343,26 @@ export component MetisMeshWindow inherits Window {
     callback terminal-run-cmd(string);
     callback terminal-clear();
     callback terminal-select-target(string);
+
+    // Metis Market & .mapp Host state & callbacks
+    in property <[MarketAppItem]> market-installed-apps;
+    in property <[MarketAppItem]> market-sideload-apps;
+    in-out property <string> market-active-app-id: "";
+    in property <string> market-active-app-name: "";
+    in property <string> market-active-app-version: "";
+    in property <string> market-active-app-storage: "";
+    in property <[HostWidgetItem]> market-host-widgets;
+    in property <string> market-status-banner: "";
+    in property <bool> market-status-is-error: false;
+    callback market-refresh();
+    callback market-launch-app(string);
+    callback market-close-app();
+    // True when an app was opened straight from the launcher, so closing it returns Home.
+    in-out property <bool> market-return-home: false;
+    callback market-app-action(int);
+    callback market-install-sideload(string);
+    callback market-remove-app(string);
+    callback market-move-app(string);
 
     // Airtime app live state
     in property <string> air-avg-str: "4.6%";
@@ -824,6 +845,41 @@ export component MetisMeshWindow inherits Window {
                 format-flash-storage => { root.format-flash-storage(); }
             }
 
+            // Metis Market & .mapp Runtime Host
+            if root.active-app == "market" : MarketView {
+                x: 0px;
+                y: Theme.top-bar-h;
+                installed-apps: root.market-installed-apps;
+                sideload-apps: root.market-sideload-apps;
+                active-app-id: root.market-active-app-id;
+                active-app-name: root.market-active-app-name;
+                active-app-version: root.market-active-app-version;
+                active-app-storage: root.market-active-app-storage;
+                host-widgets: root.market-host-widgets;
+                status-banner: root.market-status-banner;
+                status-is-error: root.market-status-is-error;
+                sd-mounted: root.sd-card-mounted;
+                save-to-sd: root.save-to-sd;
+                back-home => {
+                    root.market-return-home = false;
+                    root.market-close-app();
+                    root.active-app = "home";
+                }
+                refresh-market => { root.market-refresh(); }
+                launch-app(id) => { root.market-launch-app(id); }
+                close-app => {
+                    root.market-close-app();
+                    if (root.market-return-home) {
+                        root.market-return-home = false;
+                        root.active-app = "home";
+                    }
+                }
+                app-action(act) => { root.market-app-action(act); }
+                install-sideload(id) => { root.market-install-sideload(id); }
+                remove-app(id) => { root.market-remove-app(id); }
+                move-app(id) => { root.market-move-app(id); }
+            }
+
             // Advertise app
             if root.active-app == "advertise" : AdvertiseView {
                 x: 0px;
@@ -970,7 +1026,7 @@ export component MetisMeshWindow inherits Window {
             }
 
             // Secondary tool screen placeholder
-            if root.active-app != "home" && root.active-app != "chat" && root.active-app != "contacts" && root.active-app != "map" && root.active-app != "settings" && root.active-app != "files" && root.active-app != "advertise" && root.active-app != "mentions" && root.active-app != "signal" && root.active-app != "discover" && root.active-app != "spectrum" && root.active-app != "terminal" && root.active-app != "airtime" && root.active-app != "gps" && root.active-app != "transfer" : Rectangle {
+            if root.active-app != "home" && root.active-app != "chat" && root.active-app != "contacts" && root.active-app != "map" && root.active-app != "settings" && root.active-app != "files" && root.active-app != "market" && root.active-app != "advertise" && root.active-app != "mentions" && root.active-app != "signal" && root.active-app != "discover" && root.active-app != "spectrum" && root.active-app != "terminal" && root.active-app != "airtime" && root.active-app != "gps" && root.active-app != "transfer" : Rectangle {
                 x: 0px;
                 y: Theme.top-bar-h;
                 width: 320px;
@@ -1025,8 +1081,15 @@ export component MetisMeshWindow inherits Window {
                 apps: root.pinned-apps;
                 active-app: root.active-app;
                 select-app(id) => {
-                    root.active-app = id;
                     root.drawer-open = false;
+                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "signal" || id == "discover" || id == "spectrum" || id == "terminal" || id == "airtime" || id == "gps" || id == "transfer") {
+                        root.active-app = id;
+                    } else {
+                        // Launched straight from the launcher: Back returns Home, not the Market list.
+                        root.market-return-home = true;
+                        root.active-app = "market";
+                        root.market-launch-app(id);
+                    }
                 }
                 expand-drawer => { root.drawer-open = true; }
             }
@@ -1038,8 +1101,15 @@ export component MetisMeshWindow inherits Window {
                 apps: root.apps;
                 pinned-count: root.pinned-count;
                 select-app(id) => {
-                    root.active-app = id;
                     root.drawer-open = false;
+                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "signal" || id == "discover" || id == "spectrum" || id == "terminal" || id == "airtime" || id == "gps" || id == "transfer") {
+                        root.active-app = id;
+                    } else {
+                        // Launched straight from the launcher: Back returns Home, not the Market list.
+                        root.market-return-home = true;
+                        root.active-app = "market";
+                        root.market-launch-app(id);
+                    }
                 }
                 toggle-pin(id) => { root.toggle-pin-app(id); }
                 close-drawer => { root.drawer-open = false; }

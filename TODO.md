@@ -53,14 +53,14 @@
 - [ ] 80 MHz / 240 MHz clock scaling, light sleep, and SX1262 duty-cycle RX
 
 ## Phase 7: Metis Market (Internal Flash & SD-Card App & Pack Store)
-- [ ] **Installable App Runtime & `.mapp` Framework (`/flash/APPS/` + `/sd/APPS/`):**
-  - Keep core OS shell built-in (Home, Dock/Launcher, Chat, Contacts, Settings, Lock Screen, Files, App Runtime, Market) and move non-core apps (**GPS, Discover, Advertise, Spectrum, Signal, Airtime, Transfer, Terminal**) out of compiled firmware into installable `.mapp` bundles so the core firmware stays lean inside the 5 MB OTA slot.
-  - **Runtime:** Sandboxed `no_std` WebAssembly runtime (e.g. `wasmi`) running in 8 MB PSRAM with a versioned Host API (native Slint host widgets inheriting active `Theme`/`I18n` + permission-gated hardware/OS services: GPS, radio, Wi-Fi, scoped storage, audio cues).
-  - **Bundle format & verification:** Self-contained `.mapp` file (magic/version/CRC32 header, manifest with app ID/version/icon/permissions, `.wasm` payload, Ed25519 signature). Atomic temp-file write + verify + rename on install.
-  - **Storage & `save_to_sd` integration:** Default apps pre-populated in internal LittleFS `/flash/APPS/` on fresh install (works with no SD card). Launcher merges `/flash/APPS/` and `/sd/APPS/`. When `save_to_sd` is enabled and SD is mounted, new installs target `/sd/APPS/` and existing apps can be migrated between internal flash and microSD (copy + CRC verify + remove).
-- [ ] **Market App** to browse, install, update, and remove add-on apps and asset packs (including the full WADAMESH-compatible `emoji.pack` ~1,350-emoji Noto pack).
-  - **Storage routing:** Installs to `/flash/APPS/` (or `/flash/LANG/`, `/flash/THEMES/`) by default, or to `/sd/` when `save_to_sd` is enabled and a microSD card is mounted; large packs (e.g. map tiles, `cities.bin`) require microSD.
-  - **Wi-Fi + GitHub catalog:** Uses Wi-Fi to fetch a JSON catalog manifest and signed/checksummed app & pack bundles directly from our GitHub repository so new apps and packs can be published and installed over-the-air without reflashing firmware.
+- [x] **Installable App Runtime & `.mapp` Framework Foundation (`/flash/APPS/` + `/sd/APPS/`):**
+  - **Bundle format & verification (`metis-mesh-core/src/mapp.rs`):** Self-contained `MAPP` v1 binary bundle (magic/version/runtime_kind/permissions/CRC32 header, manifest, payload, optional Ed25519 signature trailer). Atomic temp-file write + rename on flash install.
+  - **Sandboxed Bytecode VM (`metis-mesh-core/src/mapp_vm.rs`):** `no_std` stack/register VM with strict instruction budget (`4,096` steps/tick), permission-gated host queries/actions, and native `Theme`-styled Slint host widgets (`section`, `kpi`, `card`, `badge`, `button`, `toggle`).
+  - **Storage & `save_to_sd` integration (`metis-mesh-firmware/src/apps.rs`):** Starter `.mapp` bundles (`NODEDIAG.MAP`, `PINGTOOL.MAP`, <1 KB total) are seeded to `/flash/APPS/` on boot (works with no SD card). Market scans `/flash/APPS/` first, `/sd/APPS/` second, supports `/sd/MARKET/` sideloading, removal, and Flash ↔ SD migration.
+  - [ ] Migrate non-core compiled views (**Advertise, Signal, Airtime, Discover, Spectrum, GPS, Transfer, Terminal**) into `.mapp` bundles to reclaim hundreds of KB in the 5 MB OTA slot.
+- [ ] **Market App — Wi-Fi OTA Catalog & Asset Packs:**
+  - [x] Core Market UI + `.mapp` Runtime Host (`market_view.slint`) with Installed / SD Sideload tabs, Flash/SD storage routing, Move Flash↔SD, and Remove.
+  - [ ] **Wi-Fi + GitHub catalog:** Fetch JSON catalog manifest and signed/checksummed apps, language packs, theme packs, wallpapers, and `emoji.pack` over Wi-Fi without reflashing firmware.
 - [x] **Storage policy: internal flash first, SD second (standing rule):** Packs and assets are read from `/flash` first. microSD is an optional second source that is never the default and is never required to boot.
   - Built-in packs (ES/DE/FR `.LPK`, SOLAR/NORDIC/EMERALD `.THE`) are seeded into `/flash/LANG/` and `/flash/THEMES/` on every boot via `packs::seed_builtin_packs` (write only if missing or different).
   - SD import only fills names that are not already on `/flash` and never overwrites an existing flash pack.

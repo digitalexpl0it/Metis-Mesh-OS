@@ -1,0 +1,71 @@
+//! Bridge between `metis_mesh_core::mapp_vm::HostWidget` and Slint's flat `HostWidgetItem`.
+
+use alloc::vec::Vec;
+use metis_mesh_core::mapp_vm::HostWidget;
+use slint::{ModelRc, SharedString, VecModel};
+
+use crate::HostWidgetItem;
+
+pub fn widgets_to_model(widgets: &[HostWidget]) -> ModelRc<HostWidgetItem> {
+    let items: Vec<HostWidgetItem> = widgets.iter().map(widget_to_item).collect();
+    ModelRc::new(VecModel::from(items))
+}
+
+pub fn widget_to_item(w: &HostWidget) -> HostWidgetItem {
+    match w {
+        HostWidget::SectionHeader { text } => HostWidgetItem {
+            kind: SharedString::from("section"),
+            action_id: 0,
+            a: SharedString::from(text.as_str()),
+            b: SharedString::new(),
+            c: SharedString::new(),
+            d: SharedString::new(),
+            flag: false,
+        },
+        HostWidget::KpiRow { label1, val1, label2, val2 } => HostWidgetItem {
+            kind: SharedString::from("kpi"),
+            action_id: 0,
+            a: SharedString::from(label1.as_str()),
+            b: SharedString::from(val1.as_str()),
+            c: SharedString::from(label2.as_str()),
+            d: SharedString::from(val2.as_str()),
+            flag: false,
+        },
+        HostWidget::InfoCard { title, body } => HostWidgetItem {
+            kind: SharedString::from("card"),
+            action_id: 0,
+            a: SharedString::from(title.as_str()),
+            b: SharedString::from(body.as_str()),
+            c: SharedString::new(),
+            d: SharedString::new(),
+            flag: false,
+        },
+        HostWidget::ActionButton { action_id, label, subtitle, accent } => HostWidgetItem {
+            kind: SharedString::from("button"),
+            action_id: *action_id,
+            a: SharedString::from(label.as_str()),
+            b: SharedString::from(subtitle.as_str()),
+            c: SharedString::new(),
+            d: SharedString::new(),
+            flag: *accent,
+        },
+        HostWidget::ToggleRow { action_id, label, subtitle, checked } => HostWidgetItem {
+            kind: SharedString::from("toggle"),
+            action_id: *action_id,
+            a: SharedString::from(label.as_str()),
+            b: SharedString::from(subtitle.as_str()),
+            c: SharedString::new(),
+            d: SharedString::new(),
+            flag: *checked,
+        },
+        HostWidget::StatusBadge { label, value, good } => HostWidgetItem {
+            kind: SharedString::from("badge"),
+            action_id: 0,
+            a: SharedString::from(label.as_str()),
+            b: SharedString::from(value.as_str()),
+            c: SharedString::new(),
+            d: SharedString::new(),
+            flag: *good,
+        },
+    }
+}

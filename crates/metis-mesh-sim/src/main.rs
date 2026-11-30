@@ -585,6 +585,14 @@ fn build_app_shortcuts(chat_unread: i32, pinned_ids: &[String]) -> Vec<AppShortc
             pinned: is_pinned("files"),
         },
         AppShortcut {
+            id: "market".into(),
+            label: "Market".into(),
+            glyph: "⊞".into(),
+            accent: rgb_to_color(0x38BDF8),
+            badge: 0,
+            pinned: is_pinned("market"),
+        },
+        AppShortcut {
             id: "settings".into(),
             label: "Settings".into(),
             glyph: "⚙".into(),

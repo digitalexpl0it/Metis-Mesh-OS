@@ -147,3 +147,26 @@ export struct BleDeviceItem {
     rssi: string,
     companion: bool,
 }
+
+export struct MarketAppItem {
+    id: string,
+    name: string,
+    version: string,
+    author: string,
+    description: string,
+    icon: string,
+    storage: string,
+    size-label: string,
+    installed: bool,
+    can-move: bool,
+}
+
+export struct HostWidgetItem {
+    kind: string,
+    action-id: int,
+    a: string,
+    b: string,
+    c: string,
+    d: string,
+    flag: bool,
+}
