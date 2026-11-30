@@ -17,6 +17,7 @@ use crate::sd::SdService;
 
 pub const APPS_DIR: &str = "APPS";
 pub const MARKET_DIR: &str = "MARKET";
+const SEEDED_MARKER: &str = "APPS/.SEEDED";
 
 const BUILTIN_APPS: &[(&str, &[u8])] = &[
     ("NODEDIAG.MAP", include_bytes!("../assets/packs/APPS/NODEDIAG.MAP")),
@@ -53,9 +54,13 @@ pub struct SideloadApp {
     pub size_bytes: usize,
 }
 
-/// Seeds built-in starter `.mapp` bundles into `/flash/APPS/` when missing.
-/// Unchanged files are skipped to avoid unnecessary flash wear.
+/// Seeds built-in starter `.mapp` bundles into `/flash/APPS/` once on first boot.
+/// After `APPS/.SEEDED` is written, moving a starter app to `/sd/APPS/` or removing it
+/// is preserved across reboots and firmware updates.
 pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
+    if matches!(fs.read(SEEDED_MARKER), Ok(Some(_))) {
+        return 0;
+    }
     let mut written = 0usize;
     let _ = fs.mkdir(APPS_DIR);
     for &(file, bytes) in BUILTIN_APPS {
@@ -71,6 +76,7 @@ pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
             Err(e) => println!("apps: could not seed /flash/{path} ({e:?})"),
         }
     }
+    let _ = fs.write(SEEDED_MARKER, b"v1");
     written
 }
 
@@ -366,6 +372,23 @@ impl MarketRuntime {
             .collect();
         ui.set_market_installed_apps(ModelRc::new(VecModel::from(inst_items)));
         ui.set_market_sideload_apps(ModelRc::new(VecModel::from(side_items)));
+    }
+
+    /// Rescans `/flash/APPS/`, `/sd/APPS/`, and `/sd/MARKET/`, then refreshes both the
+    /// Market UI and the App Drawer. Called automatically on SD mount/removal.
+    #[inline(never)]
+    pub fn rescan_and_sync(
+        &mut self,
+        ui: &metis_mesh_ui::MetisMeshWindow,
+        launcher_apps: &alloc::rc::Rc<core::cell::RefCell<Vec<metis_mesh_ui::AppShortcut>>>,
+        fs: &mut FlashFs,
+        mut sd: Option<&mut SdService<'_, '_>>,
+    ) {
+        let sd_mounted = sd.as_ref().is_some_and(|s| s.is_mounted());
+        self.installed = scan_installed(fs, sd.as_deref_mut());
+        self.sideloads = scan_sd_sideloads(sd);
+        self.sync_models(ui, sd_mounted);
+        sync_drawer_apps(ui, launcher_apps, &self.installed);
     }
 }
 

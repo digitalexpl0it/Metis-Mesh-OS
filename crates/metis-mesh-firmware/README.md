@@ -9,6 +9,12 @@ Bare-metal `no_std` + `alloc` Rust firmware built on `esp-hal 0.23`, `embassy`, 
 - **Trackball (`src/trackball.rs`):** 4 independent dual-edge Hall-sensor tasks (`GPIO15/3/2/1`) + debounced click (`GPIO0`), 3 s hold-to-unlock, spatial focus navigation with 3 s idle unselect, and roll-to-scroll on app screens and list ends (velocity curve, momentum, `80 ms` post-press step guard; shared logic in `metis-mesh-ui/src/scroll.rs`, pending hardware check).
 - **Touch (`src/touch.rs`):** GT911 capacitive touch on shared `I2C0` (`SDA=GPIO18`, `SCL=GPIO8`, `100 kHz`, `BusCycles(20)` ~26 ms timeout), 9-clock bus recovery, `0x5D`/`0x14` probe, landscape mapping, and missed-lift / phantom-press watchdogs.
 - **Keyboard (`src/keyboard.rs`):** BlackBerry Q10 I2C keyboard (`0x55`) polled on the same `I2C0` task with C3 boot-settle retries, ASCII/control key dispatch to Slint, and Quick Settings `AUTO` / `ON` / `OFF` backlight policy.
+- **LoRa Radio (`src/radio.rs`):** SX1262 on shared `SPI2` (with 40 MHz LCD clock restore), live MeshCore flood/direct TX & RX, regional presets, and signed adverts.
+- **GNSS (`src/gps.rs`):** `UART1` NMEA parser (`GGA`/`RMC`/`GSV`/`GSA`) with strict fix-quality gating, wall-clock sync, and first-fix regional LoRa preset auto-detection.
+- **Wireless (`src/wireless.rs`):** BLE MeshCore companion bridge (`trouble-host`, NUS GATT + persisted bonds) and Wi-Fi scan/connect.
+- **Audio (`src/audio.rs`):** `I2S0` + DMA (`GPIO5/7/6`, 16 kHz) for MAX98357A speaker chimes, key clicks, and DND mute.
+- **microSD (`src/sd.rs`):** Shared `SPI2` (`CS=GPIO39`) with fast `CMD0` (~1.2 ms) presence probe and `CMD13` (<0.1 ms) hot-unplug check so missing or removed cards never stall the UI.
+- **Metis Market & `.mapp` Runtime (`src/apps.rs`):** Seeds starter `.mapp` bundles once into `/flash/APPS/`, scans `/flash/APPS/` first and `/sd/APPS/` second, auto-rescans on SD mount/removal, and runs sandboxed bytecode apps via `metis_mesh_core::mapp_vm`.
 
 ## Prerequisites (One-Time Setup)
 
@@ -55,6 +61,9 @@ The volume is formatted automatically only when its region is blank (first boot)
 | --- | --- | --- |
 | `BACKUPS/BKPnnnnn.MBK` | Always written. Encrypted settings backups. | Mirror, only when `save_to_sd` is on. |
 | `DATA/BATTA.LOG`, `DATA/BATTB.LOG` | Always written. Battery history segments. | Mirror, only when `save_to_sd` is on. |
+| `LANG/*.LPK`, `THEMES/*.THE` | Built-in packs seeded on boot; primary source. | Optional import (never overwrites `/flash`). |
+| `APPS/*.MAP` | Installed `.mapp` apps (starter apps seeded once). | Optional secondary store (Move to SD / `save_to_sd`). |
+| `MARKET/*.MAP` | Not used. | Sideload inbox for manual `.mapp` installs. |
 | `DATA/MSGSA.LOG`, `DATA/CNTCA.LOG` (and `B` segments) | Not used. | Chat and contact archives, only when `save_to_sd` is on. |
 | `FIRMWARE/UPDATE.BIN` | Not used. | Firmware image (ESP app format, first byte `0xE9`), at most 5 MB. |
 | `FIRMWARE/UPDATE.SIG` | Not used. | 72-byte signature file (`MMFS` v1) for `UPDATE.BIN`. |

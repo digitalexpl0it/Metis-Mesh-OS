@@ -60,7 +60,7 @@
   - [ ] Migrate non-core compiled views (**Advertise, Signal, Airtime, Discover, Spectrum, GPS, Transfer, Terminal**) into `.mapp` bundles to reclaim hundreds of KB in the 5 MB OTA slot.
 - [ ] **Market App — Wi-Fi OTA Catalog & Asset Packs:**
   - [x] Core Market UI + `.mapp` Runtime Host (`market_view.slint`) with Installed / SD Sideload tabs, Flash/SD storage routing, Move Flash↔SD, and Remove.
-  - [ ] **Wi-Fi + GitHub catalog:** Fetch JSON catalog manifest and signed/checksummed apps, language packs, theme packs, wallpapers, and `emoji.pack` over Wi-Fi without reflashing firmware.
+  - [ ] **Wi-Fi + GitHub catalog (`https://raw.githubusercontent.com/digitalexpl0it/Metis-Mesh-OS/main/market/`):** Fetch JSON catalog manifest and signed/checksummed apps, language packs, theme packs, wallpapers, and `emoji.pack` over Wi-Fi without reflashing firmware.
 - [x] **Storage policy: internal flash first, SD second (standing rule):** Packs and assets are read from `/flash` first. microSD is an optional second source that is never the default and is never required to boot.
   - Built-in packs (ES/DE/FR `.LPK`, SOLAR/NORDIC/EMERALD `.THE`) are seeded into `/flash/LANG/` and `/flash/THEMES/` on every boot via `packs::seed_builtin_packs` (write only if missing or different).
   - SD import only fills names that are not already on `/flash` and never overwrites an existing flash pack.

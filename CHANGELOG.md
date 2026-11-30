@@ -2,6 +2,21 @@
 
 All notable changes to **Metis Mesh OS** are documented here.
 
+## [Unreleased] — Phase 5–7 Radio, GNSS, External Packs & Metis Market
+
+### Added
+- **Metis Market & `.mapp` Sandboxed Runtime (`mapp.rs`, `mapp_vm.rs`, `apps.rs`, `market_view.slint`):**
+  - Self-contained `MAPP` v1 binary bundle codec with CRC32 integrity, permission bitmasks, `runtime_kind` header, and optional Ed25519 signature verification.
+  - Sandboxed `no_std` bytecode VM with a 4,096-step tick budget, permission-gated OS syscalls, and native `Theme`-styled Slint host widgets (`section`, `kpi`, `card`, `badge`, `button`, `toggle`) honoring `Theme.font-scale` and `MarqueeText`.
+  - Internal-first `/flash/APPS/` + optional `/sd/APPS/` storage manager with one-time starter app seeding (`NODEDIAG.MAP`, `PINGTOOL.MAP`), automatic SD mount/unmount rescanning, Flash ↔ SD migration, `/sd/MARKET/` sideloading, and automatic App Drawer / Dock integration.
+- **External Language & Theme Packs (`lang_pack.rs`, `theme_pack.rs`, `packs.rs`):** Flash-seeded `.LPK` language packs (`ES`, `DE`, `FR`) and `.THE` theme packs (`SOLAR`, `NORDIC`, `EMERALD`) with dynamic Settings pickers and live switching.
+- **LoRa MeshCore Radio, GNSS & Wireless:** Live SX1262 LoRa TX/RX, `UART1` GNSS NMEA parser with strict `GGA`/`RMC` fix gating, BLE MeshCore companion bridge (`trouble-host`), and Wi-Fi scan/connect.
+
+### Changed
+- **Settings UI Refactor (`settings_view.slint`, `components.slint`):** Consolidated 10 sub-pages into 6 pages using shared UI primitives (`SettingSectionHeader`, `SettingActionRow`, `ModalShell`, `ListPickerModal`, `ConfirmModal`), saving ~57 KB of firmware flash.
+- **microSD Hot-Swap Reliability (`sd.rs`):** Added fast `CMD0` (~1.2 ms) presence probe and `CMD13` (<0.1 ms) mounted health check so booting without an SD card or hot-unplugging never stalls the render loop.
+- **BLE Bond Boot Handling (`bonds.rs`):** Blank bond flash slots now decode cleanly as empty instead of logging a truncation error.
+
 ## [Unreleased] — Phase 4 Persistence, Audio & SD Installer
 
 ### Added

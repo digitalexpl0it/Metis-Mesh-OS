@@ -2108,6 +2108,9 @@ async fn main(spawner: Spawner) {
                                 packs::load_theme_pack(&mut flash_fs, &last_theme_pack);
                             apply_theme_pack(&ui, active_theme.as_ref());
                         }
+                        // Refresh Metis Market & App Drawer so SD-hosted apps, Move to SD/Flash
+                        // buttons, and /sd/MARKET/ sideloads appear immediately on SD mount.
+                        market_rt.rescan_and_sync(&ui, &launcher_apps, &mut flash_fs, sd.as_mut());
                     }
                     sd::SdEvent::Unreadable => {
                         // A card is present but has no FAT volume. The Files app offers to format it.
@@ -2123,6 +2126,7 @@ async fn main(spawner: Spawner) {
                         sd_contact_archive.reset();
                         ui.set_sd_card_mounted(false);
                         publish_sd_usage(&ui, None);
+                        market_rt.rescan_and_sync(&ui, &launcher_apps, &mut flash_fs, None);
                     }
                     sd::SdEvent::NoChange => {}
                 }

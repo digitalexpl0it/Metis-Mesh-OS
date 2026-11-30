@@ -1,27 +1,26 @@
 # Metis Mesh OS
 
-A bare-metal **Rust + Slint** MeshCore companion OS designed for the **LILYGO T-Deck Plus** (`ESP32-S3FN16R8`, `320×240` ST7789 IPS LCD, GT911 capacitive touch, BlackBerry Q10 I2C keyboard, hall-effect trackball, SX1262 LoRa, MIA-M10Q / L76K GNSS, MAX98357A I2S speaker, microSD).
+Bare-metal **Rust + Slint** MeshCore firmware for the **LILYGO T-Deck Plus** (`ESP32-S3FN16R8`, 16 MB Flash, 8 MB Octal PSRAM, `320×240` ST7789 IPS LCD, GT911 capacitive touch, BlackBerry Q10 I2C keyboard, Hall-effect trackball, SX1262 LoRa, MIA-M10Q / L76K GNSS, MAX98357A I2S speaker, microSD).
 
-Built as a shared Cargo workspace so the **exact same `no_std` core logic and `320×240` Slint UI** run both in a fast native desktop simulator and on ESP32-S3 hardware.
+Built around a shared `no_std` core and `320×240` Slint UI so the firmware runs natively on ESP32-S3 hardware while keeping a fast desktop simulator for UI iteration and host unit tests.
 
-## Workspace Layout
+## Firmware Features (T-Deck Plus)
 
-- `crates/metis-mesh-core` (`no_std` + `alloc`): Models, smart message parser (`@mentions`, `#channels`, GPS pins, contact shares), deterministic avatars, battery history/stats, and demo dataset (`demo` feature).
-- `crates/metis-mesh-ui`: Shared `320×240` Slint 1.19 UI (Q10 Lock Screen, Ripe Desktop, Quick Settings shade, Home KPIs, Dock & paged All Apps drawer, Channels/DMs Chat, Contacts, Offline Map, SD Files, and full Settings).
-- `crates/metis-mesh-sim`: Native desktop simulator with live simulated MeshCore traffic, interactive touch/scroll/keyboard controls, in-memory `/flash` + `/sd` filesystem, and live theme/language switching.
-- `crates/metis-mesh-firmware`: Bare-metal ESP32-S3 firmware (`esp-hal` + `embassy`) for LILYGO T-Deck Plus — display, 8 MB octal PSRAM, AW9364 backlight, battery ADC, Hall-effect trackball + spatial focus, GT911 capacitive touch, and BlackBerry Q10 I2C keyboard + backlight.
-
-## Running the Desktop Simulator
-
-```bash
-cargo run -p metis-mesh-sim
-```
-
-Run workspace unit tests:
-
-```bash
-cargo test --workspace
-```
+- **MeshCore LoRa Radio (`SX1262`):** Live flood/direct TX & RX on shared `SPI2`, regional presets (auto-detected from GNSS on first fix or locked manually), `#Public` + private channels, signed adverts, contact discovery, and deduplication cache.
+- **Desktop Shell & Input:** BlackBerry Q10-style Lock Screen (3 s trackball hold-to-unlock), 3-zone Home screen, slide-down Quick Settings shade, paged All Apps drawer with Dock pinning, GT911 capacitive touch, Q10 I2C keyboard with `AUTO`/`ON`/`OFF` backlight, and Hall-effect trackball with spatial focus and momentum scroll.
+- **Internal-Storage-First Architecture (`/flash` + optional `/sd`):**
+  - Primary LittleFS volume (`/flash`, ~4.1 MiB) stores settings backups, battery history, language packs, theme packs, and installed `.mapp` apps — **no microSD card required to boot or use the OS**.
+  - Optional microSD (`/sd`) with fast `CMD0`/`CMD13` hot-swap detection, FAT32 formatter, dual-volume Files explorer, and optional `save_to_sd` archiving.
+- **Metis Market & Sandboxed `.mapp` App Runtime:**
+  - Self-contained `MAPP` v1 bundles with CRC32 integrity + optional Ed25519 signature verification (`metis-mesh-core/src/mapp.rs`).
+  - Sandboxed `no_std` bytecode VM (`mapp_vm.rs`) with hard instruction budget, permission-gated OS syscalls, and native `Theme`-styled Slint host widgets that automatically inherit font size, theme, and language.
+  - Starter `.mapp` apps (`NODEDIAG.MAP`, `PINGTOOL.MAP`) seed once into `/flash/APPS/`, appear directly in the App Drawer, and can be moved between internal `/flash` and `/sd` or sideloaded from `/sd/MARKET/`.
+- **External Language & Theme Packs:** Built-in English + flash-seeded `.LPK` language packs (`Español`, `Deutsch`, `Français`) and `.THE` theme packs (`Solar`, `Nordic`, `Emerald`) with live switching and no reboot required.
+- **GNSS, Wireless & Audio:**
+  - `UART1` NMEA parser (`GGA`/`RMC`/`GSV`/`GSA`) for live fix, satellite skyplot, wall-clock sync, and regional LoRa preset auto-detection.
+  - BLE MeshCore companion bridge (`trouble-host`, NUS GATT + persistent bonds) and Wi-Fi scanning/connection.
+  - `I2S0` + DMA software synth (`MAX98357A`) for notification chimes, key clicks, and DND mute.
+- **Security & OTA:** Power-cut-safe `flash_kv` settings, PBKDF2 + ChaCha20-Poly1305 encrypted backups, and Ed25519-signed dual-slot (`ota_0`/`ota_1`) firmware installer with automatic rollback.
 
 ## Building & Flashing Firmware (T-Deck Plus)
 
@@ -30,15 +29,37 @@ Requires the ESP Rust toolchain (`espup` + `espflash`):
 ```bash
 cd crates/metis-mesh-firmware
 source ~/export-esp.sh
-cargo +esp run --release
+cargo +esp build --release
+espflash flash --flash-size 16mb --flash-mode qio --flash-freq 80mhz \
+  --partition-table partitions.csv \
+  target/xtensa-esp32s3-none-elf/release/metis-mesh-firmware --monitor
 ```
 
-## Key Features Implemented (Simulator)
+See [`crates/metis-mesh-firmware/README.md`](crates/metis-mesh-firmware/README.md) for prerequisites, partition layout, storage paths, and Ed25519 firmware signing.
 
-- **Lock Screen & Desktop Shell:** BlackBerry Q10-style lock screen with unread badges, 3-zone Ripe desktop, slide-down Quick Settings shade (accessible even in full-screen Chat), and side-by-side paged All Apps drawer with swipe-down to close and Dock pinning.
-- **Full-Screen Chat (Channels & DMs):** Left/right swipeable inbox, hold-swipe-left delete, smart interactive message pills (`@mentions`, GPS pins, RX heard log), and top-left Channel/DM Settings overlay (Mark as Read, Reset Path, Region & Scope page, 2-column Mute Messages/Mentions, Share Secret with tap-to-copy, Blocked Users jump, Delete History, Remove/Delete).
-- **Contacts & Map:** Virtualized contacts with filtering/sorting, offline map preview with contact pins and fuzzy search.
-- **SD Files & Local Flash:** Dual clickable storage cards (`Internal Storage` + `microSD`) with live used/free bars, auto-updating Quick Folders following `sd-mounted` + `save-to-sd`, a full file explorer with Rename & Delete overlays on both volumes, Format SD Card (FAT32) with an unreadable-card auto-overlay, and a user-confirmed Format Internal Storage action (or Repair when the internal volume is damaged).
-- **Settings & Live Theming:** Live Night/Light/High-Contrast themes, 7 accent colors, card tint + gradient, 4 background modes, live OS-wide i18n (`English (US)`, `Español`, `Deutsch`, `Français`), Battery calibration (capped at 100%) + 24h 10-min Battery Stats graph, and System settings (Keep Chat History, Save to SD Card, SD Backups, Factory Reset).
+## Workspace Layout
 
-See `SPEC.md` for the full hardware pinout and architecture specification, `TODO.md` for the roadmap, and `CHANGELOG.md` for version history.
+- `crates/metis-mesh-firmware`: Bare-metal ESP32-S3 firmware (`esp-hal 0.23` + `embassy`) for LILYGO T-Deck Plus.
+- `crates/metis-mesh-core` (`no_std` + `alloc`): MeshCore protocol, `.mapp` bundle codec & sandboxed bytecode VM, LittleFS volume wrapper, `flash_kv`/`flash_log`, GNSS NMEA parser, BLE companion protocol, language/theme/emoji pack codecs, encrypted backups, and OTA verification.
+- `crates/metis-mesh-ui`: Shared `320×240` Slint 1.19 UI (Lock Screen, Home, Chat, Contacts, Map, Files, Metis Market + `.mapp` Host, and consolidated 6-page Settings).
+- `crates/metis-mesh-tools`: Host CLI (`sign-firmware`) for Ed25519 keygen/signing, `pack-blob`, `build-packs`, `build-sample-apps`, and `verify-app`.
+- `crates/metis-mesh-sim`: Native desktop simulator for rapid UI development and layout testing without flashing hardware.
+
+## Desktop Simulator & Host Tests
+
+If `export-esp.sh` is sourced in your shell, unset `LIBCLANG_PATH` for host builds/tests:
+
+```bash
+# Run core unit tests (209 tests)
+env -u LIBCLANG_PATH cargo test -p metis-mesh-core
+
+# Launch the desktop UI simulator
+env -u LIBCLANG_PATH cargo run -p metis-mesh-sim
+```
+
+## Documentation
+
+- [`crates/metis-mesh-firmware/README.md`](crates/metis-mesh-firmware/README.md) — Hardware bring-up, flashing, storage layout, and signed OTA workflow.
+- [`SPEC.md`](SPEC.md) — Hardware pinout and OS architecture specification.
+- [`TODO.md`](TODO.md) — Roadmap and current phase status.
+- [`CHANGELOG.md`](CHANGELOG.md) — Version history and notable changes.
