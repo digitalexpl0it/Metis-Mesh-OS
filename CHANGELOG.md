@@ -5,6 +5,10 @@ All notable changes to **Metis Mesh OS** are documented here.
 ## [Unreleased] — Phase 4 Persistence, Audio & SD Installer
 
 ### Added
+- **Browsable internal storage (`lfs_volume` in `metis-mesh-core`, `flash_fs.rs`):** a LittleFS volume at `/flash` in the `storage` partition. Battery history and encrypted backups are written there first, so they work with no microSD card. The Files app browses, renames, and deletes on both `/flash` and `/sd`.
+- **microSD only when Save to SD Card is on:** the card mirrors battery history and backups when the setting is on, and the Files app uses it whenever a card is inserted. Settings changes apply without a reboot.
+- **Format Internal Storage (Files app):** a user-confirmed action that erases only `/flash`, with a progress overlay. A damaged internal volume is reported at boot and offers a Repair action instead of being reformatted automatically.
+- **Working microSD format:** Format SD Card now writes a FAT32 volume with an MBR, so the card mounts after formatting. An unreadable card raises a single overlay instead of repeating the event every few seconds.
 - **Internal-flash settings (`storage.rs`, `metis-mesh-core/src/flash_kv.rs`, `settings.rs`):** Settings persist in the `kv` partition as a dual-sector ping-pong record with a versioned, CRC-checked TLV payload. Unknown tags are skipped and newer versions are refused and left in place. Saves are debounced (250 ms observe, 1 s quiet). A corrupt record is rewritten with defaults on boot.
 - **microSD driver (`sd.rs`):** `embedded-sdmmc` 0.8 on the shared SPI2 bus (CS `GPIO39`), with a 400 kHz init, 20 MHz data clock, and LCD clock restore. Polled hot-swap (no card-detect pin), read-at for streaming, and a shared `BlobStore` contract.
 - **Bulk store (`store.rs`, `history.rs`):** Contacts, channels, history, and battery samples as CRC-framed segment logs that rotate between two files. Small state uses two generation files, since FAT rename is not atomic here. A torn append starts a fresh segment at boot.
