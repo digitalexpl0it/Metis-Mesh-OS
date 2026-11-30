@@ -57,7 +57,9 @@
   - **Bundle format & verification (`metis-mesh-core/src/mapp.rs`):** Self-contained `MAPP` v1 binary bundle (magic/version/runtime_kind/permissions/CRC32 header, manifest, payload, optional Ed25519 signature trailer). Atomic temp-file write + rename on flash install.
   - **Sandboxed Bytecode VM (`metis-mesh-core/src/mapp_vm.rs`):** `no_std` stack/register VM with strict instruction budget (`4,096` steps/tick), permission-gated host queries/actions, and native `Theme`-styled Slint host widgets (`section`, `kpi`, `card`, `badge`, `button`, `toggle`).
   - **Storage & `save_to_sd` integration (`metis-mesh-firmware/src/apps.rs`):** Starter `.mapp` bundles (`NODEDIAG.MAP`, `PINGTOOL.MAP`, <1 KB total) are seeded to `/flash/APPS/` on boot (works with no SD card). Market scans `/flash/APPS/` first, `/sd/APPS/` second, supports `/sd/MARKET/` sideloading, removal, and Flash ↔ SD migration.
-  - [ ] Migrate non-core compiled views (**Advertise, Signal, Airtime, Discover, Spectrum, GPS, Transfer, Terminal**) into `.mapp` bundles to reclaim hundreds of KB in the 5 MB OTA slot.
+  - [ ] Migrate non-core compiled views into `.mapp` bundles to reclaim flash space in the 5 MB OTA slot:
+    - [x] **GPS & Spectrum** migrated to `market/apps/GPS.MAP` (359 B) & `market/apps/SPECTRUM.MAP` (337 B), `market/catalog.json` initialized, compiled `GpsView`/`SpectrumView` removed from core firmware.
+    - [ ] Remaining: **Advertise, Signal, Airtime, Discover, Transfer, Terminal**.
 - [ ] **Market App — Wi-Fi OTA Catalog & Asset Packs:**
   - [x] Core Market UI + `.mapp` Runtime Host (`market_view.slint`) with Installed / SD Sideload tabs, Flash/SD storage routing, Move Flash↔SD, and Remove.
   - [ ] **Wi-Fi + GitHub catalog (`https://raw.githubusercontent.com/digitalexpl0it/Metis-Mesh-OS/main/market/`):** Fetch JSON catalog manifest and signed/checksummed apps, language packs, theme packs, wallpapers, and `emoji.pack` over Wi-Fi without reflashing firmware.

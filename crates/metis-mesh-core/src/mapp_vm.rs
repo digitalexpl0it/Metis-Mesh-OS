@@ -69,6 +69,16 @@ pub trait HostContext {
     fn gps_sats(&self) -> i32;
     fn gps_lat_e6(&self) -> i32;
     fn gps_lon_e6(&self) -> i32;
+    fn gps_fix_type(&self) -> &str { "Searching..." }
+    fn gps_hdop_str(&self) -> &str { "--" }
+    fn gps_lat_str(&self) -> &str { "--" }
+    fn gps_lon_str(&self) -> &str { "--" }
+    fn gps_alt_str(&self) -> &str { "--" }
+    fn gps_speed_str(&self) -> &str { "--" }
+    fn gps_heading_str(&self) -> &str { "--" }
+    fn lora_preset(&self) -> &str { "" }
+    fn lora_noise_floor_dbm(&self) -> i32 { -116 }
+    fn lora_busy_pct(&self) -> i32 { 0 }
     /// Optional side-effect actions (permission-checked by the VM before calling).
     fn on_play_chime(&mut self) {}
     fn on_send_advert(&mut self) {}
@@ -88,11 +98,21 @@ pub mod sys {
     pub const GPS_SATS: u8 = 9;
     pub const GPS_LAT_E6: u8 = 10;
     pub const GPS_LON_E6: u8 = 11;
+    pub const LORA_NOISE_FLOOR_DBM: u8 = 12;
+    pub const LORA_BUSY_PCT: u8 = 13;
 
     // String queries (`SysStr`)
     pub const NODE_NAME: u8 = 1;
     pub const PUBKEY_SHORT: u8 = 2;
     pub const LORA_FREQ: u8 = 3;
+    pub const LORA_PRESET: u8 = 4;
+    pub const GPS_FIX_TYPE: u8 = 5;
+    pub const GPS_HDOP_STR: u8 = 6;
+    pub const GPS_LAT_STR: u8 = 7;
+    pub const GPS_LON_STR: u8 = 8;
+    pub const GPS_ALT_STR: u8 = 9;
+    pub const GPS_SPEED_STR: u8 = 10;
+    pub const GPS_HEADING_STR: u8 = 11;
 
     // Side-effect actions (`SysAct`)
     pub const PLAY_CHIME: u8 = 1;
@@ -299,6 +319,14 @@ pub fn run_tick(
                         require_perm(state.permissions, perm::GPS)?;
                         host.gps_lon_e6()
                     }
+                    sys::LORA_NOISE_FLOOR_DBM => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        host.lora_noise_floor_dbm()
+                    }
+                    sys::LORA_BUSY_PCT => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        host.lora_busy_pct()
+                    }
                     _ => 0,
                 };
                 push(&mut stack, v)?;
@@ -309,6 +337,38 @@ pub fn run_tick(
                     sys::NODE_NAME => String::from(host.node_name()),
                     sys::PUBKEY_SHORT => String::from(host.public_key_short()),
                     sys::LORA_FREQ => String::from(host.lora_freq_mhz()),
+                    sys::LORA_PRESET => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        String::from(host.lora_preset())
+                    }
+                    sys::GPS_FIX_TYPE => {
+                        require_perm(state.permissions, perm::GPS)?;
+                        String::from(host.gps_fix_type())
+                    }
+                    sys::GPS_HDOP_STR => {
+                        require_perm(state.permissions, perm::GPS)?;
+                        String::from(host.gps_hdop_str())
+                    }
+                    sys::GPS_LAT_STR => {
+                        require_perm(state.permissions, perm::GPS)?;
+                        String::from(host.gps_lat_str())
+                    }
+                    sys::GPS_LON_STR => {
+                        require_perm(state.permissions, perm::GPS)?;
+                        String::from(host.gps_lon_str())
+                    }
+                    sys::GPS_ALT_STR => {
+                        require_perm(state.permissions, perm::GPS)?;
+                        String::from(host.gps_alt_str())
+                    }
+                    sys::GPS_SPEED_STR => {
+                        require_perm(state.permissions, perm::GPS)?;
+                        String::from(host.gps_speed_str())
+                    }
+                    sys::GPS_HEADING_STR => {
+                        require_perm(state.permissions, perm::GPS)?;
+                        String::from(host.gps_heading_str())
+                    }
                     _ => String::new(),
                 };
                 let idx = push_string(&mut strings, s)?;
@@ -666,5 +726,34 @@ mod tests {
         // Infinite loop traps cleanly on MAX_STEPS.
         let loop_payload = [0u8, 0, op::JUMP, 0, 0];
         assert_eq!(run_tick(&loop_payload, &mut state, 0, &mut host), Err(VmError::StepLimitExceeded));
+    }
+
+    #[test]
+    fn gnss_and_spectrum_syscalls_enforce_permissions_and_return_values() {
+        let mut b = ProgramBuilder::new();
+        b.push_str("Fix");
+        b.sys_str(sys::GPS_FIX_TYPE);
+        b.push_str("Noise");
+        b.sys_i32(sys::LORA_NOISE_FLOOR_DBM);
+        b.fmt_int("", " dBm");
+        b.emit_kpi();
+        b.halt();
+        let payload = b.finish();
+
+        let mut host = MockHost { chimes: 0, adverts: 0 };
+        let mut denied = VmState::new(perm::GPS);
+        assert_eq!(run_tick(&payload, &mut denied, 0, &mut host), Err(VmError::PermissionDenied));
+
+        let mut allowed = VmState::new(perm::GPS | perm::RADIO_RX);
+        let widgets = run_tick(&payload, &mut allowed, 0, &mut host).unwrap();
+        assert_eq!(
+            widgets[0],
+            HostWidget::KpiRow {
+                label1: String::from("Fix"),
+                val1: String::from("Searching..."),
+                label2: String::from("Noise"),
+                val2: String::from("-116 dBm"),
+            }
+        );
     }
 }

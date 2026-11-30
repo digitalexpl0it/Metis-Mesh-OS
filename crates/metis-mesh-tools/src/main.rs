@@ -823,6 +823,104 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
         .map_err(|e| format!("write {}: {e}", ping_path.display()))?;
     println!("wrote {} ({} bytes)", ping_path.display(), ping_bytes.len());
 
+    // 3. GPS & Compass (`GPS.MAP`) — live GNSS fix, coordinates, altitude, speed, heading
+    let mut gps = ProgramBuilder::new();
+    gps.emit_section("GNSS RECEIVER");
+    gps.push_str("Fix Status");
+    gps.sys_str(sys::GPS_FIX_TYPE);
+    gps.sys_i32(sys::GPS_HAS_FIX);
+    gps.emit_badge();
+
+    gps.push_str("Satellites");
+    gps.sys_i32(sys::GPS_SATS);
+    gps.fmt_int("", " sats");
+    gps.push_str("HDOP");
+    gps.sys_str(sys::GPS_HDOP_STR);
+    gps.emit_kpi();
+
+    gps.push_str("Latitude");
+    gps.sys_str(sys::GPS_LAT_STR);
+    gps.push_str("Longitude");
+    gps.sys_str(sys::GPS_LON_STR);
+    gps.emit_kpi();
+
+    gps.push_str("Altitude");
+    gps.sys_str(sys::GPS_ALT_STR);
+    gps.push_str("Speed");
+    gps.sys_str(sys::GPS_SPEED_STR);
+    gps.emit_kpi();
+
+    gps.push_str("Heading");
+    gps.sys_str(sys::GPS_HEADING_STR);
+    gps.emit_card();
+
+    gps.emit_button(0, "Refresh Fix", "Pull latest UART1 GNSS telemetry", true);
+    gps.halt();
+
+    let gps_manifest = MappManifest {
+        id: "gps".into(),
+        name: "GPS & Compass".into(),
+        version: "1.0.0".into(),
+        author: "Metis".into(),
+        description: "Live GNSS fix, satellites, coordinates, altitude, speed & heading.".into(),
+        icon: "gps".into(),
+        runtime: RuntimeKind::MetisBytecodeV1,
+        permissions: perm::GPS,
+        min_os_api: CURRENT_OS_API,
+        signed: signing_seed.is_some(),
+    };
+    let gps_bytes = mapp::encode(&gps_manifest, &gps.finish(), signing_seed.as_ref())
+        .map_err(|e| format!("encode gps: {e:?}"))?;
+    let gps_path = apps_dir.join("GPS.MAP");
+    fs::write(&gps_path, &gps_bytes)
+        .map_err(|e| format!("write {}: {e}", gps_path.display()))?;
+    println!("wrote {} ({} bytes)", gps_path.display(), gps_bytes.len());
+
+    // 4. RF Spectrum (`SPECTRUM.MAP`) — live LoRa preset, RSSI, noise floor, SNR & channel busy %
+    let mut spec = ProgramBuilder::new();
+    spec.emit_section("RF SPECTRUM");
+    spec.push_str("Active LoRa Preset");
+    spec.sys_str(sys::LORA_PRESET);
+    spec.emit_card();
+
+    spec.push_str("Last RSSI");
+    spec.sys_i32(sys::LORA_RSSI);
+    spec.fmt_int("", " dBm");
+    spec.push_str("Noise Floor");
+    spec.sys_i32(sys::LORA_NOISE_FLOOR_DBM);
+    spec.fmt_int("", " dBm");
+    spec.emit_kpi();
+
+    spec.push_str("SNR (x10)");
+    spec.sys_i32(sys::LORA_SNR_X10);
+    spec.fmt_int("", " dB");
+    spec.push_str("Channel Busy");
+    spec.sys_i32(sys::LORA_BUSY_PCT);
+    spec.fmt_int("", "%");
+    spec.emit_kpi();
+
+    spec.emit_button(0, "Scan Now", "Refresh SX1262 RF telemetry", true);
+    spec.halt();
+
+    let spec_manifest = MappManifest {
+        id: "spectrum".into(),
+        name: "Spectrum".into(),
+        version: "1.0.0".into(),
+        author: "Metis".into(),
+        description: "Live SX1262 LoRa preset, RSSI, noise floor, SNR, and busy %.".into(),
+        icon: "spectrum".into(),
+        runtime: RuntimeKind::MetisBytecodeV1,
+        permissions: perm::RADIO_RX,
+        min_os_api: CURRENT_OS_API,
+        signed: signing_seed.is_some(),
+    };
+    let spec_bytes = mapp::encode(&spec_manifest, &spec.finish(), signing_seed.as_ref())
+        .map_err(|e| format!("encode spectrum: {e:?}"))?;
+    let spec_path = apps_dir.join("SPECTRUM.MAP");
+    fs::write(&spec_path, &spec_bytes)
+        .map_err(|e| format!("write {}: {e}", spec_path.display()))?;
+    println!("wrote {} ({} bytes)", spec_path.display(), spec_bytes.len());
+
     Ok(())
 }
 

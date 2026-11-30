@@ -93,7 +93,7 @@ use metis_mesh_ui::pack_bridge::{apply_lang_pack, apply_theme_pack};
 use metis_mesh_ui::passphrase::{self as passphrase_ui, EntrySlot, Purpose, QueueSlot};
 use metis_mesh_ui::settings_bridge::{apply_settings, read_settings};
 use metis_mesh_ui::{
-    ContactItem, ConversationItem, MessageItem, PktGraphPoint, RxHeardEntry, SatDot, SdEntry,
+    ContactItem, ConversationItem, MessageItem, PktGraphPoint, RxHeardEntry, SdEntry,
 };
 use radio::Sx1262Radio;
 use storage::{
@@ -1662,16 +1662,11 @@ async fn main(spawner: Spawner) {
         ui.on_gps_detect_preset(move || {
             gps_detect_requested.set(true);
             if let Some(ui) = ui_weak.upgrade() {
-                if !ui.get_gps_has_fix() {
-                    show_toast(&ui, "info", "GPS Auto-Detect", "Waiting for satellite fix...");
-                }
+                show_toast(&ui, "info", "GPS Auto-Detect", "Checking satellite fix...");
             }
         });
     }
     let mut latest_gps_fix: Option<GpsFix> = None;
-    ui.set_gps_has_fix(false);
-    ui.set_gps_fix_type(SharedString::from("Searching..."));
-    ui.set_gps_sats_str(SharedString::from("0"));
 
     // Firmware install: the Settings button only raises a flag. The job itself runs in the
     // main loop, where the SD card and flash are owned.
@@ -2267,10 +2262,42 @@ async fn main(spawner: Spawner) {
                 alloc::string::String::from(pk_full.as_str())
             };
             let fix = latest_gps_fix;
+            let (gps_fix_type, gps_hdop_str, gps_lat_str, gps_lon_str, gps_alt_str, gps_speed_str, gps_heading_str) =
+                if let Some(f) = fix.filter(|f| f.has_fix) {
+                    let hdop_x10 = (f.hdop * 10.0) as i32;
+                    let lat_hemi = if f.lat_deg >= 0.0 { "N" } else { "S" };
+                    let lon_hemi = if f.lon_deg >= 0.0 { "E" } else { "W" };
+                    let lat_e4 = (f.lat_deg.abs() * 10_000.0) as u32;
+                    let lon_e4 = (f.lon_deg.abs() * 10_000.0) as u32;
+                    let spd_x10 = (f.speed_kmh * 10.0) as i32;
+                    (
+                        alloc::string::String::from(if f.fix_quality >= 2 { "DGPS Fix" } else { "3D Fix" }),
+                        format!("{}.{}", hdop_x10 / 10, (hdop_x10 % 10).abs()),
+                        format!("{}.{:04}° {}", lat_e4 / 10_000, lat_e4 % 10_000, lat_hemi),
+                        format!("{}.{:04}° {}", lon_e4 / 10_000, lon_e4 % 10_000, lon_hemi),
+                        format!("{} m", f.altitude_m as i32),
+                        format!("{}.{} km/h", spd_x10 / 10, (spd_x10 % 10).abs()),
+                        format!("{:03}°", (f.course_deg as i32).rem_euclid(360)),
+                    )
+                } else {
+                    (
+                        alloc::string::String::from("Searching..."),
+                        alloc::string::String::from("--"),
+                        alloc::string::String::from("--"),
+                        alloc::string::String::from("--"),
+                        alloc::string::String::from("--"),
+                        alloc::string::String::from("--"),
+                        alloc::string::String::from("--"),
+                    )
+                };
             let mut host = apps::HostTelemetry {
                 node_name: alloc::string::String::from(ui.get_node_name().as_str()),
                 pubkey_short: pk_short,
                 lora_freq: alloc::string::String::from(ui.get_lora_preset().as_str()),
+                lora_rssi: 0,
+                lora_snr_x10: 0,
+                lora_noise_floor_dbm: -116,
+                lora_busy_pct: 0,
                 battery_pct: ui.get_battery_pct(),
                 battery_mv: ui.get_battery_resting_mv(),
                 uptime_secs: Instant::now().as_secs() as i32,
@@ -2280,6 +2307,13 @@ async fn main(spawner: Spawner) {
                 gps_sats: fix.map_or(0, |f| i32::from(f.satellites)),
                 gps_lat_e6: fix.map_or(0, |f| (f.lat_deg * 1_000_000.0) as i32),
                 gps_lon_e6: fix.map_or(0, |f| (f.lon_deg * 1_000_000.0) as i32),
+                gps_fix_type,
+                gps_hdop_str,
+                gps_lat_str,
+                gps_lon_str,
+                gps_alt_str,
+                gps_speed_str,
+                gps_heading_str,
                 requested_advert: false,
             };
             let (rescanned, want_advert) =
@@ -2457,7 +2491,8 @@ async fn main(spawner: Spawner) {
             ui.set_battery_sleep_pct(i32::from(summary.stats.sleep_pct));
         }
 
-        // Poll live GNSS fix from UART1 task -> update GPS UI + wall clock + first-fix LoRa preset auto-detect.
+        // Poll live GNSS fix from UART1 task -> update wall clock + first-fix LoRa preset auto-detect.
+        // Live GPS UI is now served by the standalone `GPS.MAP` app via `HostTelemetry`.
         if let Some(fix) = gps::GPS_FIX.try_take() {
             latest_gps_fix = Some(fix);
             if let Some(unix) = fix.utc_unix_secs {
@@ -2465,73 +2500,9 @@ async fn main(spawner: Spawner) {
                 rtc_save_wall_clock(&rtc, unix);
                 apply_clock_to_ui(&ui, unix);
             }
-            ui.set_gps_has_fix(fix.has_fix);
-            ui.set_gps_fix_type(SharedString::from(if fix.has_fix {
-                if fix.fix_quality >= 2 { "DGPS Fix" } else { "3D Fix" }
-            } else {
-                "Searching..."
-            }));
-            ui.set_gps_sats_str(SharedString::from(format!("{}", fix.satellites).as_str()));
-            if fix.has_fix {
-                let hdop_x10 = (fix.hdop * 10.0) as i32;
-                ui.set_gps_hdop_str(SharedString::from(
-                    format!("{}.{}", hdop_x10 / 10, (hdop_x10 % 10).abs()).as_str(),
-                ));
-                let lat_hemi = if fix.lat_deg >= 0.0 { "N" } else { "S" };
-                let lon_hemi = if fix.lon_deg >= 0.0 { "E" } else { "W" };
-                let lat_e4 = (fix.lat_deg.abs() * 10_000.0) as u32;
-                let lon_e4 = (fix.lon_deg.abs() * 10_000.0) as u32;
-                ui.set_gps_lat_str(SharedString::from(
-                    format!("{}.{:04}° {}", lat_e4 / 10_000, lat_e4 % 10_000, lat_hemi).as_str(),
-                ));
-                ui.set_gps_lon_str(SharedString::from(
-                    format!("{}.{:04}° {}", lon_e4 / 10_000, lon_e4 % 10_000, lon_hemi).as_str(),
-                ));
-                ui.set_gps_alt_str(SharedString::from(
-                    format!("{} m", fix.altitude_m as i32).as_str(),
-                ));
-                let spd_x10 = (fix.speed_kmh * 10.0) as i32;
-                ui.set_gps_speed_str(SharedString::from(
-                    format!("{}.{} km/h", spd_x10 / 10, (spd_x10 % 10).abs()).as_str(),
-                ));
-                ui.set_gps_heading_str(SharedString::from(
-                    format!("{:03}°", (fix.course_deg as i32).rem_euclid(360)).as_str(),
-                ));
-            }
         }
-        // Poll live satellite skyplot (`$xxGSV` + `$xxGSA`) and update radar dots only on change.
-        if let Some(sky) = gps::GPS_SKYPLOT.try_take() {
-            let mut dots = alloc::vec::Vec::with_capacity(sky.satellites().len());
-            for sat in sky.satellites() {
-                let (x_px, y_px) = metis_mesh_core::gps::skyplot_xy(
-                    sat.elev_deg,
-                    sat.azim_deg,
-                    48.0,
-                    40.0,
-                );
-                dots.push(SatDot {
-                    x_px,
-                    y_px,
-                    prn: SharedString::from(format!("{}", sat.prn).as_str()),
-                    used: sat.used_in_fix,
-                    snr: i32::from(sat.snr_db),
-                });
-            }
-            ui.set_gps_satellites(ModelRc::new(VecModel::from(dots)));
-            let used = if sky.in_use > 0 {
-                sky.in_use
-            } else {
-                latest_gps_fix.map(|f| f.satellites).unwrap_or(0)
-            };
-            ui.set_gps_sky_summary(SharedString::from(
-                format!("{} used • {} view", used, sky.in_view).as_str(),
-            ));
-            if sky.in_view > 0 {
-                ui.set_gps_sats_str(SharedString::from(
-                    format!("{} / {}", used, sky.in_view).as_str(),
-                ));
-            }
-        }
+        // Drain skyplot channel so UART1 task never stalls.
+        let _ = gps::GPS_SKYPLOT.try_take();
         if let Some(fix) = latest_gps_fix {
             if fix.has_fix && (!ui.get_lora_preset_locked() || gps_detect_requested.get()) {
                 gps_detect_requested.set(false);
@@ -3717,10 +3688,8 @@ fn populate_app_shortcuts(
         AppShortcut { id: "advertise".into(), label: "Advertise".into(), glyph: "▲".into(), accent: rgb(0xF97316), badge: 0, pinned: is_pinned("advertise") },
         AppShortcut { id: "signal".into(), label: "Signal".into(), glyph: "▂".into(), accent: rgb(0x22C55E), badge: 0, pinned: is_pinned("signal") },
         AppShortcut { id: "discover".into(), label: "Discover".into(), glyph: "◉".into(), accent: rgb(0x2DD4BF), badge: 0, pinned: is_pinned("discover") },
-        AppShortcut { id: "spectrum".into(), label: "Spectrum".into(), glyph: "≋".into(), accent: rgb(0xEC4899), badge: 0, pinned: is_pinned("spectrum") },
         AppShortcut { id: "terminal".into(), label: "Terminal".into(), glyph: ">".into(), accent: rgb(0x38BDF8), badge: 0, pinned: is_pinned("terminal") },
         AppShortcut { id: "airtime".into(), label: "Airtime".into(), glyph: "◷".into(), accent: rgb(0x818CF8), badge: 0, pinned: is_pinned("airtime") },
-        AppShortcut { id: "gps".into(), label: "GPS".into(), glyph: "✦".into(), accent: rgb(0x34D399), badge: 0, pinned: is_pinned("gps") },
         AppShortcut { id: "transfer".into(), label: "Transfer".into(), glyph: "⇅".into(), accent: rgb(0x38BDF8), badge: 0, pinned: is_pinned("transfer") },
         AppShortcut { id: "files".into(), label: "SD Files".into(), glyph: "▤".into(), accent: rgb(0xFBBF24), badge: 0, pinned: is_pinned("files") },
         AppShortcut { id: "market".into(), label: "Market".into(), glyph: "⊞".into(), accent: rgb(0x38BDF8), badge: 0, pinned: is_pinned("market") },

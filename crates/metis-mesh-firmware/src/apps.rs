@@ -22,6 +22,14 @@ const SEEDED_MARKER: &str = "APPS/.SEEDED";
 const BUILTIN_APPS: &[(&str, &[u8])] = &[
     ("NODEDIAG.MAP", include_bytes!("../assets/packs/APPS/NODEDIAG.MAP")),
     ("PINGTOOL.MAP", include_bytes!("../assets/packs/APPS/PINGTOOL.MAP")),
+    ("GPS.MAP", include_bytes!("../assets/packs/APPS/GPS.MAP")),
+    ("SPECTRUM.MAP", include_bytes!("../assets/packs/APPS/SPECTRUM.MAP")),
+];
+
+/// Migrated system apps added in seed v2 (seeded once on upgrade from v1 without re-adding v1 apps).
+const V2_MIGRATED_APPS: &[(&str, &[u8])] = &[
+    ("GPS.MAP", include_bytes!("../assets/packs/APPS/GPS.MAP")),
+    ("SPECTRUM.MAP", include_bytes!("../assets/packs/APPS/SPECTRUM.MAP")),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,12 +66,18 @@ pub struct SideloadApp {
 /// After `APPS/.SEEDED` is written, moving a starter app to `/sd/APPS/` or removing it
 /// is preserved across reboots and firmware updates.
 pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
-    if matches!(fs.read(SEEDED_MARKER), Ok(Some(_))) {
+    let marker = fs.read(SEEDED_MARKER).ok().flatten();
+    if marker.as_deref() == Some(b"v2") {
         return 0;
     }
+    let to_seed = if marker.as_deref() == Some(b"v1") {
+        V2_MIGRATED_APPS
+    } else {
+        BUILTIN_APPS
+    };
     let mut written = 0usize;
     let _ = fs.mkdir(APPS_DIR);
-    for &(file, bytes) in BUILTIN_APPS {
+    for &(file, bytes) in to_seed {
         let path = format!("{APPS_DIR}/{file}");
         if fs.read(&path).ok().flatten().as_deref() == Some(bytes) {
             continue;
@@ -76,7 +90,7 @@ pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
             Err(e) => println!("apps: could not seed /flash/{path} ({e:?})"),
         }
     }
-    let _ = fs.write(SEEDED_MARKER, b"v1");
+    let _ = fs.write(SEEDED_MARKER, b"v2");
     written
 }
 
@@ -394,7 +408,7 @@ impl MarketRuntime {
 
 const BUILTIN_APP_IDS: &[&str] = &[
     "chat", "contacts", "map", "mentions", "advertise", "signal", "discover",
-    "spectrum", "terminal", "airtime", "gps", "transfer", "files", "market", "settings",
+    "terminal", "airtime", "transfer", "files", "market", "settings",
 ];
 
 /// Merges installed `.mapp` apps into the App Drawer (and preserves Dock pins).
@@ -453,6 +467,10 @@ pub struct HostTelemetry {
     pub node_name: String,
     pub pubkey_short: String,
     pub lora_freq: String,
+    pub lora_rssi: i32,
+    pub lora_snr_x10: i32,
+    pub lora_noise_floor_dbm: i32,
+    pub lora_busy_pct: i32,
     pub battery_pct: i32,
     pub battery_mv: i32,
     pub uptime_secs: i32,
@@ -462,6 +480,13 @@ pub struct HostTelemetry {
     pub gps_sats: i32,
     pub gps_lat_e6: i32,
     pub gps_lon_e6: i32,
+    pub gps_fix_type: String,
+    pub gps_hdop_str: String,
+    pub gps_lat_str: String,
+    pub gps_lon_str: String,
+    pub gps_alt_str: String,
+    pub gps_speed_str: String,
+    pub gps_heading_str: String,
     pub requested_advert: bool,
 }
 
@@ -472,14 +497,24 @@ impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
     fn battery_mv(&self) -> i32 { self.battery_mv }
     fn uptime_secs(&self) -> i32 { self.uptime_secs }
     fn lora_freq_mhz(&self) -> &str { &self.lora_freq }
-    fn lora_rssi(&self) -> i32 { 0 }
-    fn lora_snr_x10(&self) -> i32 { 0 }
+    fn lora_preset(&self) -> &str { &self.lora_freq }
+    fn lora_rssi(&self) -> i32 { self.lora_rssi }
+    fn lora_snr_x10(&self) -> i32 { self.lora_snr_x10 }
+    fn lora_noise_floor_dbm(&self) -> i32 { self.lora_noise_floor_dbm }
+    fn lora_busy_pct(&self) -> i32 { self.lora_busy_pct }
     fn contacts_count(&self) -> i32 { self.contacts_count }
     fn messages_count(&self) -> i32 { self.messages_count }
     fn gps_has_fix(&self) -> bool { self.gps_has_fix }
     fn gps_sats(&self) -> i32 { self.gps_sats }
     fn gps_lat_e6(&self) -> i32 { self.gps_lat_e6 }
     fn gps_lon_e6(&self) -> i32 { self.gps_lon_e6 }
+    fn gps_fix_type(&self) -> &str { &self.gps_fix_type }
+    fn gps_hdop_str(&self) -> &str { &self.gps_hdop_str }
+    fn gps_lat_str(&self) -> &str { &self.gps_lat_str }
+    fn gps_lon_str(&self) -> &str { &self.gps_lon_str }
+    fn gps_alt_str(&self) -> &str { &self.gps_alt_str }
+    fn gps_speed_str(&self) -> &str { &self.gps_speed_str }
+    fn gps_heading_str(&self) -> &str { &self.gps_heading_str }
     fn on_play_chime(&mut self) {
         crate::audio::play(metis_mesh_core::audio::Cue::ChannelMessage);
     }

@@ -1,7 +1,7 @@
 // import "../assets/fonts/NotoEmoji-Subset.ttf";
 import { Theme } from "theme.slint";
 import { I18n } from "i18n.slint";
-import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, EmojiPickerEntry, ComposerRun, PktGraphPoint, SatDot, WifiNetworkItem, BleDeviceItem, MarketAppItem, HostWidgetItem } from "types.slint";
+import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, EmojiPickerEntry, ComposerRun, PktGraphPoint, WifiNetworkItem, BleDeviceItem, MarketAppItem, HostWidgetItem } from "types.slint";
 import { LockScreen } from "lock_screen.slint";
 import { TopActionBar, QuickSettingsShade } from "top_bar.slint";
 import { HomeKpiView } from "home_kpi.slint";
@@ -16,17 +16,15 @@ import { AdvertiseView } from "advertise_view.slint";
 import { MentionsView } from "mentions_view.slint";
 import { SignalView } from "signal_view.slint";
 import { DiscoverView } from "discover_view.slint";
-import { SpectrumView } from "spectrum_view.slint";
 import { TerminalView } from "terminal_view.slint";
 import { AirtimeView } from "airtime_view.slint";
-import { GpsView } from "gps_view.slint";
 import { TransferView } from "transfer_view.slint";
 import { BootScreen } from "boot_screen.slint";
 import { ToastOverlay } from "components.slint";
 import { FocusRegistry, FocusTarget } from "focus_target.slint";
 export { FocusRegistry, Theme, I18n }
 
-export { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, PktGraphPoint, SatDot, WifiNetworkItem, BleDeviceItem }
+export { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, PktGraphPoint, WifiNetworkItem, BleDeviceItem }
 
 export component MetisMeshWindow inherits Window {
     forward-focus: key-scope;
@@ -326,17 +324,6 @@ export component MetisMeshWindow inherits Window {
     callback discover-add-contact(int);
 
     // Spectrum Analyzer app state
-    in property <string> spectrum-peak: "-74 dBm";
-    in property <string> spectrum-floor: "-116 dBm";
-    in property <string> spectrum-channel: "910.5 MHz";
-    in property <string> spectrum-busy: "12%";
-    in property <string> spectrum-path: "";
-    in property <[color]> spectrum-waterfall;
-    in-out property <bool> spectrum-paused: false;
-    in-out property <bool> spectrum-band-mode: true;
-    in-out property <string> spectrum-time-window: "Live";
-    callback spectrum-mode-changed();
-
     // Terminal app state & callbacks
     in property <[string]> terminal-lines;
     in-out property <string> terminal-target: "Local (Self)";
@@ -380,19 +367,6 @@ export component MetisMeshWindow inherits Window {
     in property <string> air-graph-path: "";
 
     // GPS & Compass app live state
-    in property <bool> gps-has-fix: false;
-    in property <string> gps-fix-type: "Searching...";
-    in property <string> gps-sats-str: "0 / 0";
-    in property <string> gps-hdop-str: "--";
-    in property <string> gps-lat-str: "--";
-    in property <string> gps-lon-str: "--";
-    in property <string> gps-alt-str: "--";
-    in property <string> gps-speed-str: "--";
-    in property <string> gps-heading-str: "--";
-    in property <string> gps-sky-summary: "0 used • 0 view";
-    in property <[SatDot]> gps-satellites: [];
-    callback gps-share-location();
-
     // Transfer app (BLE T-Deck <-> T-Deck + LAN Web UI)
     in-out property <string> transfer-mode: "ble";
     in-out property <string> transfer-ble-role: "recv";
@@ -935,23 +909,6 @@ export component MetisMeshWindow inherits Window {
                 add-contact(id) => { root.discover-add-contact(id); }
             }
 
-            // Spectrum Analyzer app (live LoRa band sweep + waterfall)
-            if root.active-app == "spectrum" : SpectrumView {
-                x: 0px;
-                y: Theme.top-bar-h;
-                peak-str: root.spectrum-peak;
-                floor-str: root.spectrum-floor;
-                channel-str: root.spectrum-channel;
-                busy-str: root.spectrum-busy;
-                spectrum-path: root.spectrum-path;
-                waterfall-cells: root.spectrum-waterfall;
-                paused <=> root.spectrum-paused;
-                band-mode <=> root.spectrum-band-mode;
-                time-window <=> root.spectrum-time-window;
-                back-home => { root.active-app = "home"; }
-                mode-changed => { root.spectrum-mode-changed(); }
-            }
-
             // Terminal app (Local Companion CLI / Remote Repeater Admin)
             if root.active-app == "terminal" : TerminalView {
                 x: 0px;
@@ -982,25 +939,6 @@ export component MetisMeshWindow inherits Window {
                 high-load: root.air-high-load;
                 airtime-path: root.air-graph-path;
                 back-home => { root.active-app = "home"; }
-            }
-
-            // GPS & Compass app
-            if root.active-app == "gps" : GpsView {
-                x: 0px;
-                y: Theme.top-bar-h;
-                has-fix: root.gps-has-fix;
-                fix-type: root.gps-fix-type;
-                sats-str: root.gps-sats-str;
-                hdop-str: root.gps-hdop-str;
-                lat-str: root.gps-lat-str;
-                lon-str: root.gps-lon-str;
-                alt-str: root.gps-alt-str;
-                speed-str: root.gps-speed-str;
-                heading-str: root.gps-heading-str;
-                sky-summary: root.gps-sky-summary;
-                satellites: root.gps-satellites;
-                back-home => { root.active-app = "home"; }
-                share-location => { root.gps-share-location(); }
             }
 
             // Transfer app (BLE T-Deck <-> T-Deck + LAN Web UI)
@@ -1082,7 +1020,7 @@ export component MetisMeshWindow inherits Window {
                 active-app: root.active-app;
                 select-app(id) => {
                     root.drawer-open = false;
-                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "signal" || id == "discover" || id == "spectrum" || id == "terminal" || id == "airtime" || id == "gps" || id == "transfer") {
+                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "signal" || id == "discover" || id == "terminal" || id == "airtime" || id == "transfer") {
                         root.active-app = id;
                     } else {
                         // Launched straight from the launcher: Back returns Home, not the Market list.
@@ -1102,7 +1040,7 @@ export component MetisMeshWindow inherits Window {
                 pinned-count: root.pinned-count;
                 select-app(id) => {
                     root.drawer-open = false;
-                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "signal" || id == "discover" || id == "spectrum" || id == "terminal" || id == "airtime" || id == "gps" || id == "transfer") {
+                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "signal" || id == "discover" || id == "terminal" || id == "airtime" || id == "transfer") {
                         root.active-app = id;
                     } else {
                         // Launched straight from the launcher: Back returns Home, not the Market list.

@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "base_url": "https://raw.githubusercontent.com/digitalexpl0it/Metis-Mesh-OS/main/market/",
+  "apps": [
+    {
+      "id": "gps",
+      "name": "GPS & Compass",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "Live GNSS fix, satellites, coordinates, altitude, speed & heading.",
+      "icon": "gps",
+      "file": "apps/GPS.MAP",
+      "size": 359
+    },
+    {
+      "id": "spectrum",
+      "name": "Spectrum",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "Live SX1262 LoRa preset, RSSI, noise floor, SNR, and busy %.",
+      "icon": "spectrum",
+      "file": "apps/SPECTRUM.MAP",
+      "size": 337
+    },
+    {
+      "id": "node_diag",
+      "name": "Node Diagnostics",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "Live battery, LoRa RSSI, contacts, and GNSS lock telemetry.",
+      "icon": "signal",
+      "file": "apps/NODEDIAG.MAP",
+      "size": 355
+    },
+    {
+      "id": "beacon_tool",
+      "name": "Beacon & Audio",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "Broadcast LoRa presence adverts and test speaker audio.",
+      "icon": "advertise",
+      "file": "apps/PINGTOOL.MAP",
+      "size": 378
+    }
+  ]
+}
