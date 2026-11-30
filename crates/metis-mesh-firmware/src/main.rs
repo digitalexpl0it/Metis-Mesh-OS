@@ -381,7 +381,17 @@ async fn main(spawner: Spawner) {
             }
             println!("Metis Mesh OS: internal storage mounted");
         }
-        Err(e) => println!("Metis Mesh OS: internal storage unavailable ({:?})", e),
+        Err(e) => {
+            // Nothing was erased. Battery history and backups fall back to the microSD card
+            // when it is enabled, and the Files app offers a repair action (user-confirmed).
+            println!("Metis Mesh OS: internal storage unavailable ({:?}); not formatted", e);
+            ui.set_flash_unavailable(true);
+            let body = match e {
+                flash_fs::FsError::Corrupt => "Storage is damaged and was left untouched.",
+                _ => "Internal storage could not be mounted.",
+            };
+            show_toast(&ui, "error", "Internal Storage", body);
+        }
     }
     let load = load_settings(&mut kv);
     let rewrite_defaults = matches!(load, SettingsLoad::Recovered(_));
@@ -643,12 +653,15 @@ async fn main(spawner: Spawner) {
         DeleteEntry(i32),
         RenameEntry(i32, alloc::string::String),
         FormatCard,
+        FormatFlash,
     }
     let pending_file_action: Rc<RefCell<Option<FileAction>>> = Rc::new(RefCell::new(None));
     let mut current_files_path = alloc::string::String::from("/flash");
     let mut current_listing: alloc::vec::Vec<files::Listed> = alloc::vec::Vec::new();
-    // Formatting blocks for seconds. It is set by the action, then runs after that frame is drawn.
+    // Formatting blocks. It is set by the action, then runs after that frame is drawn so the
+    // progress overlay is on screen first.
     let mut format_card_next = false;
+    let mut format_flash_next = false;
     {
         let pending = pending_file_action.clone();
         ui.on_sd_open_explorer(move |path| {
@@ -688,6 +701,12 @@ async fn main(spawner: Spawner) {
         let pending = pending_file_action.clone();
         ui.on_sd_format_card(move || {
             *pending.borrow_mut() = Some(FileAction::FormatCard);
+        });
+    }
+    {
+        let pending = pending_file_action.clone();
+        ui.on_format_flash_storage(move || {
+            *pending.borrow_mut() = Some(FileAction::FormatFlash);
         });
     }
     // Salt and nonce source for backups and first-boot Ed25519 identity generation.
@@ -2004,6 +2023,10 @@ async fn main(spawner: Spawner) {
                         show_toast(&ui, "error", "Format Failed", "No microSD card inserted.");
                     }
                 }
+                FileAction::FormatFlash => {
+                    ui.set_flash_formatting(true);
+                    format_flash_next = true;
+                }
             }
             if needs_refresh {
                 publish_flash_usage(&ui, &mut flash_fs);
@@ -3198,6 +3221,40 @@ async fn main(spawner: Spawner) {
                 None => {
                     ui.set_sd_formatting(false);
                     show_toast(&ui, "error", "Format Failed", "No microSD card inserted.");
+                }
+            }
+        }
+
+        // Internal storage format: user-confirmed in the Files app, erases /flash only.
+        if core::mem::take(&mut format_flash_next) {
+            let result = files::format_flash(&mut flash_fs);
+            ui.set_flash_formatting(false);
+            match result {
+                Ok(()) => {
+                    // The marker tells the next boot that this volume is a formatted one, so a
+                    // later failure to mount is reported instead of silently reformatted.
+                    storage::set_fs_marker(&mut kv);
+                    ui.set_flash_unavailable(false);
+                    println!("Metis Mesh OS: internal storage formatted (user request)");
+                    if files::split(&current_files_path).map(|(v, _)| v) == Some(files::Volume::Flash) {
+                        // The volume is empty now, so show its root without re-reading it.
+                        current_files_path = alloc::string::String::from("/flash");
+                        current_listing.clear();
+                        ui.set_sd_current_path(SharedString::from(current_files_path.as_str()));
+                        ui.set_sd_entries(ModelRc::new(VecModel::from(alloc::vec::Vec::<SdEntry>::new())));
+                    }
+                    publish_flash_usage(&ui, &mut flash_fs);
+                    show_toast(
+                        &ui,
+                        "success",
+                        "Internal Storage Ready",
+                        "Formatted. Battery history and backups start fresh.",
+                    );
+                }
+                Err(msg) => {
+                    println!("Metis Mesh OS: internal storage format failed ({msg})");
+                    publish_flash_usage(&ui, &mut flash_fs);
+                    show_toast(&ui, "error", "Format Failed", &msg);
                 }
             }
         }

@@ -183,6 +183,16 @@ pub fn format_card(card: &mut SdService<'_, '_>, serial: u32) -> Result<(), Stri
     }
 }
 
+/// Erases internal storage and creates empty `DATA` and `BACKUPS` folders. Destroys every file
+/// on `/flash`, including battery history and backups. Works on a damaged volume, which is the
+/// point: it is the only way to recover one. The caller records the marker afterwards.
+pub fn format_flash(flash: &mut FlashFs) -> Result<(), String> {
+    flash.reformat().map_err(|e| match e {
+        FsError::Mount => String::from("Internal storage could not be formatted. Try again."),
+        other => flash_message(other),
+    })
+}
+
 /// Used, free, and total bytes on internal storage. `None` when the volume is unavailable.
 pub fn flash_usage(flash: &mut FlashFs) -> Option<(u64, u64, u64)> {
     let total = flash.total_bytes();

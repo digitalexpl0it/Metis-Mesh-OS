@@ -49,6 +49,8 @@ The `esp-hal` linker window allows about 4 MB for code plus read-only data. Depe
 
 Internal storage is the primary store. It is a LittleFS volume at `/flash` (the free `storage` partition after the emoji blob, about 4.1 MiB). The microSD card is only written when **Save to SD Card** (`save_to_sd`) is on, and it is always used for the Files app when a card is inserted, map tiles, and firmware updates.
 
+The volume is formatted automatically only when its region is blank (first boot) or when a first format was interrupted. Once it has been formatted, a `LFS1` marker is kept in `kv`. If the volume later stops mounting, the firmware reports it and leaves the bytes alone rather than erasing backups. Reformatting is never automatic. The Files app offers **Format Internal Storage** (or **Repair** on a damaged volume) behind a confirmation, and it erases only `/flash`. The volume logic and its power-cut tests live in `metis-mesh-core` (`lfs_volume`, feature `littlefs`). Running `cargo test -p metis-mesh-core` builds the LittleFS C core for the host, which needs a host `libclang` on `LIBCLANG_PATH`. If your shell has the ESP toolchain's `export-esp.sh` sourced, unset `LIBCLANG_PATH` for host builds.
+
 | Path | Internal (`/flash`) | microSD (`/sd`) |
 | --- | --- | --- |
 | `BACKUPS/BKPnnnnn.MBK` | Always written. Encrypted settings backups. | Mirror, only when `save_to_sd` is on. |

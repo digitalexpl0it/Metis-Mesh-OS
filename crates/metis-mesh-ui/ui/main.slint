@@ -263,6 +263,9 @@ export component MetisMeshWindow inherits Window {
     callback sd-rename-entry(int, string);
     callback sd-delete-entry(int);
     callback sd-format-card();
+    callback format-flash-storage();
+    in-out property <bool> flash-unavailable: false;
+    in-out property <bool> flash-formatting: false;
 
     // Advertise app state & callback
     in-out property <bool> advert-on-boot: false;
@@ -753,6 +756,8 @@ export component MetisMeshWindow inherits Window {
                 sd-needs-format: root.sd-needs-format;
                 sd-formatting: root.sd-formatting;
                 save-to-sd: root.save-to-sd;
+                flash-unavailable: root.flash-unavailable;
+                flash-formatting: root.flash-formatting;
                 flash-used-pct: root.flash-used-pct;
                 flash-used-label: root.flash-used-label;
                 flash-free-label: root.flash-free-label;
@@ -770,6 +775,7 @@ export component MetisMeshWindow inherits Window {
                 rename-entry(id, name) => { root.sd-rename-entry(id, name); }
                 delete-entry(id) => { root.sd-delete-entry(id); }
                 format-sd-card => { root.sd-format-card(); }
+                format-flash-storage => { root.format-flash-storage(); }
             }
 
             // Advertise app

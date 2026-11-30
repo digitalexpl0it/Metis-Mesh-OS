@@ -6,6 +6,9 @@ export component SdFilesView inherits Rectangle {
     in property <bool> sd-needs-format: false;
     in property <bool> sd-formatting: false;
     in property <bool> save-to-sd: false;
+    // True when the internal LittleFS volume failed to mount. The card shows a repair action.
+    in property <bool> flash-unavailable: false;
+    in property <bool> flash-formatting: false;
     // Internal Flash storage (16 MB ESP32-S3)
     in property <int> flash-used-pct: 28;
     in property <string> flash-used-label: "4.5 MB";
@@ -26,6 +29,7 @@ export component SdFilesView inherits Rectangle {
     property <string> delete-target-name: "";
     property <bool> delete-target-is-dir: false;
     property <bool> format-confirm-open: false;
+    property <bool> flash-format-open: false;
 
     callback back-home();
     callback open-explorer(string);
@@ -34,6 +38,7 @@ export component SdFilesView inherits Rectangle {
     callback rename-entry(int, string);
     callback delete-entry(int);
     callback format-sd-card();
+    callback format-flash-storage();
 
     width: 320px;
     height: Theme.full-viewport-h;
@@ -126,12 +131,16 @@ export component SdFilesView inherits Rectangle {
                     border-radius: 9px;
                     background: Theme.card-bg;
                     border-width: 1px;
-                    border-color: Theme.accent;
+                    border-color: root.flash-unavailable ? #f59e0b : Theme.accent;
 
                     TouchArea {
                         clicked => {
-                            root.in-explorer = true;
-                            root.open-explorer("/flash");
+                            if (root.flash-unavailable) {
+                                root.flash-format-open = true;
+                            } else {
+                                root.in-explorer = true;
+                                root.open-explorer("/flash");
+                            }
                         }
                     }
 
@@ -142,15 +151,15 @@ export component SdFilesView inherits Rectangle {
                         HorizontalLayout {
                             alignment: space-between;
                             Text {
-                                text: "⚡ " + root.flash-total-label;
-                                color: Theme.text-primary;
+                                text: root.flash-unavailable ? "⚠ Internal Storage Damaged" : ("⚡ " + root.flash-total-label);
+                                color: root.flash-unavailable ? #f59e0b : Theme.text-primary;
                                 font-size: 11.5px * Theme.font-scale;
                                 font-weight: 700;
                                 vertical-alignment: center;
                             }
                             Text {
-                                text: "Browse ›";
-                                color: Theme.accent;
+                                text: root.flash-unavailable ? "Repair ›" : "Browse ›";
+                                color: root.flash-unavailable ? #f59e0b : Theme.accent;
                                 font-size: 10.5px * Theme.font-scale;
                                 font-weight: 700;
                                 vertical-alignment: center;
@@ -371,6 +380,21 @@ export component SdFilesView inherits Rectangle {
                     HorizontalLayout {
                         padding-left: 8px; padding-right: 8px; alignment: space-between;
                         Text { text: "Format SD Card (FAT32)"; color: #fca5a5; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
+                        Text { text: "Format ›"; color: #ef4444; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
+                    }
+                }
+
+                // Format internal storage (always available; erases /flash)
+                Rectangle {
+                    height: 38px;
+                    border-radius: 7px;
+                    background: #2a0d16cc;
+                    border-width: 1px;
+                    border-color: #ef4444;
+                    TouchArea { clicked => { root.flash-format-open = true; } }
+                    HorizontalLayout {
+                        padding-left: 8px; padding-right: 8px; alignment: space-between;
+                        Text { text: "Format Internal Storage"; color: #fca5a5; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                         Text { text: "Format ›"; color: #ef4444; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
                     }
                 }
@@ -706,6 +730,102 @@ export component SdFilesView inherits Rectangle {
     }
 
     // =========================================================================
+    // OVERLAY: FORMAT INTERNAL STORAGE (ERASES /flash ONLY, NEVER THE CARD)
+    // =========================================================================
+    if root.flash-format-open && !root.flash-formatting && !root.sd-formatting : Rectangle {
+        x: 0px; y: 0px; width: 320px; height: Theme.full-viewport-h;
+        background: #040812d8;
+        TouchArea { clicked => { root.flash-format-open = false; } }
+
+        Rectangle {
+            x: 20px; y: 30px; width: 280px; height: 170px;
+            border-radius: 10px;
+            background: Theme.drawer-bg;
+            border-width: 1.5px; border-color: #ef4444;
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
+
+                Text {
+                    text: root.flash-unavailable ? "⚠ Repair Internal Storage?" : "⚠ Format Internal Storage?";
+                    color: #fca5a5;
+                    font-size: 12px * Theme.font-scale;
+                    font-weight: 700;
+                }
+
+                Text {
+                    text: "This permanently erases every file on internal storage, including battery history, backups, and the /flash folders. The microSD card is not affected.";
+                    color: Theme.text-secondary;
+                    font-size: 10.5px * Theme.font-scale;
+                    wrap: word-wrap;
+                    vertical-stretch: 1;
+                }
+
+                HorizontalLayout {
+                    height: 26px;
+                    spacing: 8px;
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px;
+                        background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        TouchArea { clicked => { root.flash-format-open = false; } }
+                        Text { text: "Cancel"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px;
+                        background: #dc2626;
+                        border-width: 1px; border-color: #f87171;
+                        TouchArea {
+                            clicked => {
+                                root.flash-format-open = false;
+                                root.format-flash-storage();
+                            }
+                        }
+                        Text { text: "Format & Erase"; color: #ffffff; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+    }
+
+    // OVERLAY: FORMATTING INTERNAL STORAGE (DRAWN BEFORE THE BLOCKING FORMAT)
+    if root.flash-formatting : Rectangle {
+        x: 0px; y: 0px; width: 320px; height: Theme.full-viewport-h;
+        background: #040812e8;
+        TouchArea { }
+
+        Rectangle {
+            x: 24px; y: 58px; width: 272px; height: 106px;
+            border-radius: 10px;
+            background: Theme.drawer-bg;
+            border-width: 1.5px; border-color: Theme.accent;
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+                alignment: center;
+
+                Text {
+                    text: "Formatting internal storage...";
+                    color: Theme.text-primary;
+                    font-size: 13px * Theme.font-scale;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+
+                Text {
+                    text: "Erasing /flash.\nDo not power off.";
+                    color: Theme.text-secondary;
+                    font-size: 10.5px * Theme.font-scale;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+
     // OVERLAY: FORMATTING IN PROGRESS (DRAWN BEFORE BLOCKING SPI FORMAT)
     // =========================================================================
     if root.sd-formatting : Rectangle {

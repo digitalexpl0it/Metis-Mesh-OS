@@ -12,7 +12,7 @@ use littlefs2::io::Error as LfsError;
 
 use crate::storage::{FS_OFFSET, FS_SECTORS};
 
-pub use metis_mesh_core::lfs_volume::{FsEntry, FsError, InitOutcome};
+pub use metis_mesh_core::lfs_volume::{FsError, InitOutcome};
 
 /// The internal volume as the firmware uses it.
 pub type FlashFs = metis_mesh_core::lfs_volume::LfsVolume<FlashBlockDevice>;
