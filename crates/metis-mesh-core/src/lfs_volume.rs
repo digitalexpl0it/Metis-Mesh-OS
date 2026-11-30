@@ -549,6 +549,25 @@ mod tests {
     }
 
     #[test]
+    fn explicit_reformat_recovers_a_damaged_volume_and_erases_its_files() {
+        let mut v = LfsVolume::new(RamFlash::damaged());
+        assert_eq!(v.init(true), Err(FsError::Corrupt));
+
+        v.reformat().expect("user-requested reformat");
+        assert_eq!(v.init(true), Ok(InitOutcome::Mounted { needs_marker: false }));
+        assert_eq!(names(&mut v, "/"), vec!["BACKUPS".to_string(), "DATA".to_string()]);
+    }
+
+    #[test]
+    fn reformat_erases_existing_files_on_a_valid_volume() {
+        let mut v = fresh();
+        v.write("/DATA/OLD.TXT", b"old").expect("write");
+        v.reformat().expect("reformat");
+        assert_eq!(v.read("/DATA/OLD.TXT").unwrap(), None);
+        assert!(names(&mut v, "/DATA").is_empty());
+    }
+
+    #[test]
     fn write_read_append_rename_and_remove() {
         let mut v = fresh();
         v.write("/DATA/A.TXT", b"hello").expect("write");
