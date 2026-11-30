@@ -13,7 +13,7 @@ psram = ["esp-hal/octal-psram"]
 
 [dependencies]
 # Core & Shared Slint UI (no_std + alloc)
-metis-mesh-core = { path = "../metis-mesh-core", default-features = false }
+metis-mesh-core = { path = "../metis-mesh-core", default-features = false, features = ["littlefs"] }
 metis-mesh-ui = { path = "../metis-mesh-ui", default-features = false, features = ["embedded"] }
 slint = { version = "1.19", default-features = false, features = [
     "compat-1-18",

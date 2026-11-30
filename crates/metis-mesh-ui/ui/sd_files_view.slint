@@ -4,6 +4,7 @@ import { SdEntry } from "types.slint";
 export component SdFilesView inherits Rectangle {
     in property <bool> sd-mounted: true;
     in property <bool> sd-needs-format: false;
+    in property <bool> sd-formatting: false;
     in property <bool> save-to-sd: false;
     // Internal Flash storage (16 MB ESP32-S3)
     in property <int> flash-used-pct: 28;
@@ -644,7 +645,7 @@ export component SdFilesView inherits Rectangle {
     // =========================================================================
     // OVERLAY: FORMAT SD CARD (MANUAL OR AUTO-DETECTED UNREADABLE CARD)
     // =========================================================================
-    if root.format-confirm-open || root.sd-needs-format : Rectangle {
+    if (root.format-confirm-open || root.sd-needs-format) && !root.sd-formatting : Rectangle {
         x: 0px; y: 0px; width: 320px; height: Theme.full-viewport-h;
         background: #040812d8;
         TouchArea { clicked => { root.format-confirm-open = false; } }
@@ -699,6 +700,44 @@ export component SdFilesView inherits Rectangle {
                         }
                         Text { text: "Format & Mount"; color: #ffffff; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                     }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // OVERLAY: FORMATTING IN PROGRESS (DRAWN BEFORE BLOCKING SPI FORMAT)
+    // =========================================================================
+    if root.sd-formatting : Rectangle {
+        x: 0px; y: 0px; width: 320px; height: Theme.full-viewport-h;
+        background: #040812e8;
+        TouchArea { }
+
+        Rectangle {
+            x: 24px; y: 58px; width: 272px; height: 106px;
+            border-radius: 10px;
+            background: Theme.drawer-bg;
+            border-width: 1.5px; border-color: Theme.accent;
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+                alignment: center;
+
+                Text {
+                    text: "Formatting microSD...";
+                    color: Theme.text-primary;
+                    font-size: 13px * Theme.font-scale;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+
+                Text {
+                    text: "Creating MBR + FAT32 volume.\nDo not remove the card or power off.";
+                    color: Theme.text-secondary;
+                    font-size: 10.5px * Theme.font-scale;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
                 }
             }
         }

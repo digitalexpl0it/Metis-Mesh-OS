@@ -1,9 +1,13 @@
-//! FAT32 "superfloppy" formatter for the microSD card (no partition table).
+//! MBR + FAT32 formatter for the microSD card.
 //!
-//! Writes the boot sector (with its backup), FSInfo sector, both FAT copies, and an empty root
-//! directory cluster, using the Microsoft layout that `mkfs.vfat -F 32` produces. The volume is
-//! written sector by sector through [`SectorWriter`], so the same code runs on the device over
-//! SPI and on the host in tests.
+//! Writes a single-partition Master Boot Record (MBR) at LBA 0 (partition 1 starting at
+//! [`PARTITION_START_LBA`] = 2048 for 1 MiB alignment, type `0x0C` FAT32 LBA), followed by the
+//! FAT32 boot sector (with its backup), FSInfo sector, both FAT copies, and an empty root
+//! directory cluster. Using an MBR partition table is required by `embedded-sdmmc` and matches
+//! standard SD cards formatted on Windows, macOS, and Linux.
+//!
+//! The volume is written sector by sector through [`SectorWriter`], so the same code runs on the
+//! device over SPI and on the host in tests.
 //!
 //! Formatting is destructive. Callers must confirm with the user before calling it.
 
@@ -11,6 +15,10 @@ use alloc::vec::Vec;
 
 /// Bytes per sector. FAT32 on SD cards always uses 512-byte sectors here.
 pub const SECTOR: usize = 512;
+/// First sector of partition 1 (1 MiB alignment, standard for SDHC/SDXC cards).
+pub const PARTITION_START_LBA: u32 = 2048;
+/// MBR partition type for FAT32 with LBA addressing.
+const PARTITION_TYPE_FAT32_LBA: u8 = 0x0C;
 /// Reserved sectors before the first FAT (Microsoft recommends 32 for FAT32).
 const RESERVED_SECTORS: u32 = 32;
 /// Two FAT copies, as every FAT volume has.
@@ -120,24 +128,35 @@ fn layout_with_cluster(total_sectors: u32, spc: u32) -> Option<Layout> {
     }
 }
 
-/// Formats `total_sectors` sectors as an empty FAT32 volume labelled `label` (up to 11
-/// characters, padded with spaces). `serial` is the volume serial number.
+/// Formats a card of `total_sectors` sectors with an MBR partition table at LBA 0 and an empty
+/// FAT32 volume starting at [`PARTITION_START_LBA`], labelled `label` (up to 11 characters,
+/// padded with spaces). `serial` is the volume serial number.
 pub fn format_fat32<W: SectorWriter>(
     writer: &mut W,
     total_sectors: u32,
     label: &str,
     serial: u32,
 ) -> Result<Layout, FormatError<W::Error>> {
-    let layout = layout_for(total_sectors).ok_or(FormatError::TooSmall {
+    let part_sectors = total_sectors
+        .checked_sub(PARTITION_START_LBA)
+        .ok_or(FormatError::TooSmall {
+            sectors: total_sectors,
+        })?;
+    let layout = layout_for(part_sectors).ok_or(FormatError::TooSmall {
         sectors: total_sectors,
     })?;
 
+    // LBA 0: MBR with one FAT32 LBA partition starting at PARTITION_START_LBA.
+    let mbr = mbr_sector(PARTITION_START_LBA, part_sectors);
+    write(writer, 0, &mbr)?;
+
+    let base = PARTITION_START_LBA;
     let boot = boot_sector(&layout, label, serial);
     let fsinfo = fsinfo_sector(layout.cluster_count - 1);
-    write(writer, 0, &boot)?;
-    write(writer, FSINFO_SECTOR, &fsinfo)?;
-    write(writer, BACKUP_BOOT_SECTOR, &boot)?;
-    write(writer, BACKUP_BOOT_SECTOR + FSINFO_SECTOR, &fsinfo)?;
+    write(writer, base, &boot)?;
+    write(writer, base + FSINFO_SECTOR, &fsinfo)?;
+    write(writer, base + BACKUP_BOOT_SECTOR, &boot)?;
+    write(writer, base + BACKUP_BOOT_SECTOR + FSINFO_SECTOR, &fsinfo)?;
 
     // Both FATs: first sector holds the reserved entries, the rest are free (zero).
     let zero = [0u8; SECTOR];
@@ -146,13 +165,13 @@ pub fn format_fat32<W: SectorWriter>(
     fat_head[4..8].copy_from_slice(&0x0FFF_FFFFu32.to_le_bytes()); // clean-shutdown bits
     fat_head[8..12].copy_from_slice(&0x0FFF_FFFFu32.to_le_bytes()); // root directory: end of chain
     for copy in 0..NUM_FATS {
-        let base = RESERVED_SECTORS + copy * layout.sectors_per_fat;
-        write(writer, base, &fat_head)?;
-        zeros(writer, base + 1, layout.sectors_per_fat - 1)?;
+        let fat_lba = base + RESERVED_SECTORS + copy * layout.sectors_per_fat;
+        write(writer, fat_lba, &fat_head)?;
+        zeros(writer, fat_lba + 1, layout.sectors_per_fat - 1)?;
     }
 
     // Root directory: clear its cluster, then add the volume-label entry in its first sector.
-    let root_lba = layout.data_start;
+    let root_lba = base + layout.data_start;
     let mut label_sector = zero;
     label_sector[0..11].copy_from_slice(&padded_label(label));
     label_sector[11] = 0x08; // volume label attribute
@@ -189,6 +208,21 @@ fn padded_label(label: &str) -> [u8; 11] {
     out
 }
 
+fn mbr_sector(lba_start: u32, num_sectors: u32) -> [u8; SECTOR] {
+    let mut s = [0u8; SECTOR];
+    // Partition 1 entry at byte 446 (16 bytes).
+    let p = &mut s[446..462];
+    p[0] = 0x00; // non-bootable
+    p[1..4].copy_from_slice(&[0xFE, 0xFF, 0xFF]); // CHS start (LBA-addressed)
+    p[4] = PARTITION_TYPE_FAT32_LBA;
+    p[5..8].copy_from_slice(&[0xFE, 0xFF, 0xFF]); // CHS end (LBA-addressed)
+    p[8..12].copy_from_slice(&lba_start.to_le_bytes());
+    p[12..16].copy_from_slice(&num_sectors.to_le_bytes());
+    s[510] = 0x55;
+    s[511] = 0xAA;
+    s
+}
+
 fn boot_sector(layout: &Layout, label: &str, serial: u32) -> [u8; SECTOR] {
     let mut s = [0u8; SECTOR];
     s[0..3].copy_from_slice(&[0xEB, 0x58, 0x90]); // jump over the BPB
@@ -201,7 +235,7 @@ fn boot_sector(layout: &Layout, label: &str, serial: u32) -> [u8; SECTOR] {
     s[21] = 0xF8; // fixed media
     s[24..26].copy_from_slice(&63u16.to_le_bytes()); // sectors per track
     s[26..28].copy_from_slice(&255u16.to_le_bytes()); // heads
-    // 28..32 hidden sectors (0)
+    s[28..32].copy_from_slice(&PARTITION_START_LBA.to_le_bytes()); // hidden sectors
     s[32..36].copy_from_slice(&layout.total_sectors.to_le_bytes());
     s[36..40].copy_from_slice(&layout.sectors_per_fat.to_le_bytes());
     // 40..42 ext flags, 42..44 fs version (0)
@@ -292,17 +326,28 @@ mod tests {
     }
 
     #[test]
-    fn boot_sector_describes_a_fat32_volume() {
+    fn mbr_and_boot_sector_describe_a_fat32_volume() {
         let mut img = VecImage::new(SECTORS_64M);
         let l = format_fat32(&mut img, SECTORS_64M, "metis", 0xDEAD_BEEF).expect("formats");
-        let boot = &img.sectors[0];
+
+        // LBA 0: MBR partition 1
+        let mbr = &img.sectors[0];
+        assert_eq!(&mbr[510..512], &[0x55, 0xAA]);
+        assert_eq!(mbr[446] & 0x7F, 0x00, "valid MBR partition status");
+        assert_eq!(mbr[446 + 4], PARTITION_TYPE_FAT32_LBA);
+        assert_eq!(u32_at(mbr, 446 + 8), PARTITION_START_LBA);
+        assert_eq!(u32_at(mbr, 446 + 12), SECTORS_64M - PARTITION_START_LBA);
+
+        // LBA PARTITION_START_LBA: FAT32 boot sector
+        let boot = &img.sectors[PARTITION_START_LBA as usize];
         assert_eq!(&boot[510..512], &[0x55, 0xAA]);
         assert_eq!(u16::from_le_bytes([boot[11], boot[12]]), 512);
         assert_eq!(boot[13] as u32, l.sectors_per_cluster);
         assert_eq!(u16::from_le_bytes([boot[14], boot[15]]) as u32, RESERVED_SECTORS);
         assert_eq!(boot[16] as u32, NUM_FATS);
         assert_eq!(u16::from_le_bytes([boot[17], boot[18]]), 0, "FAT32 has no root entries");
-        assert_eq!(u32_at(boot, 32), SECTORS_64M);
+        assert_eq!(u32_at(boot, 28), PARTITION_START_LBA);
+        assert_eq!(u32_at(boot, 32), SECTORS_64M - PARTITION_START_LBA);
         assert_eq!(u32_at(boot, 36), l.sectors_per_fat);
         assert_eq!(u32_at(boot, 44), ROOT_CLUSTER);
         assert_eq!(&boot[82..90], b"FAT32   ");
@@ -314,8 +359,12 @@ mod tests {
     fn backup_boot_sector_matches_the_primary() {
         let mut img = VecImage::new(SECTORS_64M);
         format_fat32(&mut img, SECTORS_64M, "METIS", 7).expect("formats");
-        assert_eq!(img.sectors[0], img.sectors[BACKUP_BOOT_SECTOR as usize]);
-        assert_eq!(img.sectors[1], img.sectors[(BACKUP_BOOT_SECTOR + FSINFO_SECTOR) as usize]);
+        let base = PARTITION_START_LBA as usize;
+        assert_eq!(img.sectors[base], img.sectors[base + BACKUP_BOOT_SECTOR as usize]);
+        assert_eq!(
+            img.sectors[base + 1],
+            img.sectors[base + (BACKUP_BOOT_SECTOR + FSINFO_SECTOR) as usize]
+        );
     }
 
     #[test]
@@ -323,7 +372,7 @@ mod tests {
         let mut img = VecImage::new(SECTORS_64M);
         let l = format_fat32(&mut img, SECTORS_64M, "METIS", 7).expect("formats");
         for copy in 0..NUM_FATS {
-            let base = (RESERVED_SECTORS + copy * l.sectors_per_fat) as usize;
+            let base = (PARTITION_START_LBA + RESERVED_SECTORS + copy * l.sectors_per_fat) as usize;
             let fat = &img.sectors[base];
             assert_eq!(u32_at(fat, 0), 0x0FFF_FFF8);
             assert_eq!(u32_at(fat, 4), 0x0FFF_FFFF);
@@ -336,7 +385,7 @@ mod tests {
     fn root_directory_carries_the_volume_label() {
         let mut img = VecImage::new(SECTORS_64M);
         let l = format_fat32(&mut img, SECTORS_64M, "METIS", 7).expect("formats");
-        let root = &img.sectors[l.data_start as usize];
+        let root = &img.sectors[(PARTITION_START_LBA + l.data_start) as usize];
         assert_eq!(&root[0..11], b"METIS      ");
         assert_eq!(root[11], 0x08);
     }
@@ -358,7 +407,7 @@ mod tests {
         impl SectorWriter for Broken {
             type Error = u8;
             fn write_sector(&mut self, lba: u32, _: &[u8; SECTOR]) -> Result<(), u8> {
-                if lba == RESERVED_SECTORS { Err(5) } else { Ok(()) }
+                if lba == PARTITION_START_LBA + RESERVED_SECTORS { Err(5) } else { Ok(()) }
             }
         }
         assert_eq!(

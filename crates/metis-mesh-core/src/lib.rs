@@ -15,6 +15,8 @@ pub mod flash_kv;
 pub mod flash_log;
 pub mod gps;
 pub mod identity;
+#[cfg(feature = "littlefs")]
+pub mod lfs_volume;
 pub mod meshcore;
 pub mod models;
 pub mod ota;

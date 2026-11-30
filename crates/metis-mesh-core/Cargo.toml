@@ -5,8 +5,11 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-default = []
+# `littlefs` gives the browsable internal volume (`lfs_volume`). It is on by default so the host
+# tests cover it. The firmware enables it explicitly with `default-features = false`.
+default = ["littlefs"]
 demo = []
+littlefs = ["dep:littlefs2", "dep:typenum"]
 
 [dependencies]
 aes = { version = "0.8", default-features = false }
@@ -15,3 +18,5 @@ sha2 = { version = "0.10", default-features = false }
 hmac = { version = "0.12", default-features = false }
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+littlefs2 = { version = "0.8", default-features = false, optional = true }
+typenum = { version = "1", optional = true }

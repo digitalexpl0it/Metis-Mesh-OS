@@ -3127,8 +3127,10 @@ dependencies = [
  "chacha20poly1305",
  "ed25519-compact",
  "hmac",
+ "littlefs2",
  "pbkdf2",
  "sha2",
+ "typenum",
 ]
 
 [[package]]

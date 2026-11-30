@@ -245,6 +245,7 @@ export component MetisMeshWindow inherits Window {
     // SD Files & Local Flash app state & callbacks
     in-out property <bool> sd-card-mounted: true;
     in-out property <bool> sd-needs-format: false;
+    in-out property <bool> sd-formatting: false;
     in-out property <bool> save-to-sd: false;
     in property <int> flash-used-pct: 28;
     in property <string> flash-used-label: "4.5 MB";
@@ -750,6 +751,7 @@ export component MetisMeshWindow inherits Window {
                 y: Theme.top-bar-h;
                 sd-mounted: root.sd-card-mounted;
                 sd-needs-format: root.sd-needs-format;
+                sd-formatting: root.sd-formatting;
                 save-to-sd: root.save-to-sd;
                 flash-used-pct: root.flash-used-pct;
                 flash-used-label: root.flash-used-label;

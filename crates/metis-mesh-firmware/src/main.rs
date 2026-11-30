@@ -109,6 +109,7 @@ use installer::{BootAction, Install, InstallFailure, Step};
 use metis_mesh_core::audio::{AudioPrefs, Cue, SAMPLE_RATE_HZ};
 use metis_mesh_core::avatar::{accent_rgb, accent_rgb_for_name, avatar_glyph};
 use metis_mesh_core::gps::{format_date_long, format_time_hm, parse_tz_offset_secs, GpsFix};
+use flash_fs::InitOutcome;
 use metis_mesh_core::identity::NodeIdentity;
 use metis_mesh_core::meshcore::{
     preset_for_location, ChannelSecret, DedupCache, GroupMessage, NodeAdvert, NodeRole, Packet,
@@ -365,10 +366,21 @@ async fn main(spawner: Spawner) {
     let mut kv = InternalFlash::new();
     // Internal LittleFS volume (`/flash`): battery history, backups and the Files app live here
     // so they work without a microSD card. Formatted on first use.
-    let mut flash_fs = flash_fs::FlashFs::new();
-    match flash_fs.init() {
-        Ok(true) => println!("Metis Mesh OS: internal storage formatted (first boot)"),
-        Ok(false) => println!("Metis Mesh OS: internal storage mounted"),
+    // The marker separates "blank, first boot" from "was valid, now damaged": only the first
+    // is formatted automatically. A damaged volume is left untouched and reported instead.
+    let mut flash_fs = flash_fs::open_flash_fs();
+    let fs_marker = storage::fs_marker_present(&mut kv);
+    match flash_fs.init(fs_marker) {
+        Ok(InitOutcome::Formatted) => {
+            storage::set_fs_marker(&mut kv);
+            println!("Metis Mesh OS: internal storage formatted (first boot)");
+        }
+        Ok(InitOutcome::Mounted { needs_marker }) => {
+            if needs_marker {
+                storage::set_fs_marker(&mut kv);
+            }
+            println!("Metis Mesh OS: internal storage mounted");
+        }
         Err(e) => println!("Metis Mesh OS: internal storage unavailable ({:?})", e),
     }
     let load = load_settings(&mut kv);
@@ -1986,12 +1998,7 @@ async fn main(spawner: Spawner) {
                 }
                 FileAction::FormatCard => {
                     if sd.is_some() {
-                        show_toast(
-                            &ui,
-                            "info",
-                            "Formatting microSD",
-                            "Erasing and creating a FAT32 volume. Keep the card inserted.",
-                        );
+                        ui.set_sd_formatting(true);
                         format_card_next = true;
                     } else {
                         show_toast(&ui, "error", "Format Failed", "No microSD card inserted.");
@@ -3160,6 +3167,7 @@ async fn main(spawner: Spawner) {
                     let mut seed = [0u8; 4];
                     rng.read(&mut seed);
                     let result = files::format_card(service, u32::from_le_bytes(seed));
+                    ui.set_sd_formatting(false);
                     sd_msg_archive.reset();
                     sd_contact_archive.reset();
                     match result {
@@ -3187,7 +3195,10 @@ async fn main(spawner: Spawner) {
                         }
                     }
                 }
-                None => show_toast(&ui, "error", "Format Failed", "No microSD card inserted."),
+                None => {
+                    ui.set_sd_formatting(false);
+                    show_toast(&ui, "error", "Format Failed", "No microSD card inserted.");
+                }
             }
         }
 

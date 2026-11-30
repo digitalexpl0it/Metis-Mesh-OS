@@ -1,8 +1,9 @@
 //! Internal-flash persistence (the `kv` and `otadata` partitions, see `partitions.csv`).
 //!
-//! Small, precious state lives here: user settings, the firmware install boot record, and the
-//! OTA slot table the bootloader reads. The bulk data (chat history, battery log, backups)
-//! lives on the microSD card instead.
+//! Small, precious state lives here: user settings, the firmware install boot record, the OTA
+//! slot table the bootloader reads, and the marker that the internal LittleFS volume was
+//! formatted by this firmware. Bulk data (chat history, battery log, backups) lives in the
+//! `storage` partition, either the internal volume (`flash_fs`) or the microSD card.
 
 use alloc::vec::Vec;
 use embedded_storage::nor_flash::{NorFlash, ReadNorFlash};
@@ -35,6 +36,12 @@ const BOOT_RECORD_SLOT: DualSlot = DualSlot::new(KV_OFFSET + 2 * FlashStorage::S
 const IDENTITY_SLOT: DualSlot = DualSlot::new(KV_OFFSET + 4 * FlashStorage::SECTOR_SIZE);
 /// Persistent user-joined channels (`#hashtag` + Private AES-128). Fourth pair in `kv`.
 const CHANNELS_SLOT: DualSlot = DualSlot::new(KV_OFFSET + 6 * FlashStorage::SECTOR_SIZE);
+/// Marker that the internal LittleFS volume was formatted by this firmware. Written after a
+/// successful format. With it present, a volume that stops mounting is reported as corrupt
+/// instead of being silently reformatted (see `lfs_volume` module docs). Fifth pair in `kv`.
+const FS_MARKER_SLOT: DualSlot = DualSlot::new(KV_OFFSET + 8 * FlashStorage::SECTOR_SIZE);
+/// Payload stored in [`FS_MARKER_SLOT`]. Only its presence matters.
+const FS_MARKER_PAYLOAD: &[u8] = b"LFS1";
 
 /// Absolute offset of the `otadata` partition (two 4 KiB sectors). Must match `partitions.csv`.
 pub const OTADATA_OFFSET: u32 = 0x9000;
@@ -43,9 +50,9 @@ pub const OTADATA_SECTOR: u32 = 0x1000;
 /// Absolute offsets of the two app slots. Must match `partitions.csv`.
 pub const OTA_SLOT_OFFSETS: [u32; 2] = [0x60000, 0x560000];
 
-// The settings, boot-record, identity, and channels pairs must all fit inside the kv partition,
-// and the otadata partition must start on a sector boundary.
-const _: () = assert!(KV_SIZE >= 8 * FlashStorage::SECTOR_SIZE);
+// The settings, boot-record, identity, channels, and filesystem-marker pairs must all fit inside
+// the kv partition, and the otadata partition must start on a sector boundary.
+const _: () = assert!(KV_SIZE >= 10 * FlashStorage::SECTOR_SIZE);
 const _: () = assert!(OTADATA_OFFSET % FlashStorage::SECTOR_SIZE == 0);
 
 /// Adapts `esp-storage` (absolute offsets, 4-byte writes, 4 KiB erase) to [`FlashIo`].
@@ -139,6 +146,26 @@ pub fn save_settings(
         println!("settings: save failed ({e:?})");
     }
     result.map(|_seq| ())
+}
+
+/// True when the internal volume was formatted by this firmware before. A read error counts as
+/// present, so an unreadable marker can never cause a reformat.
+pub fn fs_marker_present(kv: &mut InternalFlash) -> bool {
+    match FS_MARKER_SLOT.load(kv) {
+        Ok(found) => found.is_some(),
+        Err(e) => {
+            println!("storage: fs marker read failed ({e:?}); treating volume as formatted");
+            true
+        }
+    }
+}
+
+/// Records that the internal volume has been formatted. A failed write is logged; the next boot
+/// then sees a valid volume without a marker and records it again.
+pub fn set_fs_marker(kv: &mut InternalFlash) {
+    if let Err(e) = FS_MARKER_SLOT.save(kv, FS_MARKER_PAYLOAD) {
+        println!("storage: fs marker save failed ({e:?})");
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

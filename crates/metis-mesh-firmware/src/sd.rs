@@ -113,6 +113,7 @@ pub struct SdService<'b, 'a> {
     bus: &'b SharedSpi<'a>,
     vmgr: Option<Vmgr<'b, 'a>>,
     mounted: bool,
+    unreadable: bool,
     capacity: u64,
 }
 
@@ -124,6 +125,7 @@ impl<'b, 'a> SdService<'b, 'a> {
             bus,
             vmgr: Some(VolumeManager::new(card, FatClock)),
             mounted: false,
+            unreadable: false,
             capacity: 0,
         })
     }
@@ -140,19 +142,33 @@ impl<'b, 'a> SdService<'b, 'a> {
                 Ok(()) => SdEvent::NoChange,
                 Err(_) => {
                     self.drop_mount();
+                    self.unreadable = false;
                     SdEvent::Removed
                 }
             }
         } else {
             match self.try_mount() {
-                Ok(()) => SdEvent::Mounted,
+                Ok(()) => {
+                    self.unreadable = false;
+                    SdEvent::Mounted
+                }
                 Err(SdError::Format) => {
                     self.drop_mount();
-                    SdEvent::Unreadable
+                    if self.unreadable {
+                        SdEvent::NoChange
+                    } else {
+                        self.unreadable = true;
+                        SdEvent::Unreadable
+                    }
                 }
                 Err(_) => {
                     self.drop_mount();
-                    SdEvent::NoChange
+                    if self.unreadable {
+                        self.unreadable = false;
+                        SdEvent::Removed
+                    } else {
+                        SdEvent::NoChange
+                    }
                 }
             }
         }
