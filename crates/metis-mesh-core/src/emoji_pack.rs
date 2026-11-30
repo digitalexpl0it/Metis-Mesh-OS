@@ -174,19 +174,20 @@ impl EmojiPack {
             return None;
         }
         let start = self.blob_off + rel;
-        let rgb565 = &self.data[start..start + pixels * 2];
-        let alpha = &self.data[start + pixels * 2..start + blob_size];
+        let blob = &self.data[start..start + blob_size];
 
+        // WADAMESH `emoji.pack` stores interleaved `[rgb565_lo, rgb565_hi, alpha]` per pixel.
         let mut out = vec![0u8; pixels * 4];
         for i in 0..pixels {
-            let c = u16::from_le_bytes([rgb565[i * 2], rgb565[i * 2 + 1]]);
+            let p = i * 3;
+            let c = u16::from_le_bytes([blob[p], blob[p + 1]]);
             let r5 = ((c >> 11) & 0x1F) as u8;
             let g6 = ((c >> 5) & 0x3F) as u8;
             let b5 = (c & 0x1F) as u8;
             out[i * 4] = (r5 << 3) | (r5 >> 2);
             out[i * 4 + 1] = (g6 << 2) | (g6 >> 4);
             out[i * 4 + 2] = (b5 << 3) | (b5 >> 2);
-            out[i * 4 + 3] = alpha[i];
+            out[i * 4 + 3] = blob[p + 2];
         }
         Some((self.px, out))
     }
@@ -272,10 +273,12 @@ mod tests {
     fn build_test_pack(px: u16, cp: u32, cat: u8, utf8: &str, rgb565: u16, alpha: u8) -> Vec<u8> {
         let pixels = (px as usize) * (px as usize);
         let mut blob = Vec::with_capacity(pixels * 3);
+        let le = rgb565.to_le_bytes();
         for _ in 0..pixels {
-            blob.extend_from_slice(&rgb565.to_le_bytes());
+            blob.push(le[0]);
+            blob.push(le[1]);
+            blob.push(alpha);
         }
-        blob.resize(pixels * 3, alpha);
 
         let mut index = Vec::new();
         index.extend_from_slice(&cp.to_le_bytes());

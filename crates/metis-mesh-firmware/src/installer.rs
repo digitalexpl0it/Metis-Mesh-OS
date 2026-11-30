@@ -520,6 +520,6 @@ fn sd_failure(e: SdError) -> InstallFailure {
         SdError::NoCard | SdError::Card | SdError::Busy | SdError::Io | SdError::Format => {
             InstallFailure::Card
         }
-        SdError::Full | SdError::BadPath | SdError::Fs => InstallFailure::Card,
+        SdError::Full | SdError::BadPath | SdError::Fs | SdError::Exists => InstallFailure::Card,
     }
 }

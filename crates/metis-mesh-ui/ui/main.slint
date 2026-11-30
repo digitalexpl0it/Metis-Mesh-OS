@@ -44,6 +44,7 @@ export component MetisMeshWindow inherits Window {
     in-out property <bool> shade-open: false;
     in-out property <bool> drawer-open: false;
     in-out property <bool> emoji-picker-open: false;
+    in-out property <int> emoji-picker-cat: -1;
     in-out property <bool> emoji-pack-loaded: false;
     in-out property <[ComposerRun]> composer-runs: [];
     in-out property <[EmojiPickerEntry]> emoji-picker-items: root.builtin-emojis;
@@ -579,6 +580,7 @@ export component MetisMeshWindow inherits Window {
                 composer-text <=> root.chat-composer-text;
                 composer-focus-seq <=> root.chat-composer-focus-seq;
                 emoji-picker-open <=> root.emoji-picker-open;
+                emoji-picker-cat <=> root.emoji-picker-cat;
                 conv-mute-messages <=> root.conv-mute-messages;
                 conv-mute-mentions <=> root.conv-mute-mentions;
                 has-older-messages: root.has-older-messages;

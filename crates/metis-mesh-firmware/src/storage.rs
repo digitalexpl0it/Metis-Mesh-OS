@@ -288,20 +288,27 @@ const MSG_LOG_OFFSET: u32 = STORAGE_OFFSET;
 pub const CONTACT_LOG_SECTORS: u32 = 32;
 const CONTACT_LOG_OFFSET: u32 = MSG_LOG_OFFSET + MSG_LOG_SECTORS * FlashStorage::SECTOR_SIZE;
 
-/// Cached `emoji.pack` blob: 224 × 4 KiB = 896 KiB (CRC32 + power-cut safe; loaded into
+/// Cached `emoji.pack` blob: 288 × 4 KiB = 1,152 KiB (1.125 MiB, CRC32 + power-cut safe;
+/// fits the full 1,058,066-byte WADAMESH `emoji.pack` with ~94 KiB margin and loads into
 /// PSRAM at boot so full-color emojis work with no microSD card inserted).
-pub const EMOJI_PACK_SECTORS: u32 = 224;
+pub const EMOJI_PACK_SECTORS: u32 = 288;
 const EMOJI_PACK_OFFSET: u32 = CONTACT_LOG_OFFSET + CONTACT_LOG_SECTORS * FlashStorage::SECTOR_SIZE;
 const EMOJI_PACK_BLOB: FlashBlob = FlashBlob::new(EMOJI_PACK_OFFSET, EMOJI_PACK_SECTORS);
 
-/// Remaining 1,120 × 4 KiB = 4.375 MiB reserved for offline map tiles & bulk assets.
-pub const MAP_TILES_SECTORS: u32 = 1120;
-pub const MAP_TILES_OFFSET: u32 = EMOJI_PACK_OFFSET + EMOJI_PACK_SECTORS * FlashStorage::SECTOR_SIZE;
-pub const MAP_TILES_SIZE_BYTES: u64 =
-    (MAP_TILES_SECTORS as u64) * (FlashStorage::SECTOR_SIZE as u64);
+/// Remaining 1,056 × 4 KiB = 4.125 MiB free in the `storage` partition for the internal
+/// LittleFS volume (offline map tiles remain microSD-only).
+pub const FREE_STORAGE_SECTORS: u32 = 1056;
+
+/// Absolute offset of the LittleFS volume (browsable `/flash` files). It occupies the whole
+/// free region after the emoji blob, so it starts at `0xBE0000` and ends at the partition end.
+pub const FS_OFFSET: u32 = EMOJI_PACK_OFFSET + EMOJI_PACK_SECTORS * FlashStorage::SECTOR_SIZE;
+/// Number of 4 KiB blocks in the LittleFS volume.
+pub const FS_SECTORS: u32 = FREE_STORAGE_SECTORS;
+
+const _: () = assert!(FS_OFFSET + FS_SECTORS * FlashStorage::SECTOR_SIZE == STORAGE_OFFSET + STORAGE_SIZE);
 
 const _: () = assert!(
-    (MSG_LOG_SECTORS + CONTACT_LOG_SECTORS + EMOJI_PACK_SECTORS + MAP_TILES_SECTORS)
+    (MSG_LOG_SECTORS + CONTACT_LOG_SECTORS + EMOJI_PACK_SECTORS + FREE_STORAGE_SECTORS)
         * FlashStorage::SECTOR_SIZE
         == STORAGE_SIZE
 );

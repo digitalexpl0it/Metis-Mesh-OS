@@ -45,16 +45,21 @@ espflash flash --flash-size 16mb --flash-mode qio --flash-freq 80mhz --partition
 
 The `esp-hal` linker window allows about 4 MB for code plus read-only data. Dependencies are built with `opt-level = "z"` in `Cargo.toml` to fit it; the firmware crates stay at `"s"` because of an Xtensa LLVM crash in Slint-generated code. Check the `region` lines the linker prints after a release build and keep headroom for the next phase.
 
-## microSD Layout
+## Storage Layout
 
-| Path | Contents |
-| --- | --- |
-| `BACKUPS/BKPnnnnn.MBK` | Encrypted settings backups, keyed by the passphrase typed on the Q10. |
-| `DATA/BATTA.LOG`, `DATA/BATTB.LOG` | Battery history segments (append-only, CRC per record). |
-| `FIRMWARE/UPDATE.BIN` | Firmware image (ESP app format, first byte `0xE9`), at most 5 MB. |
-| `FIRMWARE/UPDATE.SIG` | 72-byte signature file (`MMFS` v1) for `UPDATE.BIN`. |
+Internal storage is the primary store. It is a LittleFS volume at `/flash` (the free `storage` partition after the emoji blob, about 4.1 MiB). The microSD card is only written when **Save to SD Card** (`save_to_sd`) is on, and it is always used for the Files app when a card is inserted, map tiles, and firmware updates.
 
-FAT 8.3 names only. Backups and firmware images must never be committed to git. `*.bin` and `*.MBK` are git-ignored; see the root `.gitignore`.
+| Path | Internal (`/flash`) | microSD (`/sd`) |
+| --- | --- | --- |
+| `BACKUPS/BKPnnnnn.MBK` | Always written. Encrypted settings backups. | Mirror, only when `save_to_sd` is on. |
+| `DATA/BATTA.LOG`, `DATA/BATTB.LOG` | Always written. Battery history segments. | Mirror, only when `save_to_sd` is on. |
+| `DATA/MSGSA.LOG`, `DATA/CNTCA.LOG` (and `B` segments) | Not used. | Chat and contact archives, only when `save_to_sd` is on. |
+| `FIRMWARE/UPDATE.BIN` | Not used. | Firmware image (ESP app format, first byte `0xE9`), at most 5 MB. |
+| `FIRMWARE/UPDATE.SIG` | Not used. | 72-byte signature file (`MMFS` v1) for `UPDATE.BIN`. |
+
+Restore reads both copies and uses the newest backup number; on a tie the internal copy wins. `emoji.pack` falls back to the card when it is not cached in flash, whatever `save_to_sd` is set to.
+
+FAT 8.3 names only on the card. Backups and firmware images must never be committed to git. `*.bin` and `*.MBK` are git-ignored; see the root `.gitignore`.
 
 ## Firmware Installer
 
@@ -93,7 +98,7 @@ Each item needs a pass on hardware before the Phase 4 checkboxes in `TODO.md` ca
 
 - **Settings persistence:** change brightness, keyboard light, and a Sound & Keys toggle; power-cycle; the values return. Pull power during a change; the previous value survives.
 - **Factory reset:** Settings > System > Factory Reset restores defaults and survives a power cycle.
-- **SD hot-swap:** insert and remove the card with the device on; the Files and Settings badges update within about 3 s, and nothing hangs. Insert a card with no `BACKUPS/` folder and export; the folder is created.
+- **SD hot-swap:** insert and remove the card with the device on; the Files and Settings badges update within about 3 s, and nothing hangs. With Save to SD Card on, insert a card with no `BACKUPS/` folder and export; the folder is created and the backup is mirrored there. Exports always land in internal storage first, so they work with no card.
 - **Backup round trip:** export with a passphrase, change settings, import with the same passphrase, and the exported values return. A wrong passphrase is refused and changes nothing. A tampered file is refused as damaged and changes nothing.
 - **Backup passphrase input:** typing on the Q10 shows masked dots, Backspace works, Esc cancels, and Enter submits only at 8 or more characters. The screen shows "Encrypting backup..." while the KDF runs, and the device stays responsive afterwards (record the time it takes).
 - **Audio:** chime on the speaker when Key click is on; silence with DND on; no speaker crackle at idle. Record the PBKDF2 and chime timings.

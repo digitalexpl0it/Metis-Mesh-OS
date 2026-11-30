@@ -23,6 +23,7 @@ USAGE:
   sign-firmware pubkey --secret <FILE>
   sign-firmware sign   --secret <FILE> --image <BIN> --out <SIG> [--force]
   sign-firmware verify --public <HEX-OR-FILE> --image <BIN> --sig <SIG>
+  sign-firmware pack-blob --in <FILE> --out <BLOB>
 
 The secret key file is created with mode 0600 and must stay outside the repository.
 Do not commit firmware .bin files or secret keys.
@@ -53,6 +54,7 @@ fn run(argv: &[String]) -> Result<(), String> {
         "pubkey" => pubkey(&Args::parse(rest)?),
         "sign" => sign(&Args::parse(rest)?),
         "verify" => verify(&Args::parse(rest)?),
+        "pack-blob" => pack_blob(&Args::parse(rest)?),
         other => Err(format!("unknown command `{other}`\n\n{USAGE}")),
     }
 }
@@ -314,6 +316,46 @@ fn parse_public(arg: &str) -> Result<[u8; 32], String> {
     };
     let bytes = hex_decode(text.trim())?;
     <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| "public key must be 32 bytes".to_string())
+}
+
+/// Wraps a raw asset file (e.g. `emoji.pack`) with the 16-byte `MMBL` v1 + CRC32 header
+/// expected by `metis_mesh_core::flash_blob::FlashBlob` so it can be flashed straight into
+/// internal flash over USB (`espflash write-bin ... 0xAC0000 emoji.blob`).
+fn pack_blob(args: &Args) -> Result<(), String> {
+    let in_path = Path::new(args.require("in")?);
+    let out_path = Path::new(args.require("out")?);
+    let payload = fs::read(in_path).map_err(|e| format!("read {}: {e}", in_path.display()))?;
+    if payload.is_empty() {
+        return Err("input file is empty".into());
+    }
+    const MAX_EMOJI_BLOB_PAYLOAD: usize = 288 * 4096 - 16;
+    if payload.len() > MAX_EMOJI_BLOB_PAYLOAD {
+        return Err(format!(
+            "payload too large ({} bytes, max {} bytes for 288-sector emoji slot)",
+            payload.len(),
+            MAX_EMOJI_BLOB_PAYLOAD
+        ));
+    }
+    let crc = metis_mesh_core::crc::crc32(&payload);
+    let mut out = Vec::with_capacity(16 + payload.len() + 3);
+    out.extend_from_slice(b"MMBL");
+    out.push(1u8);
+    out.extend_from_slice(&[0u8; 3]);
+    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    out.extend_from_slice(&crc.to_le_bytes());
+    out.extend_from_slice(&payload);
+    while out.len() % 4 != 0 {
+        out.push(0xFF);
+    }
+    write_output(out_path, &out, args.force)?;
+    println!(
+        "packed {} ({} bytes, crc32=0x{crc:08x}) -> {} ({} bytes)",
+        in_path.display(),
+        payload.len(),
+        out_path.display(),
+        out.len()
+    );
+    Ok(())
 }
 
 /// Writes the signature atomically, refusing to replace an existing file unless `--force`.

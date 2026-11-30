@@ -193,26 +193,12 @@ export component LockScreen inherits Rectangle {
             background: #38bdf828;
         }
 
-        // Top-left battery icon + %
+        // Top-left battery icon (icon only, centered above rail separator)
         BatteryGlyph {
             x: 10px;
-            y: 8px;
+            y: 16px;
             pct: root.battery-pct;
             charging: root.battery-charging;
-        }
-        // Hidden while on USB (bolt only), matching the top bar.
-        Text {
-            x: 0px;
-            y: 25px;
-            width: 48px;
-            height: 20px;
-            visible: !root.battery-charging;
-            text: root.battery-pct + "%";
-            color: root.battery-pct <= 20 ? Theme.unread-red : Theme.text-secondary;
-            font-size: 11.5px * Theme.font-scale;
-            font-weight: 600;
-            horizontal-alignment: center;
-            vertical-alignment: center;
         }
 
         // Subtle separator under battery

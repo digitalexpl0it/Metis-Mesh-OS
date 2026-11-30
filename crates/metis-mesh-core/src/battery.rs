@@ -106,12 +106,12 @@ pub fn graph_path(samples: &[BatterySample], width: f32, height: f32) -> String 
 }
 
 /// Lowest cell voltage (mV) a user may store as "100% full". Anything below is rejected.
-pub const CAL_FULL_MV_MIN: u32 = 3900;
+pub const CAL_FULL_MV_MIN: u32 = 3600;
 /// Highest cell voltage (mV) a user may store as "100% full". Anything above is rejected.
 pub const CAL_FULL_MV_MAX: u32 = 4400;
 /// Voltage (mV) the 100% point of the LiPo curve sits at. A stored calibration rescales
 /// readings so the stored full voltage maps onto this value.
-pub const CAL_REFERENCE_FULL_MV: u32 = 4200;
+pub const CAL_REFERENCE_FULL_MV: u32 = 3720;
 /// Seconds USB must stay unplugged before the cell voltage is trusted for calibration.
 /// Charge current inflates `BAT_ADC` across the cell's internal resistance, and that
 /// error decays over a minute or two after the cable is removed.
@@ -140,15 +140,14 @@ pub fn calibrated_mv(raw_mv: u32, full_mv: u32) -> u32 {
 pub const CHARGE_RISE_MV: u32 = 250;
 /// An unplug is a fall of at least this much (mV) below the highest level seen on USB.
 pub const CHARGE_DROP_MV: u32 = 200;
-/// No resting 1S LiPo reads this high, so a reading at or above it means USB even with no
-/// step to see (booting with the charger already attached). Set to 4280 mV: well above a
-/// full resting cell (~4.20 V) with 60 mV hysteresis above [`CHARGE_FLOOR_MV`], while
-/// catching T-Deck Plus USB boots (which read ~4.30–4.35 V on GPIO4).
-pub const CHARGE_ABS_ON_MV: u32 = 4280;
+/// No resting cell on this T-Deck Plus sense line reads this high, so a reading at or above
+/// it means USB even with no step to see (booting with the charger already attached). Set to
+/// 3950 mV: well above a full resting cell (~3.72 V) with 70 mV hysteresis above
+/// [`CHARGE_FLOOR_MV`], while reliably catching USB charging (~4.20 V on GPIO4).
+pub const CHARGE_ABS_ON_MV: u32 = 3950;
 /// While charging, a reading below this (mV) means the cable is gone. A T-Deck Plus on USB
-/// reads roughly 4.25-4.30 V, so this catches unplugs to a full cell whose relative drop is
-/// smaller than `CHARGE_DROP_MV`.
-pub const CHARGE_FLOOR_MV: u32 = 4220;
+/// reads ~4.20 V while a full resting cell reads ~3.72 V, so this catches unplugs cleanly.
+pub const CHARGE_FLOOR_MV: u32 = 3880;
 
 /// Samples in the median window. Three readings reject a single glitch or TX-sag sample.
 const MEDIAN_WINDOW: usize = 3;
@@ -353,15 +352,15 @@ mod calibration_tests {
 
     #[test]
     fn stored_full_voltage_maps_to_reference_full() {
-        // A cell whose resting full is 4.15 V must read as 4.20 V (100%) after calibration.
-        assert_eq!(calibrated_mv(4150, 4150), CAL_REFERENCE_FULL_MV);
+        // A cell whose resting full is 3.70 V must read as 3.72 V (100%) after calibration.
+        assert_eq!(calibrated_mv(3700, 3700), CAL_REFERENCE_FULL_MV);
     }
 
     #[test]
     fn calibration_scales_lower_readings_proportionally() {
-        // 3.80 V with a 4.15 V full point is about 3.85 V on the reference scale (~55%).
-        let mv = calibrated_mv(3800, 4150);
-        assert!((3840..=3850).contains(&mv), "got {mv}");
+        // 3.50 V with a 3.70 V full point is about 3.52 V on the 3.72 V reference scale.
+        let mv = calibrated_mv(3500, 3700);
+        assert!((3515..=3525).contains(&mv), "got {mv}");
     }
 
     #[test]
@@ -387,21 +386,21 @@ mod charge_tests {
     #[test]
     fn boot_above_absolute_ceiling_is_charging() {
         let mut d = ChargeDetector::new();
-        assert!(d.update(4340));
+        assert!(d.update(4200));
         assert!(d.is_charging());
     }
 
     #[test]
     fn boot_at_resting_full_cell_is_not_charging() {
         let mut d = ChargeDetector::new();
-        assert!(!d.update(4200));
+        assert!(!d.update(3720));
         assert!(!d.is_charging());
     }
 
     #[test]
     fn boot_on_battery_is_not_charging() {
         let mut d = ChargeDetector::new();
-        assert!(!feed(&mut d, core::iter::repeat(3950).take(20)));
+        assert!(!feed(&mut d, core::iter::repeat(3650).take(20)));
     }
 
     #[test]
@@ -445,11 +444,12 @@ mod charge_tests {
 
     #[test]
     fn unplug_to_a_resting_full_cell_clears_via_floor() {
-        // A 120 mV drop is below the relative threshold, but the cell is under the floor.
+        // A 150 mV drop from 3980 mV to 3830 mV is below the relative threshold,
+        // but under CHARGE_FLOOR_MV (3880 mV) so it clears charging.
         let mut d = ChargeDetector::new();
-        assert!(feed(&mut d, [3800, 3800, 4300, 4300, 4300]));
-        assert!(d.update(4180));
-        assert!(!d.update(4180));
+        assert!(feed(&mut d, [3600, 3600, 3980, 3980, 3980]));
+        assert!(d.update(3830));
+        assert!(!d.update(3830));
         assert!(!d.is_charging());
     }
 
@@ -486,13 +486,13 @@ mod charge_tests {
     #[test]
     fn flat_voltage_is_not_charging() {
         let mut d = ChargeDetector::new();
-        assert!(!feed(&mut d, core::iter::repeat(3950).take(120)));
+        assert!(!feed(&mut d, core::iter::repeat(3680).take(120)));
     }
 
     #[test]
     fn falling_voltage_is_not_charging() {
         let mut d = ChargeDetector::new();
-        let fall = (0..120u32).map(|i| 4000 - i / 6);
+        let fall = (0..120u32).map(|i| 3720 - i / 6);
         assert!(!feed(&mut d, fall));
     }
 
@@ -500,8 +500,8 @@ mod charge_tests {
     fn small_step_on_battery_is_not_charging() {
         // A 50 mV rise is well under the 250 mV plug-in rule.
         let mut d = ChargeDetector::new();
-        assert!(!feed(&mut d, core::iter::repeat(3900).take(20)));
-        assert!(!feed(&mut d, core::iter::repeat(3950).take(20)));
+        assert!(!feed(&mut d, core::iter::repeat(3600).take(20)));
+        assert!(!feed(&mut d, core::iter::repeat(3650).take(20)));
     }
 
     #[test]

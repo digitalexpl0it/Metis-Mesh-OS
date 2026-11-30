@@ -18,3 +18,10 @@ build-std = ["alloc", "core"]
 
 [env]
 ESP_LOG = "info"
+# littlefs2-sys compiles the C littlefs core with the `cc` crate for this target. Point it at the
+# ESP-IDF Xtensa GCC/AR shipped with the `esp` toolchain (on PATH after `source ~/export-esp.sh`).
+CC_xtensa_esp32s3_none_elf = "xtensa-esp32s3-elf-gcc"
+AR_xtensa_esp32s3_none_elf = "xtensa-esp32s3-elf-ar"
+# The C core calls ROM routines (memcpy, memset, ...) that sit outside the direct `call8` range
+# from flash text, so the Xtensa assembler must emit long calls.
+CFLAGS_xtensa_esp32s3_none_elf = "-mlongcalls"

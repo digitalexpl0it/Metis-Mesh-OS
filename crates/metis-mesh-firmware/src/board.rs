@@ -156,20 +156,20 @@ impl BatteryMonitor {
 
 }
 
-/// Maps a single-cell LiPo voltage (`3300 mV ..= 4200 mV`) to `0..=100%`
-/// using a 10-point piecewise-linear discharge curve.
+/// Maps the T-Deck Plus `GPIO4` battery voltage (`3100 mV ..= 3720 mV`) to `0..=100%`
+/// using a 10-point piecewise-linear discharge curve calibrated for resting full = `3.72 V`.
 pub fn lipo_mv_to_pct(mv: u32) -> u8 {
     const CURVE: [(u32, u8); 10] = [
-        (3300, 0),
-        (3550, 5),
-        (3680, 12),
-        (3740, 25),
-        (3790, 40),
-        (3850, 55),
-        (3920, 68),
-        (3980, 78),
-        (4100, 92),
-        (4200, 100),
+        (3100, 0),
+        (3220, 5),
+        (3320, 12),
+        (3400, 25),
+        (3460, 40),
+        (3520, 55),
+        (3570, 68),
+        (3620, 78),
+        (3680, 92),
+        (3720, 100),
     ];
     if mv <= CURVE[0].0 {
         return 0;

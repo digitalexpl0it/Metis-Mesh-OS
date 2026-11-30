@@ -9,6 +9,8 @@ mod audio;
 mod backup;
 mod board;
 mod display;
+mod files;
+mod flash_fs;
 mod gps;
 mod history;
 mod installer;
@@ -103,7 +105,6 @@ use slint::{
     Color, ComponentHandle, LogicalPosition, ModelRc, PhysicalSize, SharedString, VecModel,
 };
 use keyboard::{backlight_mode, cycle_backlight_mode, set_backlight_mode, KEY_EVENTS};
-use backup::BackupFailure;
 use installer::{BootAction, Install, InstallFailure, Step};
 use metis_mesh_core::audio::{AudioPrefs, Cue, SAMPLE_RATE_HZ};
 use metis_mesh_core::avatar::{accent_rgb, accent_rgb_for_name, avatar_glyph};
@@ -125,7 +126,7 @@ use radio::Sx1262Radio;
 use storage::{
     load_channels, load_emoji_pack_flash, load_identity, load_settings, peek_emoji_pack_flash,
     save_channels, save_emoji_pack_flash, save_identity, save_settings, ContactStore,
-    InternalFlash, MessageStore, SettingsLoad, MAP_TILES_SIZE_BYTES,
+    InternalFlash, MessageStore, SettingsLoad,
 };
 use touch::{prepare_i2c_pins, touch_task, TouchEvent, TOUCH_EVENTS};
 use trackball::{axis_task, click_task, Dir, TrackballEvent, TRACKBALL_EVENTS};
@@ -362,6 +363,14 @@ async fn main(spawner: Spawner) {
     //     flashes default values. Corrupt records are rewritten; newer-image records are
     //     left alone (see storage::SettingsLoad).
     let mut kv = InternalFlash::new();
+    // Internal LittleFS volume (`/flash`): battery history, backups and the Files app live here
+    // so they work without a microSD card. Formatted on first use.
+    let mut flash_fs = flash_fs::FlashFs::new();
+    match flash_fs.init() {
+        Ok(true) => println!("Metis Mesh OS: internal storage formatted (first boot)"),
+        Ok(false) => println!("Metis Mesh OS: internal storage mounted"),
+        Err(e) => println!("Metis Mesh OS: internal storage unavailable ({:?})", e),
+    }
     let load = load_settings(&mut kv);
     let rewrite_defaults = matches!(load, SettingsLoad::Recovered(_));
     match &load {
@@ -610,21 +619,24 @@ async fn main(spawner: Spawner) {
     ui.set_sd_used_label(SharedString::from("0 B"));
     ui.set_sd_free_label(SharedString::from("Not inserted"));
     ui.set_sd_total_label(SharedString::from("No microSD card"));
-    let mut emoji_flash_bytes: u64 = peek_emoji_pack_flash(&mut kv)
-        .map(|info| u64::from(info.len))
-        .unwrap_or(0);
-    publish_flash_usage(&ui, 0, 0, emoji_flash_bytes);
+    publish_flash_usage(&ui, &mut flash_fs);
 
-    // Files app (Internal Flash & microSD) state + pending actions processed on main loop.
+    // Files app: one browser over internal storage (`/flash`, LittleFS) and the microSD card
+    // (`/sd`). Taps queue an action here and the main loop performs it, so no SD or flash work
+    // runs inside a Slint callback.
     enum FileAction {
         OpenPath(alloc::string::String),
         NavigateUp,
         OpenDir(i32),
         DeleteEntry(i32),
+        RenameEntry(i32, alloc::string::String),
+        FormatCard,
     }
     let pending_file_action: Rc<RefCell<Option<FileAction>>> = Rc::new(RefCell::new(None));
-    let mut current_files_path = alloc::string::String::from("/sd");
-    let mut current_sd_listing: alloc::vec::Vec<sd::DirEntryInfo> = alloc::vec::Vec::new();
+    let mut current_files_path = alloc::string::String::from("/flash");
+    let mut current_listing: alloc::vec::Vec<files::Listed> = alloc::vec::Vec::new();
+    // Formatting blocks for seconds. It is set by the action, then runs after that frame is drawn.
+    let mut format_card_next = false;
     {
         let pending = pending_file_action.clone();
         ui.on_sd_open_explorer(move |path| {
@@ -649,6 +661,21 @@ async fn main(spawner: Spawner) {
         let pending = pending_file_action.clone();
         ui.on_sd_delete_entry(move |id| {
             *pending.borrow_mut() = Some(FileAction::DeleteEntry(id));
+        });
+    }
+    {
+        let pending = pending_file_action.clone();
+        ui.on_sd_rename_entry(move |id, name| {
+            *pending.borrow_mut() = Some(FileAction::RenameEntry(
+                id,
+                alloc::string::String::from(name.as_str()),
+            ));
+        });
+    }
+    {
+        let pending = pending_file_action.clone();
+        ui.on_sd_format_card(move || {
+            *pending.borrow_mut() = Some(FileAction::FormatCard);
         });
     }
     // Salt and nonce source for backups and first-boot Ed25519 identity generation.
@@ -1063,7 +1090,6 @@ async fn main(spawner: Spawner) {
         Rc::new(RefCell::new(EmojiRegistry::from_ui(&ui)));
     // Load cached emoji.pack from internal flash into PSRAM at boot (no SD card required).
     if let Some(raw) = load_emoji_pack_flash(&mut kv) {
-        let byte_len = raw.len() as u64;
         match metis_mesh_core::emoji_pack::EmojiPack::from_bytes(raw) {
             Ok(pack) => {
                 println!(
@@ -1074,7 +1100,9 @@ async fn main(spawner: Spawner) {
                 );
                 emoji_registry.borrow_mut().set_pack(pack);
                 ui.set_emoji_pack_loaded(true);
-                emoji_flash_bytes = byte_len;
+                ui.set_emoji_picker_cat(0);
+                let entries = emoji_registry.borrow().picker_entries(0);
+                ui.set_emoji_picker_items(ModelRc::new(VecModel::from(entries)));
             }
             Err(e) => println!("Metis Mesh OS: cached internal emoji.pack invalid ({:?})", e),
         }
@@ -1477,6 +1505,8 @@ async fn main(spawner: Spawner) {
     let mut installer_job: Option<Install> = None;
     let mut confirm_retry_at_ms: u64 = 0;
     let mut last_sd_poll = Instant::now();
+    // Tracks `save_to_sd` so turning it on live catches the SD archives up.
+    let mut sd_archive_enabled = false;
     let mut last_history_write = Instant::now();
 
     let mut last_bat_poll = Instant::now();
@@ -1486,7 +1516,16 @@ async fn main(spawner: Spawner) {
     // When the charging state last changed (boot counts as a change, so calibration waits).
     let mut last_charge_edge = Instant::now();
     let mut battery_samples: alloc::vec::Vec<metis_mesh_core::battery::BatterySample> =
-        alloc::vec::Vec::new();
+        match history::load_from(&mut flash_fs) {
+            Ok(samples) => {
+                let keep_from = samples.len().saturating_sub(144);
+                samples[keep_from..].to_vec()
+            }
+            Err(e) => {
+                println!("Metis Mesh OS: battery history load failed ({:?})", e);
+                alloc::vec::Vec::new()
+            }
+        };
     if let Some(adc_mv) = read_battery_adc_mv(&mut adc1, &mut bat_pin) {
         let (bat_mv, pct) = battery.update(adc_mv, last_cal_full_mv);
         // Detector uses the raw reading: the EMA would blunt the fast plug/unplug step.
@@ -1744,6 +1783,18 @@ async fn main(spawner: Spawner) {
         if last_sd_poll.elapsed() >= Duration::from_secs(3) {
             last_sd_poll = Instant::now();
             if let Some(service) = sd.as_mut() {
+                // Live `save_to_sd` toggle: when archiving turns on with a card already mounted,
+                // catch the archives up now instead of waiting for the next mount.
+                let archive_enabled = ui.get_save_to_sd();
+                if archive_enabled && !sd_archive_enabled && service.is_mounted() {
+                    if let Ok(n) = sd_msg_archive.sync_mount(service) {
+                        println!("Metis Mesh OS: SD message archive synced ({n} records)");
+                    }
+                    if let Ok(n) = sd_contact_archive.sync_mount(service) {
+                        println!("Metis Mesh OS: SD contact archive synced ({n} records)");
+                    }
+                }
+                sd_archive_enabled = archive_enabled;
                 match service.poll() {
                     sd::SdEvent::Mounted => {
                         println!(
@@ -1751,31 +1802,43 @@ async fn main(spawner: Spawner) {
                             service.capacity_bytes() / (1024 * 1024)
                         );
                         ui.set_sd_card_mounted(true);
+                        ui.set_sd_needs_format(false);
                         publish_sd_usage(&ui, Some(service));
-                        // Fill the Battery Stats overlay from the card's history.
-                        match history::load(service) {
-                            Ok(samples) => {
-                                if !samples.is_empty() {
-                                    let keep_from = samples.len().saturating_sub(144);
-                                    battery_samples = samples[keep_from..].to_vec();
+                        // Battery history and archives come from the card only when the user has
+                        // enabled SD storage. Otherwise the card is detected but not read.
+                        if !archive_enabled {
+                            println!("Metis Mesh OS: microSD archives off (save_to_sd disabled)");
+                        }
+                        // Internal flash is the primary battery history. The card only seeds
+                        // history when flash has none (e.g. the card carried the log before this
+                        // firmware), and only when SD storage is enabled.
+                        if archive_enabled {
+                            match history::load_from(service) {
+                                Ok(samples) => {
+                                    if battery_samples.is_empty() && !samples.is_empty() {
+                                        let keep_from = samples.len().saturating_sub(144);
+                                        battery_samples = samples[keep_from..].to_vec();
+                                        println!(
+                                            "Metis Mesh OS: battery history seeded from microSD ({} samples)",
+                                            samples.len()
+                                        );
+                                    }
                                 }
-                                let summary = history::summarize(&battery_samples);
-                                ui.set_battery_line_path(SharedString::from(summary.graph));
-                                ui.set_battery_awake_cycles(summary.stats.awake_cycles as i32);
-                                ui.set_battery_screen_on_pct(i32::from(summary.stats.screen_on_pct));
-                                ui.set_battery_sleep_pct(i32::from(summary.stats.sleep_pct));
-                                println!(
-                                    "Metis Mesh OS: battery history loaded ({} samples)",
-                                    samples.len()
-                                );
+                                Err(e) => println!("Metis Mesh OS: battery history unreadable ({:?})", e),
                             }
-                            Err(e) => println!("Metis Mesh OS: battery history unreadable ({:?})", e),
                         }
-                        if let Ok(n) = sd_msg_archive.sync_mount(service) {
-                            println!("Metis Mesh OS: SD message archive synced ({n} records)");
-                        }
-                        if let Ok(n) = sd_contact_archive.sync_mount(service) {
-                            println!("Metis Mesh OS: SD contact archive synced ({n} records)");
+                        let summary = history::summarize(&battery_samples);
+                        ui.set_battery_line_path(SharedString::from(summary.graph));
+                        ui.set_battery_awake_cycles(summary.stats.awake_cycles as i32);
+                        ui.set_battery_screen_on_pct(i32::from(summary.stats.screen_on_pct));
+                        ui.set_battery_sleep_pct(i32::from(summary.stats.sleep_pct));
+                        if archive_enabled {
+                            if let Ok(n) = sd_msg_archive.sync_mount(service) {
+                                println!("Metis Mesh OS: SD message archive synced ({n} records)");
+                            }
+                            if let Ok(n) = sd_contact_archive.sync_mount(service) {
+                                println!("Metis Mesh OS: SD contact archive synced ({n} records)");
+                            }
                         }
                         match service.load_emoji_pack() {
                             Some(raw) => match metis_mesh_core::emoji_pack::EmojiPack::from_bytes(raw) {
@@ -1789,17 +1852,11 @@ async fn main(spawner: Spawner) {
                                     if !already_cached {
                                         match save_emoji_pack_flash(&mut kv, raw_bytes) {
                                             Ok(info) => {
-                                                emoji_flash_bytes = u64::from(info.len);
                                                 println!(
                                                     "Metis Mesh OS: cached emoji.pack to internal flash ({} KB)",
                                                     info.len / 1024
                                                 );
-                                                publish_flash_usage(
-                                                    &ui,
-                                                    public_messages.borrow().len(),
-                                                    heard_contacts.len(),
-                                                    emoji_flash_bytes,
-                                                );
+                                                publish_flash_usage(&ui, &mut flash_fs);
                                             }
                                             Err(e) => println!(
                                                 "Metis Mesh OS: could not cache emoji.pack to flash ({:?})",
@@ -1816,6 +1873,9 @@ async fn main(spawner: Spawner) {
                                         );
                                         emoji_registry.borrow_mut().set_pack(pack);
                                         ui.set_emoji_pack_loaded(true);
+                                        ui.set_emoji_picker_cat(0);
+                                        let entries = emoji_registry.borrow().picker_entries(0);
+                                        ui.set_emoji_picker_items(ModelRc::new(VecModel::from(entries)));
                                     }
                                 }
                                 Err(e) => println!("Metis Mesh OS: invalid emoji.pack on SD ({:?})", e),
@@ -1827,8 +1887,16 @@ async fn main(spawner: Spawner) {
                             }
                         }
                     }
+                    sd::SdEvent::Unreadable => {
+                        // A card is present but has no FAT volume. The Files app offers to format it.
+                        println!("Metis Mesh OS: microSD present but unreadable (needs format)");
+                        ui.set_sd_card_mounted(false);
+                        ui.set_sd_needs_format(true);
+                        publish_sd_usage(&ui, None);
+                    }
                     sd::SdEvent::Removed => {
                         println!("Metis Mesh OS: microSD removed");
+                        ui.set_sd_needs_format(false);
                         sd_msg_archive.reset();
                         sd_contact_archive.reset();
                         ui.set_sd_card_mounted(false);
@@ -1859,125 +1927,107 @@ async fn main(spawner: Spawner) {
             }
         }
 
-        // Files app actions: browse Internal Flash or microSD and delete microSD files.
+        // Files app actions. Each one runs here, outside any Slint callback.
         if let Some(action) = pending_file_action.borrow_mut().take() {
             let mut needs_refresh = false;
             match action {
                 FileAction::OpenPath(path) => {
-                    current_files_path = path;
-                    needs_refresh = true;
+                    if files::split(&path).is_some() {
+                        current_files_path = path;
+                        needs_refresh = true;
+                    }
                 }
                 FileAction::NavigateUp => {
-                    if let Some((parent, _)) = current_files_path.rsplit_once('/') {
-                        current_files_path = if parent.is_empty() {
-                            alloc::string::String::from("/sd")
-                        } else {
-                            alloc::string::String::from(parent)
-                        };
-                    }
+                    current_files_path = files::parent(&current_files_path);
                     needs_refresh = true;
                 }
                 FileAction::OpenDir(id) => {
-                    if let Some(entry) = current_sd_listing.get(id as usize) {
+                    if let Some(entry) = current_listing.get(id as usize) {
                         if entry.is_dir {
-                            if current_files_path.ends_with('/') {
-                                current_files_path.push_str(&entry.name);
-                            } else {
-                                current_files_path.push('/');
-                                current_files_path.push_str(&entry.name);
-                            }
+                            current_files_path = files::join(&current_files_path, &entry.name);
                             needs_refresh = true;
                         }
                     }
                 }
                 FileAction::DeleteEntry(id) => {
-                    if current_files_path.starts_with("/sd") {
-                        if let Some(entry) = current_sd_listing.get(id as usize).cloned() {
-                            if !entry.is_dir {
-                                let rel = current_files_path
-                                    .strip_prefix("/sd")
-                                    .unwrap_or("")
-                                    .trim_start_matches('/');
-                                let full = if rel.is_empty() {
-                                    entry.name.clone()
-                                } else {
-                                    format!("{}/{}", rel, entry.name)
-                                };
-                                if let Some(service) = sd.as_mut() {
-                                    match service.remove_file(&full) {
-                                        Ok(()) => {
-                                            show_toast(&ui, "success", "Deleted", &entry.name);
-                                            publish_sd_usage(&ui, Some(service));
-                                            needs_refresh = true;
-                                        }
-                                        Err(e) => {
-                                            show_toast(&ui, "error", "Delete Failed", &format!("{e:?}"));
-                                        }
-                                    }
-                                }
+                    if let Some(entry) = current_listing.get(id as usize).cloned() {
+                        match files::delete(
+                            &current_files_path,
+                            &entry.name,
+                            entry.is_dir,
+                            &mut flash_fs,
+                            sd.as_mut(),
+                        ) {
+                            Ok(()) => {
+                                show_toast(&ui, "success", "Deleted", &entry.name);
+                                needs_refresh = true;
                             }
+                            Err(msg) => show_toast(&ui, "error", "Delete Failed", &msg),
                         }
+                    }
+                }
+                FileAction::RenameEntry(id, new_name) => {
+                    if let Some(entry) = current_listing.get(id as usize).cloned() {
+                        match files::rename(
+                            &current_files_path,
+                            &entry.name,
+                            &new_name,
+                            entry.is_dir,
+                            &mut flash_fs,
+                            sd.as_mut(),
+                        ) {
+                            Ok(()) => {
+                                show_toast(&ui, "success", "Renamed", new_name.trim());
+                                needs_refresh = true;
+                            }
+                            Err(msg) => show_toast(&ui, "error", "Rename Failed", &msg),
+                        }
+                    }
+                }
+                FileAction::FormatCard => {
+                    if sd.is_some() {
+                        show_toast(
+                            &ui,
+                            "info",
+                            "Formatting microSD",
+                            "Erasing and creating a FAT32 volume. Keep the card inserted.",
+                        );
+                        format_card_next = true;
                     } else {
-                        show_toast(&ui, "info", "Internal Flash", "System partitions are read-only.");
+                        show_toast(&ui, "error", "Format Failed", "No microSD card inserted.");
                     }
                 }
             }
             if needs_refresh {
-                publish_flash_usage(
-                    &ui,
-                    public_messages.borrow().len(),
-                    heard_contacts.len(),
-                    emoji_flash_bytes,
-                );
+                publish_flash_usage(&ui, &mut flash_fs);
                 ui.set_sd_current_path(SharedString::from(current_files_path.as_str()));
-                if current_files_path == "/flash" {
-                    current_sd_listing.clear();
-                    let fw_bytes = firmware_image_bytes();
-                    let msg_bytes = (public_messages.borrow().len() as u64) * 256;
-                    let contact_bytes = (heard_contacts.len() as u64) * 128;
-                    let emoji_label = if emoji_flash_bytes > 0 {
-                        format_bytes_label(emoji_flash_bytes)
-                    } else {
-                        alloc::string::String::from("Not cached")
-                    };
-                    let tiles_label = format!("{} free", format_bytes_label(MAP_TILES_SIZE_BYTES));
-                    let flash_entries = alloc::vec![
-                        SdEntry { id: 0, name: SharedString::from("firmware.ota0"), is_dir: false, size_label: SharedString::from(format_bytes_label(fw_bytes).as_str()), item_count: 0 },
-                        SdEntry { id: 1, name: SharedString::from("ota1.slot"), is_dir: false, size_label: SharedString::from("5.0 MB rsv"), item_count: 0 },
-                        SdEntry { id: 2, name: SharedString::from("settings.kv"), is_dir: false, size_label: SharedString::from("32.0 KB"), item_count: 0 },
-                        SdEntry { id: 3, name: SharedString::from("messages.log"), is_dir: false, size_label: SharedString::from(format_bytes_label(msg_bytes).as_str()), item_count: 0 },
-                        SdEntry { id: 4, name: SharedString::from("contacts.log"), is_dir: false, size_label: SharedString::from(format_bytes_label(contact_bytes).as_str()), item_count: 0 },
-                        SdEntry { id: 5, name: SharedString::from("emoji.pack"), is_dir: false, size_label: SharedString::from(emoji_label.as_str()), item_count: 0 },
-                        SdEntry { id: 6, name: SharedString::from("tiles.region"), is_dir: false, size_label: SharedString::from(tiles_label.as_str()), item_count: 0 },
-                    ];
-                    ui.set_sd_entries(ModelRc::new(VecModel::from(flash_entries)));
-                } else if current_files_path.starts_with("/sd") {
-                    let rel = current_files_path
-                        .strip_prefix("/sd")
-                        .unwrap_or("")
-                        .trim_start_matches('/');
-                    let mut ui_entries = alloc::vec::Vec::new();
-                    current_sd_listing.clear();
-                    if let Some(service) = sd.as_mut() {
-                        if let Ok(list) = service.list_entries(rel) {
-                            for (idx, e) in list.iter().enumerate() {
-                                ui_entries.push(SdEntry {
-                                    id: idx as i32,
-                                    name: SharedString::from(e.name.as_str()),
-                                    is_dir: e.is_dir,
-                                    size_label: SharedString::from(if e.is_dir {
-                                        alloc::string::String::from("DIR")
+                let mut ui_entries = alloc::vec::Vec::new();
+                match files::list(&current_files_path, &mut flash_fs, sd.as_mut()) {
+                    Ok(list) => {
+                        for (idx, e) in list.iter().enumerate() {
+                            ui_entries.push(SdEntry {
+                                id: idx as i32,
+                                name: SharedString::from(e.name.as_str()),
+                                is_dir: e.is_dir,
+                                size_label: SharedString::from(
+                                    if e.is_dir {
+                                        alloc::string::String::from("Folder")
                                     } else {
                                         format_bytes_label(u64::from(e.size))
-                                    }.as_str()),
-                                    item_count: 0,
-                                });
-                            }
-                            current_sd_listing = list;
+                                    }
+                                    .as_str(),
+                                ),
+                                item_count: 0,
+                            });
                         }
+                        current_listing = list;
                     }
-                    ui.set_sd_entries(ModelRc::new(VecModel::from(ui_entries)));
+                    Err(msg) => {
+                        current_listing.clear();
+                        show_toast(&ui, "error", "Can't Open Folder", &msg);
+                    }
                 }
+                ui.set_sd_entries(ModelRc::new(VecModel::from(ui_entries)));
             }
         }
 
@@ -2002,13 +2052,20 @@ async fn main(spawner: Spawner) {
                 awake: true,
                 screen_on: !ui.get_screen_asleep(),
             };
-            if let Some(service) = sd.as_mut().filter(|s| s.is_mounted()) {
-                match history::record(service, sample) {
-                    Ok(discarded) if discarded > 0 => println!(
-                        "Metis Mesh OS: battery history appended (recovered {discarded} torn bytes)"
-                    ),
-                    Ok(_) => {}
-                    Err(e) => println!("Metis Mesh OS: battery history write failed ({:?})", e),
+            // Internal flash is the primary history store. The card gets a mirror only when
+            // the user has enabled `save_to_sd` and a card is mounted.
+            match history::record_to(&mut flash_fs, sample) {
+                Ok(discarded) if discarded > 0 => println!(
+                    "Metis Mesh OS: battery history appended (recovered {discarded} torn bytes)"
+                ),
+                Ok(_) => {}
+                Err(e) => println!("Metis Mesh OS: battery history write failed ({:?})", e),
+            }
+            if ui.get_save_to_sd() {
+                if let Some(service) = sd.as_mut().filter(|s| s.is_mounted()) {
+                    if let Err(e) = history::record_to(service, sample) {
+                        println!("Metis Mesh OS: battery history SD mirror failed ({:?})", e);
+                    }
                 }
             }
             if battery_samples.len() >= 144 {
@@ -3051,43 +3108,87 @@ async fn main(spawner: Spawner) {
         // Passphrase-protected backup work. It starts one frame after the "Working" state
         // was queued, so the user sees it before the device blocks for the KDF.
         if let Some(op) = passphrase_ui::take_ready(&pending_backup) {
+            // The card is only touched when the user has enabled `save_to_sd`.
+            let card_enabled = ui.get_save_to_sd();
             let status = match op.purpose() {
-                Purpose::Export => match sd.as_mut() {
-                    Some(service) => {
-                        let snapshot = read_settings(&ui, backlight_mode().into());
-                        match backup::export(service, &snapshot, op.passphrase(), &mut rng) {
-                            Ok(name) => {
-                                println!("Metis Mesh OS: settings backup written ({name})");
-                                format!("Backup saved as {name}.")
-                            }
-                            Err(e) => {
-                                println!("Metis Mesh OS: settings backup failed ({:?})", e);
-                                e.message()
-                            }
+                Purpose::Export => {
+                    let snapshot = read_settings(&ui, backlight_mode().into());
+                    let card = if card_enabled { sd.as_mut() } else { None };
+                    match backup::export(&mut flash_fs, card, &snapshot, op.passphrase(), &mut rng) {
+                        Ok(exported) => {
+                            println!(
+                                "Metis Mesh OS: settings backup written ({}, card copy {:?})",
+                                exported.name, exported.card
+                            );
+                            exported.summary()
+                        }
+                        Err(e) => {
+                            println!("Metis Mesh OS: settings backup failed ({:?})", e);
+                            e.message()
                         }
                     }
-                    None => BackupFailure::NoCard.message(),
-                },
-                Purpose::Import => match sd.as_mut() {
-                    Some(service) => match backup::import(service, op.passphrase()) {
-                        Ok((name, restored)) => {
+                }
+                Purpose::Import => {
+                    let card = if card_enabled { sd.as_mut() } else { None };
+                    match backup::import(&mut flash_fs, card, op.passphrase()) {
+                        Ok((name, restored, source)) => {
                             // Apply only after the file has authenticated and decoded.
                             apply_settings(&ui, &restored);
                             set_backlight_mode(restored.kb_backlight.into());
                             saved_brightness.set(restored.brightness);
                             backlight.borrow_mut().set_level(restored.brightness, &delay);
-                            println!("Metis Mesh OS: settings restored from {name}");
-                            format!("Restored settings from {name}.")
+                            println!(
+                                "Metis Mesh OS: settings restored from {name} ({})",
+                                source.label()
+                            );
+                            format!("Restored settings from {name} ({}).", source.label())
                         }
                         Err(e) => {
                             println!("Metis Mesh OS: settings restore failed ({:?})", e);
                             e.message()
                         }
-                    },
-                    None => BackupFailure::NoCard.message(),
-                },
+                    }
+                }
             };
             passphrase_ui::finish(&ui, op, &status);
+        }
+
+        // Card format: runs after this frame has been drawn, because it blocks for seconds.
+        if core::mem::take(&mut format_card_next) {
+            match sd.as_mut() {
+                Some(service) => {
+                    let mut seed = [0u8; 4];
+                    rng.read(&mut seed);
+                    let result = files::format_card(service, u32::from_le_bytes(seed));
+                    sd_msg_archive.reset();
+                    sd_contact_archive.reset();
+                    match result {
+                        Ok(()) => {
+                            println!("Metis Mesh OS: microSD formatted as FAT32 and mounted");
+                            ui.set_sd_card_mounted(true);
+                            ui.set_sd_needs_format(false);
+                            publish_sd_usage(&ui, Some(&mut *service));
+                            show_toast(&ui, "success", "microSD Ready", "Card formatted as FAT32 and mounted.");
+                            if files::split(&current_files_path).map(|(v, _)| v) == Some(files::Volume::Card) {
+                                // The new card is empty, so show the root without re-reading it.
+                                current_files_path = alloc::string::String::from("/sd");
+                                current_listing.clear();
+                                ui.set_sd_current_path(SharedString::from(current_files_path.as_str()));
+                                ui.set_sd_entries(ModelRc::new(VecModel::from(alloc::vec::Vec::<SdEntry>::new())));
+                            }
+                        }
+                        Err(msg) => {
+                            println!("Metis Mesh OS: microSD format failed ({msg})");
+                            let mounted = service.is_mounted();
+                            ui.set_sd_card_mounted(mounted);
+                            ui.set_sd_needs_format(!mounted);
+                            publish_sd_usage(&ui, if mounted { Some(&mut *service) } else { None });
+                            show_toast(&ui, "error", "Format Failed", &msg);
+                        }
+                    }
+                }
+                None => show_toast(&ui, "error", "Format Failed", "No microSD card inserted."),
+            }
         }
 
         // Firmware install: start when requested (one at a time), then one frame per tick.
@@ -3799,43 +3900,26 @@ fn format_bytes_label(bytes: u64) -> alloc::string::String {
     }
 }
 
-/// Returns the actual flash footprint (`.text` + `.rodata`) of the running firmware image
-/// directly from the linker's `_rodata_end` symbol (no hard-coded estimate).
-fn firmware_image_bytes() -> u64 {
-    extern "C" {
-        static _rodata_end: u8;
+/// Shows the internal storage tile. It reports the browsable LittleFS volume, which is where
+/// the Files app, battery history, and backups live.
+fn publish_flash_usage(ui: &MetisMeshWindow, flash: &mut flash_fs::FlashFs) {
+    match files::flash_usage(flash) {
+        Some((used, free, total)) => {
+            let pct = ((used * 100) / total.max(1)).min(100) as i32;
+            ui.set_flash_used_pct(pct);
+            ui.set_flash_used_label(SharedString::from(format_bytes_label(used).as_str()));
+            ui.set_flash_free_label(SharedString::from(format_bytes_label(free).as_str()));
+            ui.set_flash_total_label(SharedString::from(
+                format!("Internal storage {}", format_bytes_label(total)).as_str(),
+            ));
+        }
+        None => {
+            ui.set_flash_used_pct(0);
+            ui.set_flash_used_label(SharedString::from("0 B"));
+            ui.set_flash_free_label(SharedString::from("Unavailable"));
+            ui.set_flash_total_label(SharedString::from("Internal storage unavailable"));
+        }
     }
-    const EXTMEM_ORIGIN: u64 = 0x3C00_0000;
-    let end = core::ptr::addr_of!(_rodata_end) as u64;
-    end.saturating_sub(EXTMEM_ORIGIN)
-}
-
-fn publish_flash_usage(
-    ui: &MetisMeshWindow,
-    msg_count: usize,
-    contact_count: usize,
-    emoji_flash_bytes: u64,
-) {
-    // 16 MB ESP32-S3FN16R8:
-    //   bootloader + partition table + otadata (64 KB)
-    // + active firmware image (real linker `_rodata_end - 0x3C00_0000`)
-    // + active kv ping-pong slots (32 KB)
-    // + live storage partition usage (messages + contacts + cached emoji.pack)
-    const FLASH_TOTAL: u64 = 16 * 1024 * 1024;
-    const SYSTEM_FIXED: u64 = 0x10000 + 8 * 4096;
-    let fw_bytes = firmware_image_bytes();
-    let log_bytes = (msg_count as u64) * 256 + (contact_count as u64) * 128;
-    let used = SYSTEM_FIXED
-        .saturating_add(fw_bytes)
-        .saturating_add(log_bytes)
-        .saturating_add(emoji_flash_bytes)
-        .min(FLASH_TOTAL);
-    let free = FLASH_TOTAL.saturating_sub(used);
-    let pct = ((used * 100) / FLASH_TOTAL).min(100) as i32;
-    ui.set_flash_used_pct(pct);
-    ui.set_flash_used_label(SharedString::from(format_bytes_label(used).as_str()));
-    ui.set_flash_free_label(SharedString::from(format_bytes_label(free).as_str()));
-    ui.set_flash_total_label(SharedString::from("16.0 MB Internal Flash"));
 }
 
 fn publish_sd_usage(ui: &MetisMeshWindow, service: Option<&mut sd::SdService<'_, '_>>) {

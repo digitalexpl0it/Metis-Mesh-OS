@@ -1790,7 +1790,7 @@ export component SettingsView inherits Rectangle {
                         title: "Save to SD Card";
                         subtitle: !root.sd-card-mounted
                             ? "No SD card detected — insert microSD"
-                            : (root.save-to-sd ? "Contacts, settings & data → /sd/metis/" : "Store contacts, settings & data on SD");
+                            : (root.save-to-sd ? "Mirroring chats, battery & backups → /sd" : "Mirror chats, battery & backups to the card");
                         checked: root.sd-card-mounted && root.save-to-sd;
                         pill-on-color: Theme.good-green;
                         toggled => {
@@ -1800,8 +1800,8 @@ export component SettingsView inherits Rectangle {
                             } else {
                                 root.save-to-sd = !root.save-to-sd;
                                 root.sd-storage-notice = root.save-to-sd
-                                    ? "Contacts, settings & chat data will sync to /sd/metis/"
-                                    : "Using internal flash storage";
+                                    ? "Mirroring to /sd/DATA and /sd/BACKUPS. Internal storage stays the primary copy."
+                                    : "Using internal storage only. The card is not written to.";
                             }
                         }
                     }
@@ -1861,30 +1861,27 @@ export component SettingsView inherits Rectangle {
 
                     HorizontalLayout {
                         height: 52px; spacing: 6px;
+                        // Backups always go to internal storage. The card is a mirror that is
+                        // only written when Save to microSD is on.
                         Rectangle {
                             horizontal-stretch: 1; border-radius: 7px;
                             background: Theme.card-bg;
                             border-width: 1px;
-                            border-color: root.sd-card-mounted ? Theme.card-border : #24324a66;
+                            border-color: Theme.card-border;
                             TouchArea {
-                                clicked => {
-                                    if (!root.sd-card-mounted) {
-                                        root.backup-status = "Export failed: no SD card detected";
-                                    } else {
-                                        root.export-backup-sd();
-                                    }
-                                }
+                                clicked => { root.export-backup-sd(); }
                             }
                             VerticalLayout {
                                 padding: 6px; alignment: center; spacing: 2px;
                                 Text {
-                                    text: "⬆ Export to SD";
-                                    color: root.sd-card-mounted ? Theme.accent : Theme.text-muted;
+                                    text: "⬆ Export backup";
+                                    color: Theme.accent;
                                     font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center;
                                 }
                                 Text {
-                                    text: "/sd/backups/";
+                                    text: root.save-to-sd ? "/flash + /sd/BACKUPS" : "/flash/BACKUPS";
                                     color: Theme.text-secondary; font-size: 10px * Theme.font-scale; horizontal-alignment: center;
+                                    overflow: elide;
                                 }
                             }
                         }
@@ -1892,25 +1889,19 @@ export component SettingsView inherits Rectangle {
                             horizontal-stretch: 1; border-radius: 7px;
                             background: Theme.card-bg;
                             border-width: 1px;
-                            border-color: root.sd-card-mounted ? Theme.card-border : #24324a66;
+                            border-color: Theme.card-border;
                             TouchArea {
-                                clicked => {
-                                    if (!root.sd-card-mounted) {
-                                        root.backup-status = "Import failed: no SD card detected";
-                                    } else {
-                                        root.import-backup-sd();
-                                    }
-                                }
+                                clicked => { root.import-backup-sd(); }
                             }
                             VerticalLayout {
                                 padding: 6px; alignment: center; spacing: 2px;
                                 Text {
-                                    text: "⬇ Import from SD";
-                                    color: root.sd-card-mounted ? Theme.good-green : Theme.text-muted;
+                                    text: "⬇ Restore backup";
+                                    color: Theme.good-green;
                                     font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center;
                                 }
                                 Text {
-                                    text: "Restore settings & data";
+                                    text: "Newest copy wins";
                                     color: Theme.text-secondary; font-size: 10px * Theme.font-scale; horizontal-alignment: center;
                                 }
                             }
@@ -1919,7 +1910,7 @@ export component SettingsView inherits Rectangle {
 
                     if root.backup-status != "" : Text {
                         text: root.backup-status;
-                        color: root.sd-card-mounted ? Theme.text-secondary : #f59e0b;
+                        color: Theme.text-secondary;
                         font-size: 10px * Theme.font-scale;
                         wrap: word-wrap;
                     }

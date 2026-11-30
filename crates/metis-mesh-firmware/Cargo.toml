@@ -48,6 +48,9 @@ nb = "1.1"
 esp-storage = { version = "0.4", features = ["esp32s3", "nor-flash"] }
 embedded-storage = "0.3"
 embedded-sdmmc = { version = "0.8", default-features = false }
+# Browsable internal filesystem (LittleFS) over the free `storage` region.
+littlefs2 = { version = "0.8", default-features = false }
+typenum = "1"
 
 [profile.dev]
 opt-level = "s"

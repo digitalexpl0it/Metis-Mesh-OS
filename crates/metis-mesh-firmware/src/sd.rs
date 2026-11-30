@@ -16,8 +16,8 @@ use core::cell::RefCell;
 
 use embedded_hal_bus::spi::{NoDelay, RefCellDevice};
 use embedded_sdmmc::{
-    Error as FsError, Mode, RawDirectory, RawFile, RawVolume, SdCard, TimeSource, Timestamp,
-    VolumeIdx, VolumeManager,
+    Block, BlockDevice, BlockIdx, Error as FsError, Mode, RawDirectory, RawFile, RawVolume,
+    SdCard, TimeSource, Timestamp, VolumeIdx, VolumeManager,
 };
 use esp_hal::{
     delay::Delay,
@@ -26,6 +26,7 @@ use esp_hal::{
     time::RateExtU32,
     Blocking,
 };
+use metis_mesh_core::fat32::{self, SectorWriter};
 use metis_mesh_core::store::{BlobStore, StoreError};
 
 /// Card initialisation clock (the SD spec requires 100–400 kHz during init).
@@ -58,6 +59,8 @@ pub enum SdError {
     Full,
     /// The partition is not FAT or has no volume 0.
     Format,
+    /// A file with the destination name already exists.
+    Exists,
     /// A name or path is not valid 8.3 FAT.
     BadPath,
     /// Any other filesystem error.
@@ -70,6 +73,8 @@ pub enum SdEvent {
     NoChange,
     Mounted,
     Removed,
+    /// A card responds but has no readable FAT volume. The UI should offer to format it.
+    Unreadable,
 }
 
 /// Fixed timestamp for FAT entries. There is no RTC yet; GNSS time sync (Phase 5) will
@@ -141,6 +146,10 @@ impl<'b, 'a> SdService<'b, 'a> {
         } else {
             match self.try_mount() {
                 Ok(()) => SdEvent::Mounted,
+                Err(SdError::Format) => {
+                    self.drop_mount();
+                    SdEvent::Unreadable
+                }
                 Err(_) => {
                     self.drop_mount();
                     SdEvent::NoChange
@@ -163,11 +172,12 @@ impl<'b, 'a> SdService<'b, 'a> {
         let vm = self.vmgr.as_mut().ok_or(SdError::Busy)?;
         // num_bytes() triggers card initialisation (CMD0/8/55/41, CID/CSD).
         let bytes = vm.device().num_bytes().map_err(|_| SdError::Card)?;
+        // The card responded, so record its capacity even if the volume turns out unreadable.
+        self.capacity = bytes;
         self.set_bus_hz(RUN_HZ)?;
         let vm = self.vmgr.as_mut().ok_or(SdError::Busy)?;
         let vol = fs(vm.open_raw_volume(VolumeIdx(0)))?;
         fs(vm.close_volume(vol))?;
-        self.capacity = bytes;
         Ok(())
     }
 
@@ -192,6 +202,55 @@ impl<'b, 'a> SdService<'b, 'a> {
             card.mark_card_uninit();
             self.vmgr = Some(VolumeManager::new(card, clock));
         }
+    }
+
+    /// Formats the inserted card as FAT32 (superfloppy, label `METIS`), then mounts it.
+    ///
+    /// Destructive: every file on the card is erased. Blocking for several seconds on a large
+    /// card, so the caller should show a "Formatting" notice first.
+    pub fn format_card(&mut self, serial: u32) -> Result<(), SdError> {
+        self.drop_mount();
+        self.set_bus_hz(INIT_HZ)?;
+        let vm = self.vmgr.as_mut().ok_or(SdError::Busy)?;
+        // num_bytes() triggers card initialisation, as in `mount_inner`.
+        let bytes = match vm.device().num_bytes() {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                let _ = self.restore_bus();
+                return Err(SdError::Card);
+            }
+        };
+        self.set_bus_hz(RUN_HZ)?;
+        let total_sectors = u32::try_from(bytes / u64::from(Block::LEN_U32)).map_err(|_| SdError::Full)?;
+        let vm = self.vmgr.as_mut().ok_or(SdError::Busy)?;
+        let mut sectors = CardSectors { device: vm.device() };
+        let written = fat32::format_fat32(&mut sectors, total_sectors, "METIS", serial);
+        let restored = self.restore_bus();
+        written.map_err(|e| match e {
+            fat32::FormatError::TooSmall { .. } => SdError::Format,
+            fat32::FormatError::Write(_) => SdError::Io,
+        })?;
+        restored?;
+        self.drop_mount();
+        self.try_mount()
+    }
+
+    /// Renames a file by copying it to the new name and then deleting the original.
+    ///
+    /// FAT has no atomic rename in `embedded-sdmmc`, so a power cut mid-copy can leave both
+    /// files. The destination is never overwritten.
+    pub fn rename_file(&mut self, from: &str, to: &str) -> Result<(), SdError> {
+        if from == to {
+            return Ok(());
+        }
+        let (from_dirs, from_name) = split_path(from)?;
+        let (to_dirs, to_name) = split_path(to)?;
+        self.run(|vm| {
+            let vol = fs(vm.open_raw_volume(VolumeIdx(0)))?;
+            let result = copy_then_remove(vm, vol, &from_dirs, from_name, &to_dirs, to_name);
+            let _ = vm.close_volume(vol);
+            result
+        })
     }
 
     fn set_bus_hz(&self, hz: u32) -> Result<(), SdError> {
@@ -452,7 +511,9 @@ fn to_store_error(e: SdError) -> StoreError {
         SdError::Full => StoreError::Full,
         SdError::BadPath => StoreError::BadName,
         SdError::NotFound => StoreError::Io, // callers map NotFound to `None` before this
-        SdError::Busy | SdError::Io | SdError::Format | SdError::Fs => StoreError::Io,
+        SdError::Busy | SdError::Io | SdError::Format | SdError::Fs | SdError::Exists => {
+            StoreError::Io
+        }
     }
 }
 
@@ -571,4 +632,86 @@ fn write_all<'b, 'a>(vm: &mut Vmgr<'b, 'a>, file: RawFile, data: &[u8]) -> Resul
         fs(vm.write(file, chunk))?;
     }
     fs(vm.flush_file(file))
+}
+
+/// Streams `CardSectors` writes into the SD card. Multi-block writes keep formatting fast.
+struct CardSectors<'x, 'b, 'a> {
+    device: &'x mut Card<'b, 'a>,
+}
+
+impl SectorWriter for CardSectors<'_, '_, '_> {
+    type Error = ();
+
+    fn write_sector(&mut self, lba: u32, sector: &[u8; fat32::SECTOR]) -> Result<(), ()> {
+        let block = Block { contents: *sector };
+        BlockDevice::write(&*self.device, core::slice::from_ref(&block), BlockIdx(lba)).map_err(|_| ())
+    }
+
+    fn write_zeros(&mut self, lba: u32, count: u32) -> Result<(), ()> {
+        // Eight blocks (4 KiB) per multi-block command keeps the stack buffer small.
+        const BATCH: u32 = 8;
+        let zero: [Block; BATCH as usize] = core::array::from_fn(|_| Block::new());
+        let mut done = 0u32;
+        while done < count {
+            let n = (count - done).min(BATCH);
+            BlockDevice::write(&*self.device, &zero[..n as usize], BlockIdx(lba + done)).map_err(|_| ())?;
+            done += n;
+        }
+        Ok(())
+    }
+}
+
+/// Copies `from` to `to` (creating `to`'s folders, never overwriting), then deletes `from`.
+fn copy_then_remove<'b, 'a>(
+    vm: &mut Vmgr<'b, 'a>,
+    vol: RawVolume,
+    from_dirs: &[&str],
+    from_name: &str,
+    to_dirs: &[&str],
+    to_name: &str,
+) -> Result<(), SdError> {
+    ensure_dirs(vm, vol, to_dirs)?;
+    let exists = with_dir(vm, vol, to_dirs, |vm, dir| {
+        match vm.open_file_in_dir(dir, to_name, Mode::ReadOnly) {
+            Ok(file) => {
+                let _ = vm.close_file(file);
+                Ok(true)
+            }
+            Err(FsError::NotFound) => Ok(false),
+            Err(e) => Err(map_fs(e)),
+        }
+    })?;
+    if exists {
+        return Err(SdError::Exists);
+    }
+    with_dir(vm, vol, from_dirs, |vm, from_dir| {
+        let src = fs(vm.open_file_in_dir(from_dir, from_name, Mode::ReadOnly))?;
+        let copied = with_dir(vm, vol, to_dirs, |vm, to_dir| {
+            let dst = fs(vm.open_file_in_dir(to_dir, to_name, Mode::ReadWriteCreateOrTruncate))?;
+            let streamed = copy_stream(vm, src, dst);
+            let closed = fs(vm.close_file(dst));
+            if streamed.is_err() || closed.is_err() {
+                // Do not leave a truncated copy behind next to the original.
+                let _ = vm.delete_file_in_dir(to_dir, to_name);
+            }
+            streamed.and(closed)
+        });
+        let _ = vm.close_file(src);
+        copied
+    })?;
+    with_dir(vm, vol, from_dirs, |vm, from_dir| {
+        fs(vm.delete_file_in_dir(from_dir, from_name))
+    })
+}
+
+fn copy_stream<'b, 'a>(vm: &mut Vmgr<'b, 'a>, src: RawFile, dst: RawFile) -> Result<(), SdError> {
+    let mut chunk = [0u8; CHUNK];
+    loop {
+        let n = fs(vm.read(src, &mut chunk))?;
+        if n == 0 {
+            break;
+        }
+        fs(vm.write(dst, &chunk[..n]))?;
+    }
+    fs(vm.flush_file(dst))
 }

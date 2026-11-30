@@ -83,11 +83,15 @@ impl FlashBlob {
             return Ok(None);
         };
         let len = info.len as usize;
-        let mut buf = vec![0u8; len];
+        // `esp-storage` requires 4-byte aligned read lengths as well as offsets.
+        // Because `byte_capacity()` is sector-aligned (4 KiB), rounding `len` up
+        // to `WRITE_ALIGN` always stays inside the allocated blob region.
+        let padded_len = (len + WRITE_ALIGN - 1) & !(WRITE_ALIGN - 1);
+        let mut buf = vec![0u8; padded_len];
         // Read in 4 KiB chunks so stack/bus transfers stay bounded.
         let mut read_off = 0usize;
-        while read_off < len {
-            let chunk = (len - read_off).min(SECTOR_SIZE as usize);
+        while read_off < padded_len {
+            let chunk = (padded_len - read_off).min(SECTOR_SIZE as usize);
             io.read(
                 self.base_offset + HEADER_LEN as u32 + read_off as u32,
                 &mut buf[read_off..read_off + chunk],
@@ -95,6 +99,7 @@ impl FlashBlob {
             .map_err(BlobError::Flash)?;
             read_off += chunk;
         }
+        buf.truncate(len);
         if crc32(&buf) != info.crc32 {
             return Ok(None);
         }
@@ -198,6 +203,8 @@ mod tests {
         type Error = &'static str;
 
         fn read(&mut self, offset: u32, buf: &mut [u8]) -> Result<(), Self::Error> {
+            assert_eq!(offset as usize % WRITE_ALIGN, 0);
+            assert_eq!(buf.len() % WRITE_ALIGN, 0);
             let start = offset as usize;
             buf.copy_from_slice(&self.data[start..start + buf.len()]);
             Ok(())

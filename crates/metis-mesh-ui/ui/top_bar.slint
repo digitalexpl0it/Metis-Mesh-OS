@@ -166,30 +166,6 @@ export component TopActionBar inherits Rectangle {
                 }
             }
 
-            // Dynamic draining battery icon + %
-            HorizontalLayout {
-                spacing: 3px;
-                alignment: center;
-
-                VerticalLayout {
-                    alignment: center;
-                    TopBatteryGlyph {
-                        pct: root.battery-pct;
-                        charging: root.battery-charging;
-                    }
-                }
-                // Hidden while on USB: the voltage then comes from the charger, so the bolt
-                // alone is shown until the cable is removed.
-                Text {
-                    visible: !root.battery-charging;
-                    text: root.battery-pct + "%";
-                    color: root.battery-pct <= 20 ? Theme.unread-red : (root.battery-pct <= 45 ? Theme.warn-amber : Theme.text-secondary);
-                    font-size: 11px * Theme.font-scale;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                }
-            }
-
             // Always-on 5-bar LoRa mesh signal indicator
             Rectangle {
                 width: 17px;
@@ -214,6 +190,15 @@ export component TopActionBar inherits Rectangle {
                 font-size: 11px * Theme.font-scale;
                 font-weight: 700;
                 vertical-alignment: center;
+            }
+
+            // Dynamic draining battery icon (far right, icon only)
+            VerticalLayout {
+                alignment: center;
+                TopBatteryGlyph {
+                    pct: root.battery-pct;
+                    charging: root.battery-charging;
+                }
             }
         }
     }

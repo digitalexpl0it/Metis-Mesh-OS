@@ -50,18 +50,14 @@ const SD_TOTAL_KB: u64 = 32 * 1024 * 1024; // 32 GB microSD
 fn initial_sd_nodes() -> Vec<SimSdNode> {
     vec![
         // Internal Flash (/flash)
-        SimSdNode { id: 101, volume: StorageVolume::Flash, parent_id: None, name: "metis".into(), is_dir: true, size_kb: 0 },
-        SimSdNode { id: 102, volume: StorageVolume::Flash, parent_id: None, name: "backups".into(), is_dir: true, size_kb: 0 },
-        SimSdNode { id: 103, volume: StorageVolume::Flash, parent_id: None, name: "firmware.bin".into(), is_dir: false, size_kb: 3_480 },
-        SimSdNode { id: 110, volume: StorageVolume::Flash, parent_id: Some(101), name: "contacts.db".into(), is_dir: false, size_kb: 48 },
-        SimSdNode { id: 111, volume: StorageVolume::Flash, parent_id: Some(101), name: "messages.log".into(), is_dir: false, size_kb: 320 },
-        SimSdNode { id: 112, volume: StorageVolume::Flash, parent_id: Some(101), name: "settings.toml".into(), is_dir: false, size_kb: 12 },
-        SimSdNode { id: 113, volume: StorageVolume::Flash, parent_id: Some(101), name: "identity.key".into(), is_dir: false, size_kb: 4 },
-        SimSdNode { id: 120, volume: StorageVolume::Flash, parent_id: Some(102), name: "auto-backup.bin".into(), is_dir: false, size_kb: 96 },
+        SimSdNode { id: 101, volume: StorageVolume::Flash, parent_id: None, name: "DATA".into(), is_dir: true, size_kb: 0 },
+        SimSdNode { id: 102, volume: StorageVolume::Flash, parent_id: None, name: "BACKUPS".into(), is_dir: true, size_kb: 0 },
+        SimSdNode { id: 110, volume: StorageVolume::Flash, parent_id: Some(101), name: "BATTA.LOG".into(), is_dir: false, size_kb: 8 },
+        SimSdNode { id: 120, volume: StorageVolume::Flash, parent_id: Some(102), name: "BKP00001.MBK".into(), is_dir: false, size_kb: 1 },
         // microSD (/sd)
         SimSdNode { id: 1, volume: StorageVolume::Sd, parent_id: None, name: "maps".into(), is_dir: true, size_kb: 0 },
-        SimSdNode { id: 2, volume: StorageVolume::Sd, parent_id: None, name: "backups".into(), is_dir: true, size_kb: 0 },
-        SimSdNode { id: 3, volume: StorageVolume::Sd, parent_id: None, name: "metis".into(), is_dir: true, size_kb: 0 },
+        SimSdNode { id: 2, volume: StorageVolume::Sd, parent_id: None, name: "BACKUPS".into(), is_dir: true, size_kb: 0 },
+        SimSdNode { id: 3, volume: StorageVolume::Sd, parent_id: None, name: "DATA".into(), is_dir: true, size_kb: 0 },
         SimSdNode { id: 4, volume: StorageVolume::Sd, parent_id: None, name: "wallpapers".into(), is_dir: true, size_kb: 0 },
         SimSdNode { id: 5, volume: StorageVolume::Sd, parent_id: None, name: "cities.bin".into(), is_dir: false, size_kb: 3_840 },
         SimSdNode { id: 10, volume: StorageVolume::Sd, parent_id: Some(1), name: "us-west-z14.pack".into(), is_dir: false, size_kb: 2_621_440 },
@@ -742,12 +738,12 @@ fn run_passphrase_work(
         Purpose::Export => {
             let kb = state.borrow().kb_mode;
             let snapshot = read_settings(ui, kb);
-            match backup_file::export(&snapshot, work.passphrase()) {
-                Ok(name) => format!("Backup saved as {name}."),
+            match backup_file::export(&snapshot, work.passphrase(), ui.get_save_to_sd()) {
+                Ok(status) => status,
                 Err(message) => message,
             }
         }
-        Purpose::Import => match backup_file::import(work.passphrase()) {
+        Purpose::Import => match backup_file::import(work.passphrase(), ui.get_save_to_sd()) {
             Ok((name, restored)) => {
                 apply_settings(ui, &restored);
                 {
@@ -2390,8 +2386,8 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
             st.sd_nodes.retain(|n| n.volume != StorageVolume::Sd);
             st.sd_nodes.extend([
                 SimSdNode { id: 1, volume: StorageVolume::Sd, parent_id: None, name: "maps".into(), is_dir: true, size_kb: 0 },
-                SimSdNode { id: 2, volume: StorageVolume::Sd, parent_id: None, name: "backups".into(), is_dir: true, size_kb: 0 },
-                SimSdNode { id: 3, volume: StorageVolume::Sd, parent_id: None, name: "metis".into(), is_dir: true, size_kb: 0 },
+                SimSdNode { id: 2, volume: StorageVolume::Sd, parent_id: None, name: "BACKUPS".into(), is_dir: true, size_kb: 0 },
+                SimSdNode { id: 3, volume: StorageVolume::Sd, parent_id: None, name: "DATA".into(), is_dir: true, size_kb: 0 },
                 SimSdNode { id: 4, volume: StorageVolume::Sd, parent_id: None, name: "wallpapers".into(), is_dir: true, size_kb: 0 },
             ]);
             if st.sd_cur_volume == StorageVolume::Sd {

@@ -56,3 +56,8 @@
   - **microSD required:** All installed apps and packs live on the microSD card (e.g. `APPS/`, `EMOJI/EMOJI.PACK`); if no microSD card is mounted, Market shows a clear "microSD card required" notice and disables installs.
   - **Wi-Fi + GitHub catalog:** Uses Wi-Fi to fetch a JSON catalog manifest and signed/checksummed app & pack bundles directly from our GitHub repository so new apps and packs can be published and installed over-the-air without reflashing firmware.
 
+## Phase 8: Release & Web Flasher
+- [ ] **WebSerial Web Flasher (Cloudflare Pages):** Build a browser-based installer page (Chrome / Chromium / Microsoft Edge via WebSerial / `esp-web-tools`, similar to WADAMESH) hosted on Cloudflare so users can perform a one-click fresh install directly from the web page.
+  - Fresh-install manifest flashes bootloader, partition table, firmware (`ota_0` at `0x60000`), and `emoji.blob` (`storage` at `0xAC0000`) in a single pass so brand-new T-Deck Plus units work out of the box with full-color emojis and no SD card required.
+  - Optional "Update Firmware Only" mode that flashes `ota_0` while preserving `kv`, logs, and `emoji.blob`.
+
