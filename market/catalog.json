@@ -4,23 +4,23 @@
   "apps": [
     {
       "id": "gps",
-      "name": "GPS & Compass",
-      "version": "1.0.0",
+      "name": "GPS & Skyplot",
+      "version": "1.1.0",
       "author": "Metis",
-      "description": "Live GNSS fix, satellites, coordinates, altitude, speed & heading.",
+      "description": "Live GNSS skyplot radar, coordinates, altitude, speed & heading.",
       "icon": "gps",
       "file": "apps/GPS.MAP",
-      "size": 359
+      "size": 308
     },
     {
       "id": "spectrum",
       "name": "Spectrum",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "author": "Metis",
-      "description": "Live SX1262 LoRa preset, RSSI, noise floor, SNR, and busy %.",
+      "description": "Live SX1262 RF spectrum curve, peak/floor, RSSI & busy %.",
       "icon": "spectrum",
       "file": "apps/SPECTRUM.MAP",
-      "size": 337
+      "size": 368
     },
     {
       "id": "node_diag",

@@ -51,6 +51,19 @@ pub enum HostWidget {
         value: String,
         good: bool,
     },
+    Skyplot {
+        fix_label: String,
+        summary: String,
+        lat: String,
+        lon: String,
+        has_fix: bool,
+    },
+    LineGraph {
+        title: String,
+        svg_path: String,
+        max_label: String,
+        min_label: String,
+    },
 }
 
 /// Read-only + permission-gated host environment provided by firmware or simulator.
@@ -76,9 +89,12 @@ pub trait HostContext {
     fn gps_alt_str(&self) -> &str { "--" }
     fn gps_speed_str(&self) -> &str { "--" }
     fn gps_heading_str(&self) -> &str { "--" }
+    fn gps_sky_summary(&self) -> &str { "0 used • 0 view" }
     fn lora_preset(&self) -> &str { "" }
     fn lora_noise_floor_dbm(&self) -> i32 { -116 }
     fn lora_busy_pct(&self) -> i32 { 0 }
+    fn lora_peak_dbm(&self) -> i32 { -116 }
+    fn lora_spectrum_path(&self) -> &str { "" }
     /// Optional side-effect actions (permission-checked by the VM before calling).
     fn on_play_chime(&mut self) {}
     fn on_send_advert(&mut self) {}
@@ -100,6 +116,7 @@ pub mod sys {
     pub const GPS_LON_E6: u8 = 11;
     pub const LORA_NOISE_FLOOR_DBM: u8 = 12;
     pub const LORA_BUSY_PCT: u8 = 13;
+    pub const LORA_PEAK_DBM: u8 = 14;
 
     // String queries (`SysStr`)
     pub const NODE_NAME: u8 = 1;
@@ -113,6 +130,8 @@ pub mod sys {
     pub const GPS_ALT_STR: u8 = 9;
     pub const GPS_SPEED_STR: u8 = 10;
     pub const GPS_HEADING_STR: u8 = 11;
+    pub const GPS_SKY_SUMMARY: u8 = 12;
+    pub const LORA_SPECTRUM_PATH: u8 = 13;
 
     // Side-effect actions (`SysAct`)
     pub const PLAY_CHIME: u8 = 1;
@@ -153,6 +172,8 @@ pub mod op {
     pub const EMIT_BUTTON: u8 = 0x43; // i32 action_id, u16 label, u16 sub, u8 accent
     pub const EMIT_TOGGLE: u8 = 0x44; // i32 action_id, u16 label, u16 sub; pops checked i32
     pub const EMIT_BADGE: u8 = 0x45; // pops good i32, val str, label str
+    pub const EMIT_SKYPLOT: u8 = 0x46; // pops has_fix i32, lon str, lat str, summary str, fix_label str
+    pub const EMIT_LINE_GRAPH: u8 = 0x47; // pops min_label str, max_label str, svg_path str, title str
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -327,6 +348,10 @@ pub fn run_tick(
                         require_perm(state.permissions, perm::RADIO_RX)?;
                         host.lora_busy_pct()
                     }
+                    sys::LORA_PEAK_DBM => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        host.lora_peak_dbm()
+                    }
                     _ => 0,
                 };
                 push(&mut stack, v)?;
@@ -368,6 +393,14 @@ pub fn run_tick(
                     sys::GPS_HEADING_STR => {
                         require_perm(state.permissions, perm::GPS)?;
                         String::from(host.gps_heading_str())
+                    }
+                    sys::GPS_SKY_SUMMARY => {
+                        require_perm(state.permissions, perm::GPS)?;
+                        String::from(host.gps_sky_summary())
+                    }
+                    sys::LORA_SPECTRUM_PATH => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        String::from(host.lora_spectrum_path())
                     }
                     _ => String::new(),
                 };
@@ -434,6 +467,28 @@ pub fn run_tick(
                 let value = get_string(&strings, pop(&mut stack)?)?;
                 let label = get_string(&strings, pop(&mut stack)?)?;
                 push_widget(&mut widgets, HostWidget::StatusBadge { label, value, good })?;
+            }
+            op::EMIT_SKYPLOT => {
+                require_perm(state.permissions, perm::GPS)?;
+                let has_fix = pop(&mut stack)? != 0;
+                let lon = get_string(&strings, pop(&mut stack)?)?;
+                let lat = get_string(&strings, pop(&mut stack)?)?;
+                let summary = get_string(&strings, pop(&mut stack)?)?;
+                let fix_label = get_string(&strings, pop(&mut stack)?)?;
+                push_widget(
+                    &mut widgets,
+                    HostWidget::Skyplot { fix_label, summary, lat, lon, has_fix },
+                )?;
+            }
+            op::EMIT_LINE_GRAPH => {
+                let min_label = get_string(&strings, pop(&mut stack)?)?;
+                let max_label = get_string(&strings, pop(&mut stack)?)?;
+                let svg_path = get_string(&strings, pop(&mut stack)?)?;
+                let title = get_string(&strings, pop(&mut stack)?)?;
+                push_widget(
+                    &mut widgets,
+                    HostWidget::LineGraph { title, svg_path, max_label, min_label },
+                )?;
             }
             other => return Err(VmError::UnknownOpcode(other)),
         }
@@ -615,6 +670,8 @@ impl ProgramBuilder {
     }
 
     pub fn emit_badge(&mut self) { self.code.push(op::EMIT_BADGE); }
+    pub fn emit_skyplot(&mut self) { self.code.push(op::EMIT_SKYPLOT); }
+    pub fn emit_line_graph(&mut self) { self.code.push(op::EMIT_LINE_GRAPH); }
     pub fn halt(&mut self) { self.code.push(op::HALT); }
 
     pub fn finish(self) -> Vec<u8> {

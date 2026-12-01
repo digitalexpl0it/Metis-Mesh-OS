@@ -1,16 +1,19 @@
 import { Theme } from "theme.slint";
-import { MarketAppItem, HostWidgetItem } from "types.slint";
+import { MarketAppItem, HostWidgetItem, SatDot } from "types.slint";
 import { MarqueeText } from "components.slint";
 import { AppSvgIcon } from "dock_drawer.slint";
 
 export component MarketView inherits Rectangle {
     in property <[MarketAppItem]> installed-apps: [];
     in property <[MarketAppItem]> sideload-apps: [];
+    in property <[MarketAppItem]> online-apps: [];
+    in property <bool> syncing: false;
     in property <string> active-app-id: "";
     in property <string> active-app-name: "";
     in property <string> active-app-version: "";
     in property <string> active-app-storage: "";
     in property <[HostWidgetItem]> host-widgets: [];
+    in property <[SatDot]> host-satellites: [];
     in property <string> status-banner: "";
     in property <bool> status-is-error: false;
     in property <bool> sd-mounted: false;
@@ -22,6 +25,7 @@ export component MarketView inherits Rectangle {
     callback close-app();
     callback app-action(int);
     callback install-sideload(string);
+    callback install-online(string);
     callback remove-app(string);
     callback move-app(string);
 
@@ -75,18 +79,18 @@ export component MarketView inherits Rectangle {
             font-weight: 700;
         }
 
-        // Sync: rescans /flash/APPS and /sd/APPS, or reloads the running app.
+        // Sync: rescans local storage & fetches GitHub catalog when Wi-Fi is connected.
         Rectangle {
             x: 248px;
             y: 3px;
             width: 66px;
             height: 22px;
             border-radius: 6px;
-            background: Theme.bg-mid;
+            background: root.syncing ? Theme.accent-soft : Theme.bg-mid;
             border-width: 1px;
-            border-color: Theme.card-border;
+            border-color: root.syncing ? Theme.accent : Theme.card-border;
             Text {
-                text: "↻ Sync";
+                text: root.syncing ? "Syncing…" : "↻ Sync";
                 color: Theme.accent;
                 font-size: 8.5px * Theme.font-scale;
                 font-weight: 700;
@@ -96,7 +100,9 @@ export component MarketView inherits Rectangle {
             TouchArea {
                 clicked => {
                     if (root.active-app-id == "") {
-                        root.refresh-market();
+                        if (!root.syncing) {
+                            root.refresh-market();
+                        }
                     } else {
                         root.app-action(0);
                     }
@@ -241,6 +247,99 @@ export component MarketView inherits Rectangle {
                                 vertical-alignment: center;
                             }
                             TouchArea { clicked => { root.install-sideload(app.id); } }
+                        }
+                    }
+                }
+
+                // ── Available Online (GitHub) ──
+                if root.online-apps.length > 0 : Text {
+                    height: 14px;
+                    text: "AVAILABLE ONLINE (" + root.online-apps.length + ")";
+                    color: Theme.good-green;
+                    font-size: 8px * Theme.font-scale;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+
+                if root.online-apps.length > 0 : VerticalLayout {
+                    spacing: 7px;
+                    for app in root.online-apps : Rectangle {
+                        height: 68px;
+                        border-radius: 9px;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: Theme.good-green;
+
+                        Rectangle {
+                            x: 8px;
+                            y: 16px;
+                            width: 34px;
+                            height: 34px;
+                            border-radius: 8px;
+                            background: Theme.bg-mid;
+                            border-width: 1px;
+                            border-color: Theme.card-border;
+                            AppSvgIcon {
+                                x: 7px;
+                                y: 7px;
+                                width: 20px;
+                                height: 20px;
+                                app-id: app.id;
+                                icon-key: app.icon;
+                                tint: Theme.good-green;
+                            }
+                        }
+
+                        MarqueeText {
+                            x: 50px;
+                            y: 7px;
+                            width: 168px;
+                            text: app.name + "  v" + app.version;
+                            text-color: Theme.text-primary;
+                            font-size: 10.5px * Theme.font-scale;
+                            font-weight: 700;
+                        }
+
+                        MarqueeText {
+                            x: 50px;
+                            y: 26px;
+                            width: 168px;
+                            text: app.description;
+                            text-color: Theme.text-secondary;
+                            font-size: 8.5px * Theme.font-scale;
+                        }
+
+                        MarqueeText {
+                            x: 50px;
+                            y: 44px;
+                            width: 168px;
+                            text: "By " + app.author + " · " + app.size-label + " · GitHub";
+                            text-color: Theme.text-muted;
+                            font-size: 8px * Theme.font-scale;
+                        }
+
+                        Rectangle {
+                            x: 224px;
+                            y: 20px;
+                            width: 74px;
+                            height: 28px;
+                            border-radius: 6px;
+                            background: root.syncing ? Theme.bg-mid : Theme.good-green;
+                            Text {
+                                text: app.storage == "Update" ? "Update" : "Install";
+                                color: root.syncing ? Theme.text-muted : #051610;
+                                font-size: 9.5px * Theme.font-scale;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TouchArea {
+                                clicked => {
+                                    if (!root.syncing) {
+                                        root.install-online(app.id);
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -423,6 +522,8 @@ export component MarketView inherits Rectangle {
             for w in root.host-widgets : Rectangle {
                 background: transparent;
                 height: w.kind == "section" ? 18px :
+                        w.kind == "skyplot" ? 120px :
+                        w.kind == "graph"   ? 82px :
                         w.kind == "kpi"     ? 48px :
                         w.kind == "badge"   ? 34px :
                         w.kind == "card"    ? 52px : 48px;
@@ -496,6 +597,112 @@ export component MarketView inherits Rectangle {
                     MarqueeText { x: 10px; y: 24px; width: 224px; text: w.b; text-color: Theme.text-secondary; font-size: 8.5px * Theme.font-scale; }
                     Text { x: 244px; y: 0px; width: 50px; height: 48px; text: w.flag ? "ON" : "OFF"; color: w.flag ? Theme.accent : Theme.text-muted; font-size: 10px * Theme.font-scale; font-weight: 700; horizontal-alignment: right; vertical-alignment: center; }
                     TouchArea { clicked => { root.app-action(w.action-id); } }
+                }
+
+                // Live GNSS Skyplot Radar + Coordinates card
+                if w.kind == "skyplot" : Rectangle {
+                    border-radius: 8px;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: w.flag ? Theme.good-green : Theme.card-border;
+                    clip: true;
+
+                    // 96x96 circular skyplot dial on the left
+                    Rectangle {
+                        x: 10px;
+                        y: 12px;
+                        width: 96px;
+                        height: 96px;
+                        border-radius: 48px;
+                        background: #071324;
+                        border-width: 1.5px;
+                        border-color: Theme.accent;
+
+                        // 30 deg & 60 deg elevation rings
+                        Rectangle { x: 16px; y: 16px; width: 64px; height: 64px; border-radius: 32px; background: transparent; border-width: 1px; border-color: #38bdf833; }
+                        Rectangle { x: 32px; y: 32px; width: 32px; height: 32px; border-radius: 16px; background: transparent; border-width: 1px; border-color: #38bdf833; }
+                        // Crosshairs
+                        Rectangle { x: 47.5px; y: 2px; width: 1px; height: 92px; background: #38bdf826; }
+                        Rectangle { x: 2px; y: 47.5px; width: 92px; height: 1px; background: #38bdf826; }
+
+                        Text { x: 42px; y: 2px; width: 12px; text: "N"; color: Theme.accent; font-size: 8px; font-weight: 700; horizontal-alignment: center; }
+                        Text { x: 42px; y: 84px; width: 12px; text: "S"; color: Theme.text-muted; font-size: 8px; font-weight: 700; horizontal-alignment: center; }
+                        Text { x: 84px; y: 42px; width: 10px; text: "E"; color: Theme.text-muted; font-size: 8px; font-weight: 700; horizontal-alignment: center; }
+                        Text { x: 2px; y: 42px; width: 10px; text: "W"; color: Theme.text-muted; font-size: 8px; font-weight: 700; horizontal-alignment: center; }
+
+                        for sat in root.host-satellites : Rectangle {
+                            x: sat.x-px * 1px - 3px;
+                            y: sat.y-px * 1px - 3px;
+                            width: 6px;
+                            height: 6px;
+                            border-radius: 3px;
+                            background: sat.used ? Theme.good-green : Theme.mention-gold;
+                        }
+                    }
+
+                    // Right column: Fix status pill, Latitude, Longitude, Satellites summary
+                    Rectangle {
+                        x: 116px;
+                        y: 10px;
+                        width: 178px;
+                        height: 18px;
+                        border-radius: 9px;
+                        background: Theme.accent-soft;
+                        border-width: 1px;
+                        border-color: w.flag ? Theme.good-green : Theme.mention-gold;
+                        Text {
+                            text: (w.flag ? "● " : "◌ ") + w.a;
+                            color: w.flag ? Theme.good-green : Theme.mention-gold;
+                            font-size: 9px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Text { x: 118px; y: 34px; width: 174px; text: "LATITUDE"; color: Theme.text-muted; font-size: 7.5px * Theme.font-scale; font-weight: 700; }
+                    MarqueeText { x: 118px; y: 45px; width: 174px; text: w.c; text-color: Theme.text-primary; font-size: 11px * Theme.font-scale; font-weight: 700; }
+
+                    Text { x: 118px; y: 65px; width: 174px; text: "LONGITUDE"; color: Theme.text-muted; font-size: 7.5px * Theme.font-scale; font-weight: 700; }
+                    MarqueeText { x: 118px; y: 76px; width: 174px; text: w.d; text-color: Theme.text-primary; font-size: 11px * Theme.font-scale; font-weight: 700; }
+
+                    MarqueeText { x: 118px; y: 98px; width: 174px; text: w.b; text-color: Theme.accent; font-size: 8.5px * Theme.font-scale; font-weight: 600; }
+                }
+
+                // Live RF Spectrum Line Graph card
+                if w.kind == "graph" : Rectangle {
+                    border-radius: 8px;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+                    clip: true;
+
+                    MarqueeText { x: 8px; y: 4px; width: 288px; text: w.a; text-color: Theme.text-secondary; font-size: 8.5px * Theme.font-scale; font-weight: 700; }
+
+                    // Horizontal dBm gridlines
+                    Rectangle { x: 32px; y: 22px; width: 264px; height: 1px; background: Theme.card-border; }
+                    Rectangle { x: 32px; y: 46px; width: 264px; height: 1px; background: Theme.card-border; }
+                    Rectangle { x: 32px; y: 70px; width: 264px; height: 1px; background: Theme.card-border; }
+                    // Active LoRa channel vertical marker
+                    Rectangle { x: 118px; y: 22px; width: 1px; height: 48px; background: Theme.accent.transparentize(0.45); }
+
+                    Text { x: 2px; y: 17px; width: 26px; text: w.c; color: Theme.text-muted; font-size: 8px; horizontal-alignment: right; }
+                    Text { x: 2px; y: 41px; width: 26px; text: "-90"; color: Theme.text-muted; font-size: 8px; horizontal-alignment: right; }
+                    Text { x: 2px; y: 65px; width: 26px; text: w.d; color: Theme.text-muted; font-size: 8px; horizontal-alignment: right; }
+
+                    Path {
+                        x: 32px;
+                        y: 22px;
+                        width: 264px;
+                        height: 48px;
+                        viewbox-x: 0;
+                        viewbox-y: 0;
+                        viewbox-width: 264;
+                        viewbox-height: 48;
+                        commands: w.b;
+                        stroke: Theme.accent;
+                        stroke-width: 1.5px;
+                    }
                 }
             }
         }

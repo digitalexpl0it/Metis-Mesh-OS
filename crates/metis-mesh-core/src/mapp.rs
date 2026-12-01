@@ -360,4 +360,358 @@ mod tests {
         bad_id.id = String::from("Bad ID!");
         assert_eq!(encode(&bad_id, &[1], None), Err(MappError::InvalidAppId));
     }
+
+    #[test]
+    fn parses_market_catalog_json_and_skips_unknown_fields() {
+        let json = r#"{
+          "schema": 1,
+          "base_url": "https://raw.githubusercontent.com/digitalexpl0it/Metis-Mesh-OS/main/market/",
+          "extra_meta": {"nested": [1, true, null, "ok"]},
+          "apps": [
+            {
+              "id": "gps",
+              "name": "GPS & Compass",
+              "version": "1.0.0",
+              "author": "Metis",
+              "description": "Live \"GNSS\" fix\nand skyplot.",
+              "icon": "gps",
+              "file": "apps/GPS.MAP",
+              "size": 359,
+              "future_flag": true
+            },
+            {
+              "id": "spectrum",
+              "name": "Spectrum",
+              "version": "1.2.0",
+              "author": "Metis",
+              "description": "LoRa RSSI",
+              "icon": "spectrum",
+              "file": "apps/SPECTRUM.MAP",
+              "size": 337
+            }
+          ]
+        }"#;
+        let cat = parse_catalog_json(json).expect("valid catalog");
+        assert_eq!(cat.schema, 1);
+        assert!(cat.base_url.ends_with("/market/"));
+        assert_eq!(cat.apps.len(), 2);
+        assert_eq!(cat.apps[0].id, "gps");
+        assert_eq!(cat.apps[0].file, "apps/GPS.MAP");
+        assert_eq!(cat.apps[0].size, 359);
+        assert_eq!(cat.apps[0].description, "Live \"GNSS\" fix\nand skyplot.");
+        assert_eq!(cat.apps[1].id, "spectrum");
+        assert_eq!(cat.apps[1].version, "1.2.0");
+    }
+
+    #[test]
+    fn rejects_invalid_or_unsupported_catalog_json() {
+        assert_eq!(parse_catalog_json(""), Err(CatalogError::Malformed));
+        assert_eq!(parse_catalog_json("{\"schema\": 99, \"apps\": []}"), Err(CatalogError::UnsupportedSchema));
+        assert_eq!(parse_catalog_json("{\"schema\": 1, \"apps\": [{\"id\": \"x\"}"), Err(CatalogError::Malformed));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Zero-dependency `no_std` JSON parser for `market/catalog.json`
+// ---------------------------------------------------------------------------
+
+/// Default public Metis Market catalog URL.
+pub const DEFAULT_MARKET_CATALOG_URL: &str =
+    "https://raw.githubusercontent.com/digitalexpl0it/Metis-Mesh-OS/main/market/catalog.json";
+
+/// One downloadable `.mapp` entry from `market/catalog.json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatalogEntry {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub author: String,
+    pub description: String,
+    pub icon: String,
+    pub file: String,
+    pub size: u32,
+}
+
+/// Parsed Metis Market catalog index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Catalog {
+    pub schema: u32,
+    pub base_url: String,
+    pub apps: Vec<CatalogEntry>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CatalogError {
+    Malformed,
+    UnsupportedSchema,
+}
+
+struct JsonCursor<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> JsonCursor<'a> {
+    fn new(s: &'a str) -> Self {
+        Self { bytes: s.as_bytes(), pos: 0 }
+    }
+
+    fn skip_ws(&mut self) {
+        while self.pos < self.bytes.len() {
+            match self.bytes[self.pos] {
+                b' ' | b'\t' | b'\r' | b'\n' => self.pos += 1,
+                _ => break,
+            }
+        }
+    }
+
+    fn peek(&mut self) -> Option<u8> {
+        self.skip_ws();
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn expect(&mut self, ch: u8) -> Result<(), CatalogError> {
+        self.skip_ws();
+        if self.bytes.get(self.pos) == Some(&ch) {
+            self.pos += 1;
+            Ok(())
+        } else {
+            Err(CatalogError::Malformed)
+        }
+    }
+
+    fn parse_string(&mut self) -> Result<String, CatalogError> {
+        self.expect(b'"')?;
+        let mut out = String::new();
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            self.pos += 1;
+            match b {
+                b'"' => return Ok(out),
+                b'\\' => {
+                    if self.pos >= self.bytes.len() {
+                        return Err(CatalogError::Malformed);
+                    }
+                    let esc = self.bytes[self.pos];
+                    self.pos += 1;
+                    match esc {
+                        b'"' => out.push('"'),
+                        b'\\' => out.push('\\'),
+                        b'/' => out.push('/'),
+                        b'n' => out.push('\n'),
+                        b'r' => out.push('\r'),
+                        b't' => out.push('\t'),
+                        b'b' => out.push('\u{0008}'),
+                        b'f' => out.push('\u{000C}'),
+                        b'u' => {
+                            if self.pos + 4 > self.bytes.len() {
+                                return Err(CatalogError::Malformed);
+                            }
+                            let hex = core::str::from_utf8(&self.bytes[self.pos..self.pos + 4])
+                                .map_err(|_| CatalogError::Malformed)?;
+                            let code = u32::from_str_radix(hex, 16)
+                                .map_err(|_| CatalogError::Malformed)?;
+                            self.pos += 4;
+                            if let Some(c) = char::from_u32(code) {
+                                out.push(c);
+                            }
+                        }
+                        _ => return Err(CatalogError::Malformed),
+                    }
+                }
+                _ if b < 0x80 => out.push(b as char),
+                _ => {
+                    // Copy full UTF-8 sequence starting at `self.pos - 1`.
+                    let start = self.pos - 1;
+                    let s = core::str::from_utf8(&self.bytes[start..])
+                        .map_err(|_| CatalogError::Malformed)?;
+                    let ch = s.chars().next().ok_or(CatalogError::Malformed)?;
+                    out.push(ch);
+                    self.pos = start + ch.len_utf8();
+                }
+            }
+        }
+        Err(CatalogError::Malformed)
+    }
+
+    fn parse_u32(&mut self) -> Result<u32, CatalogError> {
+        self.skip_ws();
+        let start = self.pos;
+        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
+            self.pos += 1;
+        }
+        if self.pos == start {
+            return Err(CatalogError::Malformed);
+        }
+        let s = core::str::from_utf8(&self.bytes[start..self.pos])
+            .map_err(|_| CatalogError::Malformed)?;
+        s.parse::<u32>().map_err(|_| CatalogError::Malformed)
+    }
+
+    fn skip_value(&mut self, depth: u8) -> Result<(), CatalogError> {
+        if depth > 12 {
+            return Err(CatalogError::Malformed);
+        }
+        match self.peek().ok_or(CatalogError::Malformed)? {
+            b'"' => {
+                let _ = self.parse_string()?;
+                Ok(())
+            }
+            b'{' => {
+                self.pos += 1;
+                if self.peek() == Some(b'}') {
+                    self.pos += 1;
+                    return Ok(());
+                }
+                loop {
+                    let _ = self.parse_string()?;
+                    self.expect(b':')?;
+                    self.skip_value(depth + 1)?;
+                    match self.peek() {
+                        Some(b',') => self.pos += 1,
+                        Some(b'}') => {
+                            self.pos += 1;
+                            return Ok(());
+                        }
+                        _ => return Err(CatalogError::Malformed),
+                    }
+                }
+            }
+            b'[' => {
+                self.pos += 1;
+                if self.peek() == Some(b']') {
+                    self.pos += 1;
+                    return Ok(());
+                }
+                loop {
+                    self.skip_value(depth + 1)?;
+                    match self.peek() {
+                        Some(b',') => self.pos += 1,
+                        Some(b']') => {
+                            self.pos += 1;
+                            return Ok(());
+                        }
+                        _ => return Err(CatalogError::Malformed),
+                    }
+                }
+            }
+            b't' => self.consume_lit(b"true"),
+            b'f' => self.consume_lit(b"false"),
+            b'n' => self.consume_lit(b"null"),
+            b'-' | b'0'..=b'9' => {
+                while self.pos < self.bytes.len() {
+                    match self.bytes[self.pos] {
+                        b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9' => self.pos += 1,
+                        _ => break,
+                    }
+                }
+                Ok(())
+            }
+            _ => Err(CatalogError::Malformed),
+        }
+    }
+
+    fn consume_lit(&mut self, lit: &[u8]) -> Result<(), CatalogError> {
+        self.skip_ws();
+        if self.bytes[self.pos..].starts_with(lit) {
+            self.pos += lit.len();
+            Ok(())
+        } else {
+            Err(CatalogError::Malformed)
+        }
+    }
+
+    fn parse_app_entry(&mut self) -> Result<CatalogEntry, CatalogError> {
+        self.expect(b'{')?;
+        let mut entry = CatalogEntry {
+            id: String::new(),
+            name: String::new(),
+            version: String::new(),
+            author: String::new(),
+            description: String::new(),
+            icon: String::new(),
+            file: String::new(),
+            size: 0,
+        };
+        if self.peek() == Some(b'}') {
+            self.pos += 1;
+            return Ok(entry);
+        }
+        loop {
+            let key = self.parse_string()?;
+            self.expect(b':')?;
+            match key.as_str() {
+                "id" => entry.id = self.parse_string()?,
+                "name" => entry.name = self.parse_string()?,
+                "version" => entry.version = self.parse_string()?,
+                "author" => entry.author = self.parse_string()?,
+                "description" => entry.description = self.parse_string()?,
+                "icon" => entry.icon = self.parse_string()?,
+                "file" => entry.file = self.parse_string()?,
+                "size" => entry.size = self.parse_u32()?,
+                _ => self.skip_value(0)?,
+            }
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b'}') => {
+                    self.pos += 1;
+                    break;
+                }
+                _ => return Err(CatalogError::Malformed),
+            }
+        }
+        Ok(entry)
+    }
+}
+
+/// Parses a Metis Market `catalog.json` document without `serde_json`.
+pub fn parse_catalog_json(input: &str) -> Result<Catalog, CatalogError> {
+    let mut c = JsonCursor::new(input);
+    c.expect(b'{')?;
+    let mut schema = 0u32;
+    let mut base_url = String::new();
+    let mut apps = Vec::new();
+
+    if c.peek() != Some(b'}') {
+        loop {
+            let key = c.parse_string()?;
+            c.expect(b':')?;
+            match key.as_str() {
+                "schema" => schema = c.parse_u32()?,
+                "base_url" => base_url = c.parse_string()?,
+                "apps" => {
+                    c.expect(b'[')?;
+                    if c.peek() != Some(b']') {
+                        loop {
+                            let entry = c.parse_app_entry()?;
+                            if !entry.id.is_empty() && !entry.file.is_empty() {
+                                apps.push(entry);
+                            }
+                            match c.peek() {
+                                Some(b',') => c.pos += 1,
+                                Some(b']') => {
+                                    c.pos += 1;
+                                    break;
+                                }
+                                _ => return Err(CatalogError::Malformed),
+                            }
+                        }
+                    } else {
+                        c.pos += 1;
+                    }
+                }
+                _ => c.skip_value(0)?,
+            }
+            match c.peek() {
+                Some(b',') => c.pos += 1,
+                Some(b'}') => break,
+                _ => return Err(CatalogError::Malformed),
+            }
+        }
+    }
+
+    if schema != 1 {
+        return Err(CatalogError::UnsupportedSchema);
+    }
+    Ok(Catalog { schema, base_url, apps })
 }

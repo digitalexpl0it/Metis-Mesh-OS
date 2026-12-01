@@ -67,10 +67,10 @@ pub struct SideloadApp {
 /// is preserved across reboots and firmware updates.
 pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
     let marker = fs.read(SEEDED_MARKER).ok().flatten();
-    if marker.as_deref() == Some(b"v2") {
+    if marker.as_deref() == Some(b"v3") {
         return 0;
     }
-    let to_seed = if marker.as_deref() == Some(b"v1") {
+    let to_seed = if marker.as_deref() == Some(b"v1") || marker.as_deref() == Some(b"v2") {
         V2_MIGRATED_APPS
     } else {
         BUILTIN_APPS
@@ -90,7 +90,7 @@ pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
             Err(e) => println!("apps: could not seed /flash/{path} ({e:?})"),
         }
     }
-    let _ = fs.write(SEEDED_MARKER, b"v2");
+    let _ = fs.write(SEEDED_MARKER, b"v3");
     written
 }
 
@@ -242,6 +242,45 @@ pub fn install_sideload(
     }
 }
 
+/// Validates and installs a `.MAP` bundle downloaded over Wi-Fi HTTPS to `/flash/APPS/`
+/// (or `/sd/APPS/` when `save_to_sd` is enabled and microSD is mounted).
+#[inline(never)]
+pub fn install_downloaded_bundle(
+    file: &str,
+    raw: &[u8],
+    save_to_sd: bool,
+    fs: &mut FlashFs,
+    sd: Option<&mut SdService<'_, '_>>,
+) -> Result<String, String> {
+    let bundle = mapp::decode(raw).map_err(|e| format!("Invalid .mapp bundle: {e:?}"))?;
+    let base = file.rsplit('/').next().unwrap_or(file).trim();
+    if base.is_empty() || base.contains("..") {
+        return Err(String::from("Invalid bundle filename"));
+    }
+    let filename = base.to_ascii_uppercase();
+
+    if save_to_sd {
+        if let Some(sd) = sd {
+            if sd.is_mounted() {
+                let dst = format!("{APPS_DIR}/{filename}");
+                sd.write_file(&dst, raw)
+                    .map_err(|e| format!("SD install failed: {e:?}"))?;
+                return Ok(format!("Installed {} to SD", bundle.manifest.name));
+            }
+        }
+    }
+
+    let _ = fs.mkdir(APPS_DIR);
+    let tmp = format!("{APPS_DIR}/INSTALL.TMP");
+    let dst = format!("{APPS_DIR}/{filename}");
+    fs.write(&tmp, raw)
+        .map_err(|e| format!("Flash write failed: {e:?}"))?;
+    let _ = fs.remove(&dst);
+    fs.rename(&tmp, &dst)
+        .map_err(|e| format!("Flash commit failed: {e:?}"))?;
+    Ok(format!("Installed {} to Flash", bundle.manifest.name))
+}
+
 /// Removes an installed `.mapp` bundle from `/flash/APPS/` or `/sd/APPS/`.
 pub fn remove_installed(
     app: &InstalledApp,
@@ -322,6 +361,7 @@ pub enum MarketAction {
     Close,
     AppEvent(i32),
     InstallSideload(String),
+    InstallOnline(String),
     Remove(String),
     Move(String),
 }
@@ -329,6 +369,7 @@ pub enum MarketAction {
 pub struct MarketRuntime {
     pub installed: Vec<InstalledApp>,
     pub sideloads: Vec<SideloadApp>,
+    pub catalog: Option<mapp::Catalog>,
     pub running: Option<(MappBundle, metis_mesh_core::mapp_vm::VmState, AppLocation)>,
 }
 
@@ -342,6 +383,7 @@ impl MarketRuntime {
         Self {
             installed,
             sideloads,
+            catalog: None,
             running: None,
         }
     }
@@ -386,6 +428,37 @@ impl MarketRuntime {
             .collect();
         ui.set_market_installed_apps(ModelRc::new(VecModel::from(inst_items)));
         ui.set_market_sideload_apps(ModelRc::new(VecModel::from(side_items)));
+
+        let online_items: Vec<metis_mesh_ui::MarketAppItem> = self
+            .catalog
+            .as_ref()
+            .map(|cat| {
+                cat.apps
+                    .iter()
+                    .filter_map(|entry| {
+                        let existing = self.installed.iter().find(|i| i.manifest.id == entry.id);
+                        let storage_tag = match existing {
+                            None => "GitHub",
+                            Some(inst) if inst.manifest.version != entry.version => "Update",
+                            Some(_) => return None,
+                        };
+                        Some(metis_mesh_ui::MarketAppItem {
+                            id: SharedString::from(entry.id.as_str()),
+                            name: SharedString::from(entry.name.as_str()),
+                            version: SharedString::from(entry.version.as_str()),
+                            author: SharedString::from(entry.author.as_str()),
+                            description: SharedString::from(entry.description.as_str()),
+                            icon: SharedString::from(entry.icon.as_str()),
+                            storage: SharedString::from(storage_tag),
+                            size_label: SharedString::from(format_size(entry.size as usize).as_str()),
+                            installed: false,
+                            can_move: false,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        ui.set_market_online_apps(ModelRc::new(VecModel::from(online_items)));
     }
 
     /// Rescans `/flash/APPS/`, `/sd/APPS/`, and `/sd/MARKET/`, then refreshes both the
@@ -470,7 +543,9 @@ pub struct HostTelemetry {
     pub lora_rssi: i32,
     pub lora_snr_x10: i32,
     pub lora_noise_floor_dbm: i32,
+    pub lora_peak_dbm: i32,
     pub lora_busy_pct: i32,
+    pub lora_spectrum_path: String,
     pub battery_pct: i32,
     pub battery_mv: i32,
     pub uptime_secs: i32,
@@ -487,6 +562,7 @@ pub struct HostTelemetry {
     pub gps_alt_str: String,
     pub gps_speed_str: String,
     pub gps_heading_str: String,
+    pub gps_sky_summary: String,
     pub requested_advert: bool,
 }
 
@@ -501,7 +577,9 @@ impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
     fn lora_rssi(&self) -> i32 { self.lora_rssi }
     fn lora_snr_x10(&self) -> i32 { self.lora_snr_x10 }
     fn lora_noise_floor_dbm(&self) -> i32 { self.lora_noise_floor_dbm }
+    fn lora_peak_dbm(&self) -> i32 { self.lora_peak_dbm }
     fn lora_busy_pct(&self) -> i32 { self.lora_busy_pct }
+    fn lora_spectrum_path(&self) -> &str { &self.lora_spectrum_path }
     fn contacts_count(&self) -> i32 { self.contacts_count }
     fn messages_count(&self) -> i32 { self.messages_count }
     fn gps_has_fix(&self) -> bool { self.gps_has_fix }
@@ -515,12 +593,76 @@ impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
     fn gps_alt_str(&self) -> &str { &self.gps_alt_str }
     fn gps_speed_str(&self) -> &str { &self.gps_speed_str }
     fn gps_heading_str(&self) -> &str { &self.gps_heading_str }
+    fn gps_sky_summary(&self) -> &str { &self.gps_sky_summary }
     fn on_play_chime(&mut self) {
         crate::audio::play(metis_mesh_core::audio::Cue::ChannelMessage);
     }
     fn on_send_advert(&mut self) {
         self.requested_advert = true;
     }
+}
+
+/// Pushes live GNSS satellites into `market-host-satellites` and returns a summary label.
+#[inline(never)]
+pub fn sync_skyplot_to_ui(
+    ui: &metis_mesh_ui::MetisMeshWindow,
+    sky: Option<&metis_mesh_core::gps::GpsSkyplot>,
+) -> String {
+    use slint::{ModelRc, SharedString, VecModel};
+    let Some(sky) = sky else {
+        ui.set_market_host_satellites(ModelRc::new(VecModel::<metis_mesh_ui::SatDot>::default()));
+        return String::from("0 used • 0 view");
+    };
+    let mut dots = Vec::with_capacity(sky.sats.len());
+    let mut used_count = 0usize;
+    for sat in &sky.sats {
+        if sat.used_in_fix {
+            used_count += 1;
+        }
+        let (x_px, y_px) =
+            metis_mesh_core::gps::skyplot_xy(sat.elev_deg, sat.azim_deg, 48.0, 42.0);
+        dots.push(metis_mesh_ui::SatDot {
+            x_px,
+            y_px,
+            prn: SharedString::from(format!("{}", sat.prn).as_str()),
+            used: sat.used_in_fix,
+            snr: i32::from(sat.snr_db),
+        });
+    }
+    let total = sky.sats.len();
+    ui.set_market_host_satellites(ModelRc::new(VecModel::from(dots)));
+    format!("{used_count} used • {total} view")
+}
+
+/// Builds a 264×48 SVG path (`-60..-120 dBm`) and `(peak, floor, busy_pct)` from 24 RSSI bins.
+#[inline(never)]
+pub fn build_spectrum_svg(samples: &[i16; 24]) -> (String, i32, i32, i32) {
+    use core::fmt::Write;
+    let mut peak = -120i32;
+    let mut floor = -60i32;
+    let mut busy = 0i32;
+    let mut path = String::with_capacity(256);
+    for (i, &s) in samples.iter().enumerate() {
+        let dbm = i32::from(s).clamp(-120, -60);
+        if dbm > peak {
+            peak = dbm;
+        }
+        if dbm < floor {
+            floor = dbm;
+        }
+        if dbm > -105 {
+            busy += 1;
+        }
+        let x = (i as i32) * 264 / 23;
+        let y = 2 + ((-60 - dbm) * 44) / 60;
+        if i == 0 {
+            let _ = write!(&mut path, "M {} {}", x, y);
+        } else {
+            let _ = write!(&mut path, " L {} {}", x, y);
+        }
+    }
+    let busy_pct = (busy * 100) / 24;
+    (path, peak, floor, busy_pct)
 }
 
 /// Handles a queued Metis Market / `.mapp` runtime action. Kept `#[inline(never)]` so its
@@ -540,9 +682,18 @@ pub fn handle_action(
     let mut needs_rescan = false;
     match action {
         MarketAction::Refresh => {
-            ui.set_market_status_banner(SharedString::new());
-            ui.set_market_status_is_error(false);
             needs_rescan = true;
+            if ui.get_wifi_on() && ui.get_wifi_status().as_str().starts_with("Connected:") {
+                ui.set_market_syncing(true);
+                ui.set_market_status_banner(SharedString::from("Syncing catalog from GitHub…"));
+                ui.set_market_status_is_error(false);
+                crate::wireless::send_cmd(crate::wireless::WirelessCmd::MarketSync);
+            } else {
+                ui.set_market_status_banner(SharedString::from(
+                    "Local storage refreshed (connect Wi-Fi to sync GitHub)",
+                ));
+                ui.set_market_status_is_error(false);
+            }
         }
         MarketAction::Launch(app_id) => {
             if let Some(app) = rt.installed.iter().find(|a| a.manifest.id == app_id).cloned() {
@@ -607,6 +758,25 @@ pub fn handle_action(
                 Err(msg) => {
                     ui.set_market_status_banner(SharedString::from(msg.as_str()));
                     ui.set_market_status_is_error(true);
+                }
+            }
+        }
+        MarketAction::InstallOnline(app_id) => {
+            if let Some(cat) = rt.catalog.as_ref() {
+                if let Some(entry) = cat.apps.iter().find(|e| e.id == app_id) {
+                    let base = cat.base_url.trim_end_matches('/');
+                    let rel = entry.file.trim_start_matches('/');
+                    let url = format!("{base}/{rel}");
+                    ui.set_market_syncing(true);
+                    ui.set_market_status_banner(SharedString::from(
+                        format!("Downloading {}…", entry.name).as_str(),
+                    ));
+                    ui.set_market_status_is_error(false);
+                    crate::wireless::send_cmd(crate::wireless::WirelessCmd::MarketDownload {
+                        id: entry.id.clone(),
+                        file: entry.file.clone(),
+                        url,
+                    });
                 }
             }
         }

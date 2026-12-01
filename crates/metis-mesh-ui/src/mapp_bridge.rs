@@ -67,5 +67,23 @@ pub fn widget_to_item(w: &HostWidget) -> HostWidgetItem {
             d: SharedString::new(),
             flag: *good,
         },
+        HostWidget::Skyplot { fix_label, summary, lat, lon, has_fix } => HostWidgetItem {
+            kind: SharedString::from("skyplot"),
+            action_id: 0,
+            a: SharedString::from(fix_label.as_str()),
+            b: SharedString::from(summary.as_str()),
+            c: SharedString::from(lat.as_str()),
+            d: SharedString::from(lon.as_str()),
+            flag: *has_fix,
+        },
+        HostWidget::LineGraph { title, svg_path, max_label, min_label } => HostWidgetItem {
+            kind: SharedString::from("graph"),
+            action_id: 0,
+            a: SharedString::from(title.as_str()),
+            b: SharedString::from(svg_path.as_str()),
+            c: SharedString::from(max_label.as_str()),
+            d: SharedString::from(min_label.as_str()),
+            flag: false,
+        },
     }
 }

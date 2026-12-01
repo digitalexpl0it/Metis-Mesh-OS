@@ -56,6 +56,10 @@ typenum = "1"
 # 2.4 GHz Wi-Fi + Bluetooth LE radio driver (shared radio with coexistence).
 # Kept stopped at boot unless wifi_on or bt_on is enabled in Settings.
 esp-radio = { version = "=1.0.0-beta.1", features = ["esp32s3", "wifi", "ble", "coex", "unstable", "esp-alloc"] }
+# On-demand TCP/IP (DHCPv4 + DNS + TCP) and TLS 1.3 client for Metis Market HTTPS sync.
+embassy-net = { version = "0.9", default-features = false, features = ["proto-ipv4", "medium-ethernet", "dhcpv4", "dns", "tcp"] }
+embedded-tls = { version = "0.19", default-features = false, features = ["alloc"] }
+rand_core = { version = "0.6", default-features = false }
 # BLE host (GATT server, SMP pairing, scanning). Matches bt-hci 0.9 used by esp-radio.
 # The vendored copy in third_party/trouble-host adds `set_fixed_passkey` so the Settings BLE PIN
 # is the pairing passkey (upstream 0.7 always generates a random one).

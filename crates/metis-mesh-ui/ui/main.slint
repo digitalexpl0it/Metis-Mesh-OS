@@ -1,7 +1,7 @@
 // import "../assets/fonts/NotoEmoji-Subset.ttf";
 import { Theme } from "theme.slint";
 import { I18n } from "i18n.slint";
-import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, EmojiPickerEntry, ComposerRun, PktGraphPoint, WifiNetworkItem, BleDeviceItem, MarketAppItem, HostWidgetItem } from "types.slint";
+import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, EmojiPickerEntry, ComposerRun, PktGraphPoint, WifiNetworkItem, BleDeviceItem, MarketAppItem, HostWidgetItem, SatDot } from "types.slint";
 import { LockScreen } from "lock_screen.slint";
 import { TopActionBar, QuickSettingsShade } from "top_bar.slint";
 import { HomeKpiView } from "home_kpi.slint";
@@ -334,11 +334,14 @@ export component MetisMeshWindow inherits Window {
     // Metis Market & .mapp Host state & callbacks
     in property <[MarketAppItem]> market-installed-apps;
     in property <[MarketAppItem]> market-sideload-apps;
+    in property <[MarketAppItem]> market-online-apps;
+    in-out property <bool> market-syncing: false;
     in-out property <string> market-active-app-id: "";
     in property <string> market-active-app-name: "";
     in property <string> market-active-app-version: "";
     in property <string> market-active-app-storage: "";
     in property <[HostWidgetItem]> market-host-widgets;
+    in property <[SatDot]> market-host-satellites;
     in property <string> market-status-banner: "";
     in property <bool> market-status-is-error: false;
     callback market-refresh();
@@ -348,6 +351,7 @@ export component MetisMeshWindow inherits Window {
     in-out property <bool> market-return-home: false;
     callback market-app-action(int);
     callback market-install-sideload(string);
+    callback market-install-online(string);
     callback market-remove-app(string);
     callback market-move-app(string);
 
@@ -825,11 +829,14 @@ export component MetisMeshWindow inherits Window {
                 y: Theme.top-bar-h;
                 installed-apps: root.market-installed-apps;
                 sideload-apps: root.market-sideload-apps;
+                online-apps: root.market-online-apps;
+                syncing: root.market-syncing;
                 active-app-id: root.market-active-app-id;
                 active-app-name: root.market-active-app-name;
                 active-app-version: root.market-active-app-version;
                 active-app-storage: root.market-active-app-storage;
                 host-widgets: root.market-host-widgets;
+                host-satellites: root.market-host-satellites;
                 status-banner: root.market-status-banner;
                 status-is-error: root.market-status-is-error;
                 sd-mounted: root.sd-card-mounted;
@@ -850,6 +857,7 @@ export component MetisMeshWindow inherits Window {
                 }
                 app-action(act) => { root.market-app-action(act); }
                 install-sideload(id) => { root.market-install-sideload(id); }
+                install-online(id) => { root.market-install-online(id); }
                 remove-app(id) => { root.market-remove-app(id); }
                 move-app(id) => { root.market-move-app(id); }
             }

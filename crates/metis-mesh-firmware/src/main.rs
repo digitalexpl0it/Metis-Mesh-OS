@@ -16,6 +16,7 @@ mod history;
 mod installer;
 mod keyboard;
 mod apps;
+mod net_market;
 mod packs;
 mod radio;
 mod sd;
@@ -724,6 +725,12 @@ async fn main(spawner: Spawner) {
         let p = pending_market_action.clone();
         ui.on_market_install_sideload(move |file| {
             *p.borrow_mut() = Some(apps::MarketAction::InstallSideload(alloc::string::String::from(file.as_str())));
+        });
+    }
+    {
+        let p = pending_market_action.clone();
+        ui.on_market_install_online(move |id| {
+            *p.borrow_mut() = Some(apps::MarketAction::InstallOnline(alloc::string::String::from(id.as_str())));
         });
     }
     {
@@ -1675,6 +1682,9 @@ async fn main(spawner: Spawner) {
         });
     }
     let mut latest_gps_fix: Option<GpsFix> = None;
+    let mut latest_skyplot: Option<metis_mesh_core::gps::GpsSkyplot> = None;
+    let mut rf_history: [i16; 24] = [-116; 24];
+    let mut last_mapp_tick = Instant::now();
 
     // Firmware install: the Settings button only raises a flag. The job itself runs in the
     // main loop, where the SD card and flash are owned.
@@ -2262,6 +2272,21 @@ async fn main(spawner: Spawner) {
         }
 
         // Metis Market & .mapp runtime host actions (out-of-line in `apps::handle_action`).
+        // 1 Hz live auto-refresh while a `.mapp` app is open (live GPS skyplot/coords, RF spectrum, etc.).
+        if market_rt.running.is_some()
+            && ui.get_active_app().as_str() == "market"
+            && last_mapp_tick.elapsed() >= Duration::from_secs(1)
+        {
+            last_mapp_tick = Instant::now();
+            rf_history.copy_within(1..24, 0);
+            // Gently decay tail toward noise floor (-116 dBm) when no packet arrived this second.
+            let prev = rf_history[22];
+            rf_history[23] = if prev > -116 { (prev - 4).max(-116) } else { -116 };
+            if pending_market_action.borrow().is_none() {
+                *pending_market_action.borrow_mut() = Some(apps::MarketAction::AppEvent(0));
+            }
+        }
+
         if let Some(action) = pending_market_action.borrow_mut().take() {
             let pk_full = ui.get_public_key();
             let pk_short = if pk_full.len() >= 8 {
@@ -2298,14 +2323,19 @@ async fn main(spawner: Spawner) {
                         alloc::string::String::from("--"),
                     )
                 };
+            let gps_sky_summary = apps::sync_skyplot_to_ui(&ui, latest_skyplot.as_ref());
+            let (lora_spectrum_path, lora_peak_dbm, lora_noise_floor_dbm, lora_busy_pct) =
+                apps::build_spectrum_svg(&rf_history);
             let mut host = apps::HostTelemetry {
                 node_name: alloc::string::String::from(ui.get_node_name().as_str()),
                 pubkey_short: pk_short,
                 lora_freq: alloc::string::String::from(ui.get_lora_preset().as_str()),
-                lora_rssi: 0,
-                lora_snr_x10: 0,
-                lora_noise_floor_dbm: -116,
-                lora_busy_pct: 0,
+                lora_rssi: i32::from(smoothed_rssi_dbm.unwrap_or(-116)),
+                lora_snr_x10: i32::from(smoothed_snr_x10.unwrap_or(0)),
+                lora_noise_floor_dbm,
+                lora_peak_dbm,
+                lora_busy_pct,
+                lora_spectrum_path,
                 battery_pct: ui.get_battery_pct(),
                 battery_mv: ui.get_battery_resting_mv(),
                 uptime_secs: Instant::now().as_secs() as i32,
@@ -2322,6 +2352,7 @@ async fn main(spawner: Spawner) {
                 gps_alt_str,
                 gps_speed_str,
                 gps_heading_str,
+                gps_sky_summary,
                 requested_advert: false,
             };
             let (rescanned, want_advert) =
@@ -2426,6 +2457,48 @@ async fn main(spawner: Spawner) {
                     ui.set_wifi_scanning(false);
                     show_toast(&ui, "error", "Wi-Fi", &msg);
                 }
+                wireless::WirelessEvent::MarketCatalog(cat) => {
+                    let total = cat.apps.len();
+                    market_rt.catalog = Some(cat);
+                    market_rt.sync_models(&ui, sd.as_ref().is_some_and(|s| s.is_mounted()));
+                    ui.set_market_syncing(false);
+                    let avail = slint::Model::row_count(&ui.get_market_online_apps());
+                    let msg = if avail > 0 {
+                        format!("GitHub synced: {avail} app(s) available")
+                    } else {
+                        format!("GitHub synced: all {total} app(s) up to date")
+                    };
+                    ui.set_market_status_banner(SharedString::from(msg.as_str()));
+                    ui.set_market_status_is_error(false);
+                }
+                wireless::WirelessEvent::MarketDownloaded { file, bytes } => {
+                    ui.set_market_syncing(false);
+                    match apps::install_downloaded_bundle(
+                        &file,
+                        &bytes,
+                        ui.get_save_to_sd(),
+                        &mut flash_fs,
+                        sd.as_mut(),
+                    ) {
+                        Ok(msg) => {
+                            market_rt.rescan_and_sync(&ui, &launcher_apps, &mut flash_fs, sd.as_mut());
+                            ui.set_market_status_banner(SharedString::from(msg.as_str()));
+                            ui.set_market_status_is_error(false);
+                            show_toast(&ui, "success", "Metis Market", &msg);
+                        }
+                        Err(err) => {
+                            ui.set_market_status_banner(SharedString::from(err.as_str()));
+                            ui.set_market_status_is_error(true);
+                            show_toast(&ui, "error", "Metis Market", &err);
+                        }
+                    }
+                }
+                wireless::WirelessEvent::MarketNetError(msg) => {
+                    ui.set_market_syncing(false);
+                    ui.set_market_status_banner(SharedString::from(msg.as_str()));
+                    ui.set_market_status_is_error(true);
+                    show_toast(&ui, "error", "Metis Market", &msg);
+                }
                 wireless::WirelessEvent::BtState { status, connected } => {
                     ui.set_bt_status(SharedString::from(status.as_str()));
                     ui.set_bt_connected(connected);
@@ -2512,8 +2585,10 @@ async fn main(spawner: Spawner) {
                 apply_clock_to_ui(&ui, unix);
             }
         }
-        // Drain skyplot channel so UART1 task never stalls.
-        let _ = gps::GPS_SKYPLOT.try_take();
+        // Capture latest decoded GNSS constellation skyplot for `GPS.MAP`.
+        if let Some(sky) = gps::GPS_SKYPLOT.try_take() {
+            latest_skyplot = Some(sky);
+        }
         if let Some(fix) = latest_gps_fix {
             if fix.has_fix && (!ui.get_lora_preset_locked() || gps_detect_requested.get()) {
                 gps_detect_requested.set(false);
@@ -2979,6 +3054,7 @@ async fn main(spawner: Spawner) {
                     };
                     smoothed_rssi_dbm = Some(disp_rssi);
                     smoothed_snr_x10 = Some(disp_snr);
+                    rf_history[23] = meta.rssi_dbm.clamp(-120, -60);
 
                     ui.set_rssi_dbm(i32::from(disp_rssi));
                     let snr_whole = disp_snr / 10;

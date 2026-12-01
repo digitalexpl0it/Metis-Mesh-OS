@@ -16,10 +16,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use embassy_futures::select::{select, Either};
+use embassy_net::{Config as NetConfig, Stack as NetStack, StackResources};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use esp_hal::peripherals::{BT, WIFI};
+use esp_hal::rng::Rng;
 use esp_println::println;
 use esp_radio::ble::controller::BleConnector;
 use esp_radio::wifi::scan::ScanConfig as WifiScanConfig;
@@ -50,6 +52,14 @@ pub enum WirelessCmd {
     WifiConnect { ssid: String, passphrase: String },
     /// Leaves the current network but keeps the radio on.
     WifiDisconnect,
+    /// Fetches `market/catalog.json` over HTTPS from GitHub.
+    MarketSync,
+    /// Downloads a `.MAP` bundle over HTTPS from GitHub.
+    MarketDownload {
+        id: String,
+        file: String,
+        url: String,
+    },
     /// Turns Bluetooth LE on or off. `companion_ble` controls advertising for the MeshCore app.
     SetBtEnabled {
         enabled: bool,
@@ -94,6 +104,15 @@ pub enum WirelessEvent {
     },
     WifiScanResults(Vec<WifiAp>),
     WifiError(String),
+    /// Parsed `market/catalog.json` fetched over Wi-Fi HTTPS.
+    MarketCatalog(metis_mesh_core::mapp::Catalog),
+    /// Raw `.MAP` bundle downloaded over Wi-Fi HTTPS (verified by `apps.rs`).
+    MarketDownloaded {
+        file: String,
+        bytes: Vec<u8>,
+    },
+    /// Network/HTTP/TLS error during a Metis Market sync or download.
+    MarketNetError(String),
     /// Bluetooth LE status line for the UI. `connected` is true while a phone holds the link.
     BtState {
         status: String,
@@ -117,9 +136,12 @@ static SCAN_REPORTS: Channel<CriticalSectionRawMutex, ScanReport, 16> = Channel:
 /// Non-blocking enqueue from the main loop. Commands are routed to the owning radio task.
 pub fn send_cmd(cmd: WirelessCmd) {
     let result = match cmd {
-        WirelessCmd::SetWifiEnabled { .. } | WirelessCmd::WifiScan | WirelessCmd::WifiConnect { .. } | WirelessCmd::WifiDisconnect => {
-            WIFI_CMDS.try_send(cmd).map_err(|_| "Wi-Fi")
-        }
+        WirelessCmd::SetWifiEnabled { .. }
+        | WirelessCmd::WifiScan
+        | WirelessCmd::WifiConnect { .. }
+        | WirelessCmd::WifiDisconnect
+        | WirelessCmd::MarketSync
+        | WirelessCmd::MarketDownload { .. } => WIFI_CMDS.try_send(cmd).map_err(|_| "Wi-Fi"),
         _ => BLE_CMDS.try_send(cmd).map_err(|_| "BLE"),
     };
     if result.is_err() {
@@ -137,32 +159,125 @@ fn emit(ev: WirelessEvent) {
 // Wi-Fi
 // ---------------------------------------------------------------------------------------------
 
-/// A live Wi-Fi station: controller plus the station interface that must outlive it.
-struct WifiSession {
-    ctrl: WifiController<'static>,
-    _iface: Interface,
-}
-
-/// Owns the 2.4 GHz Wi-Fi station. The controller is created on demand and dropped when Wi-Fi
-/// is turned off, which releases the radio.
+/// Owns the 2.4 GHz Wi-Fi station and its on-demand `embassy-net` (DHCPv4 + DNS + TCP) stack.
+/// Both the radio controller and the PSRAM-backed `StackResources` are created only while Wi-Fi
+/// is enabled and dropped as soon as Wi-Fi is turned off.
 #[embassy_executor::task]
 pub async fn wifi_task(wifi: WIFI<'static>) {
-    let mut session: Option<WifiSession> = None;
-
     loop {
         let cmd = WIFI_CMDS.receive().await;
         match cmd {
             WirelessCmd::SetWifiEnabled {
                 enabled: false, ..
             } => {
-                if session.take().is_some() {
-                    println!("Metis Mesh OS: Wi-Fi radio stopped");
-                }
                 emit(WirelessEvent::WifiState {
                     connected: false,
                     ssid: String::new(),
                     status: String::new(),
                 });
+            }
+            WirelessCmd::WifiDisconnect => {
+                emit(WirelessEvent::WifiState {
+                    connected: false,
+                    ssid: String::new(),
+                    status: String::from("Disconnected"),
+                });
+            }
+            WirelessCmd::MarketSync | WirelessCmd::MarketDownload { .. } => {
+                emit(WirelessEvent::MarketNetError(String::from(
+                    "Connect Wi-Fi first",
+                )));
+            }
+            first_cmd => {
+                run_wifi_session(&wifi, first_cmd).await;
+            }
+        }
+    }
+}
+
+async fn run_wifi_session(wifi: &WIFI<'static>, first_cmd: WirelessCmd) {
+    // SAFETY: only `run_wifi_session` holds the WIFI peripheral, and it is dropped
+    // completely before this function returns.
+    let periph = unsafe { wifi.clone_unchecked() };
+    let mut ctrl = match WifiController::new(periph, ControllerConfig::default()) {
+        Ok(c) => c,
+        Err(_) => {
+            println!("Metis Mesh OS: Wi-Fi start failed (controller init)");
+            emit(WirelessEvent::WifiError(String::from(
+                "Wi-Fi start failed (controller init)",
+            )));
+            if matches!(first_cmd, WirelessCmd::WifiScan) {
+                emit(WirelessEvent::WifiScanResults(Vec::new()));
+            }
+            return;
+        }
+    };
+    let Some(iface) = Interface::try_station() else {
+        println!("Metis Mesh OS: Wi-Fi start failed (station interface busy)");
+        emit(WirelessEvent::WifiError(String::from(
+            "Wi-Fi start failed (station busy)",
+        )));
+        if matches!(first_cmd, WirelessCmd::WifiScan) {
+            emit(WirelessEvent::WifiScanResults(Vec::new()));
+        }
+        return;
+    };
+    if ctrl
+        .set_config(&WifiConfig::Station(StationConfig::default()))
+        .is_err()
+    {
+        println!("Metis Mesh OS: Wi-Fi start failed (radio start)");
+        emit(WirelessEvent::WifiError(String::from(
+            "Wi-Fi start failed (radio start)",
+        )));
+        if matches!(first_cmd, WirelessCmd::WifiScan) {
+            emit(WirelessEvent::WifiScanResults(Vec::new()));
+        }
+        return;
+    }
+
+    let rng = Rng::new();
+    let seed = ((rng.random() as u64) << 32) | (rng.random() as u64);
+    let mut resources = Box::new(StackResources::<4>::new());
+    let (stack, mut runner) = embassy_net::new(
+        iface,
+        NetConfig::dhcpv4(Default::default()),
+        &mut *resources,
+        seed,
+    );
+    println!("Metis Mesh OS: Wi-Fi radio + net stack started");
+
+    let _ = select(
+        runner.run(),
+        session_cmd_loop(&mut ctrl, stack, first_cmd),
+    )
+    .await;
+
+    println!("Metis Mesh OS: Wi-Fi radio stopped");
+}
+
+async fn session_cmd_loop(
+    ctrl: &mut WifiController<'static>,
+    stack: NetStack<'_>,
+    first_cmd: WirelessCmd,
+) {
+    let mut pending = Some(first_cmd);
+    loop {
+        let cmd = match pending.take() {
+            Some(c) => c,
+            None => WIFI_CMDS.receive().await,
+        };
+        match cmd {
+            WirelessCmd::SetWifiEnabled {
+                enabled: false, ..
+            } => {
+                let _ = ctrl.disconnect_async().await;
+                emit(WirelessEvent::WifiState {
+                    connected: false,
+                    ssid: String::new(),
+                    status: String::new(),
+                });
+                return;
             }
 
             WirelessCmd::SetWifiEnabled {
@@ -170,10 +285,6 @@ pub async fn wifi_task(wifi: WIFI<'static>) {
                 saved_ssid,
                 saved_passphrase,
             } => {
-                if !ensure_session(&wifi, &mut session) {
-                    continue;
-                }
-                let Some(s) = session.as_mut() else { continue };
                 if saved_ssid.is_empty() {
                     emit(WirelessEvent::WifiState {
                         connected: false,
@@ -181,18 +292,13 @@ pub async fn wifi_task(wifi: WIFI<'static>) {
                         status: String::from("Radio on, tap Scan"),
                     });
                 } else {
-                    connect_wifi(s, &saved_ssid, &saved_passphrase).await;
+                    connect_wifi(ctrl, stack, &saved_ssid, &saved_passphrase).await;
                 }
             }
 
             WirelessCmd::WifiScan => {
-                if !ensure_session(&wifi, &mut session) {
-                    emit(WirelessEvent::WifiScanResults(Vec::new()));
-                    continue;
-                }
-                let Some(s) = session.as_mut() else { continue };
                 println!("Metis Mesh OS: scanning 2.4 GHz Wi-Fi networks...");
-                match s.ctrl.scan_async(&WifiScanConfig::default().with_max(12)).await {
+                match ctrl.scan_async(&WifiScanConfig::default().with_max(12)).await {
                     Ok(aps) => {
                         let mut out: Vec<WifiAp> = Vec::new();
                         for ap in aps.iter() {
@@ -231,23 +337,89 @@ pub async fn wifi_task(wifi: WIFI<'static>) {
             }
 
             WirelessCmd::WifiConnect { ssid, passphrase } => {
-                if !ensure_session(&wifi, &mut session) {
-                    continue;
-                }
-                let Some(s) = session.as_mut() else { continue };
-                connect_wifi(s, &ssid, &passphrase).await;
+                connect_wifi(ctrl, stack, &ssid, &passphrase).await;
             }
 
             WirelessCmd::WifiDisconnect => {
-                if let Some(s) = session.as_mut() {
-                    let _ = s.ctrl.disconnect_async().await;
-                    println!("Metis Mesh OS: Wi-Fi disconnected");
-                }
+                let _ = ctrl.disconnect_async().await;
+                println!("Metis Mesh OS: Wi-Fi disconnected");
                 emit(WirelessEvent::WifiState {
                     connected: false,
                     ssid: String::new(),
                     status: String::from("Disconnected"),
                 });
+            }
+
+            WirelessCmd::MarketSync => {
+                if !stack.is_config_up() {
+                    emit(WirelessEvent::MarketNetError(String::from(
+                        "No Wi-Fi IP yet (wait for DHCP)",
+                    )));
+                    continue;
+                }
+                match crate::net_market::fetch_https(
+                    stack,
+                    metis_mesh_core::mapp::DEFAULT_MARKET_CATALOG_URL,
+                    crate::net_market::MAX_MARKET_DOWNLOAD_BYTES,
+                )
+                .await
+                {
+                    Ok(bytes) => match core::str::from_utf8(&bytes) {
+                        Ok(text) => match metis_mesh_core::mapp::parse_catalog_json(text) {
+                            Ok(cat) => {
+                                println!(
+                                    "Metis Mesh OS: Market catalog synced ({} apps)",
+                                    cat.apps.len()
+                                );
+                                emit(WirelessEvent::MarketCatalog(cat));
+                            }
+                            Err(e) => {
+                                println!("Metis Mesh OS: Market catalog parse error ({:?})", e);
+                                emit(WirelessEvent::MarketNetError(String::from(
+                                    "Catalog JSON invalid",
+                                )));
+                            }
+                        },
+                        Err(_) => {
+                            emit(WirelessEvent::MarketNetError(String::from(
+                                "Catalog not UTF-8",
+                            )));
+                        }
+                    },
+                    Err(err) => {
+                        println!("Metis Mesh OS: Market sync failed: {}", err);
+                        emit(WirelessEvent::MarketNetError(format!("Sync: {err}")));
+                    }
+                }
+            }
+
+            WirelessCmd::MarketDownload { id: _, file, url } => {
+                if !stack.is_config_up() {
+                    emit(WirelessEvent::MarketNetError(String::from(
+                        "No Wi-Fi IP yet",
+                    )));
+                    continue;
+                }
+                match crate::net_market::fetch_https(
+                    stack,
+                    &url,
+                    crate::net_market::MAX_MARKET_DOWNLOAD_BYTES,
+                )
+                .await
+                {
+                    Ok(bytes) => {
+                        println!(
+                            "Metis Mesh OS: downloaded '{}' ({} B)",
+                            file,
+                            bytes.len()
+                        );
+                        emit(WirelessEvent::MarketDownloaded { file, bytes });
+                    }
+                    Err(err) => {
+                        println!("Metis Mesh OS: download '{}' failed: {}", file, err);
+                        emit(WirelessEvent::MarketNetError(format!("Download: {err}")));
+                    }
+                }
             }
 
             // Bluetooth commands never reach this queue (see `send_cmd`).
@@ -256,39 +428,12 @@ pub async fn wifi_task(wifi: WIFI<'static>) {
     }
 }
 
-/// Makes sure a started station exists. Returns `false` (after reporting the error) on failure.
-fn ensure_session(wifi: &WIFI<'static>, session: &mut Option<WifiSession>) -> bool {
-    if session.is_some() {
-        return true;
-    }
-    // SAFETY: `session` is `None`, so no other controller holds the WIFI peripheral. The
-    // previous controller (if any) was dropped before this point.
-    let periph = unsafe { wifi.clone_unchecked() };
-    match open_session(periph) {
-        Ok(s) => {
-            println!("Metis Mesh OS: Wi-Fi radio started");
-            *session = Some(s);
-            true
-        }
-        Err(msg) => {
-            println!("Metis Mesh OS: Wi-Fi start failed ({msg})");
-            emit(WirelessEvent::WifiError(format!("Wi-Fi start failed ({msg})")));
-            false
-        }
-    }
-}
-
-fn open_session(periph: WIFI<'static>) -> Result<WifiSession, &'static str> {
-    let mut ctrl = WifiController::new(periph, ControllerConfig::default())
-        .map_err(|_| "controller init")?;
-    let iface = Interface::try_station().ok_or("station interface busy")?;
-    // Station mode with no network yet: this starts the radio.
-    ctrl.set_config(&WifiConfig::Station(StationConfig::default()))
-        .map_err(|_| "radio start")?;
-    Ok(WifiSession { ctrl, _iface: iface })
-}
-
-async fn connect_wifi(s: &mut WifiSession, ssid: &str, passphrase: &str) {
+async fn connect_wifi(
+    ctrl: &mut WifiController<'static>,
+    stack: NetStack<'_>,
+    ssid: &str,
+    passphrase: &str,
+) {
     emit(WirelessEvent::WifiState {
         connected: false,
         ssid: String::from(ssid),
@@ -329,8 +474,8 @@ async fn connect_wifi(s: &mut WifiSession, ssid: &str, passphrase: &str) {
 
     const MAX_ATTEMPTS: u8 = 2;
     for attempt in 1..=MAX_ATTEMPTS {
-        let _ = s.ctrl.disconnect_async().await;
-        if s.ctrl.set_config(&WifiConfig::Station(sta.clone())).is_err() {
+        let _ = ctrl.disconnect_async().await;
+        if ctrl.set_config(&WifiConfig::Station(sta.clone())).is_err() {
             println!("Metis Mesh OS: Wi-Fi config rejected");
             emit(WirelessEvent::WifiError(String::from("Invalid Wi-Fi config")));
             return;
@@ -343,16 +488,40 @@ async fn connect_wifi(s: &mut WifiSession, ssid: &str, passphrase: &str) {
             MAX_ATTEMPTS
         );
 
-        match with_timeout(Duration::from_secs(15), s.ctrl.connect_async()).await {
+        match with_timeout(Duration::from_secs(15), ctrl.connect_async()).await {
             Ok(Ok(info)) => {
                 println!(
-                    "Metis Mesh OS: Wi-Fi connected to '{}' (ch={}, auth={:?})",
+                    "Metis Mesh OS: Wi-Fi associated '{}' (ch={}, auth={:?}), waiting for DHCP...",
                     ssid, info.channel, info.authmode
                 );
                 emit(WirelessEvent::WifiState {
                     connected: true,
                     ssid: String::from(ssid),
-                    status: format!("Connected: {ssid}"),
+                    status: format!("Connected: {ssid} (DHCP…)"),
+                });
+                let status = match with_timeout(Duration::from_secs(10), stack.wait_config_up()).await
+                {
+                    Ok(()) => {
+                        if let Some(cfg) = stack.config_v4() {
+                            let ip = cfg.address.address();
+                            println!(
+                                "Metis Mesh OS: DHCP IPv4={} dns={:?}",
+                                ip, cfg.dns_servers
+                            );
+                            format!("Connected: {ssid} ({ip})")
+                        } else {
+                            format!("Connected: {ssid}")
+                        }
+                    }
+                    Err(_) => {
+                        println!("Metis Mesh OS: DHCP timed out on '{}'", ssid);
+                        format!("Connected: {ssid} (no IP)")
+                    }
+                };
+                emit(WirelessEvent::WifiState {
+                    connected: true,
+                    ssid: String::from(ssid),
+                    status,
                 });
                 return;
             }
@@ -420,7 +589,7 @@ async fn connect_wifi(s: &mut WifiSession, ssid: &str, passphrase: &str) {
                     "Metis Mesh OS: Wi-Fi connect timed out (attempt {}/{})",
                     attempt, MAX_ATTEMPTS
                 );
-                let _ = s.ctrl.disconnect_async().await;
+                let _ = ctrl.disconnect_async().await;
                 if attempt < MAX_ATTEMPTS {
                     Timer::after_millis(450).await;
                     continue;
