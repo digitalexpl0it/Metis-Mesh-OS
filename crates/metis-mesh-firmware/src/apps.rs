@@ -773,7 +773,6 @@ pub fn handle_action(
                     ));
                     ui.set_market_status_is_error(false);
                     crate::wireless::send_cmd(crate::wireless::WirelessCmd::MarketDownload {
-                        id: entry.id.clone(),
                         file: entry.file.clone(),
                         url,
                     });

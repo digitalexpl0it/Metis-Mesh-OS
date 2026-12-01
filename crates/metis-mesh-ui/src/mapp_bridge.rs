@@ -2,8 +2,9 @@
 
 use alloc::vec::Vec;
 use metis_mesh_core::mapp_vm::HostWidget;
-use slint::{ModelRc, SharedString, VecModel};
+use slint::{Image, ModelRc, SharedString, VecModel};
 
+use crate::graph_img::{render_polyline_image, ACCENT_CYAN};
 use crate::HostWidgetItem;
 
 pub fn widgets_to_model(widgets: &[HostWidget]) -> ModelRc<HostWidgetItem> {
@@ -21,6 +22,7 @@ pub fn widget_to_item(w: &HostWidget) -> HostWidgetItem {
             c: SharedString::new(),
             d: SharedString::new(),
             flag: false,
+            img: Image::default(),
         },
         HostWidget::KpiRow { label1, val1, label2, val2 } => HostWidgetItem {
             kind: SharedString::from("kpi"),
@@ -30,6 +32,7 @@ pub fn widget_to_item(w: &HostWidget) -> HostWidgetItem {
             c: SharedString::from(label2.as_str()),
             d: SharedString::from(val2.as_str()),
             flag: false,
+            img: Image::default(),
         },
         HostWidget::InfoCard { title, body } => HostWidgetItem {
             kind: SharedString::from("card"),
@@ -39,6 +42,7 @@ pub fn widget_to_item(w: &HostWidget) -> HostWidgetItem {
             c: SharedString::new(),
             d: SharedString::new(),
             flag: false,
+            img: Image::default(),
         },
         HostWidget::ActionButton { action_id, label, subtitle, accent } => HostWidgetItem {
             kind: SharedString::from("button"),
@@ -48,6 +52,7 @@ pub fn widget_to_item(w: &HostWidget) -> HostWidgetItem {
             c: SharedString::new(),
             d: SharedString::new(),
             flag: *accent,
+            img: Image::default(),
         },
         HostWidget::ToggleRow { action_id, label, subtitle, checked } => HostWidgetItem {
             kind: SharedString::from("toggle"),
@@ -57,6 +62,7 @@ pub fn widget_to_item(w: &HostWidget) -> HostWidgetItem {
             c: SharedString::new(),
             d: SharedString::new(),
             flag: *checked,
+            img: Image::default(),
         },
         HostWidget::StatusBadge { label, value, good } => HostWidgetItem {
             kind: SharedString::from("badge"),
@@ -66,6 +72,7 @@ pub fn widget_to_item(w: &HostWidget) -> HostWidgetItem {
             c: SharedString::new(),
             d: SharedString::new(),
             flag: *good,
+            img: Image::default(),
         },
         HostWidget::Skyplot { fix_label, summary, lat, lon, has_fix } => HostWidgetItem {
             kind: SharedString::from("skyplot"),
@@ -75,6 +82,7 @@ pub fn widget_to_item(w: &HostWidget) -> HostWidgetItem {
             c: SharedString::from(lat.as_str()),
             d: SharedString::from(lon.as_str()),
             flag: *has_fix,
+            img: Image::default(),
         },
         HostWidget::LineGraph { title, svg_path, max_label, min_label } => HostWidgetItem {
             kind: SharedString::from("graph"),
@@ -84,6 +92,7 @@ pub fn widget_to_item(w: &HostWidget) -> HostWidgetItem {
             c: SharedString::from(max_label.as_str()),
             d: SharedString::from(min_label.as_str()),
             flag: false,
+            img: render_polyline_image(svg_path, 264, 48, ACCENT_CYAN, 36),
         },
     }
 }

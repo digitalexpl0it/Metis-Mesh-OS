@@ -56,7 +56,6 @@ pub enum WirelessCmd {
     MarketSync,
     /// Downloads a `.MAP` bundle over HTTPS from GitHub.
     MarketDownload {
-        id: String,
         file: String,
         url: String,
     },
@@ -393,7 +392,7 @@ async fn session_cmd_loop(
                 }
             }
 
-            WirelessCmd::MarketDownload { id: _, file, url } => {
+            WirelessCmd::MarketDownload { file, url } => {
                 if !stack.is_config_up() {
                     emit(WirelessEvent::MarketNetError(String::from(
                         "No Wi-Fi IP yet",

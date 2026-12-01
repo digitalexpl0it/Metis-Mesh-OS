@@ -790,8 +790,8 @@ export component SdFilesView inherits Rectangle {
         }
     }
 
-    // OVERLAY: FORMATTING INTERNAL STORAGE (DRAWN BEFORE THE BLOCKING FORMAT)
-    if root.flash-formatting : Rectangle {
+    // OVERLAY: FORMATTING IN PROGRESS (INTERNAL STORAGE OR MICROSD)
+    if root.flash-formatting || root.sd-formatting : Rectangle {
         x: 0px; y: 0px; width: 320px; height: Theme.full-viewport-h;
         background: #040812e8;
         TouchArea { }
@@ -808,7 +808,7 @@ export component SdFilesView inherits Rectangle {
                 alignment: center;
 
                 Text {
-                    text: "Formatting internal storage...";
+                    text: root.flash-formatting ? "Formatting internal storage..." : "Formatting microSD...";
                     color: Theme.text-primary;
                     font-size: 13px * Theme.font-scale;
                     font-weight: 700;
@@ -816,44 +816,7 @@ export component SdFilesView inherits Rectangle {
                 }
 
                 Text {
-                    text: "Erasing /flash.\nDo not power off.";
-                    color: Theme.text-secondary;
-                    font-size: 10.5px * Theme.font-scale;
-                    horizontal-alignment: center;
-                    wrap: word-wrap;
-                }
-            }
-        }
-    }
-
-    // OVERLAY: FORMATTING IN PROGRESS (DRAWN BEFORE BLOCKING SPI FORMAT)
-    // =========================================================================
-    if root.sd-formatting : Rectangle {
-        x: 0px; y: 0px; width: 320px; height: Theme.full-viewport-h;
-        background: #040812e8;
-        TouchArea { }
-
-        Rectangle {
-            x: 24px; y: 58px; width: 272px; height: 106px;
-            border-radius: 10px;
-            background: Theme.drawer-bg;
-            border-width: 1.5px; border-color: Theme.accent;
-
-            VerticalLayout {
-                padding: 12px;
-                spacing: 8px;
-                alignment: center;
-
-                Text {
-                    text: "Formatting microSD...";
-                    color: Theme.text-primary;
-                    font-size: 13px * Theme.font-scale;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                }
-
-                Text {
-                    text: "Creating MBR + FAT32 volume.\nDo not remove the card or power off.";
+                    text: root.flash-formatting ? "Erasing /flash.\nDo not power off." : "Creating MBR + FAT32 volume.\nDo not remove the card or power off.";
                     color: Theme.text-secondary;
                     font-size: 10.5px * Theme.font-scale;
                     horizontal-alignment: center;

@@ -3,6 +3,7 @@
 extern crate alloc;
 
 pub mod focus;
+pub mod graph_img;
 pub mod mapp_bridge;
 pub mod pack_bridge;
 pub mod passphrase;

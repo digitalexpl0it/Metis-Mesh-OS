@@ -837,95 +837,61 @@ export component ChatView inherits Rectangle {
                                     spacing: 4px;
                                     alignment: start;
 
-                                    if !msg.outgoing : Rectangle {
+                                    // Pill 1: hops (incoming) or ✓ Sent (outgoing)
+                                    Rectangle {
                                         height: 18px;
                                         border-radius: 9px;
                                         background: #0b1220cc;
                                         border-width: 1px;
-                                        border-color: Theme.card-border;
+                                        border-color: msg.outgoing ? Theme.accent : Theme.card-border;
                                         HorizontalLayout {
                                             padding-left: 7px;
                                             padding-right: 7px;
                                             alignment: center;
                                             spacing: 3px;
                                             Image {
+                                                visible: !msg.outgoing;
                                                 source: @image-url("../assets/icons/signal_bars.svg");
-                                                width: 8px;
+                                                width: msg.outgoing ? 0px : 8px;
                                                 height: 8px;
                                                 y: 5px;
                                                 colorize: Theme.accent;
                                             }
                                             Text {
-                                                text: msg.hops + (msg.hops == 1 ? " hop" : " hops");
-                                                color: Theme.text-primary;
+                                                text: msg.outgoing ? "✓ Sent" : (msg.hops + (msg.hops == 1 ? " hop" : " hops"));
+                                                color: msg.outgoing ? Theme.accent : Theme.text-primary;
                                                 font-size: 9.5px * Theme.font-scale;
-                                                font-weight: 600;
+                                                font-weight: msg.outgoing ? 700 : 600;
                                                 vertical-alignment: center;
                                             }
                                         }
                                     }
 
-                                    if !msg.outgoing : Rectangle {
+                                    // Pill 2: Received (incoming) or N heard (outgoing)
+                                    Rectangle {
                                         height: 18px;
                                         border-radius: 9px;
                                         background: #0b1220cc;
                                         border-width: 1px;
-                                        border-color: Theme.card-border;
-                                        HorizontalLayout {
-                                            padding-left: 7px;
-                                            padding-right: 7px;
-                                            Text {
-                                                text: "Received";
-                                                color: Theme.text-primary;
-                                                font-size: 9.5px * Theme.font-scale;
-                                                font-weight: 600;
-                                                vertical-alignment: center;
-                                            }
-                                        }
-                                    }
-
-                                    if msg.outgoing : Rectangle {
-                                        height: 18px;
-                                        border-radius: 9px;
-                                        background: #0b1220cc;
-                                        border-width: 1px;
-                                        border-color: Theme.accent;
-                                        HorizontalLayout {
-                                            padding-left: 7px;
-                                            padding-right: 7px;
-                                            Text {
-                                                text: "✓ Sent";
-                                                color: Theme.accent;
-                                                font-size: 9.5px * Theme.font-scale;
-                                                font-weight: 700;
-                                                vertical-alignment: center;
-                                            }
-                                        }
-                                    }
-
-                                    if msg.outgoing : Rectangle {
-                                        height: 18px;
-                                        border-radius: 9px;
-                                        background: #0b1220cc;
-                                        border-width: 1px;
-                                        border-color: Theme.good-green;
+                                        border-color: msg.outgoing ? Theme.good-green : Theme.card-border;
                                         HorizontalLayout {
                                             padding-left: 7px;
                                             padding-right: 7px;
                                             alignment: center;
                                             spacing: 3px;
                                             Image {
+                                                visible: msg.outgoing;
                                                 source: @image-url("../assets/icons/signal_bars.svg");
-                                                width: 8px;
+                                                width: msg.outgoing ? 8px : 0px;
                                                 height: 8px;
                                                 y: 5px;
                                                 colorize: Theme.good-green;
                                             }
                                             Text {
-                                                text: msg.heard-count + " heard";
-                                                color: Theme.good-green;
+                                                text: msg.outgoing ? (msg.heard-count + " heard") : "Received";
+                                                color: msg.outgoing ? Theme.good-green : Theme.text-primary;
                                                 font-size: 9.5px * Theme.font-scale;
-                                                font-weight: 700;
+                                                font-weight: msg.outgoing ? 700 : 600;
                                                 vertical-alignment: center;
                                             }
                                         }
@@ -1109,7 +1075,8 @@ export component ChatView inherits Rectangle {
                     }
                 }
 
-                if root.composer-text == "" : Text {
+                Text {
+                    visible: root.composer-text == "";
                     x: 6px;
                     text: "Message…";
                     color: Theme.text-muted;
@@ -1912,7 +1879,8 @@ export component ChatView inherits Rectangle {
                         height: 28px; border-radius: 6px;
                         background: Theme.bg-mid;
                         border-width: 1px; border-color: Theme.accent;
-                        if root.region-tag-input == "" : Text {
+                        Text {
+                            visible: root.region-tag-input == "";
                             x: 8px; y: 0px; width: parent.width - 16px; height: parent.height;
                             text: "#region (blank = default)";
                             color: Theme.text-muted; font-size: 11.5px * Theme.font-scale; vertical-alignment: center;
@@ -2005,8 +1973,8 @@ export component ChatView inherits Rectangle {
                                     color: root.conv-selected-region == reg ? Theme.accent : Theme.text-primary;
                                     font-size: 11.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center;
                                 }
-                                if root.conv-selected-region == reg : Text {
-                                    text: "✓"; color: Theme.accent; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center;
+                                Text {
+                                    text: root.conv-selected-region == reg ? "✓" : ""; color: Theme.accent; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center;
                                 }
                             }
                         }
@@ -2190,7 +2158,8 @@ export component ChatView inherits Rectangle {
                             }
                         }
                     }
-                    if root.join-channel-name == "" : Text {
+                    Text {
+                        visible: root.join-channel-name == "";
                         x: 8px; y: 0px; width: parent.width - 16px; height: parent.height;
                         text: root.join-channel-private ? "Name or Name:32hexkey" : "Hashtag (e.g. #socal)";
                         color: Theme.text-muted;

@@ -43,19 +43,14 @@ component TopBatteryGlyph inherits Rectangle {
     }
 
     // Lightning bolt overlay painted ON TOP of the battery body & fill when charging
-    if root.charging : Path {
+    Image {
+        visible: root.charging;
         x: 5px;
         y: 0px;
         width: 8px;
         height: 11px;
-        viewbox-x: 0;
-        viewbox-y: 0;
-        viewbox-width: 8;
-        viewbox-height: 11;
-        commands: "M 5 0 L 0 6 L 3.5 6 L 2.5 11 L 8 4.5 L 4.5 4.5 Z";
-        fill: #ffffff;
-        stroke: #090e18;
-        stroke-width: 0.7px;
+        source: @image-url("../assets/icons/bolt.svg");
+        image-fit: contain;
     }
 }
 

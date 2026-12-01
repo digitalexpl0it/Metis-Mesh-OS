@@ -20,7 +20,6 @@ slint = { version = "1.19", default-features = false, features = [
     "unsafe-single-threaded",
     "libm",
     "renderer-software",
-    "software-renderer-path",
 ] }
 
 # ESP32-S3 HAL, esp-rtos (Embassy time driver + scheduler) and allocator.

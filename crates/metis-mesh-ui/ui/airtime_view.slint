@@ -20,7 +20,7 @@ export component AirtimeView inherits Rectangle {
     in property <bool> has-errors: true;
 
     // Live 60s Airtime Line Graph (266x42 viewbox)
-    in property <string> airtime-path: "";
+    in property <image> airtime-graph-img;
     in property <bool> high-load: false;
 
     callback back-home();
@@ -112,19 +112,13 @@ export component AirtimeView inherits Rectangle {
             Text { x: 0px; y: 23px; width: 26px; height: 8px; text: "12%"; color: Theme.text-muted; font-size: 9.5px * Theme.font-scale; horizontal-alignment: right; vertical-alignment: center; }
             Text { x: 0px; y: 44px; width: 26px; height: 8px; text: "0%"; color: Theme.text-muted; font-size: 9.5px * Theme.font-scale; horizontal-alignment: right; vertical-alignment: center; }
 
-            Path {
+            Image {
                 x: 30px;
                 y: 6px;
                 width: 266px;
                 height: 42px;
-                viewbox-x: 0;
-                viewbox-y: 0;
-                viewbox-width: 266;
-                viewbox-height: 42;
-                commands: root.airtime-path;
-                stroke: Theme.accent;
-                stroke-width: 1.8px;
-                fill: transparent;
+                source: root.airtime-graph-img;
+                image-fit: fill;
             }
 
             Text { x: 30px; y: 51px; width: 40px; height: 10px; text: "-60s"; color: Theme.text-muted; font-size: 9.5px * Theme.font-scale; horizontal-alignment: left; }

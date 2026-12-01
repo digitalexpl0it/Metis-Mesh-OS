@@ -1737,7 +1737,14 @@ async fn main(spawner: Spawner) {
             screen_on: true,
         });
         let summary = history::summarize(&battery_samples);
-        ui.set_battery_line_path(SharedString::from(summary.graph));
+        ui.set_battery_has_data(!summary.graph.is_empty());
+        ui.set_battery_graph_img(metis_mesh_ui::graph_img::render_polyline_image(
+            &summary.graph,
+            244,
+            72,
+            metis_mesh_ui::graph_img::ACCENT_CYAN,
+            32,
+        ));
         ui.set_battery_awake_cycles(summary.stats.awake_cycles as i32);
         ui.set_battery_screen_on_pct(i32::from(summary.stats.screen_on_pct));
         ui.set_battery_sleep_pct(i32::from(summary.stats.sleep_pct));
@@ -2033,7 +2040,14 @@ async fn main(spawner: Spawner) {
                             }
                         }
                         let summary = history::summarize(&battery_samples);
-                        ui.set_battery_line_path(SharedString::from(summary.graph));
+                        ui.set_battery_has_data(!summary.graph.is_empty());
+                        ui.set_battery_graph_img(metis_mesh_ui::graph_img::render_polyline_image(
+                            &summary.graph,
+                            244,
+                            72,
+                            metis_mesh_ui::graph_img::ACCENT_CYAN,
+                            32,
+                        ));
                         ui.set_battery_awake_cycles(summary.stats.awake_cycles as i32);
                         ui.set_battery_screen_on_pct(i32::from(summary.stats.screen_on_pct));
                         ui.set_battery_sleep_pct(i32::from(summary.stats.sleep_pct));
@@ -2569,7 +2583,14 @@ async fn main(spawner: Spawner) {
             }
             battery_samples.push(sample);
             let summary = history::summarize(&battery_samples);
-            ui.set_battery_line_path(SharedString::from(summary.graph));
+            ui.set_battery_has_data(!summary.graph.is_empty());
+            ui.set_battery_graph_img(metis_mesh_ui::graph_img::render_polyline_image(
+                &summary.graph,
+                244,
+                72,
+                metis_mesh_ui::graph_img::ACCENT_CYAN,
+                32,
+            ));
             ui.set_battery_awake_cycles(summary.stats.awake_cycles as i32);
             ui.set_battery_screen_on_pct(i32::from(summary.stats.screen_on_pct));
             ui.set_battery_sleep_pct(i32::from(summary.stats.sleep_pct));
@@ -4235,7 +4256,7 @@ fn apply_pkt_graph_to_ui(ui: &MetisMeshWindow, pkt_hours: &[u32; 24]) {
         }
     }
     if active.is_empty() {
-        ui.set_pkt_line_path(SharedString::new());
+        ui.set_pkt_graph_img(slint::Image::default());
         ui.set_pkt_points(ModelRc::new(VecModel::default()));
         return;
     }
@@ -4250,7 +4271,7 @@ fn apply_pkt_graph_to_ui(ui: &MetisMeshWindow, pkt_hours: &[u32; 24]) {
             label: format_pkt_hour_label(h, use_24h),
             is_latest: true,
         };
-        ui.set_pkt_line_path(SharedString::new());
+        ui.set_pkt_graph_img(slint::Image::default());
         ui.set_pkt_points(ModelRc::new(VecModel::from(alloc::vec![pt])));
         return;
     }
@@ -4294,7 +4315,13 @@ fn apply_pkt_graph_to_ui(ui: &MetisMeshWindow, pkt_hours: &[u32; 24]) {
         });
     }
 
-    ui.set_pkt_line_path(SharedString::from(path.as_str()));
+    ui.set_pkt_graph_img(metis_mesh_ui::graph_img::render_polyline_image(
+        path.as_str(),
+        244,
+        28,
+        metis_mesh_ui::graph_img::ACCENT_CYAN,
+        28,
+    ));
     ui.set_pkt_points(ModelRc::new(VecModel::from(points)));
 }
 

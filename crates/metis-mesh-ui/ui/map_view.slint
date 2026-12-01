@@ -77,7 +77,8 @@ export component MapView inherits Rectangle {
             animate x, y { duration: 140ms; }
 
             // Real OpenStreetMap / OpenTopoMap tile viewport when cached or fetched
-            if root.has-tile-image : Image {
+            Image {
+                visible: root.has-tile-image;
                 x: 0px;
                 y: 0px;
                 width: 320px;
@@ -87,7 +88,8 @@ export component MapView inherits Rectangle {
             }
 
             // Fallback topographic grid lines (when no tile image is loaded yet)
-            if !root.has-tile-image && root.topo-map : Rectangle {
+            Rectangle {
+                visible: !root.has-tile-image && root.topo-map;
             width: 320px;
             height: 216px;
             background: transparent;
@@ -124,14 +126,15 @@ export component MapView inherits Rectangle {
             background: root.night-mode ? #334155 : #94a3b8;
         }
 
-        // RF Link Line between local node and SummitR1 repeater
-        if root.show-link-lines && root.show-contacts : Path {
-            width: 320px;
-            height: 216px;
-            stroke: Theme.good-green;
-            stroke-width: 1.5px;
-            MoveTo { x: 159; y: 111; }
-            LineTo { x: 242; y: 62; }
+        // RF Link dotted line between local node (159, 111) and SummitR1 repeater (242, 62)
+        for step in [1, 2, 3, 4, 5, 6] : Rectangle {
+            visible: root.show-link-lines && root.show-contacts;
+            x: 159px + (83px * step / 7) - 1.5px;
+            y: 111px - (49px * step / 7) - 1.5px;
+            width: 3px;
+            height: 3px;
+            border-radius: 1.5px;
+            background: Theme.good-green;
         }
 
         // Local Companion GPS Dot
@@ -156,7 +159,8 @@ export component MapView inherits Rectangle {
         }
 
         // Remote Repeater Pin (Direct 0-hop & Favorite)
-        if root.show-contacts && root.show-favorites : Rectangle {
+        Rectangle {
+            visible: root.show-contacts && root.show-favorites;
             x: 204px;
             y: 52px;
             width: 72px;
@@ -176,7 +180,8 @@ export component MapView inherits Rectangle {
         }
 
         // Active Target / Dropped Pin (multi-hop contact, hidden when Direct Only is ON)
-        if root.show-contacts && !root.show-direct-only : Rectangle {
+        Rectangle {
+            visible: root.show-contacts && !root.show-direct-only;
             x: 48px;
             y: 136px;
             width: 104px;
@@ -220,7 +225,8 @@ export component MapView inherits Rectangle {
             }
         }
 
-        if root.show-coordinates : Rectangle {
+        Rectangle {
+            visible: root.show-coordinates;
             width: 130px;
             border-radius: 6px;
             background: #0c1322dd;
@@ -456,7 +462,8 @@ export component MapView inherits Rectangle {
                         edited => { root.filter-map-contacts(root.map-search-query); }
                     }
 
-                    if root.map-search-query == "" : Text {
+                    Text {
+                        visible: root.map-search-query == "";
                         x: 6px;
                         text: "Fuzzy search map contacts…";
                         color: Theme.text-muted;

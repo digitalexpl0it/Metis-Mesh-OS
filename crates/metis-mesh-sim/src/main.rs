@@ -838,7 +838,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let battery_history = initial_battery_history();
     let battery_stats = compute_stats(&battery_history);
     let battery_line = graph_path(&battery_history, BATTERY_GRAPH_W, BATTERY_GRAPH_H);
-    ui.set_battery_line_path(SharedString::from(battery_line));
+    ui.set_battery_has_data(!battery_line.is_empty());
+    ui.set_battery_graph_img(metis_mesh_ui::graph_img::render_polyline_image(
+        &battery_line,
+        244,
+        72,
+        metis_mesh_ui::graph_img::ACCENT_CYAN,
+        32,
+    ));
     ui.set_battery_awake_cycles(battery_stats.awake_cycles as i32);
     ui.set_battery_screen_on_pct(i32::from(battery_stats.screen_on_pct));
     ui.set_battery_sleep_pct(i32::from(battery_stats.sleep_pct));
@@ -1667,7 +1674,13 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
             ui.set_air_budget_err_str(SharedString::from(format!("{errs}")));
             ui.set_air_has_errors(errs > 0);
             ui.set_air_high_load(avg >= 10.0);
-            ui.set_air_graph_path(SharedString::from(path));
+            ui.set_air_graph_img(metis_mesh_ui::graph_img::render_polyline_image(
+                &path,
+                266,
+                42,
+                metis_mesh_ui::graph_img::ACCENT_CYAN,
+                32,
+            ));
         }
     };
     sync_airtime(&ui);

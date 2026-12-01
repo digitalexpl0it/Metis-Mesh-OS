@@ -690,18 +690,13 @@ export component MarketView inherits Rectangle {
                     Text { x: 2px; y: 41px; width: 26px; text: "-90"; color: Theme.text-muted; font-size: 8px; horizontal-alignment: right; }
                     Text { x: 2px; y: 65px; width: 26px; text: w.d; color: Theme.text-muted; font-size: 8px; horizontal-alignment: right; }
 
-                    Path {
+                    Image {
                         x: 32px;
                         y: 22px;
                         width: 264px;
                         height: 48px;
-                        viewbox-x: 0;
-                        viewbox-y: 0;
-                        viewbox-width: 264;
-                        viewbox-height: 48;
-                        commands: w.b;
-                        stroke: Theme.accent;
-                        stroke-width: 1.5px;
+                        source: w.img;
+                        image-fit: fill;
                     }
                 }
             }

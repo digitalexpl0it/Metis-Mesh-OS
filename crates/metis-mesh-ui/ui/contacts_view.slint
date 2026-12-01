@@ -295,8 +295,8 @@ export component ContactsView inherits Rectangle {
                                     font-weight: 700;
                                     overflow: elide;
                                 }
-                                if c.favorite : Text {
-                                    text: "★";
+                                Text {
+                                    text: c.favorite ? "★" : "";
                                     color: Theme.mention-gold;
                                     font-size: 11.5px * Theme.font-scale;
                                     vertical-alignment: center;
@@ -311,26 +311,28 @@ export component ContactsView inherits Rectangle {
                             }
                         }
 
-                        if root.action-mode == 1 : Rectangle {
+                        if root.action-mode > 0 : Rectangle {
                             width: 44px;
                             height: 22px;
                             y: 8px;
                             border-radius: 5px;
-                            background: Theme.danger-red;
-                            TouchArea { clicked => { root.delete-contact(c.node-id); } }
-                            Text { text: I18n.delete-label; color: white; font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                        }
-
-                        if root.action-mode == 2 : Rectangle {
-                            width: 44px;
-                            height: 22px;
-                            y: 8px;
-                            border-radius: 5px;
-                            background: #78350f;
-                            border-width: 1px;
+                            background: root.action-mode == 1 ? Theme.danger-red : #78350f;
+                            border-width: root.action-mode == 2 ? 1px : 0px;
                             border-color: Theme.mention-gold;
-                            TouchArea { clicked => { root.block-contact(c.node-id); } }
-                            Text { text: I18n.block-label; color: Theme.mention-gold; font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            TouchArea {
+                                clicked => {
+                                    if (root.action-mode == 1) { root.delete-contact(c.node-id); }
+                                    else { root.block-contact(c.node-id); }
+                                }
+                            }
+                            Text {
+                                text: root.action-mode == 1 ? I18n.delete-label : I18n.block-label;
+                                color: root.action-mode == 1 ? white : Theme.mention-gold;
+                                font-size: 10.5px * Theme.font-scale;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
                         }
 
                         if root.action-mode == 0 && root.swiped-node-id != c.node-id && c.has-gps : Rectangle {
@@ -755,7 +757,7 @@ export component ContactsView inherits Rectangle {
                         x: 6px; y: 2px; width: parent.width - 12px; height: parent.height - 4px;
                         text <=> root.add-name; color: Theme.text-primary; font-size: 12px * Theme.font-scale; vertical-alignment: center;
                     }
-                    if root.add-name == "" : Text { x: 6px; text: "Contact name (manual)…"; color: Theme.text-muted; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
+                    Text { visible: root.add-name == ""; x: 6px; text: "Contact name (manual)…"; color: Theme.text-muted; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
                 }
 
                 // Public Key / URI Input + Paste Button
@@ -768,7 +770,7 @@ export component ContactsView inherits Rectangle {
                             x: 6px; y: 2px; width: parent.width - 12px; height: parent.height - 4px;
                             text <=> root.add-key; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center;
                         }
-                        if root.add-key == "" : Text { x: 6px; text: "meshcore:// or pubkey…"; color: Theme.text-muted; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
+                        Text { visible: root.add-key == ""; x: 6px; text: "meshcore:// or pubkey…"; color: Theme.text-muted; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
                     }
                     Rectangle {
                         width: 46px; border-radius: 6px; background: Theme.accent-soft;

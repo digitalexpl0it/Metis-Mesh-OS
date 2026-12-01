@@ -72,7 +72,7 @@ export component MetisMeshWindow inherits Window {
     in property <string> latest-rx-body: "";
     in property <int> latest-rx-count: 0;
     in property <bool> latest-rx-is-dm: false;
-    in property <string> pkt-line-path: "";
+    in property <image> pkt-graph-img;
     in property <[PktGraphPoint]> pkt-points;
 
     // Quick settings state
@@ -124,7 +124,8 @@ export component MetisMeshWindow inherits Window {
     in property <bool> battery-cal-ready: false;
     in property <string> battery-cal-status: "Not set";
     in property <string> battery-cal-hint: "";
-    in property <string> battery-line-path: "";
+    in property <image> battery-graph-img;
+    in property <bool> battery-has-data: false;
     in property <int> battery-awake-cycles: 0;
     in property <int> battery-screen-on-pct: 0;
     in property <int> battery-sleep-pct: 0;
@@ -368,7 +369,7 @@ export component MetisMeshWindow inherits Window {
     in property <string> air-budget-err-str: "2";
     in property <bool> air-has-errors: true;
     in property <bool> air-high-load: false;
-    in property <string> air-graph-path: "";
+    in property <image> air-graph-img;
 
     // GPS & Compass app live state
     // Transfer app (BLE T-Deck <-> T-Deck + LAN Web UI)
@@ -504,7 +505,8 @@ export component MetisMeshWindow inherits Window {
                     : @linear-gradient(155deg, Theme.bg-grad-start 0%, Theme.bg-grad-end 100%));
 
             // Subtle ambient glow for Gradient & Image modes
-            if Theme.bg-mode == "Gradient" || Theme.bg-mode == "Image" : Rectangle {
+            Rectangle {
+                visible: Theme.bg-mode == "Gradient" || Theme.bg-mode == "Image";
                 x: 165px;
                 y: -35px;
                 width: 180px;
@@ -514,7 +516,8 @@ export component MetisMeshWindow inherits Window {
             }
 
             // Stylized topographic/mesh wallpaper rings when Image mode is active
-            if Theme.bg-mode == "Image" : Rectangle {
+            Rectangle {
+                visible: Theme.bg-mode == "Image";
                 x: -40px;
                 y: 95px;
                 width: 210px;
@@ -524,7 +527,8 @@ export component MetisMeshWindow inherits Window {
                 border-color: Theme.accent.transparentize(0.75);
                 background: transparent;
             }
-            if Theme.bg-mode == "Image" : Rectangle {
+            Rectangle {
+                visible: Theme.bg-mode == "Image";
                 x: 110px;
                 y: 120px;
                 width: 240px;
@@ -746,7 +750,8 @@ export component MetisMeshWindow inherits Window {
                 battery-cal-ready: root.battery-cal-ready;
                 battery-cal-status: root.battery-cal-status;
                 battery-cal-hint: root.battery-cal-hint;
-                battery-line-path: root.battery-line-path;
+                battery-graph-img: root.battery-graph-img;
+                battery-has-data: root.battery-has-data;
                 battery-awake-cycles: root.battery-awake-cycles;
                 battery-screen-on-pct: root.battery-screen-on-pct;
                 battery-sleep-pct: root.battery-sleep-pct;
@@ -945,7 +950,7 @@ export component MetisMeshWindow inherits Window {
                 budget-err-str: root.air-budget-err-str;
                 has-errors: root.air-has-errors;
                 high-load: root.air-high-load;
-                airtime-path: root.air-graph-path;
+                airtime-graph-img: root.air-graph-img;
                 back-home => { root.active-app = "home"; }
             }
 
@@ -1209,7 +1214,7 @@ export component MetisMeshWindow inherits Window {
             latest-rx-count: root.latest-rx-count;
             latest-rx-is-dm: root.latest-rx-is-dm;
             packets-heard: root.packets-heard;
-            pkt-line-path: root.pkt-line-path;
+            pkt-graph-img: root.pkt-graph-img;
             pkt-points: root.pkt-points;
             unlock-holding: root.unlock-holding;
             unlock-secs-left: root.unlock-secs-left;
@@ -1235,7 +1240,8 @@ export component MetisMeshWindow inherits Window {
         // =====================================================================
         // TRACKBALL FOCUS RING (topmost, purely visual: never takes input)
         // =====================================================================
-        if !root.booting && !root.screen-asleep && FocusRegistry.ring-visible : Rectangle {
+        Rectangle {
+            visible: !root.booting && !root.screen-asleep && FocusRegistry.ring-visible;
             x: FocusRegistry.focus-x * 1px - 6px;
             y: FocusRegistry.focus-y * 1px - 6px;
             width: FocusRegistry.focus-w * 1px + 12px;
@@ -1260,7 +1266,8 @@ export component MetisMeshWindow inherits Window {
         // =====================================================================
         // SCREEN TIMEOUT BLACKOUT OVERLAY (above everything; wake on any input)
         // =====================================================================
-        if !root.booting && root.screen-asleep : Rectangle {
+        Rectangle {
+            visible: !root.booting && root.screen-asleep;
             x: 0px;
             y: 0px;
             width: parent.width;
