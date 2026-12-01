@@ -768,11 +768,17 @@ async fn main(spawner: Spawner) {
             wireless::send_cmd(wireless::WirelessCmd::WifiScan);
         });
     }
+    // Stage manually entered Wi-Fi credentials until the radio confirms a
+    // successful connection so a typo or failed attempt never poisons saved
+    // Quick Settings auto-connect credentials.
+    let pending_wifi_pass: Rc<RefCell<Option<alloc::string::String>>> =
+        Rc::new(RefCell::new(None));
     {
         let ui_weak = ui.as_weak();
+        let pending_pass = pending_wifi_pass.clone();
         ui.on_wifi_connect(move |ssid, pass| {
+            *pending_pass.borrow_mut() = Some(alloc::string::String::from(pass.as_str()));
             if let Some(ui) = ui_weak.upgrade() {
-                ui.set_wifi_saved_passphrase(pass.clone());
                 ui.set_wifi_status(SharedString::from(format!("Connecting to {ssid}…").as_str()));
             }
             wireless::send_cmd(wireless::WirelessCmd::WifiConnect {
@@ -783,7 +789,9 @@ async fn main(spawner: Spawner) {
     }
     {
         let ui_weak = ui.as_weak();
+        let pending_pass = pending_wifi_pass.clone();
         ui.on_wifi_disconnect(move || {
+            *pending_pass.borrow_mut() = None;
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_wifi_ssid(SharedString::from(""));
                 ui.set_wifi_saved_passphrase(SharedString::from(""));
@@ -2396,6 +2404,9 @@ async fn main(spawner: Spawner) {
                     ui.set_wifi_status(SharedString::from(status.as_str()));
                     if connected && !ssid.is_empty() {
                         ui.set_wifi_ssid(SharedString::from(ssid.as_str()));
+                        if let Some(pass) = pending_wifi_pass.borrow_mut().take() {
+                            ui.set_wifi_saved_passphrase(SharedString::from(pass.as_str()));
+                        }
                         show_toast(&ui, "success", "Wi-Fi Connected", &ssid);
                     }
                 }

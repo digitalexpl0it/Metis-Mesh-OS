@@ -44,6 +44,7 @@ export component SettingsView inherits Rectangle {
     property <bool> wifi-scan-open: false;
     property <string> wifi-selected-ssid: "";
     property <string> wifi-passphrase: "";
+    property <bool> wifi-passphrase-visible: false;
     in-out property <bool> bt-companion-ble: true;
     in-out property <string> bt-pin: "123456";
     in-out property <string> bt-paired-device: "None";
@@ -1623,6 +1624,7 @@ export component SettingsView inherits Rectangle {
                         clicked => {
                             root.wifi-selected-ssid = ap.ssid;
                             root.wifi-passphrase = "";
+                            root.wifi-passphrase-visible = false;
                         }
                     }
                 }
@@ -1647,15 +1649,49 @@ export component SettingsView inherits Rectangle {
             spacing: 8px;
             Text { text: "Enter WPA2/WPA3 Passphrase (blank if open):"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
             Rectangle {
-                height: 26px; border-radius: 6px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
-                TextInput { x: 6px; y: 2px; width: parent.width - 12px; height: parent.height - 4px; text <=> root.wifi-passphrase; input-type: InputType.password; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
+                height: 28px; border-radius: 6px; background: Theme.bg-mid; border-width: 1px; border-color: wifi-pass-input.has-focus ? Theme.accent : Theme.card-border;
+                wifi-pass-input := TextInput {
+                    x: 6px; y: 2px; width: parent.width - 36px; height: parent.height - 4px;
+                    text <=> root.wifi-passphrase;
+                    input-type: root.wifi-passphrase-visible ? InputType.text : InputType.password;
+                    color: Theme.text-primary;
+                    font-size: 11.5px * Theme.font-scale;
+                    vertical-alignment: center;
+                    accepted => {
+                        root.wifi-connect(root.wifi-selected-ssid, root.wifi-passphrase);
+                        root.wifi-selected-ssid = "";
+                        root.wifi-passphrase = "";
+                        root.wifi-passphrase-visible = false;
+                        root.wifi-scan-open = false;
+                    }
+                }
                 if root.wifi-passphrase == "" : Text { x: 6px; text: "Passphrase…"; color: Theme.text-muted; font-size: 11px * Theme.font-scale; vertical-alignment: center; }
+                Rectangle {
+                    x: parent.width - 27px;
+                    y: (parent.height - 22px) / 2;
+                    width: 24px;
+                    height: 22px;
+                    border-radius: 5px;
+                    background: root.wifi-passphrase-visible ? Theme.accent-soft : transparent;
+                    TouchArea {
+                        clicked => { root.wifi-passphrase-visible = !root.wifi-passphrase-visible; }
+                    }
+                    Image {
+                        x: (parent.width - 14px) / 2;
+                        y: (parent.height - 14px) / 2;
+                        width: 14px;
+                        height: 14px;
+                        source: root.wifi-passphrase-visible ? @image-url("../assets/icons/eye.svg") : @image-url("../assets/icons/eye_off.svg");
+                        colorize: root.wifi-passphrase-visible ? Theme.accent : Theme.text-secondary;
+                        image-fit: contain;
+                    }
+                }
             }
             HorizontalLayout {
                 height: 26px; spacing: 6px;
                 Rectangle {
                     horizontal-stretch: 1; border-radius: 6px; background: Theme.bg-mid;
-                    TouchArea { clicked => { root.wifi-selected-ssid = ""; } }
+                    TouchArea { clicked => { root.wifi-selected-ssid = ""; root.wifi-passphrase-visible = false; } }
                     Text { text: "Back"; color: Theme.text-secondary; font-size: 11px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                 }
                 Rectangle {
@@ -1663,9 +1699,9 @@ export component SettingsView inherits Rectangle {
                     TouchArea {
                         clicked => {
                             root.wifi-connect(root.wifi-selected-ssid, root.wifi-passphrase);
-                            root.wifi-ssid = root.wifi-selected-ssid;
                             root.wifi-selected-ssid = "";
                             root.wifi-passphrase = "";
+                            root.wifi-passphrase-visible = false;
                             root.wifi-scan-open = false;
                         }
                     }

@@ -23,10 +23,10 @@ use esp_hal::peripherals::{BT, WIFI};
 use esp_println::println;
 use esp_radio::ble::controller::BleConnector;
 use esp_radio::wifi::scan::ScanConfig as WifiScanConfig;
-use esp_radio::wifi::sta::StationConfig;
+use esp_radio::wifi::sta::{ScanMethod, StationConfig};
 use esp_radio::wifi::{
-    AuthenticationMethod, AuthenticationMethodConfig, Config as WifiConfig, ControllerConfig,
-    Interface, Password, Ssid, WifiController,
+    AuthenticationMethod, AuthenticationMethodConfig, Config as WifiConfig, ConnectionError,
+    ControllerConfig, DisconnectReason, Interface, Password, Ssid, WifiController,
 };
 use metis_mesh_core::ble::{build_adv_payload, build_nus_scan_rsp, format_mac, parse_adv_data};
 use metis_mesh_core::bonds::{self, BondRecord};
@@ -201,6 +201,10 @@ pub async fn wifi_task(wifi: WIFI<'static>) {
                                 continue;
                             }
                             let secured = !matches!(ap.auth_method, Some(AuthenticationMethod::None));
+                            println!(
+                                "Metis Mesh OS: Wi-Fi AP '{}' ch={} rssi={} auth={:?}",
+                                ssid, ap.channel, ap.signal_strength, ap.auth_method
+                            );
                             if let Some(existing) = out.iter_mut().find(|e| e.ssid == ssid) {
                                 if ap.signal_strength > existing.rssi {
                                     existing.rssi = ap.signal_strength;
@@ -297,9 +301,16 @@ async fn connect_wifi(s: &mut WifiSession, ssid: &str, passphrase: &str) {
     };
     let auth = if passphrase.is_empty() {
         AuthenticationMethodConfig::Open
+    } else if passphrase.len() < 8 {
+        emit(WirelessEvent::WifiError(String::from(
+            "Passphrase too short (min 8)",
+        )));
+        return;
     } else {
         match Password::try_from(passphrase) {
-            Ok(p) => AuthenticationMethodConfig::Wpa2Personal(p),
+            // `WpaWpa2Personal` sets the minimum auth threshold to WPA/WPA2 while
+            // still allowing WPA2-Personal and WPA2/WPA3-Transition (PMF capable).
+            Ok(p) => AuthenticationMethodConfig::WpaWpa2Personal(p),
             Err(_) => {
                 emit(WirelessEvent::WifiError(String::from(
                     "Passphrase too long (max 64)",
@@ -309,45 +320,121 @@ async fn connect_wifi(s: &mut WifiSession, ssid: &str, passphrase: &str) {
         }
     };
 
-    let _ = s.ctrl.disconnect_async().await;
     let sta = StationConfig::default()
         .with_ssid(ssid_v)
-        .with_authentication(auth);
-    if s.ctrl.set_config(&WifiConfig::Station(sta)).is_err() {
-        println!("Metis Mesh OS: Wi-Fi config rejected");
-        emit(WirelessEvent::WifiError(String::from("Invalid Wi-Fi config")));
-        return;
-    }
+        .with_authentication(auth)
+        .with_scan_method(ScanMethod::AllChannels)
+        .with_failure_retry_cnt(5)
+        .with_beacon_timeout(12);
 
-    match with_timeout(Duration::from_secs(12), s.ctrl.connect_async()).await {
-        Ok(Ok(_info)) => {
-            println!("Metis Mesh OS: Wi-Fi connected to '{}'", ssid);
-            emit(WirelessEvent::WifiState {
-                connected: true,
-                ssid: String::from(ssid),
-                status: format!("Connected: {ssid}"),
-            });
+    const MAX_ATTEMPTS: u8 = 2;
+    for attempt in 1..=MAX_ATTEMPTS {
+        let _ = s.ctrl.disconnect_async().await;
+        if s.ctrl.set_config(&WifiConfig::Station(sta.clone())).is_err() {
+            println!("Metis Mesh OS: Wi-Fi config rejected");
+            emit(WirelessEvent::WifiError(String::from("Invalid Wi-Fi config")));
+            return;
         }
-        Ok(Err(e)) => {
-            println!("Metis Mesh OS: Wi-Fi connect failed ({:?})", e);
-            emit(WirelessEvent::WifiState {
-                connected: false,
-                ssid: String::from(ssid),
-                status: String::from("Connection failed"),
-            });
-            emit(WirelessEvent::WifiError(format!("Could not connect to {ssid}")));
-        }
-        Err(_) => {
-            println!("Metis Mesh OS: Wi-Fi connect timed out");
-            let _ = s.ctrl.disconnect_async().await;
-            emit(WirelessEvent::WifiState {
-                connected: false,
-                ssid: String::from(ssid),
-                status: String::from("Connect timed out"),
-            });
-            emit(WirelessEvent::WifiError(String::from(
-                "Wi-Fi connection timed out",
-            )));
+        println!(
+            "Metis Mesh OS: Wi-Fi connecting to '{}' (pass_len={}, attempt={}/{})...",
+            ssid,
+            passphrase.len(),
+            attempt,
+            MAX_ATTEMPTS
+        );
+
+        match with_timeout(Duration::from_secs(15), s.ctrl.connect_async()).await {
+            Ok(Ok(info)) => {
+                println!(
+                    "Metis Mesh OS: Wi-Fi connected to '{}' (ch={}, auth={:?})",
+                    ssid, info.channel, info.authmode
+                );
+                emit(WirelessEvent::WifiState {
+                    connected: true,
+                    ssid: String::from(ssid),
+                    status: format!("Connected: {ssid}"),
+                });
+                return;
+            }
+            Ok(Err(e)) => {
+                println!(
+                    "Metis Mesh OS: Wi-Fi connect failed (attempt {}/{}: {:?})",
+                    attempt, MAX_ATTEMPTS, e
+                );
+                let transient = matches!(
+                    e,
+                    ConnectionError::Failed(info)
+                        if matches!(
+                            info.reason,
+                            DisconnectReason::AuthenticationExpired
+                                | DisconnectReason::NoAccessPointFound
+                                | DisconnectReason::BeaconTimeout
+                        )
+                );
+                if transient && attempt < MAX_ATTEMPTS {
+                    Timer::after_millis(450).await;
+                    continue;
+                }
+                let (status, toast) = match e {
+                    ConnectionError::Failed(info) => match info.reason {
+                        DisconnectReason::FourWayHandshakeTimeout
+                        | DisconnectReason::MicFailure
+                        | DisconnectReason::HandshakeTimeout
+                        | DisconnectReason::AuthenticationFailed => (
+                            String::from("Wrong password"),
+                            format!("{ssid}: wrong password"),
+                        ),
+                        DisconnectReason::AuthenticationExpired => (
+                            format!("Auth expired ({} dBm)", info.rssi),
+                            format!("{ssid}: auth expired (check pw / WPA2)"),
+                        ),
+                        DisconnectReason::NoAccessPointFound => (
+                            String::from("AP not found"),
+                            format!("{ssid} not found (2.4 GHz)"),
+                        ),
+                        DisconnectReason::NoAccessPointFoundWithCompatibleSecurity
+                        | DisconnectReason::NoAccessPointFoundInAuthmodeThreshold => (
+                            String::from("Unsupported security"),
+                            format!("{ssid}: needs WPA2 or Open"),
+                        ),
+                        _ => (
+                            format!("Failed ({:?})", info.reason),
+                            format!("Could not connect to {ssid}"),
+                        ),
+                    },
+                    _ => (
+                        String::from("Radio error"),
+                        format!("Could not connect to {ssid}"),
+                    ),
+                };
+                emit(WirelessEvent::WifiState {
+                    connected: false,
+                    ssid: String::from(ssid),
+                    status,
+                });
+                emit(WirelessEvent::WifiError(toast));
+                return;
+            }
+            Err(_) => {
+                println!(
+                    "Metis Mesh OS: Wi-Fi connect timed out (attempt {}/{})",
+                    attempt, MAX_ATTEMPTS
+                );
+                let _ = s.ctrl.disconnect_async().await;
+                if attempt < MAX_ATTEMPTS {
+                    Timer::after_millis(450).await;
+                    continue;
+                }
+                emit(WirelessEvent::WifiState {
+                    connected: false,
+                    ssid: String::from(ssid),
+                    status: String::from("Connect timed out"),
+                });
+                emit(WirelessEvent::WifiError(String::from(
+                    "Wi-Fi connection timed out",
+                )));
+                return;
+            }
         }
     }
 }
