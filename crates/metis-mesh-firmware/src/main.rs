@@ -1685,6 +1685,9 @@ async fn main(spawner: Spawner) {
     let mut latest_skyplot: Option<metis_mesh_core::gps::GpsSkyplot> = None;
     let mut rf_history: [i16; 24] = [-116; 24];
     let mut last_mapp_tick = Instant::now();
+    let mut market_was_open = false;
+    let mut market_banner_until: Option<Instant> = None;
+    let mut wifi_connected_toast_sent = false;
 
     // Firmware install: the Settings button only raises a flag. The job itself runs in the
     // main loop, where the SD card and flash are owned.
@@ -2285,10 +2288,32 @@ async fn main(spawner: Spawner) {
             }
         }
 
+        // Auto-dismiss transient Market status banner after its deadline (unless still syncing).
+        if let Some(deadline) = market_banner_until {
+            if Instant::now() >= deadline && !ui.get_market_syncing() {
+                ui.set_market_status_banner(SharedString::new());
+                ui.set_market_status_is_error(false);
+                market_banner_until = None;
+            }
+        }
+
         // Metis Market & .mapp runtime host actions (out-of-line in `apps::handle_action`).
+        // Auto-sync the GitHub catalog when opening Market while Wi-Fi is connected.
+        let market_open_now = ui.get_active_app().as_str() == "market";
+        if market_open_now && !market_was_open {
+            if market_rt.catalog.is_none()
+                && !ui.get_market_syncing()
+                && ui.get_wifi_status().as_str().starts_with("Connected:")
+                && pending_market_action.borrow().is_none()
+            {
+                *pending_market_action.borrow_mut() = Some(apps::MarketAction::Refresh);
+            }
+        }
+        market_was_open = market_open_now;
+
         // 1 Hz live auto-refresh while a `.mapp` app is open (live GPS skyplot/coords, RF spectrum, etc.).
         if market_rt.running.is_some()
-            && ui.get_active_app().as_str() == "market"
+            && market_open_now
             && last_mapp_tick.elapsed() >= Duration::from_secs(1)
         {
             last_mapp_tick = Instant::now();
@@ -2452,7 +2477,12 @@ async fn main(spawner: Spawner) {
                         if let Some(pass) = pending_wifi_pass.borrow_mut().take() {
                             ui.set_wifi_saved_passphrase(SharedString::from(pass.as_str()));
                         }
-                        show_toast(&ui, "success", "Wi-Fi Connected", &ssid);
+                        if !wifi_connected_toast_sent {
+                            wifi_connected_toast_sent = true;
+                            show_toast(&ui, "success", "Wi-Fi Connected", &ssid);
+                        }
+                    } else if !connected {
+                        wifi_connected_toast_sent = false;
                     }
                 }
                 wireless::WirelessEvent::WifiScanResults(aps) => {
@@ -2484,6 +2514,7 @@ async fn main(spawner: Spawner) {
                     };
                     ui.set_market_status_banner(SharedString::from(msg.as_str()));
                     ui.set_market_status_is_error(false);
+                    market_banner_until = Some(Instant::now() + Duration::from_secs(4));
                 }
                 wireless::WirelessEvent::MarketDownloaded { file, bytes } => {
                     ui.set_market_syncing(false);
@@ -2498,11 +2529,13 @@ async fn main(spawner: Spawner) {
                             market_rt.rescan_and_sync(&ui, &launcher_apps, &mut flash_fs, sd.as_mut());
                             ui.set_market_status_banner(SharedString::from(msg.as_str()));
                             ui.set_market_status_is_error(false);
+                            market_banner_until = Some(Instant::now() + Duration::from_secs(4));
                             show_toast(&ui, "success", "Metis Market", &msg);
                         }
                         Err(err) => {
                             ui.set_market_status_banner(SharedString::from(err.as_str()));
                             ui.set_market_status_is_error(true);
+                            market_banner_until = Some(Instant::now() + Duration::from_secs(6));
                             show_toast(&ui, "error", "Metis Market", &err);
                         }
                     }
@@ -2511,6 +2544,7 @@ async fn main(spawner: Spawner) {
                     ui.set_market_syncing(false);
                     ui.set_market_status_banner(SharedString::from(msg.as_str()));
                     ui.set_market_status_is_error(true);
+                    market_banner_until = Some(Instant::now() + Duration::from_secs(6));
                     show_toast(&ui, "error", "Metis Market", &msg);
                 }
                 wireless::WirelessEvent::BtState { status, connected } => {

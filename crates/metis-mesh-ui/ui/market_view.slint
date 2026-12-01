@@ -72,18 +72,18 @@ export component MarketView inherits Rectangle {
         MarqueeText {
             x: 62px;
             y: 5px;
-            width: 178px;
+            width: 170px;
             text: root.active-app-id == "" ? "Metis Market" : root.active-app-name;
             text-color: Theme.text-primary;
-            font-size: 11px * Theme.font-scale;
+            font-size: 11.5px * Theme.font-scale;
             font-weight: 700;
         }
 
         // Sync: rescans local storage & fetches GitHub catalog when Wi-Fi is connected.
         Rectangle {
-            x: 248px;
+            x: 240px;
             y: 3px;
-            width: 66px;
+            width: 74px;
             height: 22px;
             border-radius: 6px;
             background: root.syncing ? Theme.accent-soft : Theme.bg-mid;
@@ -92,7 +92,7 @@ export component MarketView inherits Rectangle {
             Text {
                 text: root.syncing ? "Syncing…" : "↻ Sync";
                 color: Theme.accent;
-                font-size: 8.5px * Theme.font-scale;
+                font-size: 10.5px * Theme.font-scale;
                 font-weight: 700;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -130,30 +130,31 @@ export component MarketView inherits Rectangle {
         background: transparent;
 
         // Optional status / error banner
-        if root.status-banner != "" : Rectangle {
+        Rectangle {
+            visible: root.status-banner != "";
             x: 6px;
             y: 6px;
             width: 308px;
-            height: 20px;
-            border-radius: 5px;
+            height: 24px;
+            border-radius: 6px;
             background: root.status-is-error ? #7f1d1d : Theme.bg-mid;
             border-width: 1px;
             border-color: root.status-is-error ? Theme.danger-red : Theme.accent;
             MarqueeText {
-                x: 6px;
-                y: 3px;
-                width: 296px;
+                x: 8px;
+                y: 4px;
+                width: 292px;
                 text: root.status-banner;
                 text-color: Theme.text-primary;
-                font-size: 8.5px * Theme.font-scale;
+                font-size: 10.5px * Theme.font-scale;
             }
         }
 
         Flickable {
             x: 0px;
-            y: root.status-banner != "" ? 30px : 6px;
+            y: root.status-banner != "" ? 34px : 6px;
             width: 320px;
-            height: parent.height - (root.status-banner != "" ? 30px : 6px);
+            height: parent.height - (root.status-banner != "" ? 34px : 6px);
             content-width: 320px;
 
             VerticalLayout {
@@ -161,22 +162,21 @@ export component MarketView inherits Rectangle {
                 padding-right: 6px;
                 padding-top: 2px;
                 padding-bottom: 10px;
-                spacing: 7px;
+                spacing: 8px;
 
                 // ── Ready on SD card ──
-                if root.sideload-apps.length > 0 : Text {
-                    height: 14px;
-                    text: "READY TO INSTALL FROM SD CARD";
-                    color: Theme.accent;
-                    font-size: 8px * Theme.font-scale;
-                    font-weight: 700;
-                    vertical-alignment: center;
-                }
-
                 if root.sideload-apps.length > 0 : VerticalLayout {
                     spacing: 7px;
+                    Text {
+                        height: 18px;
+                        text: "READY TO INSTALL FROM SD CARD";
+                        color: Theme.accent;
+                        font-size: 10px * Theme.font-scale;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
                     for app in root.sideload-apps : Rectangle {
-                        height: 68px;
+                        height: 86px;
                         border-radius: 9px;
                         background: Theme.card-bg;
                         border-width: 1px;
@@ -185,7 +185,7 @@ export component MarketView inherits Rectangle {
                         // App icon tile on the left
                         Rectangle {
                             x: 8px;
-                            y: 16px;
+                            y: 10px;
                             width: 34px;
                             height: 34px;
                             border-radius: 8px;
@@ -205,43 +205,97 @@ export component MarketView inherits Rectangle {
 
                         MarqueeText {
                             x: 50px;
-                            y: 7px;
-                            width: 168px;
+                            y: 8px;
+                            width: 164px;
                             text: app.name + "  v" + app.version;
                             text-color: Theme.text-primary;
-                            font-size: 10.5px * Theme.font-scale;
+                            font-size: 11.5px * Theme.font-scale;
                             font-weight: 700;
                         }
 
                         MarqueeText {
                             x: 50px;
-                            y: 26px;
-                            width: 168px;
+                            y: 28px;
+                            width: 164px;
                             text: app.description;
                             text-color: Theme.text-secondary;
-                            font-size: 8.5px * Theme.font-scale;
+                            font-size: 10.5px * Theme.font-scale;
                         }
 
-                        MarqueeText {
-                            x: 50px;
-                            y: 44px;
-                            width: 168px;
-                            text: "By " + app.author + " · " + app.size-label;
-                            text-color: Theme.text-muted;
-                            font-size: 8px * Theme.font-scale;
+                        // Author / Size / Source pills
+                        HorizontalLayout {
+                            x: 8px;
+                            y: 59px;
+                            height: 19px;
+                            spacing: 5px;
+                            alignment: start;
+
+                            Rectangle {
+                                border-radius: 9px;
+                                background: Theme.bg-mid;
+                                border-width: 1px;
+                                border-color: Theme.card-border;
+                                HorizontalLayout {
+                                    padding-left: 7px;
+                                    padding-right: 7px;
+                                    Text {
+                                        text: app.author;
+                                        color: Theme.text-secondary;
+                                        font-size: 9.5px * Theme.font-scale;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                border-radius: 9px;
+                                background: Theme.accent-soft;
+                                border-width: 1px;
+                                border-color: Theme.accent;
+                                HorizontalLayout {
+                                    padding-left: 7px;
+                                    padding-right: 7px;
+                                    Text {
+                                        text: app.size-label;
+                                        color: Theme.accent;
+                                        font-size: 9.5px * Theme.font-scale;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                border-radius: 9px;
+                                background: Theme.accent-soft;
+                                border-width: 1px;
+                                border-color: Theme.accent;
+                                HorizontalLayout {
+                                    padding-left: 7px;
+                                    padding-right: 7px;
+                                    Text {
+                                        text: "SD";
+                                        color: Theme.accent;
+                                        font-size: 9.5px * Theme.font-scale;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
                         }
 
                         Rectangle {
-                            x: 224px;
-                            y: 20px;
-                            width: 74px;
-                            height: 28px;
+                            x: 222px;
+                            y: 12px;
+                            width: 76px;
+                            height: 30px;
                             border-radius: 6px;
                             background: Theme.accent;
                             Text {
                                 text: "Install";
                                 color: Theme.bg-deep;
-                                font-size: 9.5px * Theme.font-scale;
+                                font-size: 11px * Theme.font-scale;
                                 font-weight: 700;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
@@ -252,19 +306,18 @@ export component MarketView inherits Rectangle {
                 }
 
                 // ── Available Online (GitHub) ──
-                if root.online-apps.length > 0 : Text {
-                    height: 14px;
-                    text: "AVAILABLE ONLINE (" + root.online-apps.length + ")";
-                    color: Theme.good-green;
-                    font-size: 8px * Theme.font-scale;
-                    font-weight: 700;
-                    vertical-alignment: center;
-                }
-
                 if root.online-apps.length > 0 : VerticalLayout {
                     spacing: 7px;
+                    Text {
+                        height: 18px;
+                        text: "AVAILABLE ONLINE (" + root.online-apps.length + ")";
+                        color: Theme.good-green;
+                        font-size: 10px * Theme.font-scale;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
                     for app in root.online-apps : Rectangle {
-                        height: 68px;
+                        height: 86px;
                         border-radius: 9px;
                         background: Theme.card-bg;
                         border-width: 1px;
@@ -272,7 +325,7 @@ export component MarketView inherits Rectangle {
 
                         Rectangle {
                             x: 8px;
-                            y: 16px;
+                            y: 10px;
                             width: 34px;
                             height: 34px;
                             border-radius: 8px;
@@ -292,43 +345,97 @@ export component MarketView inherits Rectangle {
 
                         MarqueeText {
                             x: 50px;
-                            y: 7px;
-                            width: 168px;
+                            y: 8px;
+                            width: 164px;
                             text: app.name + "  v" + app.version;
                             text-color: Theme.text-primary;
-                            font-size: 10.5px * Theme.font-scale;
+                            font-size: 11.5px * Theme.font-scale;
                             font-weight: 700;
                         }
 
                         MarqueeText {
                             x: 50px;
-                            y: 26px;
-                            width: 168px;
+                            y: 28px;
+                            width: 164px;
                             text: app.description;
                             text-color: Theme.text-secondary;
-                            font-size: 8.5px * Theme.font-scale;
+                            font-size: 10.5px * Theme.font-scale;
                         }
 
-                        MarqueeText {
-                            x: 50px;
-                            y: 44px;
-                            width: 168px;
-                            text: "By " + app.author + " · " + app.size-label + " · GitHub";
-                            text-color: Theme.text-muted;
-                            font-size: 8px * Theme.font-scale;
+                        // Author / Size / GitHub pills
+                        HorizontalLayout {
+                            x: 8px;
+                            y: 59px;
+                            height: 19px;
+                            spacing: 5px;
+                            alignment: start;
+
+                            Rectangle {
+                                border-radius: 9px;
+                                background: Theme.bg-mid;
+                                border-width: 1px;
+                                border-color: Theme.card-border;
+                                HorizontalLayout {
+                                    padding-left: 7px;
+                                    padding-right: 7px;
+                                    Text {
+                                        text: app.author;
+                                        color: Theme.text-secondary;
+                                        font-size: 9.5px * Theme.font-scale;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                border-radius: 9px;
+                                background: Theme.accent-soft;
+                                border-width: 1px;
+                                border-color: Theme.accent;
+                                HorizontalLayout {
+                                    padding-left: 7px;
+                                    padding-right: 7px;
+                                    Text {
+                                        text: app.size-label;
+                                        color: Theme.accent;
+                                        font-size: 9.5px * Theme.font-scale;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                border-radius: 9px;
+                                background: #0f2e22;
+                                border-width: 1px;
+                                border-color: Theme.good-green;
+                                HorizontalLayout {
+                                    padding-left: 7px;
+                                    padding-right: 7px;
+                                    Text {
+                                        text: "GitHub";
+                                        color: Theme.good-green;
+                                        font-size: 9.5px * Theme.font-scale;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
                         }
 
                         Rectangle {
-                            x: 224px;
-                            y: 20px;
-                            width: 74px;
-                            height: 28px;
+                            x: 222px;
+                            y: 12px;
+                            width: 76px;
+                            height: 30px;
                             border-radius: 6px;
                             background: root.syncing ? Theme.bg-mid : Theme.good-green;
                             Text {
                                 text: app.storage == "Update" ? "Update" : "Install";
                                 color: root.syncing ? Theme.text-muted : #051610;
-                                font-size: 9.5px * Theme.font-scale;
+                                font-size: 11px * Theme.font-scale;
                                 font-weight: 700;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
@@ -346,18 +453,18 @@ export component MarketView inherits Rectangle {
 
                 // ── Installed ──
                 Text {
-                    height: 14px;
+                    height: 18px;
                     text: "INSTALLED (" + root.installed-apps.length + ")";
                     color: Theme.text-muted;
-                    font-size: 8px * Theme.font-scale;
+                    font-size: 10px * Theme.font-scale;
                     font-weight: 700;
                     vertical-alignment: center;
                 }
 
                 VerticalLayout {
-                    spacing: 7px;
+                    spacing: 8px;
                     for app in root.installed-apps : Rectangle {
-                        height: 76px;
+                        height: 88px;
                         border-radius: 9px;
                         background: Theme.card-bg;
                         border-width: 1px;
@@ -366,7 +473,7 @@ export component MarketView inherits Rectangle {
                         // App icon tile on the left
                         Rectangle {
                             x: 8px;
-                            y: 8px;
+                            y: 10px;
                             width: 34px;
                             height: 34px;
                             border-radius: 8px;
@@ -386,41 +493,49 @@ export component MarketView inherits Rectangle {
 
                         MarqueeText {
                             x: 50px;
-                            y: 7px;
-                            width: 196px;
+                            y: 8px;
+                            width: 192px;
                             text: app.name + "  v" + app.version;
                             text-color: Theme.text-primary;
-                            font-size: 10.5px * Theme.font-scale;
+                            font-size: 11.5px * Theme.font-scale;
                             font-weight: 700;
                         }
 
-                        // Where the app lives: Flash (internal) or SD card
-                        Text {
-                            x: 250px;
+                        // Where the app lives: Flash (internal) or SD card pill
+                        Rectangle {
+                            x: 248px;
                             y: 8px;
-                            width: 48px;
-                            text: app.storage;
-                            color: app.storage == "Flash" ? Theme.text-muted : Theme.warn-amber;
-                            font-size: 7.5px * Theme.font-scale;
-                            font-weight: 700;
-                            horizontal-alignment: right;
+                            width: 50px;
+                            height: 17px;
+                            border-radius: 8px;
+                            background: Theme.bg-mid;
+                            border-width: 1px;
+                            border-color: app.storage == "Flash" ? Theme.card-border : Theme.warn-amber;
+                            Text {
+                                text: app.storage;
+                                color: app.storage == "Flash" ? Theme.text-secondary : Theme.warn-amber;
+                                font-size: 9.5px * Theme.font-scale;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
                         }
 
                         MarqueeText {
                             x: 50px;
-                            y: 26px;
+                            y: 28px;
                             width: 248px;
                             text: app.description;
                             text-color: Theme.text-secondary;
-                            font-size: 8.5px * Theme.font-scale;
+                            font-size: 10.5px * Theme.font-scale;
                         }
 
                         // Action buttons row
                         HorizontalLayout {
                             x: 8px;
-                            y: 47px;
+                            y: 54px;
                             width: 292px;
-                            height: 23px;
+                            height: 26px;
                             spacing: 6px;
 
                             Rectangle {
@@ -430,7 +545,7 @@ export component MarketView inherits Rectangle {
                                 Text {
                                     text: "Open";
                                     color: Theme.bg-deep;
-                                    font-size: 9px * Theme.font-scale;
+                                    font-size: 11px * Theme.font-scale;
                                     font-weight: 700;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
@@ -447,8 +562,8 @@ export component MarketView inherits Rectangle {
                                 Text {
                                     text: app.storage == "Flash" ? "Move to SD" : "Move to Flash";
                                     color: Theme.text-primary;
-                                    font-size: 8px * Theme.font-scale;
-                                    font-weight: 600;
+                                    font-size: 10px * Theme.font-scale;
+                                    font-weight: 700;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
                                 }
@@ -456,18 +571,19 @@ export component MarketView inherits Rectangle {
                             }
 
                             Rectangle {
-                                horizontal-stretch: 1;
+                                width: 34px;
                                 border-radius: 6px;
                                 background: Theme.bg-mid;
                                 border-width: 1px;
                                 border-color: Theme.danger-red;
-                                Text {
-                                    text: "Del";
-                                    color: Theme.danger-red;
-                                    font-size: 8.5px * Theme.font-scale;
-                                    font-weight: 600;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
+                                Image {
+                                    x: 10px;
+                                    y: 6px;
+                                    width: 14px;
+                                    height: 14px;
+                                    source: @image-url("../assets/icons/trash.svg");
+                                    colorize: Theme.danger-red;
+                                    image-fit: contain;
                                 }
                                 TouchArea { clicked => { root.remove-app(app.id); } }
                             }
@@ -477,12 +593,12 @@ export component MarketView inherits Rectangle {
 
                 // Hint shown below the list so people know how to add apps by hand.
                 Text {
-                    height: 30px;
+                    height: 36px;
                     text: root.sd-mounted
                         ? "To add an app by hand, copy a .MAP file to /sd/MARKET/ on the microSD card."
                         : "Insert a microSD card and copy .MAP files to /sd/MARKET/ to add more apps.";
                     color: Theme.text-muted;
-                    font-size: 8px * Theme.font-scale;
+                    font-size: 10px * Theme.font-scale;
                     wrap: word-wrap;
                     horizontal-alignment: center;
                     vertical-alignment: center;

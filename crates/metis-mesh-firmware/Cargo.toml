@@ -88,9 +88,9 @@ opt-level = "s"
 # when optimizing float ternaries in Slint bindings. The crash is in the generated UI code,
 # so only the firmware's own crates stay at "s"; dependencies are optimised for size.
 #
-# Size budget: esp-hal's linker script caps text and rodata together at ~4 MB (the DROM
-# window reserves a copy of .text). Keep the image under that with margin for audio and the
-# installer, see SPEC section 4 and the firmware README.
+# Size budget: the 5 MiB OTA slot (`ota_0`/`ota_1` = 0x500000 = 5,242,880 bytes in
+# partitions.csv) is the real flash ceiling. Run `./scripts/check-firmware-size.sh` after
+# release builds to enforce the 128 KiB reserve (cap: 5,111,808 bytes).
 opt-level = "s"
 lto = "fat"
 codegen-units = 1
