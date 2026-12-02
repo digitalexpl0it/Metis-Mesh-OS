@@ -27,6 +27,8 @@ All notable changes to **Metis Mesh OS** are documented here.
 - **Admin claimed-row clip:** Claimed list rows are width-constrained and top-aligned so they no longer sit off the bottom edge or spill past the right side of the 320px screen.
 - **Claim passphrase eye toggle:** Passphrase overlay (Claim / backup) has an eye icon to reveal typed text, matching Wi-Fi settings.
 - **Admin Path-return MAC / Direct routing:** After login, PATH replies learn a reversed Direct out-path (including 0-hop). Subsequent Req/CliData use Direct so Flood 1-byte hash collisions no longer fail MAC on Status/CLI replies. Multi-byte MeshCore `path_len` encode/decode (`path_hash_size` 1–3) is corrected.
+- **Discover/Admin `Node-XXXX` names:** `NODE_DISCOVER_RESP` has no name field; Discover now resolves known contact names on RESP, and any matching Advert (including Flood) upgrades placeholder `Node-…` labels in Discover + claimed Admin rows. Device `get name` also writes the contact/Admin list name.
+- **Advert name parse (feature1/feature2):** MeshCore appdata can include 2-byte `feature1`/`feature2` fields before the name. Skipping them was missing, so many repeater Adverts decoded as empty UTF-8 and showed up as `Node-XXXX` in Contacts/Discover/Admin (nearby repeaters with location+features were hit hardest).
 
 ### Changed
 - **Claim verifies password first:** Entering a Claim password sends MeshCore AnonReq login and only persists the claim after Login-OK with admin; wrong password / no reply / guest-only show an error toast and do not save.

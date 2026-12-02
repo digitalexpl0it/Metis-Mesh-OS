@@ -3421,6 +3421,26 @@ async fn main(spawner: Spawner) {
                                         } else {
                                             adv.name.clone()
                                         };
+                                        // NODE_DISCOVER_RESP has no name — fill Discover rows from Adverts
+                                        // even after the scan window (and for Flood/multi-hop adverts).
+                                        let mut discover_name_updated = false;
+                                        if !discover_results.is_empty() {
+                                            let mut prefix = [0u8; 8];
+                                            prefix.copy_from_slice(&adv.public_key[..8]);
+                                            if let Some(entry) = discover_results
+                                                .iter_mut()
+                                                .find(|e| e.pubkey_prefix == prefix)
+                                            {
+                                                entry.full_pubkey = Some(adv.public_key);
+                                                if !adv.name.is_empty()
+                                                    && (is_placeholder_node_name(&entry.name)
+                                                        || entry.name != adv.name)
+                                                {
+                                                    entry.name = adv.name.clone();
+                                                    discover_name_updated = true;
+                                                }
+                                            }
+                                        }
                                         let now = Instant::now();
                                         let role_u8 = node_role_to_u8(adv.role);
                                         let mut stored = StoredContact {
@@ -3438,15 +3458,21 @@ async fn main(spawner: Spawner) {
                                             location_e6: adv.location_e6,
                                         };
                                         let mut should_persist = false;
-                                        // Match exact key or Discover prefix-only row (zeros after byte 8).
+                                        // Exact key, or same 8-byte prefix (Discover/Claim prefix rows).
                                         if let Some(existing) = heard_contacts.iter_mut().find(|(c, _, _)| {
-                                            c.public_key == adv.public_key
-                                                || (c.public_key[..8] == adv.public_key[..8]
-                                                    && !c.public_key[8..].iter().any(|&b| b != 0))
+                                            !c.deleted
+                                                && (c.public_key == adv.public_key
+                                                    || c.public_key[..8] == adv.public_key[..8])
                                         }) {
                                             stored.favorite = existing.0.favorite;
                                             stored.claimed = existing.0.claimed;
                                             let key_upgraded = existing.0.public_key != adv.public_key;
+                                            // Never replace a real name with empty/Node-XXXX from a bad parse.
+                                            if !adv.name.is_empty() {
+                                                stored.name = adv.name.clone();
+                                            } else if !existing.0.name.is_empty() {
+                                                stored.name = existing.0.name.clone();
+                                            }
                                             let meta_changed = existing.0.name != stored.name
                                                 || existing.0.role != stored.role
                                                 || existing.0.location_e6 != stored.location_e6
@@ -3501,14 +3527,30 @@ async fn main(spawner: Spawner) {
                                                 None,
                                                 now,
                                             );
-                                            sync_discover_to_ui(
-                                                &ui,
-                                                &discover_results,
-                                                &heard_contacts,
-                                                discover_repeaters_only,
-                                                discover_scanning,
-                                                discover_countdown,
-                                            );
+                                            discover_name_updated = true;
+                                        }
+                                        if discover_name_updated || (should_persist && stored.claimed)
+                                        {
+                                            if discover_name_updated {
+                                                sync_discover_to_ui(
+                                                    &ui,
+                                                    &discover_results,
+                                                    &heard_contacts,
+                                                    discover_repeaters_only,
+                                                    discover_scanning,
+                                                    discover_countdown,
+                                                );
+                                            }
+                                            if stored.claimed || admin.claims.iter().any(|e| {
+                                                e.pubkey == adv.public_key
+                                                    || e.pubkey[..8] == adv.public_key[..8]
+                                            }) {
+                                                admin::sync_claimed_list(
+                                                    &ui,
+                                                    &heard_contacts,
+                                                    &admin.claims,
+                                                );
+                                            }
                                         }
                                         println!(
                                             "Metis Mesh OS: verified advert from '{}' ({:?})",
@@ -3540,7 +3582,7 @@ async fn main(spawner: Spawner) {
                                     PayloadType::Response | PayloadType::Path | PayloadType::TxtMsg
                                 )
                             {
-                                admin.on_rx(&ui, &identity, &pkt, &heard_contacts);
+                                admin.on_rx(&ui, &identity, &pkt, &mut heard_contacts);
                             } else if is_dup && pkt.payload_type == PayloadType::GrpTxt {
                                 // Count repeater echoes of our own outgoing messages (all channels)
                                 // and record each heard echo for the sent-bubble RX Heard Log overlay.
@@ -5784,6 +5826,32 @@ fn send_discover_req<const N: usize>(
     }
 }
 
+/// True for Discover fallback labels like `Node-AD412ECC` (no Advert name yet).
+fn is_placeholder_node_name(name: &str) -> bool {
+    let rest = match name.strip_prefix("Node-") {
+        Some(r) if !r.is_empty() => r,
+        _ => return false,
+    };
+    rest.len() <= 16 && rest.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Best known display name for a pubkey prefix / full key from contacts (skip placeholders).
+fn resolve_contact_name(
+    heard: &[(StoredContact, ContactItem, Option<Instant>)],
+    prefix: &[u8; 8],
+    full: Option<&[u8; 32]>,
+) -> Option<alloc::string::String> {
+    heard
+        .iter()
+        .find(|(c, _, _)| {
+            !c.deleted
+                && (full.is_some_and(|pk| c.public_key == *pk)
+                    || c.public_key[..8] == *prefix)
+        })
+        .map(|(c, _, _)| c.name.clone())
+        .filter(|n| !n.is_empty() && !is_placeholder_node_name(n))
+}
+
 /// One live result from an active `NODE_DISCOVER_REQ` scan (or zero-hop `Advert` heard during scan).
 struct DiscoverEntry {
     id: i32,
@@ -5827,11 +5895,13 @@ fn handle_discover_control_rx(
                 4 => 3, // Sensor
                 _ => 0, // Companion / Chat
             };
+            // RESP wire format has no name — prefer a known contact / prior Advert name.
+            let known_name = resolve_contact_name(heard_contacts, &prefix, full_pk.as_ref());
             upsert_discover_entry(
                 discover_results,
                 prefix,
                 full_pk,
-                None,
+                known_name,
                 role_u8,
                 rssi_dbm,
                 snr_x10,
@@ -5937,7 +6007,7 @@ fn sync_discover_to_ui(
             };
             let display_name = known
                 .map(|(c, _, _)| c.name.as_str())
-                .filter(|s| !s.is_empty())
+                .filter(|s| !s.is_empty() && !is_placeholder_node_name(s))
                 .unwrap_or(e.name.as_str());
             let initials: alloc::string::String = display_name
                 .chars()

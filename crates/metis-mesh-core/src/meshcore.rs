@@ -290,6 +290,8 @@ impl NodeRole {
 }
 
 const ADV_FLAG_HAS_LOCATION: u8 = 0x10;
+const ADV_FLAG_HAS_FEATURE1: u8 = 0x20; // 2 bytes after lat/lon
+const ADV_FLAG_HAS_FEATURE2: u8 = 0x40; // 2 bytes after feature1
 const ADV_FLAG_HAS_NAME: u8 = 0x80;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -398,11 +400,27 @@ impl NodeAdvert {
             None
         };
 
-        let name = if (flags & ADV_FLAG_HAS_NAME) != 0 && pos < app_data.len() {
-            match core::str::from_utf8(&app_data[pos..]) {
-                Ok(s) => String::from(s.trim_end_matches('\0')),
-                Err(_) => String::new(),
+        // MeshCore payloads.md: optional feature1 (2 B) then feature2 (2 B) before name.
+        if (flags & ADV_FLAG_HAS_FEATURE1) != 0 {
+            if app_data.len() < pos + 2 {
+                return Err(AdvertError::BadAppData);
             }
+            pos += 2;
+        }
+        if (flags & ADV_FLAG_HAS_FEATURE2) != 0 {
+            if app_data.len() < pos + 2 {
+                return Err(AdvertError::BadAppData);
+            }
+            pos += 2;
+        }
+
+        let name = if (flags & ADV_FLAG_HAS_NAME) != 0 && pos < app_data.len() {
+            // Lossy: some firmwares truncate mid-codepoint when location fills appdata.
+            String::from(
+                alloc::string::String::from_utf8_lossy(&app_data[pos..])
+                    .trim_end_matches('\0')
+                    .trim(),
+            )
         } else {
             String::new()
         };
@@ -1340,6 +1358,36 @@ mod tests {
             NodeAdvert::parse_and_verify(&tampered),
             Err(AdvertError::BadSignature)
         );
+
+        // Repeaters often set feature1/feature2; name must start after those bytes.
+        let mut app = alloc::vec![
+            ADV_FLAG_HAS_LOCATION
+                | ADV_FLAG_HAS_FEATURE1
+                | ADV_FLAG_HAS_FEATURE2
+                | ADV_FLAG_HAS_NAME
+                | (NodeRole::Repeater as u8),
+        ];
+        app.extend_from_slice(&34_052_200i32.to_le_bytes());
+        app.extend_from_slice(&(-118_243_700i32).to_le_bytes());
+        app.extend_from_slice(&0x1234u16.to_le_bytes()); // feat1
+        app.extend_from_slice(&0x5678u16.to_le_bytes()); // feat2
+        app.extend_from_slice(b"RiceRpt");
+        let pk = id.public_key_bytes();
+        let ts = 1_800_000_000u32;
+        let mut signed = Vec::with_capacity(32 + 4 + app.len());
+        signed.extend_from_slice(&pk);
+        signed.extend_from_slice(&ts.to_le_bytes());
+        signed.extend_from_slice(&app);
+        let sig = id.sign(&signed);
+        let mut wire = Vec::with_capacity(32 + 4 + 64 + app.len());
+        wire.extend_from_slice(&pk);
+        wire.extend_from_slice(&ts.to_le_bytes());
+        wire.extend_from_slice(&sig);
+        wire.extend_from_slice(&app);
+        let with_feats = NodeAdvert::parse_and_verify(&wire).expect("feat advert");
+        assert_eq!(with_feats.name, "RiceRpt");
+        assert_eq!(with_feats.role, NodeRole::Repeater);
+        assert_eq!(with_feats.location_e6, Some((34_052_200, -118_243_700)));
     }
 
     #[test]

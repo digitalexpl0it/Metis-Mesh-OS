@@ -697,7 +697,13 @@ impl AdminState {
 
     /// Handles a `Response` / `Path` / `TxtMsg` packet addressed to us from the active session peer.
     #[inline(never)]
-    pub fn on_rx(&mut self, ui: &MetisMeshWindow, identity: &NodeIdentity, pkt: &Packet, heard: &Heard) {
+    pub fn on_rx(
+        &mut self,
+        ui: &MetisMeshWindow,
+        identity: &NodeIdentity,
+        pkt: &Packet,
+        heard: &mut Heard,
+    ) {
         let Some((peer, secret)) = self.peer_secret() else { return };
         if self.pending.is_none() || pkt.payload.len() < 2 {
             return;
@@ -734,7 +740,7 @@ impl AdminState {
         };
         match kind {
             PayloadType::Response => self.on_response(ui, &body, &peer, identity, heard),
-            PayloadType::TxtMsg => self.on_text(ui, &body),
+            PayloadType::TxtMsg => self.on_text(ui, &body, heard),
             _ => {}
         }
     }
@@ -846,7 +852,7 @@ impl AdminState {
     }
 
     #[inline(never)]
-    fn on_text(&mut self, ui: &MetisMeshWindow, body: &[u8]) {
+    fn on_text(&mut self, ui: &MetisMeshWindow, body: &[u8], heard: &mut Heard) {
         let Some((pend, _)) = self.pending else { return };
         if !matches!(pend, Pending::CliRadio | Pending::CliOther) {
             return;
@@ -868,6 +874,11 @@ impl AdminState {
                 let name = text.trim();
                 if !name.is_empty() {
                     ui.set_admin_target_name(SharedString::from(name));
+                    if let Some(pk) = self.selected.as_ref() {
+                        if apply_contact_name(heard, pk, name) {
+                            sync_claimed_list(ui, heard, &self.claims);
+                        }
+                    }
                 }
             }
             let prev = ui.get_admin_device_text();
@@ -1163,6 +1174,29 @@ fn short_hex(pk: &[u8; 32]) -> String {
     bytes_to_hex_upper(&pk[..4])
 }
 
+fn is_placeholder_name(name: &str) -> bool {
+    let rest = match name.strip_prefix("Node-") {
+        Some(r) if !r.is_empty() => r,
+        _ => return false,
+    };
+    rest.len() <= 16 && rest.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Updates a matching contact's display name; returns true when it changed.
+fn apply_contact_name(heard: &mut Heard, pk: &[u8; 32], name: &str) -> bool {
+    let Some((c, item, _)) = heard.iter_mut().find(|(c, _, _)| {
+        !c.deleted && (c.public_key == *pk || c.public_key[..8] == pk[..8])
+    }) else {
+        return false;
+    };
+    if c.name == name {
+        return false;
+    }
+    c.name = String::from(name);
+    item.name = SharedString::from(name);
+    true
+}
+
 fn clear_sections(ui: &MetisMeshWindow) {
     ui.set_admin_status_text(SharedString::new());
     ui.set_admin_radio_text(SharedString::new());
@@ -1197,8 +1231,13 @@ pub fn sync_claimed_list(ui: &MetisMeshWindow, heard: &Heard, claims: &[ClaimEnt
                 node_id_from_pubkey(&e.pubkey),
             )
         };
-        let display = if name.is_empty() {
-            format!("Node-{}", short_hex(&e.pubkey))
+        let display = if name.is_empty() || is_placeholder_name(name) {
+            // Keep placeholder only when we truly have nothing better yet.
+            if name.is_empty() {
+                format!("Node-{}", short_hex(&e.pubkey))
+            } else {
+                String::from(name)
+            }
         } else {
             String::from(name)
         };
