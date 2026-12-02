@@ -30,9 +30,15 @@ use esp_radio::wifi::{
     AuthenticationMethod, AuthenticationMethodConfig, Config as WifiConfig, ConnectionError,
     ControllerConfig, DisconnectReason, Interface, Password, Ssid, WifiController,
 };
-use metis_mesh_core::ble::{build_adv_payload, build_nus_scan_rsp, format_mac, parse_adv_data};
+use metis_mesh_core::ble::{
+    build_adv_payload, build_nus_scan_rsp, build_xfer_scan_rsp, format_mac, parse_adv_data,
+    XFER_SERVICE_UUID_LE,
+};
 use metis_mesh_core::bonds::{self, BondRecord};
 use metis_mesh_core::companion::{self, CompanionSnapshot};
+use metis_mesh_core::transfer::{
+    MAX_ENVELOPE_LEN, XFER_STATUS_ACCEPTED, XFER_STATUS_DECLINED, XFER_STATUS_PENDING,
+};
 use trouble_host::prelude::*;
 
 /// Default Bluetooth PIN when the Settings value is missing or invalid.
@@ -75,6 +81,21 @@ pub enum WirelessCmd {
     ForgetBonds,
     /// Replaces the node information the MeshCore app reads (identity, radio, battery, channels).
     SetCompanionInfo(Box<CompanionSnapshot>),
+    /// Transfer app: start advertising the contact-transfer service (Receive screen open).
+    XferReceiveStart,
+    /// Transfer app: stop contact-transfer advertising (Receive screen closed).
+    XferReceiveStop,
+    /// Transfer app: scan for nearby devices advertising the Xfer service.
+    XferScanReceivers,
+    /// Transfer app: connect to a receiver and write one contact envelope.
+    XferSendContact {
+        /// Raw (LSB-first) address bytes, matching `Address::new` input.
+        addr: [u8; 6],
+        random: bool,
+        payload: Vec<u8>,
+    },
+    /// Transfer app: receiver's decision for a pending incoming contact.
+    XferDecision(bool),
 }
 
 /// One discovered 2.4 GHz Wi-Fi access point.
@@ -92,6 +113,16 @@ pub struct BleDevice {
     pub addr: String,
     pub rssi: i8,
     pub companion: bool,
+}
+
+/// One nearby device advertising the contact-transfer service (Transfer Send list).
+#[derive(Clone, Debug)]
+pub struct XferPeer {
+    pub name: String,
+    /// Raw (LSB-first) Bluetooth address bytes, as used by `Address::new`.
+    pub addr: [u8; 6],
+    pub random: bool,
+    pub rssi: i8,
 }
 
 /// Events emitted from the radio tasks back to the UI/main loop.
@@ -121,6 +152,16 @@ pub enum WirelessEvent {
     BtError(String),
     /// Encoded bond table (see `metis_mesh_core::bonds`). Persist it to flash.
     BtBondsChanged(Vec<u8>),
+    /// Transfer app: nearby Xfer receivers from the last receiver scan.
+    XferPeers(Vec<XferPeer>),
+    /// Transfer app: raw envelope written to our Contact characteristic, plus
+    /// the sender's BLE address (LSB-first) and kind — the receiver needs it
+    /// to send its own card back and complete the exchange.
+    XferIncoming(Vec<u8>, [u8; 6], bool),
+    /// Transfer app: a send attempt finished (`true` = receiver saved the contact).
+    XferSendResult(bool, String),
+    /// Transfer app: human-readable state for the screen status line.
+    XferState(String),
 }
 
 /// Wi-Fi commands (routed to [`wifi_task`]).
@@ -628,10 +669,22 @@ type BleController = ExternalController<BleConnector<'static>, CONTROLLER_SLOTS>
 type BleResources = HostResources<BleController, DefaultPacketPool, BLE_CONNECTIONS, BLE_CHANNELS, BLE_ADV_SETS, BLE_BONDS>;
 type BleStack<'a> = Stack<'a, BleController, DefaultPacketPool>;
 
-/// Nordic UART Service exposed to the MeshCore app (RX write, TX notify).
+/// GATT server: MeshCore companion NUS plus the MetisMesh contact-transfer service.
 #[gatt_server]
 struct CompanionServer {
     nus: NusService,
+    xfer: XferService,
+}
+
+/// Contact-transfer service (UUIDs in `metis_mesh_core::ble`; literals must match).
+/// A sender writes one contact envelope to `contact`; the receiver answers on
+/// `status` (0 pending, 1 accepted, 2 declined) once the user decides.
+#[gatt_service(uuid = "3f6a1c8e-9d4b-4e7a-b2c5-8d1f0a9e6c01")]
+struct XferService {
+    #[characteristic(uuid = "3f6a1c8e-9d4b-4e7a-b2c5-8d1f0a9e6c02", write, write_without_response, value = heapless::Vec::new())]
+    contact: heapless::Vec<u8, MAX_ENVELOPE_LEN>,
+    #[characteristic(uuid = "3f6a1c8e-9d4b-4e7a-b2c5-8d1f0a9e6c03", read, notify, value = 0u8)]
+    status: u8,
 }
 
 #[gatt_service(uuid = "6e400001-b5a3-f393-e0a9-e50e24dcca9e")]
@@ -647,9 +700,11 @@ struct NusService {
 /// One advertisement report collected during a scan.
 struct ScanReport {
     addr: [u8; 6],
+    random: bool,
     rssi: i8,
     name: Option<String>,
     has_nus_service: bool,
+    has_xfer_service: bool,
 }
 
 /// Receives advertisement reports from the BLE runner while a scan is active.
@@ -662,9 +717,11 @@ impl EventHandler for ScanHandler {
             let addr = bd_bytes(&report.addr);
             let _ = SCAN_REPORTS.try_send(ScanReport {
                 addr,
+                random: report.addr_kind == AddrKind::RANDOM,
                 rssi: report.rssi,
                 name: parsed.name,
                 has_nus_service: parsed.has_nus_service,
+                has_xfer_service: parsed.has_xfer_service,
             });
         }
     }
@@ -678,6 +735,10 @@ struct BleConfig {
     pin: u32,
     bonds: Vec<BondRecord>,
     snapshot: Option<CompanionSnapshot>,
+    /// Transfer Receive screen is open: advertise the Xfer service UUID.
+    xfer_receive: bool,
+    /// Queued Transfer send (addr, random, envelope) awaiting the central flow.
+    pending_xfer_send: Option<([u8; 6], bool, Vec<u8>)>,
 }
 
 impl BleConfig {
@@ -689,6 +750,8 @@ impl BleConfig {
             pin: DEFAULT_BT_PIN,
             bonds: Vec::new(),
             snapshot: None,
+            xfer_receive: false,
+            pending_xfer_send: None,
         }
     }
 
@@ -724,6 +787,10 @@ enum Flow {
     Stop,
     /// Run a scan now (only when not connected).
     Scan,
+    /// Scan for Xfer receivers now (only when not connected).
+    XferScan,
+    /// Run the queued contact send now (only when not connected).
+    XferSend,
 }
 
 /// Owns the BLE controller. A session is created when Bluetooth is turned on and torn down when
@@ -735,9 +802,20 @@ pub async fn ble_task(bt: BT<'static>) {
     loop {
         if !cfg.enabled {
             let cmd = BLE_CMDS.receive().await;
-            if apply_command(cmd, &mut cfg) == Flow::Scan {
-                emit(WirelessEvent::BtError(String::from("Turn Bluetooth on to scan")));
-                emit(WirelessEvent::BtScanResults(Vec::new()));
+            match apply_command(cmd, &mut cfg) {
+                Flow::Scan => {
+                    emit(WirelessEvent::BtError(String::from("Turn Bluetooth on to scan")));
+                    emit(WirelessEvent::BtScanResults(Vec::new()));
+                }
+                Flow::XferScan => emit(WirelessEvent::XferPeers(Vec::new())),
+                Flow::XferSend => {
+                    cfg.pending_xfer_send = None;
+                    emit(WirelessEvent::XferSendResult(
+                        false,
+                        String::from("Bluetooth is off"),
+                    ));
+                }
+                _ => {}
             }
             continue;
         }
@@ -752,7 +830,8 @@ pub async fn ble_task(bt: BT<'static>) {
                     connected: false,
                 });
             }
-            Flow::Scan => {}
+            // Scans and sends run inside the session; they never end it.
+            Flow::Scan | Flow::XferScan | Flow::XferSend => {}
         }
     }
 }
@@ -767,6 +846,8 @@ fn apply_command(cmd: WirelessCmd, cfg: &mut BleConfig) -> Flow {
         } => {
             if !enabled {
                 cfg.enabled = false;
+                cfg.xfer_receive = false;
+                cfg.pending_xfer_send = None;
                 return Flow::Stop;
             }
             let name_changed = !device_name.is_empty() && device_name != cfg.name;
@@ -818,6 +899,30 @@ fn apply_command(cmd: WirelessCmd, cfg: &mut BleConfig) -> Flow {
             cfg.snapshot = Some(*snapshot);
             Flow::Continue
         }
+        WirelessCmd::XferReceiveStart => {
+            if cfg.enabled && !cfg.xfer_receive {
+                cfg.xfer_receive = true;
+                emit(WirelessEvent::XferState(String::from(
+                    "Advertising — waiting for a contact card",
+                )));
+                println!("Metis Mesh OS: Xfer receive advertising on");
+            } else if !cfg.enabled {
+                emit(WirelessEvent::XferState(String::from("Turn Bluetooth on first")));
+            }
+            Flow::Continue
+        }
+        WirelessCmd::XferReceiveStop => {
+            cfg.xfer_receive = false;
+            Flow::Continue
+        }
+        WirelessCmd::XferScanReceivers => Flow::XferScan,
+        WirelessCmd::XferSendContact { addr, random, payload } => {
+            cfg.pending_xfer_send = Some((addr, random, payload));
+            Flow::XferSend
+        }
+        // The decision is applied by `serve_connection`, which owns the live
+        // GATT connection; anywhere else there is no sender waiting on it.
+        WirelessCmd::XferDecision(_) => Flow::Continue,
         // Wi-Fi commands are routed to `wifi_task`.
         _ => Flow::Continue,
     }
@@ -936,7 +1041,12 @@ async fn run_app(
     cfg: &mut BleConfig,
 ) -> Flow {
     loop {
-        if !cfg.companion {
+        // A send queued while a connection was up (card return leg) runs first.
+        if let Some((addr, random, payload)) = cfg.pending_xfer_send.take() {
+            xfer_send(stack, addr, random, &payload).await;
+            continue;
+        }
+        if !cfg.companion && !cfg.xfer_receive {
             emit(WirelessEvent::BtState {
                 status: format!("BLE ready ({}), not advertising", cfg.name),
                 connected: false,
@@ -948,13 +1058,28 @@ async fn run_app(
                     let devices = scan_nearby(stack).await;
                     emit(WirelessEvent::BtScanResults(devices));
                 }
+                Flow::XferScan => {
+                    let peers = scan_receivers(stack).await;
+                    emit(WirelessEvent::XferPeers(peers));
+                }
+                Flow::XferSend => {
+                    if let Some((addr, random, payload)) = cfg.pending_xfer_send.take() {
+                        xfer_send(stack, addr, random, &payload).await;
+                    }
+                }
                 other => return other,
             }
             continue;
         }
 
         let (adv_buf, adv_len) = build_adv_payload(&cfg.name);
-        let (rsp_buf, rsp_len) = build_nus_scan_rsp();
+        // While the Transfer Receive screen is open, the scan response carries
+        // the Xfer service UUID instead of NUS so senders can find receivers.
+        let (rsp_buf, rsp_len) = if cfg.xfer_receive {
+            build_xfer_scan_rsp()
+        } else {
+            build_nus_scan_rsp()
+        };
         let adv_data = &adv_buf[..usize::from(adv_len)];
         let scan_data = &rsp_buf[..usize::from(rsp_len)];
         let params = AdvertisementParameters {
@@ -963,7 +1088,11 @@ async fn run_app(
             ..Default::default()
         };
         emit(WirelessEvent::BtState {
-            status: format!("Advertising ({})", cfg.name),
+            status: if cfg.xfer_receive {
+                format!("Advertising Xfer ({})", cfg.name)
+            } else {
+                format!("Advertising ({})", cfg.name)
+            },
             connected: false,
         });
 
@@ -995,6 +1124,15 @@ async fn run_app(
                 Flow::Scan => {
                     let devices = scan_nearby(stack).await;
                     emit(WirelessEvent::BtScanResults(devices));
+                }
+                Flow::XferScan => {
+                    let peers = scan_receivers(stack).await;
+                    emit(WirelessEvent::XferPeers(peers));
+                }
+                Flow::XferSend => {
+                    if let Some((addr, random, payload)) = cfg.pending_xfer_send.take() {
+                        xfer_send(stack, addr, random, &payload).await;
+                    }
                 }
                 other => return other,
             },
@@ -1064,15 +1202,46 @@ async fn serve_connection(
                 }
                 _ => {}
             },
-            Either::Second(cmd) => match apply_command(cmd, cfg) {
-                Flow::Continue => {}
-                Flow::Scan => emit(WirelessEvent::BtError(String::from(
-                    "Disconnect the phone before scanning",
-                ))),
-                other => {
-                    gatt.raw().disconnect();
-                    return Some(other);
+            Either::Second(cmd) => match cmd {
+                // The receiver's decision goes straight to the waiting sender.
+                WirelessCmd::XferDecision(accepted) => {
+                    let v = if accepted {
+                        XFER_STATUS_ACCEPTED
+                    } else {
+                        XFER_STATUS_DECLINED
+                    };
+                    if server
+                        .xfer
+                        .status
+                        .notify_raw(&gatt, &[v], false)
+                        .await
+                        .is_err()
+                    {
+                        println!("Metis Mesh OS: Xfer status notify failed");
+                    }
                 }
+                cmd => match apply_command(cmd, cfg) {
+                    Flow::Continue => {}
+                    Flow::Scan => emit(WirelessEvent::BtError(String::from(
+                        "Disconnect the phone before scanning",
+                    ))),
+                    // A send requested while a sender is still connected (the
+                    // receiver returning its card right after accepting) stays
+                    // queued; `run_app` runs it once this connection drops.
+                    Flow::XferSend => {
+                        println!("Metis Mesh OS: Xfer send queued until disconnect");
+                    }
+                    Flow::XferScan => {
+                        emit(WirelessEvent::XferSendResult(
+                            false,
+                            String::from("Disconnect the phone app first"),
+                        ));
+                    }
+                    other => {
+                        gatt.raw().disconnect();
+                        return Some(other);
+                    }
+                },
             },
         }
     }
@@ -1086,6 +1255,26 @@ async fn handle_gatt_event<'stack, 'server>(
     cfg: &BleConfig,
 ) {
     match event {
+        GattEvent::Write(write) if write.handle() == server.xfer.contact.handle => {
+            let mut frame: Vec<u8> = Vec::new();
+            write.with_data(|_, data| frame.extend_from_slice(data));
+            if let Ok(reply) = write.accept() {
+                reply.send().await;
+            }
+            // A fresh write resets the decision to pending before the UI answers.
+            let _ = server
+                .xfer
+                .status
+                .notify_raw(gatt, &[XFER_STATUS_PENDING], false)
+                .await;
+            let peer = gatt.raw().peer_address();
+            println!("Metis Mesh OS: Xfer contact write ({} B)", frame.len());
+            emit(WirelessEvent::XferIncoming(
+                frame,
+                bd_bytes(&peer.addr),
+                peer.kind == AddrKind::RANDOM,
+            ));
+        }
         GattEvent::Write(write) if write.handle() == server.nus.rx.handle => {
             let mut frame: Vec<u8> = Vec::new();
             write.with_data(|_, data| frame.extend_from_slice(data));
@@ -1181,4 +1370,172 @@ async fn scan_nearby(stack: &BleStack<'_>) -> Vec<BleDevice> {
             }
         })
         .collect()
+}
+
+/// Active 4-second scan collecting only devices advertising the Xfer service
+/// (Transfer receivers). Mirrors [`scan_nearby`]; advertising is stopped by the caller.
+async fn scan_receivers(stack: &BleStack<'_>) -> Vec<XferPeer> {
+    while SCAN_REPORTS.try_receive().is_ok() {}
+
+    let mut central = Scanner::new(stack.central());
+    let config = ScanConfig {
+        active: true,
+        ..Default::default()
+    };
+    let session = match central.scan(&config).await {
+        Ok(session) => session,
+        Err(_) => {
+            println!("Metis Mesh OS: Xfer receiver scan could not start");
+            emit(WirelessEvent::XferState(String::from("Scan failed")));
+            return Vec::new();
+        }
+    };
+    println!("Metis Mesh OS: scanning for Xfer receivers (4 s)...");
+
+    let mut found: Vec<XferPeer> = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+        match with_timeout(remaining, SCAN_REPORTS.receive()).await {
+            Ok(rep) => {
+                if !rep.has_xfer_service {
+                    continue;
+                }
+                if let Some(slot) = found.iter_mut().find(|f| f.addr == rep.addr) {
+                    if rep.rssi != 127 && rep.rssi > slot.rssi {
+                        slot.rssi = rep.rssi;
+                    }
+                    if slot.name.is_empty() {
+                        if let Some(n) = rep.name {
+                            slot.name = n;
+                        }
+                    }
+                } else if found.len() < 8 {
+                    found.push(XferPeer {
+                        name: rep.name.unwrap_or_default(),
+                        addr: rep.addr,
+                        random: rep.random,
+                        rssi: rep.rssi,
+                    });
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    drop(session);
+    found.sort_by(|a, b| b.rssi.cmp(&a.rssi));
+    println!("Metis Mesh OS: Xfer scan found {} receiver(s)", found.len());
+    found
+}
+
+/// Xfer UUID with the final byte swapped (service `..01`, contact `..02`, status `..03`).
+/// Stored little-endian, matching `Uuid::new_long` wire order.
+fn xfer_uuid(last: u8) -> trouble_host::attribute::Uuid {
+    let mut bytes = XFER_SERVICE_UUID_LE;
+    bytes[0] = last;
+    trouble_host::attribute::Uuid::new_long(bytes)
+}
+
+/// Connects to one Xfer receiver, writes the envelope, and waits for the
+/// receiver's accept/decline decision on the Status characteristic.
+/// Emits exactly one `XferSendResult` (plus `XferState` progress lines).
+async fn xfer_send(stack: &BleStack<'_>, addr: [u8; 6], random: bool, payload: &[u8]) {
+    let kind = if random { AddrKind::RANDOM } else { AddrKind::PUBLIC };
+    let target = Address::new(kind, BdAddr::new(addr));
+    let targets = [target];
+    let config = ConnectConfig {
+        scan_config: ScanConfig {
+            active: true,
+            filter_accept_list: &targets,
+            timeout: Duration::from_secs(10),
+            ..Default::default()
+        },
+        connect_params: RequestedConnParams {
+            min_connection_interval: Duration::from_millis(24),
+            max_connection_interval: Duration::from_millis(40),
+            max_latency: 0,
+            min_event_length: Duration::from_millis(1),
+            max_event_length: Duration::from_millis(3),
+            supervision_timeout: Duration::from_secs(5),
+        },
+    };
+    emit(WirelessEvent::XferState(String::from("Connecting…")));
+    let mut central = stack.central();
+    let conn = match with_timeout(Duration::from_secs(12), central.connect(&config)).await {
+        Ok(Ok(conn)) => conn,
+        Ok(Err(e)) => {
+            println!("Metis Mesh OS: Xfer connect failed ({e:?})");
+            emit(WirelessEvent::XferSendResult(
+                false,
+                String::from("Could not connect to receiver"),
+            ));
+            return;
+        }
+        Err(_) => {
+            emit(WirelessEvent::XferSendResult(
+                false,
+                String::from("Receiver did not answer"),
+            ));
+            return;
+        }
+    };
+    let (ok, message) = xfer_exchange(stack, &conn, payload).await;
+    conn.disconnect();
+    emit(WirelessEvent::XferSendResult(ok, String::from(message)));
+}
+
+/// The GATT exchange on an established Xfer connection. `client.task()` must run
+/// concurrently or requests/notifications never complete.
+async fn xfer_exchange(
+    stack: &BleStack<'_>,
+    conn: &Connection<'_, DefaultPacketPool>,
+    payload: &[u8],
+) -> (bool, &'static str) {
+    let client = match GattClient::<BleController, DefaultPacketPool, 4>::new(stack, conn).await {
+        Ok(client) => client,
+        Err(_) => return (false, "GATT setup failed"),
+    };
+    let op = async {
+        let services = match client.services_by_uuid(&xfer_uuid(0x01)).await {
+            Ok(s) => s,
+            Err(_) => return (false, "Transfer service not found"),
+        };
+        let Some(service) = services.first() else {
+            return (false, "Transfer service not found");
+        };
+        let contact = match client
+            .characteristic_by_uuid::<[u8]>(service, &xfer_uuid(0x02))
+            .await
+        {
+            Ok(c) => c,
+            Err(_) => return (false, "Contact characteristic missing"),
+        };
+        let status = match client
+            .characteristic_by_uuid::<[u8]>(service, &xfer_uuid(0x03))
+            .await
+        {
+            Ok(c) => c,
+            Err(_) => return (false, "Status characteristic missing"),
+        };
+        let mut listener = match client.subscribe(&status, false).await {
+            Ok(l) => l,
+            Err(_) => return (false, "Could not watch for the answer"),
+        };
+        if client.write_characteristic(&contact, payload).await.is_err() {
+            return (false, "Write failed");
+        }
+        emit(WirelessEvent::XferState(String::from(
+            "Sent — waiting for the receiver…",
+        )));
+        match with_timeout(Duration::from_secs(20), listener.next()).await {
+            Ok(note) => match note.as_ref().first() {
+                Some(&XFER_STATUS_ACCEPTED) => (true, "Receiver saved your contact"),
+                _ => (false, "Receiver declined"),
+            },
+            Err(_) => (false, "No answer from receiver"),
+        }
+    };
+    match select(client.task(), op).await {
+        Either::First(_) => (false, "Connection lost"),
+        Either::Second(result) => result,
+    }
 }

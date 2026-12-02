@@ -2,7 +2,7 @@ mod backup_file;
 mod settings_file;
 mod tiles;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -22,9 +22,9 @@ use metis_mesh_ui::passphrase::{
 };
 use metis_mesh_ui::settings_bridge::{apply_settings, read_settings};
 use metis_mesh_ui::{
-    AdminAclEntry, AdminClaimedNode, AdminNeighbor, AppShortcut, BleDeviceItem, ContactItem,
+    AdminAclEntry, AdminClaimedNode, AdminNeighbor, AdminRegion, AppShortcut, BleDeviceItem, ContactItem,
     ConversationItem, DiscoveredNode, MentionItem, MessageItem, MetisMeshWindow, RxHeardEntry,
-    SdEntry, SparkBar, WifiNetworkItem,
+    SdEntry, SparkBar, WifiNetworkItem, XferPeer,
 };
 use std::collections::HashMap;
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
@@ -298,7 +298,10 @@ struct SimState {
     device_info_node: Option<i32>,
     admin_target: Option<i32>,
     admin_logged_in: bool,
+    admin_is_admin: bool,
     admin_section: i32,
+    /// Stateful fake repeaters keyed by node id (sim Admin backend).
+    repeaters: HashMap<i32, FakeRepeater>,
     mentions: Vec<SimMention>,
     discovered_nodes: Vec<SimDiscoveredNode>,
     discover_countdown: i32,
@@ -498,6 +501,15 @@ fn contact_claimed(st: &SimState, node_id: i32) -> bool {
     st.claimed_passwords.contains_key(&node_id)
 }
 
+/// Simulated Transfer receivers shown on the Send screen.
+fn sim_xfer_peers() -> ModelRc<XferPeer> {
+    ModelRc::new(VecModel::from(vec![
+        XferPeer { name: SharedString::from("T-Deck-Bravo"), rssi: -52 },
+        XferPeer { name: SharedString::from("Cabin-TDeck"), rssi: -68 },
+    ]))
+}
+
+
 fn sync_admin_claimed(ui: &MetisMeshWindow, st: &SimState) {
     let rows: Vec<AdminClaimedNode> = st
         .contacts
@@ -511,6 +523,231 @@ fn sync_admin_claimed(ui: &MetisMeshWindow, st: &SimState) {
         })
         .collect();
     ui.set_admin_claimed_nodes(ModelRc::new(VecModel::from(rows)));
+}
+
+/// One simulated MeshCore repeater behind the Admin app. Refresh reads this
+/// state; Apply/CLI mutations write it, so the sim behaves like real hardware.
+#[derive(Clone)]
+struct FakeNeighbor {
+    name: String,
+    prefix: String,
+    detail: String,
+}
+
+#[derive(Clone)]
+struct FakeAcl {
+    name: String,
+    key: String,
+    perm: i32,
+}
+
+#[derive(Clone)]
+struct FakeRepeater {
+    name: String,
+    owner: String,
+    lat: f32,
+    lon: f32,
+    freq: String,
+    bw: String,
+    sf: String,
+    cr: String,
+    tx: String,
+    repeat: bool,
+    path_hash_mode: i32,
+    admin_password: String,
+    guest_password: String,
+    regions: Vec<(String, String)>,
+    home_region: String,
+    neighbors: Vec<FakeNeighbor>,
+    acl: Vec<FakeAcl>,
+    clock: String,
+    version: String,
+    flood_interval: String,
+    zero_interval: String,
+}
+
+impl FakeRepeater {
+    fn seeded(node_id: i32, name: &str, admin_password: &str) -> Self {
+        let alt = node_id % 2 == 0;
+        Self {
+            name: if name.is_empty() { format!("Rpt-{node_id:04X}") } else { name.to_string() },
+            owner: if alt { "K6DR|Folsom CA".into() } else { "N0CALL".into() },
+            lat: if alt { 38.6789 } else { 37.7749 },
+            lon: if alt { -121.176 } else { -122.4194 },
+            freq: if alt { "910.525".into() } else { "915.800".into() },
+            bw: "62.5".into(),
+            sf: "7".into(),
+            cr: "5".into(),
+            tx: "22".into(),
+            repeat: true,
+            path_hash_mode: 2,
+            admin_password: admin_password.to_string(),
+            guest_password: String::new(),
+            regions: vec![
+                ("*".into(), "F".into()),
+                ("us".into(), "F".into()),
+                ("us.ca".into(), "home F".into()),
+            ],
+            home_region: "us.ca".into(),
+            neighbors: vec![
+                FakeNeighbor { name: "PineRidge".into(), prefix: "A1B2C3D4E5F60708".into(), detail: "2m ago · SNR 9.0 dB".into() },
+                FakeNeighbor { name: "FolsomRpt".into(), prefix: "AD412ECC00112233".into(), detail: "8m ago · SNR 4.2 dB".into() },
+            ],
+            acl: vec![
+                FakeAcl { name: "Metis (you)".into(), key: "AA11BB22CC33DD44EE55FF6600112233445566778899AABBCCDDEEFF00112233".into(), perm: 3 },
+                FakeAcl { name: "Guest-01".into(), key: "BB22CC33DD44EE55FF6600112233445566778899AABBCCDDEEFF0011223344AA".into(), perm: 1 },
+            ],
+            clock: "2026-12-02 08:15:00".into(),
+            version: "v1.14.0 (sim)".into(),
+            flood_interval: "8".into(),
+            zero_interval: "120".into(),
+        }
+    }
+}
+
+/// Returns the fake repeater for `node_id`, seeding it from the contact on first use.
+fn fake_repeater(st: &mut SimState, node_id: i32) -> &mut FakeRepeater {
+    if !st.repeaters.contains_key(&node_id) {
+        let name = st
+            .contacts
+            .iter()
+            .find(|c| c.node_id as i32 == node_id)
+            .map(|c| c.name.clone())
+            .unwrap_or_default();
+        let pw = st.claimed_passwords.get(&node_id).cloned().unwrap_or_default();
+        st.repeaters.insert(node_id, FakeRepeater::seeded(node_id, &name, &pw));
+    }
+    st.repeaters.get_mut(&node_id).unwrap()
+}
+
+const ACL_PERM_LABELS: [&str; 4] = ["guest", "read-only", "read-write", "admin"];
+
+/// Renders one Admin section from fake-repeater state (the sim "Refresh").
+fn sim_render_section(ui: &MetisMeshWindow, st: &mut SimState, section: i32) {
+    let Some(id) = st.admin_target else { return };
+    // Pull contact name into the fake on Device refresh (mirrors outcome persistence).
+    let fake = fake_repeater(st, id).clone();
+    match section {
+        3 => {
+            ui.set_admin_status_text(SharedString::from(
+                format!(
+                    "Batt 4120 mV\nUptime 12h 4m\nRX 1842 / TX 391\nAirtime TX 18s RX 142s\nLast RSSI -91 / SNR +6.5\nTX queue 2\nClock: {}\n{}",
+                    fake.clock, fake.version
+                )
+                .as_str(),
+            ));
+            ui.set_admin_maint_text(SharedString::from(
+                format!("Clock: {}\nVersion: {}", fake.clock, fake.version).as_str(),
+            ));
+            ui.set_admin_fw_version(SharedString::from(fake.version.as_str()));
+        }
+        4 => {
+            ui.set_admin_neighbors(ModelRc::new(VecModel::from(
+                fake.neighbors
+                    .iter()
+                    .map(|n| AdminNeighbor {
+                        name: SharedString::from(n.name.as_str()),
+                        detail: SharedString::from(n.detail.as_str()),
+                        pubkey_prefix: SharedString::from(n.prefix.as_str()),
+                    })
+                    .collect::<Vec<_>>(),
+            )));
+        }
+        5 => {
+            ui.set_admin_acl_entries(ModelRc::new(VecModel::from(
+                fake.acl
+                    .iter()
+                    .map(|a| AdminAclEntry {
+                        name: SharedString::from(a.name.as_str()),
+                        perm_label: SharedString::from(ACL_PERM_LABELS[a.perm.clamp(0, 3) as usize]),
+                        can_revoke: st.admin_is_admin,
+                        revoke_cmd: SharedString::from(format!("setperm {} 0", a.key).as_str()),
+                    })
+                    .collect::<Vec<_>>(),
+            )));
+        }
+        6 => {
+            ui.set_admin_radio_freq_draft(SharedString::from(fake.freq.as_str()));
+            ui.set_admin_radio_bw_draft(SharedString::from(fake.bw.as_str()));
+            ui.set_admin_radio_sf_draft(SharedString::from(fake.sf.as_str()));
+            ui.set_admin_radio_cr_draft(SharedString::from(fake.cr.as_str()));
+            ui.set_admin_radio_tx_draft(SharedString::from(fake.tx.as_str()));
+            ui.set_admin_radio_repeat_on(fake.repeat);
+            ui.set_admin_radio_text(SharedString::from(
+                format!(
+                    "{} MHz · {} kHz · SF{} · CR{} · TX {} dBm · repeat {}",
+                    fake.freq,
+                    fake.bw,
+                    fake.sf,
+                    fake.cr,
+                    fake.tx,
+                    if fake.repeat { "on" } else { "off" }
+                )
+                .as_str(),
+            ));
+        }
+        8 => {
+            ui.set_admin_target_name(SharedString::from(fake.name.as_str()));
+            ui.set_admin_name_draft(SharedString::from(fake.name.as_str()));
+            ui.set_admin_owner_draft(SharedString::from(fake.owner.as_str()));
+            ui.set_admin_device_text(SharedString::from(
+                format!(
+                    "Name: {}\nOwner: {}\nRole: Repeater\nHops: Direct\nLast advert: 12s ago\nPosition: {:.5},{:.5}\nPubkey: {:08X}…",
+                    fake.name, fake.owner, fake.lat, fake.lon, id
+                )
+                .as_str(),
+            ));
+            // Learned name replaces Node-XXXX in contacts, like firmware outcomes.
+            if let Some(c) = st.contacts.iter_mut().find(|c| c.node_id as i32 == id) {
+                c.name = fake.name.clone();
+            }
+        }
+        9 => {
+            ui.set_admin_path_hash_mode(fake.path_hash_mode);
+            ui.set_admin_path_text(SharedString::from(
+                format!(
+                    "Route: Direct (0 hop)\npath.hash.mode → {} ({}-byte advert hashes)",
+                    fake.path_hash_mode,
+                    fake.path_hash_mode + 1
+                )
+                .as_str(),
+            ));
+            ui.set_admin_region_home(SharedString::from(fake.home_region.as_str()));
+            ui.set_admin_regions(ModelRc::new(VecModel::from(
+                fake.regions
+                    .iter()
+                    .map(|(n, d)| AdminRegion {
+                        name: SharedString::from(n.as_str()),
+                        detail: SharedString::from(d.as_str()),
+                    })
+                    .collect::<Vec<_>>(),
+            )));
+            ui.set_admin_region_text(SharedString::from(
+                fake.regions
+                    .iter()
+                    .map(|(n, d)| format!("{n} {d}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    .as_str(),
+            ));
+        }
+        10 => {
+            ui.set_admin_lat_draft(SharedString::from(format!("{:.5}", fake.lat).as_str()));
+            ui.set_admin_lon_draft(SharedString::from(format!("{:.5}", fake.lon).as_str()));
+        }
+        11 => {
+            ui.set_admin_guest_password_draft(SharedString::from(fake.guest_password.as_str()));
+        }
+        12 => {
+            ui.set_admin_maint_text(SharedString::from(
+                format!("Clock: {}\nVersion: {}", fake.clock, fake.version).as_str(),
+            ));
+            ui.set_admin_fw_version(SharedString::from(fake.version.as_str()));
+            ui.set_admin_flood_interval_draft(SharedString::from(fake.flood_interval.as_str()));
+            ui.set_admin_zero_interval_draft(SharedString::from(fake.zero_interval.as_str()));
+        }
+        _ => {}
+    }
 }
 
 fn fill_device_info_sim(ui: &MetisMeshWindow, st: &SimState, node_id: i32, from_discover: bool) -> bool {
@@ -664,7 +901,7 @@ fn build_app_shortcuts(chat_unread: i32, pinned_ids: &[String]) -> Vec<AppShortc
         },
         AppShortcut {
             id: "transfer".into(),
-            label: "Transfer".into(),
+            label: "Contact Exchange".into(),
             glyph: "⇅".into(),
             accent: rgb_to_color(0x38BDF8),
             badge: 0,
@@ -895,7 +1132,8 @@ fn run_passphrase_work(
                     if let Some(c) = st.contacts.iter_mut().find(|c| c.node_id as i32 == nid) {
                         c.saved = true;
                     }
-                    st.claimed_passwords.insert(nid, password);
+                    st.claimed_passwords.insert(nid, password.clone());
+                    fake_repeater(&mut st, nid).admin_password = password;
                     let items: Vec<ContactItem> = st
                         .contacts
                         .iter()
@@ -1029,7 +1267,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         device_info_node: None,
         admin_target: None,
         admin_logged_in: false,
+        admin_is_admin: false,
         admin_section: 0,
+        repeaters: HashMap::new(),
         mentions: initial_mentions(),
         discovered_nodes: Vec::new(),
         discover_countdown: 0,
@@ -1906,36 +2146,45 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
 
     // GPS & Compass is now a standalone `.mapp` bundle (`market/apps/GPS.MAP`).
 
-    // Transfer app: BLE (T-Deck <-> T-Deck) + LAN Web UI server
-    let transfer_files = [
-        "backup.json (42 KB)",
-        "foothills.mbtiles (4.2 MB)",
-        "track_2026.gpx (18 KB)",
-        "mesh_log.txt (96 KB)",
-    ];
-    let transfer_file_idx: Rc<RefCell<usize>> = Rc::new(RefCell::new(0));
-    let transfer_pin_seed: Rc<RefCell<u32>> = Rc::new(RefCell::new(482915));
-    let transfer_progress: Rc<RefCell<Option<(String, String, i32)>>> = Rc::new(RefCell::new(None));
+    // Transfer app: BLE contact exchange. Simulated peers/incoming contact,
+    // but accepting the incoming contact really adds it to the contacts list.
+    let xfer_screen: Rc<RefCell<(String, String)>> =
+        Rc::new(RefCell::new((String::new(), String::new())));
+    let xfer_open_since: Rc<RefCell<Option<Instant>>> = Rc::new(RefCell::new(None));
+    let xfer_incoming_due: Rc<RefCell<Option<Instant>>> = Rc::new(RefCell::new(None));
+    let xfer_send_due: Rc<RefCell<Option<(Instant, String)>>> = Rc::new(RefCell::new(None));
+    let xfer_timed_out: Rc<Cell<bool>> = Rc::new(Cell::new(false));
 
     {
         let ui_weak = ui.as_weak();
-        ui.on_transfer_toggle_wifi(move || {
+        ui.on_transfer_scan(move || {
             if let Some(ui) = ui_weak.upgrade() {
-                let next = !ui.get_transfer_wifi_running();
-                ui.set_transfer_wifi_running(next);
-                if next {
+                if !ui.get_bt_on() {
                     ui.invoke_show_toast(
-                        SharedString::from("Web Server Started"),
-                        SharedString::from("Listening at http://192.168.1.42:8080"),
-                        SharedString::from("success"),
+                        SharedString::from("Contact Exchange"),
+                        SharedString::from("Turn Bluetooth on first"),
+                        SharedString::from("warning"),
                     );
                 } else {
-                    ui.invoke_show_toast(
-                        SharedString::from("Web Server Stopped"),
-                        SharedString::from("LAN file transfer server offline."),
-                        SharedString::from("info"),
-                    );
+                    ui.set_transfer_peers(sim_xfer_peers());
+                    ui.set_transfer_status(SharedString::from(
+                        "Nearby devices — tap Exchange to swap cards",
+                    ));
                 }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_transfer_enable_bt(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_bt_on(true);
+                let mode = ui.get_transfer_mode().to_string();
+                ui.set_transfer_status(SharedString::from(if mode == "send" {
+                    "Bluetooth on — tap Scan for receivers"
+                } else {
+                    "Bluetooth on — advertising (simulated)"
+                }));
             }
         });
     }
@@ -2048,121 +2297,200 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
     }
     {
         let ui_weak = ui.as_weak();
-        let transfer_pin_seed = transfer_pin_seed.clone();
-        ui.on_transfer_regen_pin(move || {
+        let xfer_send_due = xfer_send_due.clone();
+        ui.on_transfer_send_to(move |idx| {
             if let Some(ui) = ui_weak.upgrade() {
-                let next_pin = {
-                    let mut s = transfer_pin_seed.borrow_mut();
-                    *s = (*s * 1664525 + 1013904223) % 900000 + 100000;
-                    *s
-                };
-                let pin_str = format!("{:03}-{:03}", next_pin / 1000, next_pin % 1000);
-                ui.set_transfer_pin(SharedString::from(pin_str.clone()));
-                ui.invoke_show_toast(
-                    SharedString::from("Session PIN Updated"),
-                    SharedString::from(format!("New PIN: {pin_str}")),
-                    SharedString::from("info"),
-                );
-            }
-        });
-    }
-    {
-        let ui_weak = ui.as_weak();
-        let transfer_file_idx = transfer_file_idx.clone();
-        ui.on_transfer_cycle_file(move || {
-            if let Some(ui) = ui_weak.upgrade() {
-                let idx = {
-                    let mut i = transfer_file_idx.borrow_mut();
-                    *i = (*i + 1) % transfer_files.len();
-                    *i
-                };
-                ui.set_transfer_selected_file(SharedString::from(transfer_files[idx]));
-            }
-        });
-    }
-    {
-        let ui_weak = ui.as_weak();
-        let transfer_progress = transfer_progress.clone();
-        ui.on_transfer_ble_send(move |peer| {
-            if let Some(ui) = ui_weak.upgrade() {
-                let file = ui.get_transfer_selected_file();
-                let label = format!("BLE -> {peer}: {file}");
-                *transfer_progress.borrow_mut() = Some((label.clone(), "54 KB/s".into(), 5));
-                ui.set_transfer_active(true);
-                ui.set_transfer_label(SharedString::from(label));
-                ui.set_transfer_speed(SharedString::from("54 KB/s"));
-                ui.set_transfer_pct(5);
-            }
-        });
-    }
-    {
-        let ui_weak = ui.as_weak();
-        let transfer_progress = transfer_progress.clone();
-        ui.on_transfer_sim_incoming(move || {
-            if let Some(ui) = ui_weak.upgrade() {
-                let is_wifi = ui.get_transfer_mode().as_str() == "wifi";
-                let (label, speed) = if is_wifi {
-                    ("Web Upload: map_pack.mbtiles".to_string(), "1.4 MB/s".to_string())
-                } else {
-                    ("BLE <- T-Deck-K6DR: route.gpx".to_string(), "62 KB/s".to_string())
-                };
-                *transfer_progress.borrow_mut() = Some((label.clone(), speed.clone(), 8));
-                ui.set_transfer_active(true);
-                ui.set_transfer_label(SharedString::from(label));
-                ui.set_transfer_speed(SharedString::from(speed));
-                ui.set_transfer_pct(8);
-            }
-        });
-    }
-    {
-        let ui_weak = ui.as_weak();
-        let transfer_progress = transfer_progress.clone();
-        ui.on_transfer_cancel(move || {
-            *transfer_progress.borrow_mut() = None;
-            if let Some(ui) = ui_weak.upgrade() {
-                ui.set_transfer_active(false);
-                ui.set_transfer_pct(0);
-                ui.set_transfer_label(SharedString::from("Idle"));
-                ui.invoke_show_toast(
-                    SharedString::from("Transfer Cancelled"),
-                    SharedString::from("Active file transfer was stopped."),
-                    SharedString::from("warning"),
-                );
-            }
-        });
-    }
-    let transfer_timer = Timer::default();
-    {
-        let ui_weak = ui.as_weak();
-        let transfer_progress = transfer_progress.clone();
-        transfer_timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
-            let done_label = {
-                let mut prog = transfer_progress.borrow_mut();
-                if let Some((label, _speed, pct)) = prog.as_mut() {
-                    *pct += 12;
-                    if *pct >= 100 {
-                        let finished = label.clone();
-                        *prog = None;
-                        Some((finished, 100))
-                    } else {
-                        Some((label.clone(), *pct))
-                    }
-                } else {
-                    None
-                }
-            };
-            if let (Some((label, pct)), Some(ui)) = (done_label, ui_weak.upgrade()) {
-                if pct >= 100 {
-                    ui.set_transfer_active(false);
-                    ui.set_transfer_pct(0);
-                    ui.set_transfer_label(SharedString::from("Idle"));
+                if !ui.get_bt_on() {
                     ui.invoke_show_toast(
-                        SharedString::from("Transfer Complete"),
-                        SharedString::from(format!("Saved: {label}")),
+                        SharedString::from("Contact Exchange"),
+                        SharedString::from("Turn Bluetooth on first"),
+                        SharedString::from("warning"),
+                    );
+                    return;
+                }
+                let peer_name = if idx == 1 { "Cabin-TDeck" } else { "T-Deck-Bravo" };
+                ui.set_transfer_status(SharedString::from(format!(
+                    "Sending your card to {peer_name}…"
+                )));
+                *xfer_send_due.borrow_mut() =
+                    Some((Instant::now() + Duration::from_millis(1400), peer_name.to_string()));
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let contacts_model = contacts_model.clone();
+        ui.on_transfer_decide(move |ok| {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_transfer_incoming_open(false);
+                if ok {
+                    {
+                        let mut st = state.borrow_mut();
+                        if !st.contacts.iter().any(|c| c.name == "Summit-TDeck-7") {
+                            let next_id =
+                                st.contacts.iter().map(|c| c.node_id).max().unwrap_or(500) + 1;
+                            st.contacts.insert(
+                                0,
+                                Contact {
+                                    node_id: next_id,
+                                    name: "Summit-TDeck-7".to_string(),
+                                    kind: NodeKind::Companion,
+                                    favorite: false,
+                                    saved: true,
+                                    rssi_dbm: -57,
+                                    snr_db: 8.5,
+                                    hops: 0,
+                                    last_heard: "Just now".to_string(),
+                                    lat: Some(47.6062),
+                                    lon: Some(-122.3321),
+                                },
+                            );
+                        }
+                    }
+                    sync_contacts(&ui, &contacts_model, &state.borrow());
+                    ui.set_transfer_status(SharedString::from(
+                        "Exchange complete — Summit-TDeck-7 saved, your card sent back",
+                    ));
+                    ui.invoke_show_toast(
+                        SharedString::from("Contact Exchange"),
+                        SharedString::from("Saved Summit-TDeck-7"),
                         SharedString::from("success"),
                     );
                 } else {
-                    ui.set_transfer_pct(pct);
+                    ui.set_transfer_status(SharedString::from("Contact declined"));
+                    ui.invoke_show_toast(
+                        SharedString::from("Contact Exchange"),
+                        SharedString::from("Contact declined"),
+                        SharedString::from("info"),
+                    );
+                }
+            }
+        });
+    }
+    // Simulated Transfer session pump: screen/mode entry, 60 s countdown,
+    // the fake incoming contact, and the delayed send result.
+    let xfer_timer = Timer::default();
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let contacts_model = contacts_model.clone();
+        let xfer_screen = xfer_screen.clone();
+        let xfer_open_since = xfer_open_since.clone();
+        let xfer_incoming_due = xfer_incoming_due.clone();
+        let xfer_send_due = xfer_send_due.clone();
+        let xfer_timed_out = xfer_timed_out.clone();
+        xfer_timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let app = ui.get_active_app().to_string();
+            if app != "transfer" {
+                if xfer_open_since.borrow().is_some() {
+                    *xfer_open_since.borrow_mut() = None;
+                    *xfer_incoming_due.borrow_mut() = None;
+                    *xfer_send_due.borrow_mut() = None;
+                    xfer_screen.borrow_mut().0.clear();
+                }
+                return;
+            }
+            let mode = ui.get_transfer_mode().to_string();
+            let entered = {
+                let mut scr = xfer_screen.borrow_mut();
+                let changed = scr.0 != app || scr.1 != mode;
+                if changed {
+                    *scr = (app.clone(), mode.clone());
+                }
+                changed
+            };
+            if entered {
+                *xfer_open_since.borrow_mut() = Some(Instant::now());
+                xfer_timed_out.set(false);
+                if mode == "send" {
+                    if ui.get_bt_on() {
+                        ui.set_transfer_peers(sim_xfer_peers());
+                        ui.set_transfer_status(SharedString::from(
+                            "Nearby devices — tap Exchange to swap cards",
+                        ));
+                    } else {
+                        ui.set_transfer_status(SharedString::from("Bluetooth is off"));
+                    }
+                    *xfer_incoming_due.borrow_mut() = None;
+                } else if ui.get_bt_on() {
+                    ui.set_transfer_status(SharedString::from(format!(
+                        "Advertising as {} — waiting for a contact card",
+                        ui.get_node_name()
+                    )));
+                    *xfer_incoming_due.borrow_mut() =
+                        Some(Instant::now() + Duration::from_secs(4));
+                } else {
+                    ui.set_transfer_status(SharedString::from("Bluetooth is off"));
+                    *xfer_incoming_due.borrow_mut() = None;
+                }
+            }
+            if let Some(since) = *xfer_open_since.borrow() {
+                let elapsed = since.elapsed().as_secs();
+                if elapsed >= 60 {
+                    if !xfer_timed_out.get() {
+                        xfer_timed_out.set(true);
+                        ui.set_transfer_countdown(0);
+                        ui.set_transfer_status(SharedString::from(
+                            "Timed out — flip Receive/Send to restart",
+                        ));
+                    }
+                } else {
+                    ui.set_transfer_countdown((60 - elapsed) as i32);
+                }
+            }
+            if let Some(due) = *xfer_incoming_due.borrow() {
+                if Instant::now() >= due
+                    && !xfer_timed_out.get()
+                    && !ui.get_transfer_incoming_open()
+                {
+                    *xfer_incoming_due.borrow_mut() = None;
+                    ui.set_transfer_incoming_name(SharedString::from("Summit-TDeck-7"));
+                    ui.set_transfer_incoming_detail(SharedString::from(
+                        "Companion · key 9F3A… · position included",
+                    ));
+                    ui.set_transfer_incoming_open(true);
+                    ui.set_transfer_status(SharedString::from("Incoming contact…"));
+                }
+            }
+            if let Some((due, peer)) = xfer_send_due.borrow().clone() {
+                if Instant::now() >= due {
+                    *xfer_send_due.borrow_mut() = None;
+                    // Mutual exchange: the peer saved our card and sent theirs
+                    // back, so it lands in Contacts too (DM-ready both ways).
+                    {
+                        let mut st = state.borrow_mut();
+                        if !st.contacts.iter().any(|c| c.name == peer) {
+                            let next_id =
+                                st.contacts.iter().map(|c| c.node_id).max().unwrap_or(500) + 1;
+                            st.contacts.insert(
+                                0,
+                                Contact {
+                                    node_id: next_id,
+                                    name: peer.clone(),
+                                    kind: NodeKind::Companion,
+                                    favorite: false,
+                                    saved: true,
+                                    rssi_dbm: -55,
+                                    snr_db: 8.0,
+                                    hops: 0,
+                                    last_heard: "Just now".to_string(),
+                                    lat: None,
+                                    lon: None,
+                                },
+                            );
+                        }
+                    }
+                    sync_contacts(&ui, &contacts_model, &state.borrow());
+                    ui.set_transfer_status(SharedString::from(format!(
+                        "Exchange complete — {peer} saved your card and sent theirs"
+                    )));
+                    ui.invoke_show_toast(
+                        SharedString::from("Contact Exchange"),
+                        SharedString::from(format!("{peer} is in your Contacts")),
+                        SharedString::from("success"),
+                    );
                 }
             }
         });
@@ -2187,9 +2515,22 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
     {
         let ui_weak = ui.as_weak();
         let term_lines = term_lines.clone();
-        ui.on_terminal_select_target(move |target| {
+        let state = state.clone();
+        ui.on_terminal_select_target(move |target_id| {
+            // 0 = this T-Deck; anything else is a claimed device's node-id.
+            let label = if target_id == 0 {
+                "Local (Self)".to_string()
+            } else {
+                state
+                    .borrow()
+                    .contacts
+                    .iter()
+                    .find(|c| c.node_id as i32 == target_id)
+                    .map(|c| c.name.clone())
+                    .unwrap_or_else(|| format!("Node-{target_id:08X}"))
+            };
             let mut lines = term_lines.borrow_mut();
-            lines.push(SharedString::from(format!("--- Connected to {target} ---")));
+            lines.push(SharedString::from(format!("--- Connected to {label} ---")));
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_terminal_lines(ModelRc::new(VecModel::from(lines.clone())));
             }
@@ -2491,6 +2832,7 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
             let mut st = state.borrow_mut();
             st.admin_target = Some(id);
             st.admin_logged_in = false;
+            st.admin_is_admin = false;
             if let Some(ui) = ui_weak.upgrade() {
                 if let Some(c) = st.contacts.iter().find(|c| c.node_id as i32 == id) {
                     ui.set_admin_target_name(SharedString::from(c.name.as_str()));
@@ -2508,20 +2850,38 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
         let state = state.clone();
         let trigger_toast = trigger_toast.clone();
         ui.on_admin_connect_saved(move || {
-            let st = state.borrow();
             if let Some(ui) = ui_weak.upgrade() {
+                let mut st = state.borrow_mut();
                 if let Some(id) = st.admin_target {
-                    if st.claimed_passwords.contains_key(&id) {
-                        drop(st);
-                        state.borrow_mut().admin_logged_in = true;
-                        ui.set_admin_session_status(SharedString::from("Logged in · admin"));
-                        ui.set_admin_session_connected(true);
-                        ui.set_admin_session_admin(true);
-                        ui.set_admin_screen(2);
-                        trigger_toast("Admin", "Logged in (sim)", "success");
-                    } else {
-                        ui.set_admin_session_status(SharedString::from("Failed — no password"));
-                        trigger_toast("Admin", "No saved password", "error");
+                    let saved = st.claimed_passwords.get(&id).cloned();
+                    let fake = fake_repeater(&mut st, id).clone();
+                    match saved {
+                        Some(pw) if pw == fake.admin_password => {
+                            st.admin_logged_in = true;
+                            st.admin_is_admin = true;
+                            ui.set_admin_session_status(SharedString::from("Logged in · admin"));
+                            ui.set_admin_session_connected(true);
+                            ui.set_admin_session_admin(true);
+                            ui.set_admin_screen(2);
+                            trigger_toast("Admin", "Logged in (sim)", "success");
+                        }
+                        Some(pw) if !fake.guest_password.is_empty() && pw == fake.guest_password => {
+                            st.admin_logged_in = true;
+                            st.admin_is_admin = false;
+                            ui.set_admin_session_status(SharedString::from("Logged in · guest"));
+                            ui.set_admin_session_connected(true);
+                            ui.set_admin_session_admin(false);
+                            ui.set_admin_screen(2);
+                            trigger_toast("Admin", "Logged in as guest — read-only (sim)", "info");
+                        }
+                        Some(_) => {
+                            ui.set_admin_session_status(SharedString::from("Failed — wrong password"));
+                            trigger_toast("Admin", "Saved password rejected (sim)", "error");
+                        }
+                        None => {
+                            ui.set_admin_session_status(SharedString::from("Failed — no password"));
+                            trigger_toast("Admin", "No saved password", "error");
+                        }
                     }
                 }
             }
@@ -2533,12 +2893,14 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
         let trigger_toast = trigger_toast.clone();
         ui.on_admin_connect_blank(move || {
             if let Some(ui) = ui_weak.upgrade() {
-                state.borrow_mut().admin_logged_in = true;
-                ui.set_admin_session_status(SharedString::from("Logged in · admin"));
+                let mut st = state.borrow_mut();
+                st.admin_logged_in = true;
+                st.admin_is_admin = false;
+                ui.set_admin_session_status(SharedString::from("Logged in · guest"));
                 ui.set_admin_session_connected(true);
-                ui.set_admin_session_admin(true);
+                ui.set_admin_session_admin(false);
                 ui.set_admin_screen(2);
-                trigger_toast("Admin", "Blank-password session (sim)", "success");
+                trigger_toast("Admin", "Guest session — read-only (sim)", "info");
             }
         });
     }
@@ -2551,7 +2913,9 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
             let mut st = state.borrow_mut();
             if let Some(id) = st.admin_target.take() {
                 st.claimed_passwords.remove(&id);
+                st.repeaters.remove(&id);
                 st.admin_logged_in = false;
+                st.admin_is_admin = false;
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.set_admin_screen(0);
                     ui.set_admin_session_connected(false);
@@ -2577,104 +2941,201 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
         let trigger_toast = trigger_toast.clone();
         ui.on_admin_refresh_section(move || {
             if let Some(ui) = ui_weak.upgrade() {
-                if !state.borrow().admin_logged_in {
+                let mut st = state.borrow_mut();
+                if !st.admin_logged_in {
                     trigger_toast("Admin", "Connect first", "warn");
                     return;
                 }
                 ui.set_admin_refresh_busy(true);
-                let section = state.borrow().admin_section;
-                match section {
-                    3 => {
-                        ui.set_admin_status_text(SharedString::from(
-                            "Batt 4120 mV\nUptime 12h 4m\nRX 1842 / TX 391\nAirtime TX 18s RX 142s\nLast RSSI -91 / SNR +6.5\nTX queue 2",
-                        ));
-                    }
-                    4 => {
-                        ui.set_admin_neighbors(ModelRc::new(VecModel::from(vec![
-                            AdminNeighbor {
-                                name: SharedString::from("PineRidge"),
-                                detail: SharedString::from("SNR +9.0 · 2m ago"),
-                            },
-                            AdminNeighbor {
-                                name: SharedString::from("FolsomRpt"),
-                                detail: SharedString::from("SNR +4.2 · 8m ago"),
-                            },
-                        ])));
-                    }
-                    5 => {
-                        ui.set_admin_acl_entries(ModelRc::new(VecModel::from(vec![
-                            AdminAclEntry {
-                                name: SharedString::from("Metis (you)"),
-                                perm_label: SharedString::from("admin"),
-                                can_revoke: false,
-                                revoke_cmd: SharedString::new(),
-                            },
-                            AdminAclEntry {
-                                name: SharedString::from("Guest-01"),
-                                perm_label: SharedString::from("read"),
-                                can_revoke: true,
-                                revoke_cmd: SharedString::from("setperm Guest-01 0"),
-                            },
-                        ])));
-                    }
-                    6 => {
-                        ui.set_admin_radio_text(SharedString::from(
-                            "freq 910.525 MHz\nbw 62.5\nsf 7\ncr 5\ntx 14 dBm",
-                        ));
-                    }
-                    8 => {
-                        ui.set_admin_device_text(SharedString::from(
-                            "Name: FolsomRpt\nRole: Repeater\nHops: Direct\nLast advert: 12s ago\nPosition: 38.67890,-121.17600\nDistance: 1.6 mi\nPubkey: AD412ECC…\nget name → FolsomRpt\nget owner.info → K6DR\nget lat → 38.67890\nget lon → -121.17600\nget path.hash.mode → 2",
-                        ));
-                    }
-                    9 => {
-                        ui.set_admin_device_text(SharedString::from(
-                            "Route: Direct (0 hop)\nget path.hash.mode → 2 (3-byte hashes)",
-                        ));
-                    }
-                    _ => {}
+                let section = st.admin_section;
+                sim_render_section(&ui, &mut st, section);
+                if section == 8 {
+                    sync_admin_claimed(&ui, &st);
                 }
                 ui.set_admin_refresh_busy(false);
+                ui.set_admin_section_status(SharedString::from("Refreshed just now"));
                 trigger_toast("Admin", "Refreshed (sim)", "info");
             }
         });
     }
     {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
         let trigger_toast = trigger_toast.clone();
         ui.on_admin_send_radio_cmd(move |cmd| {
-            trigger_toast("Radio CLI", cmd.as_str(), "info");
-        });
-    }
-    {
-        let trigger_toast = trigger_toast.clone();
-        ui.on_admin_confirm_reboot(move || {
-            trigger_toast("Admin", "Reboot sent (sim)", "warn");
-        });
-    }
-    {
-        let trigger_toast = trigger_toast.clone();
-        ui.on_admin_setperm(move |cmd| {
-            trigger_toast("ACL", cmd.as_str(), "info");
+            let cmd = cmd.as_str().trim().to_string();
+            let lower = cmd.to_ascii_lowercase();
+            if lower.contains("prv.key") || lower.starts_with("password") || lower.contains("guest.password") {
+                trigger_toast("Admin", "Blocked in Advanced CLI — use Security (sim)", "error");
+                return;
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut st = state.borrow_mut();
+                if !st.admin_logged_in {
+                    trigger_toast("Admin", "Connect first", "warn");
+                    return;
+                }
+                let mutating = cmd.starts_with("set ")
+                    || cmd.starts_with("setperm")
+                    || cmd.starts_with("region ")
+                    || cmd == "clock sync"
+                    || cmd.starts_with("advert");
+                if mutating && !st.admin_is_admin {
+                    trigger_toast("Admin", "Guest session is read-only (sim)", "warn");
+                    return;
+                }
+                let Some(id) = st.admin_target else { return };
+                let section = st.admin_section;
+                {
+                    let f = fake_repeater(&mut st, id);
+                    if let Some(v) = cmd.strip_prefix("set name ") {
+                        f.name = v.trim().to_string();
+                    } else if let Some(v) = cmd.strip_prefix("set owner.info ") {
+                        f.owner = v.trim().to_string();
+                    } else if let Some(v) = cmd.strip_prefix("set lat ") {
+                        if let Ok(v) = v.trim().parse::<f32>() { f.lat = v; }
+                    } else if let Some(v) = cmd.strip_prefix("set lon ") {
+                        if let Ok(v) = v.trim().parse::<f32>() { f.lon = v; }
+                    } else if let Some(v) = cmd.strip_prefix("set radio ") {
+                        let parts: Vec<&str> = v.split(',').collect();
+                        if parts.len() == 4 {
+                            f.freq = parts[0].trim().to_string();
+                            f.bw = parts[1].trim().to_string();
+                            f.sf = parts[2].trim().to_string();
+                            f.cr = parts[3].trim().to_string();
+                        }
+                    } else if let Some(v) = cmd.strip_prefix("set tx ") {
+                        f.tx = v.trim().to_string();
+                    } else if let Some(v) = cmd.strip_prefix("set repeat ") {
+                        f.repeat = v.trim() == "on";
+                    } else if let Some(v) = cmd.strip_prefix("set path.hash.mode ") {
+                        if let Ok(v) = v.trim().parse::<i32>() { f.path_hash_mode = v.clamp(0, 2); }
+                    } else if let Some(v) = cmd.strip_prefix("set flood.advert.interval ") {
+                        f.flood_interval = v.trim().to_string();
+                    } else if let Some(v) = cmd.strip_prefix("set advert.interval ") {
+                        f.zero_interval = v.trim().to_string();
+                    } else if cmd == "clock sync" {
+                        f.clock = "2026-12-02 08:33:00".to_string();
+                    } else if let Some(v) = cmd.strip_prefix("region put ") {
+                        let name = v.trim().to_string();
+                        if !f.regions.iter().any(|(n, _)| *n == name) {
+                            f.regions.push((name, String::new()));
+                        }
+                    } else if let Some(v) = cmd.strip_prefix("region home ") {
+                        f.home_region = v.trim().to_string();
+                    } else if let Some(v) = cmd.strip_prefix("region remove ") {
+                        let name = v.trim().to_string();
+                        f.regions.retain(|(n, _)| *n != name);
+                    } else if let Some(v) = cmd.strip_prefix("region allowf ") {
+                        let name = v.trim().to_string();
+                        if let Some(r) = f.regions.iter_mut().find(|(n, _)| *n == name) {
+                            if !r.1.contains('F') { r.1.push('F'); }
+                        }
+                    } else if let Some(v) = cmd.strip_prefix("region denyf ") {
+                        let name = v.trim().to_string();
+                        if let Some(r) = f.regions.iter_mut().find(|(n, _)| *n == name) {
+                            r.1 = r.1.replace('F', "");
+                        }
+                    }
+                }
+                if cmd == "region save" {
+                    trigger_toast("Admin", "Regions saved (sim)", "success");
+                } else if cmd == "advert" || cmd == "advert.zerohop" {
+                    trigger_toast("Admin", "Advert sent (sim)", "success");
+                } else {
+                    trigger_toast("Repeater", &format!("{cmd} → OK (sim)"), "success");
+                }
+                sim_render_section(&ui, &mut st, section);
+                if section == 8 {
+                    sync_admin_claimed(&ui, &st);
+                }
+            }
         });
     }
     {
         let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let trigger_toast = trigger_toast.clone();
+        ui.on_admin_confirm_reboot(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut st = state.borrow_mut();
+                st.admin_logged_in = false;
+                st.admin_is_admin = false;
+                ui.set_admin_session_connected(false);
+                ui.set_admin_session_admin(false);
+                ui.set_admin_session_status(SharedString::from("Rebooting… reconnect shortly"));
+                ui.set_admin_screen(1);
+            }
+            trigger_toast("Admin", "Repeater rebooting — session dropped (sim)", "warn");
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let trigger_toast = trigger_toast.clone();
+        ui.on_admin_setperm(move |cmd| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut st = state.borrow_mut();
+                if !st.admin_is_admin {
+                    trigger_toast("ACL", "Admin login required (sim)", "warn");
+                    return;
+                }
+                let Some(id) = st.admin_target else { return };
+                let parts: Vec<&str> = cmd.split_whitespace().collect();
+                if parts.len() == 3 && parts[0] == "setperm" {
+                    let (key, perm) = (parts[1].to_string(), parts[2].parse::<i32>().unwrap_or(1));
+                    let f = fake_repeater(&mut st, id);
+                    if perm == 0 {
+                        f.acl.retain(|a| a.key != key);
+                    } else if let Some(a) = f.acl.iter_mut().find(|a| a.key == key) {
+                        a.perm = perm;
+                    } else {
+                        f.acl.push(FakeAcl { name: format!("{}…", &key[..key.len().min(8)]), key, perm });
+                    }
+                }
+                sim_render_section(&ui, &mut st, 5);
+                trigger_toast("ACL", "Access list updated (sim)", "success");
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
         let trigger_toast = trigger_toast.clone();
         ui.on_admin_copy_pubkey(move || {
             if let Some(ui) = ui_weak.upgrade() {
+                let st = state.borrow();
+                let id = st.admin_target.unwrap_or(0);
                 let prev = ui.get_admin_device_text();
-                let line = "Pubkey:\nAD412ECC00112233445566778899AABBCCDDEEFF00112233445566778899AABB";
+                let line = format!("Pubkey:\n{id:08X}00112233445566778899AABBCCDDEEFF00112233445566778899AABBCCDD");
                 ui.set_admin_device_text(SharedString::from(
-                    if prev.is_empty() { line.to_string() } else { format!("{prev}\n{line}") }.as_str(),
+                    if prev.is_empty() { line.clone() } else { format!("{prev}\n{line}") }.as_str(),
                 ));
             }
             trigger_toast("Admin", "Public key shown", "success");
         });
     }
     {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
         let trigger_toast = trigger_toast.clone();
         ui.on_admin_set_position(move || {
-            trigger_toast("Admin", "set lat/lon from GPS (sim)", "info");
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut st = state.borrow_mut();
+                if !st.admin_is_admin {
+                    trigger_toast("Admin", "Guest session is read-only (sim)", "warn");
+                    return;
+                }
+                let (lat, lon) = (st.map_lat as f32, st.map_lon as f32);
+                if let Some(id) = st.admin_target {
+                    let f = fake_repeater(&mut st, id);
+                    f.lat = lat;
+                    f.lon = lon;
+                }
+                sim_render_section(&ui, &mut st, 10);
+                ui.set_admin_screen(10);
+            }
+            trigger_toast("Admin", "Position set from GPS (sim)", "success");
         });
     }
     {
@@ -2685,6 +3146,178 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
                 if on { "Using Direct path (sim)" } else { "Using Flood (sim)" },
                 "info",
             );
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let trigger_toast = trigger_toast.clone();
+        ui.on_admin_apply_position(move |lat, lon| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut st = state.borrow_mut();
+                if !st.admin_is_admin {
+                    trigger_toast("Admin", "Guest session is read-only (sim)", "warn");
+                    return;
+                }
+                if let (Some(id), Ok(la), Ok(lo)) = (
+                    st.admin_target,
+                    lat.as_str().parse::<f32>(),
+                    lon.as_str().parse::<f32>(),
+                ) {
+                    let f = fake_repeater(&mut st, id);
+                    f.lat = la;
+                    f.lon = lo;
+                    sim_render_section(&ui, &mut st, 10);
+                    trigger_toast("Admin", "Position applied (sim)", "success");
+                } else {
+                    trigger_toast("Admin", "Invalid position (sim)", "error");
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let trigger_toast = trigger_toast.clone();
+        ui.on_admin_apply_radio(move |freq, bw, sf, cr, tx, repeat| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut st = state.borrow_mut();
+                if !st.admin_is_admin {
+                    trigger_toast("Admin", "Guest session is read-only (sim)", "warn");
+                    return;
+                }
+                if let Some(id) = st.admin_target {
+                    let f = fake_repeater(&mut st, id);
+                    f.freq = freq.to_string();
+                    f.bw = bw.to_string();
+                    f.sf = sf.to_string();
+                    f.cr = cr.to_string();
+                    f.tx = tx.to_string();
+                    f.repeat = repeat;
+                }
+                ui.set_admin_radio_reboot_needed(true);
+                sim_render_section(&ui, &mut st, 6);
+                trigger_toast("Admin", "Radio saved — reboot to apply (sim)", "success");
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let trigger_toast = trigger_toast.clone();
+        ui.on_admin_apply_preset(move |name| {
+            if let Some(ui) = ui_weak.upgrade() {
+                if let Some(p) = metis_mesh_core::meshcore::community_presets()
+                    .into_iter()
+                    .find(|p| p.name == name.as_str())
+                {
+                    ui.set_admin_radio_freq_draft(SharedString::from(p.freq_mhz));
+                    ui.set_admin_radio_bw_draft(SharedString::from(p.bw_khz));
+                    ui.set_admin_radio_sf_draft(SharedString::from(p.sf_val));
+                    ui.set_admin_radio_cr_draft(SharedString::from(p.cr_val));
+                    ui.set_admin_radio_tx_draft(SharedString::from(p.tx_dbm_str));
+                    ui.set_admin_section_status(SharedString::from("Preset loaded — tap Apply radio"));
+                }
+            }
+            trigger_toast("Admin", "Preset loaded (sim)", "info");
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let trigger_toast = trigger_toast.clone();
+        ui.on_admin_change_admin_password(move |pw| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut st = state.borrow_mut();
+                if !st.admin_is_admin {
+                    trigger_toast("Admin", "Admin login required (sim)", "warn");
+                    return;
+                }
+                if let Some(id) = st.admin_target {
+                    fake_repeater(&mut st, id).admin_password = pw.to_string();
+                    // Verified re-login updates the saved claim password.
+                    st.claimed_passwords.insert(id, pw.to_string());
+                    ui.set_admin_password_verify_failed(false);
+                    trigger_toast("Admin", "Admin password changed and saved (sim)", "success");
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let trigger_toast = trigger_toast.clone();
+        ui.on_admin_change_guest_password(move |pw| {
+            if ui_weak.upgrade().is_some() {
+                let mut st = state.borrow_mut();
+                if !st.admin_is_admin {
+                    trigger_toast("Admin", "Admin login required (sim)", "warn");
+                    return;
+                }
+                if let Some(id) = st.admin_target {
+                    fake_repeater(&mut st, id).guest_password = pw.to_string();
+                }
+                trigger_toast("Admin", "Guest password updated (sim)", "success");
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let trigger_toast = trigger_toast.clone();
+        ui.on_admin_confirm_save_password(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut st = state.borrow_mut();
+                if let Some(id) = st.admin_target {
+                    let pw = fake_repeater(&mut st, id).admin_password.clone();
+                    st.claimed_passwords.insert(id, pw);
+                    ui.set_admin_password_verify_failed(false);
+                    trigger_toast("Admin", "New password saved (sim)", "success");
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let trigger_toast = trigger_toast.clone();
+        ui.on_admin_neighbor_remove(move |prefix| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut st = state.borrow_mut();
+                if !st.admin_is_admin {
+                    trigger_toast("Admin", "Admin login required (sim)", "warn");
+                    return;
+                }
+                if let Some(id) = st.admin_target {
+                    fake_repeater(&mut st, id)
+                        .neighbors
+                        .retain(|n| !n.prefix.starts_with(prefix.as_str()));
+                }
+                sim_render_section(&ui, &mut st, 4);
+                trigger_toast("Admin", "Neighbor removed (sim)", "success");
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let trigger_toast = trigger_toast.clone();
+        ui.on_admin_discover_neighbors(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut st = state.borrow_mut();
+                if let Some(id) = st.admin_target {
+                    let f = fake_repeater(&mut st, id);
+                    if f.neighbors.len() < 6 {
+                        let n = f.neighbors.len() + 1;
+                        f.neighbors.push(FakeNeighbor {
+                            name: format!("Relay-{n}"),
+                            prefix: format!("C0FFEE{n:02X}00112233"),
+                            detail: "just now · SNR 6.1 dB".into(),
+                        });
+                    }
+                }
+                sim_render_section(&ui, &mut st, 4);
+                trigger_toast("Admin", "Neighbor discovery sent (sim)", "success");
+            }
         });
     }
     {

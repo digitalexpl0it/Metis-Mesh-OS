@@ -1303,6 +1303,150 @@ impl CliTextMsg {
     }
 }
 
+// ============================================================================
+// MeshCore repeater CLI reply parsers (CliData text)
+// ============================================================================
+
+/// Strips the MeshCore CLI `> ` reply prefix and classifies error replies.
+///
+/// Documented replies such as `> 910.525,62.5,7,5` become `910.525,62.5,7,5`.
+/// `Err …`, `Error …`, `ERR: …`, and `?? …` replies are returned as `Err`.
+pub fn cli_reply_value(text: &str) -> Result<String, String> {
+    let cleaned = text.trim().trim_end_matches('\0').trim();
+    let value = cleaned.strip_prefix('>').map(str::trim_start).unwrap_or(cleaned);
+    let lower_start = value.get(..5).unwrap_or(value);
+    if lower_start.starts_with("Err")
+        || lower_start.starts_with("ERR")
+        || value.starts_with("Error")
+        || value.starts_with("??")
+    {
+        return Err(String::from(value));
+    }
+    Ok(String::from(value))
+}
+
+pub fn parse_cli_f32(text: &str) -> Option<f32> {
+    cli_reply_value(text).ok()?.trim().parse::<f32>().ok().filter(|v| v.is_finite())
+}
+
+pub fn parse_cli_i32(text: &str) -> Option<i32> {
+    cli_reply_value(text).ok()?.trim().parse::<i32>().ok()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CliRadio {
+    pub freq_mhz: f32,
+    pub bw_khz: f32,
+    pub sf: u8,
+    pub cr: u8,
+}
+
+/// Parses `get radio` replies: `<freqMHz>,<bwKHz>,<sf>,<cr>`.
+pub fn parse_cli_radio(text: &str) -> Option<CliRadio> {
+    let value = cli_reply_value(text).ok()?;
+    let mut parts = value.split(',');
+    let radio = CliRadio {
+        freq_mhz: parts.next()?.trim().parse().ok()?,
+        bw_khz: parts.next()?.trim().parse().ok()?,
+        sf: parts.next()?.trim().parse().ok()?,
+        cr: parts.next()?.trim().parse().ok()?,
+    };
+    if !(150.0..=2500.0).contains(&radio.freq_mhz)
+        || !(7.0..=500.0).contains(&radio.bw_khz)
+        || !(5..=12).contains(&radio.sf)
+        || !(5..=8).contains(&radio.cr)
+    {
+        return None;
+    }
+    Some(radio)
+}
+
+pub fn parse_cli_on_off(text: &str) -> Option<bool> {
+    match cli_reply_value(text).ok()?.trim() {
+        "on" | "ON" | "On" => Some(true),
+        "off" | "OFF" | "Off" => Some(false),
+        _ => None,
+    }
+}
+
+/// Parses `get path.hash.mode`: `0|1|2` (advert hash size is mode + 1 bytes).
+pub fn parse_cli_path_hash_mode(text: &str) -> Option<u8> {
+    match parse_cli_i32(text)? {
+        0..=2 => Some(parse_cli_i32(text)? as u8),
+        _ => None,
+    }
+}
+
+/// Detects the admin-password success reply without exposing the echoed secret.
+pub fn is_admin_password_changed_reply(text: &str) -> bool {
+    cli_reply_value(text)
+        .map(|v| v.starts_with("password now:"))
+        .unwrap_or(false)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CliRegion {
+    pub name: String,
+    pub depth: usize,
+    pub is_home: bool,
+    pub flood_allowed: bool,
+}
+
+/// Parses the indented `region` tree. Markers: `^` = home, `F` = flood allowed.
+pub fn parse_cli_region_tree(text: &str) -> Vec<CliRegion> {
+    let Ok(value) = cli_reply_value(text) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for line in value.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        let is_home = trimmed.contains('^');
+        let flood_allowed = trimmed.split_whitespace().any(|t| t == "F");
+        let name = trimmed
+            .trim_end_matches(['^', 'F', ' '])
+            .trim()
+            .trim_start_matches('#');
+        if name.is_empty() {
+            continue;
+        }
+        out.push(CliRegion {
+            name: String::from(name),
+            depth: indent / 2,
+            is_home,
+            flood_allowed,
+        });
+    }
+    out
+}
+
+/// Parses `region home` replies such as ` home is <name>` / ` home is now <name>`.
+pub fn parse_cli_region_home(text: &str) -> Option<String> {
+    let value = cli_reply_value(text).ok()?;
+    let value = value.trim();
+    value
+        .strip_prefix("home is now ")
+        .or_else(|| value.strip_prefix("home is "))
+        .map(|s| String::from(s.trim().trim_start_matches('#')))
+        .filter(|s| !s.is_empty())
+}
+
+/// The geographic community presets known to core (remote-radio picker source).
+pub fn community_presets() -> [CommunityPreset; 7] {
+    [
+        CommunityPreset { name: "SoCal (927.875)", freq_mhz: "927.875", bw_khz: "62.5", sf_val: "7", cr_val: "5", tx_dbm_str: "22" },
+        CommunityPreset { name: "Australia (Victoria)", freq_mhz: "916.575", bw_khz: "62.5", sf_val: "7", cr_val: "8", tx_dbm_str: "22" },
+        CommunityPreset { name: "Australia (NSW/QLD)", freq_mhz: "915.800", bw_khz: "62.5", sf_val: "7", cr_val: "5", tx_dbm_str: "22" },
+        CommunityPreset { name: "USA/Canada (Rec)", freq_mhz: "910.525", bw_khz: "62.5", sf_val: "7", cr_val: "5", tx_dbm_str: "22" },
+        CommunityPreset { name: "New Zealand (Rec)", freq_mhz: "917.375", bw_khz: "250.0", sf_val: "11", cr_val: "5", tx_dbm_str: "22" },
+        CommunityPreset { name: "Australia (Rec)", freq_mhz: "915.800", bw_khz: "250.0", sf_val: "10", cr_val: "5", tx_dbm_str: "22" },
+        CommunityPreset { name: "EU/UK (Narrow)", freq_mhz: "869.618", bw_khz: "62.5", sf_val: "8", cr_val: "8", tx_dbm_str: "14" },
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1577,5 +1721,27 @@ mod tests {
         guest_ok[7] = 0;
         let g = LoginOkResponse::decode(&guest_ok).expect("guest");
         assert!(!g.is_admin);
+    }
+
+    #[test]
+    fn cli_reply_parsers_handle_prefixes_errors_and_regions() {
+        assert_eq!(cli_reply_value("> FolsomRpt").unwrap(), "FolsomRpt");
+        assert!(cli_reply_value("Err - unknown region").is_err());
+        assert!(cli_reply_value("Error, invalid radio params").is_err());
+        let radio = parse_cli_radio("> 910.525,62.5,7,5").expect("radio");
+        assert_eq!(radio.sf, 7);
+        assert_eq!(radio.cr, 5);
+        assert_eq!(parse_cli_f32("> 38.67890"), Some(38.67890));
+        assert_eq!(parse_cli_on_off("> on"), Some(true));
+        assert_eq!(parse_cli_path_hash_mode("> 2"), Some(2));
+        assert!(is_admin_password_changed_reply("password now: secret"));
+        assert!(!is_admin_password_changed_reply("Err - bad chars"));
+        let regions = parse_cli_region_tree("* ^\n  #socal F\n    #la");
+        assert_eq!(regions.len(), 3);
+        assert!(regions[0].is_home);
+        assert!(regions[1].flood_allowed);
+        assert_eq!(regions[2].depth, 2);
+        assert_eq!(parse_cli_region_home(" home is now socal").as_deref(), Some("socal"));
+        assert_eq!(community_presets().len(), 7);
     }
 }

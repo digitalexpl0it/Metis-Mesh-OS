@@ -1,7 +1,7 @@
 // import "../assets/fonts/NotoEmoji-Subset.ttf";
 import { Theme } from "theme.slint";
 import { I18n } from "i18n.slint";
-import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, EmojiPickerEntry, ComposerRun, PktGraphPoint, WifiNetworkItem, BleDeviceItem, MarketAppItem, HostWidgetItem, SatDot, AdminClaimedNode, AdminNeighbor, AdminAclEntry } from "types.slint";
+import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, EmojiPickerEntry, ComposerRun, PktGraphPoint, WifiNetworkItem, BleDeviceItem, MarketAppItem, HostWidgetItem, SatDot, AdminClaimedNode, AdminNeighbor, AdminAclEntry, AdminRegion, XferPeer } from "types.slint";
 import { LockScreen } from "lock_screen.slint";
 import { TopActionBar, QuickSettingsShade } from "top_bar.slint";
 import { HomeKpiView } from "home_kpi.slint";
@@ -26,7 +26,7 @@ import { ToastOverlay } from "components.slint";
 import { FocusRegistry, FocusTarget } from "focus_target.slint";
 export { FocusRegistry, Theme, I18n }
 
-export { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, PktGraphPoint, WifiNetworkItem, BleDeviceItem, AdminClaimedNode, AdminNeighbor, AdminAclEntry }
+export { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, PktGraphPoint, WifiNetworkItem, BleDeviceItem, AdminClaimedNode, AdminNeighbor, AdminAclEntry, AdminRegion }
 
 export component MetisMeshWindow inherits Window {
     forward-focus: key-scope;
@@ -262,6 +262,14 @@ export component MetisMeshWindow inherits Window {
     // side owns the passphrase text; these properties only mirror what to draw.
     in-out property <string> backup-status: "";
     in-out property <bool> passphrase-open: false;
+
+    // The overlay owns the Q10 keyboard while open; make sure the root key
+    // scope (not some app TextInput) holds focus so typing lands here.
+    changed passphrase-open => {
+        if (root.passphrase-open) {
+            key-scope.focus();
+        }
+    }
     in property <string> passphrase-title: "Backup passphrase";
     in property <string> passphrase-hint: "";
     in property <string> passphrase-dots: "";
@@ -376,6 +384,29 @@ export component MetisMeshWindow inherits Window {
     in-out property <string> admin-radio-draft: "";
     in property <string> admin-device-text: "";
     in-out property <string> admin-device-draft: "";
+    in-out property <string> admin-name-draft: "";
+    in-out property <string> admin-owner-draft: "";
+    in-out property <string> admin-lat-draft: "";
+    in-out property <string> admin-lon-draft: "";
+    in-out property <string> admin-radio-freq-draft: "";
+    in-out property <string> admin-radio-bw-draft: "";
+    in-out property <string> admin-radio-sf-draft: "";
+    in-out property <string> admin-radio-cr-draft: "";
+    in-out property <string> admin-radio-tx-draft: "";
+    in-out property <bool> admin-radio-repeat-on: false;
+    in property <string> admin-path-text: "";
+    in property <string> admin-region-text: "";
+    in property <[AdminRegion]> admin-regions;
+    in-out property <string> admin-region-home: "";
+    in-out property <int> admin-path-hash-mode: 2;
+    in property <string> admin-maint-text: "";
+    in property <string> admin-fw-version: "";
+    in-out property <string> admin-guest-password-draft: "";
+    in-out property <string> admin-flood-interval-draft: "";
+    in-out property <string> admin-zero-interval-draft: "";
+    in property <bool> admin-password-verify-failed: false;
+    in property <bool> admin-radio-reboot-needed: false;
+    in property <string> admin-section-status: "";
     in property <bool> admin-refresh-busy: false;
     callback admin-select-claimed(int);
     callback admin-connect-saved();
@@ -389,6 +420,14 @@ export component MetisMeshWindow inherits Window {
     callback admin-copy-pubkey();
     callback admin-set-position();
     callback admin-path-direct(bool);
+    callback admin-apply-position(string, string);
+    callback admin-apply-radio(string, string, string, string, string, bool);
+    callback admin-apply-preset(string);
+    callback admin-change-admin-password(string);
+    callback admin-change-guest-password(string);
+    callback admin-confirm-save-password();
+    callback admin-neighbor-remove(string);
+    callback admin-discover-neighbors();
 
     // Spectrum Analyzer app state
     // Terminal app state & callbacks
@@ -396,7 +435,7 @@ export component MetisMeshWindow inherits Window {
     in-out property <string> terminal-target: "Local (Self)";
     callback terminal-run-cmd(string);
     callback terminal-clear();
-    callback terminal-select-target(string);
+    callback terminal-select-target(int);
 
     // Metis Market & .mapp Host state & callbacks
     in property <[MarketAppItem]> market-installed-apps;
@@ -438,22 +477,18 @@ export component MetisMeshWindow inherits Window {
     in property <image> air-graph-img;
 
     // GPS & Compass app live state
-    // Transfer app (BLE T-Deck <-> T-Deck + LAN Web UI)
-    in-out property <string> transfer-mode: "ble";
-    in-out property <string> transfer-ble-role: "recv";
-    in-out property <bool> transfer-wifi-running: false;
-    in property <string> transfer-pin: "482-915";
-    in property <string> transfer-selected-file: "backup.json (42 KB)";
-    in property <bool> transfer-active: false;
-    in property <string> transfer-label: "Idle";
-    in property <int> transfer-pct: 0;
-    in property <string> transfer-speed: "";
-    callback transfer-toggle-wifi();
-    callback transfer-regen-pin();
-    callback transfer-cycle-file();
-    callback transfer-ble-send(string);
-    callback transfer-sim-incoming();
-    callback transfer-cancel();
+    // Contact Exchange app (BLE card swap between MetisMesh devices)
+    in-out property <string> transfer-mode: "recv"; // "recv" | "send"
+    in property <string> transfer-status: "";
+    in property <int> transfer-countdown: 0;
+    in property <[XferPeer]> transfer-peers;
+    in property <string> transfer-incoming-name: "";
+    in property <string> transfer-incoming-detail: "";
+    in property <bool> transfer-incoming-open: false;
+    callback transfer-scan();
+    callback transfer-send-to(int);
+    callback transfer-decide(bool);
+    callback transfer-enable-bt();
 
     // OS-wide Toast popup framework
     in-out property <bool> toast-visible: false;
@@ -1016,6 +1051,29 @@ export component MetisMeshWindow inherits Window {
                 radio-draft <=> root.admin-radio-draft;
                 device-text: root.admin-device-text;
                 device-draft <=> root.admin-device-draft;
+                name-draft <=> root.admin-name-draft;
+                owner-draft <=> root.admin-owner-draft;
+                lat-draft <=> root.admin-lat-draft;
+                lon-draft <=> root.admin-lon-draft;
+                radio-freq-draft <=> root.admin-radio-freq-draft;
+                radio-bw-draft <=> root.admin-radio-bw-draft;
+                radio-sf-draft <=> root.admin-radio-sf-draft;
+                radio-cr-draft <=> root.admin-radio-cr-draft;
+                radio-tx-draft <=> root.admin-radio-tx-draft;
+                radio-repeat-on <=> root.admin-radio-repeat-on;
+                path-text: root.admin-path-text;
+                region-text: root.admin-region-text;
+                regions: root.admin-regions;
+                region-home <=> root.admin-region-home;
+                path-hash-mode <=> root.admin-path-hash-mode;
+                maint-text: root.admin-maint-text;
+                fw-version: root.admin-fw-version;
+                guest-password-draft <=> root.admin-guest-password-draft;
+                flood-interval-draft <=> root.admin-flood-interval-draft;
+                zero-interval-draft <=> root.admin-zero-interval-draft;
+                password-verify-failed: root.admin-password-verify-failed;
+                radio-reboot-needed: root.admin-radio-reboot-needed;
+                section-status: root.admin-section-status;
                 refresh-busy: root.admin-refresh-busy;
                 back-home => { root.active-app = "home"; }
                 select-claimed(id) => { root.admin-select-claimed(id); }
@@ -1031,18 +1089,28 @@ export component MetisMeshWindow inherits Window {
                 copy-pubkey => { root.admin-copy-pubkey(); }
                 set-position => { root.admin-set-position(); }
                 path-direct(on) => { root.admin-path-direct(on); }
+                apply-position(lat, lon) => { root.admin-apply-position(lat, lon); }
+                apply-radio(f, b, s, c, t, r) => { root.admin-apply-radio(f, b, s, c, t, r); }
+                apply-preset(n) => { root.admin-apply-preset(n); }
+                change-admin-password(p) => { root.admin-change-admin-password(p); }
+                change-guest-password(p) => { root.admin-change-guest-password(p); }
+                confirm-save-password => { root.admin-confirm-save-password(); }
+                neighbor-remove(p) => { root.admin-neighbor-remove(p); }
+                discover-neighbors => { root.admin-discover-neighbors(); }
             }
 
-            // Terminal app (Local Companion CLI / Remote Repeater Admin)
+            // Terminal app (this T-Deck or a claimed device — nothing else)
             if root.active-app == "terminal" : TerminalView {
                 x: 0px;
                 y: Theme.top-bar-h;
                 lines: root.terminal-lines;
+                targets: root.admin-claimed-nodes;
+                self-name: root.node-name;
                 target-name <=> root.terminal-target;
                 back-home => { root.active-app = "home"; }
                 run-command(cmd) => { root.terminal-run-cmd(cmd); }
                 clear-log => { root.terminal-clear(); }
-                select-target(t) => { root.terminal-select-target(t); }
+                select-target(id) => { root.terminal-select-target(id); }
             }
 
             // Airtime & Duty Cycle app
@@ -1065,26 +1133,23 @@ export component MetisMeshWindow inherits Window {
                 back-home => { root.active-app = "home"; }
             }
 
-            // Transfer app (BLE T-Deck <-> T-Deck + LAN Web UI)
+            // Contact Exchange app (BLE card swap)
             if root.active-app == "transfer" : TransferView {
                 x: 0px;
                 y: Theme.top-bar-h;
                 mode <=> root.transfer-mode;
-                ble-role <=> root.transfer-ble-role;
-                wifi-server-running <=> root.transfer-wifi-running;
-                session-pin: root.transfer-pin;
-                selected-file: root.transfer-selected-file;
-                transfer-active: root.transfer-active;
-                transfer-label: root.transfer-label;
-                transfer-pct: root.transfer-pct;
-                transfer-speed: root.transfer-speed;
+                status: root.transfer-status;
+                countdown: root.transfer-countdown;
+                bt-on: root.bt-on;
+                peers: root.transfer-peers;
+                incoming-name: root.transfer-incoming-name;
+                incoming-detail: root.transfer-incoming-detail;
+                incoming-open: root.transfer-incoming-open;
                 back-home => { root.active-app = "home"; }
-                toggle-wifi-server => { root.transfer-toggle-wifi(); }
-                regenerate-pin => { root.transfer-regen-pin(); }
-                cycle-file => { root.transfer-cycle-file(); }
-                ble-send-to(peer) => { root.transfer-ble-send(peer); }
-                simulate-incoming => { root.transfer-sim-incoming(); }
-                cancel-transfer => { root.transfer-cancel(); }
+                scan => { root.transfer-scan(); }
+                send-to(i) => { root.transfer-send-to(i); }
+                decide(ok) => { root.transfer-decide(ok); }
+                enable-bt => { root.transfer-enable-bt(); }
             }
 
             // Secondary tool screen placeholder

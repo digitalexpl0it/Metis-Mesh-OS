@@ -14,12 +14,14 @@ Built around a shared `no_std` core and `320×240` Slint UI so the firmware runs
 - **Metis Market & Sandboxed `.mapp` App Runtime:**
   - Self-contained `MAPP` v1 bundles with CRC32 integrity + optional Ed25519 signature verification (`metis-mesh-core/src/mapp.rs`).
   - Sandboxed `no_std` bytecode VM (`mapp_vm.rs`) with hard instruction budget, permission-gated OS syscalls, and native `Theme`-styled Slint host widgets that automatically inherit font size, theme, and language.
-  - Starter `.mapp` apps (`NODEDIAG.MAP`, `PINGTOOL.MAP`) seed once into `/flash/APPS/`, appear directly in the App Drawer, and can be moved between internal `/flash` and `/sd` or sideloaded from `/sd/MARKET/`.
+  - Starter `.mapp` apps (`NODEDIAG.MAP`, `PINGTOOL.MAP`, `GPS.MAP`, `SPECTRUM.MAP`) seed once into `/flash/APPS/`, appear directly in the App Drawer, and can be moved between internal `/flash` and `/sd` or sideloaded from `/sd/MARKET/`.
 - **External Language & Theme Packs:** Built-in English + flash-seeded `.LPK` language packs (`Español`, `Deutsch`, `Français`) and `.THE` theme packs (`Solar`, `Nordic`, `Emerald`) with live switching and no reboot required.
 - **GNSS, Wireless & Audio:**
   - `UART1` NMEA parser (`GGA`/`RMC`/`GSV`/`GSA`) for live fix, satellite skyplot, wall-clock sync, and regional LoRa preset auto-detection.
-  - BLE MeshCore companion bridge (`trouble-host`, NUS GATT + persistent bonds) and Wi-Fi scanning/connection.
+  - BLE MeshCore companion bridge (`trouble-host`, NUS GATT + persistent bonds), Wi-Fi scanning/connection, and a custom Xfer GATT service for **Contact Exchange** (below).
   - `I2S0` + DMA software synth (`MAX98357A`) for notification chimes, key clicks, and DND mute.
+- **Contact Exchange (BLE card swap):** Two MetisMesh devices swap contact cards over BLE — Receive advertises the Xfer service, Send auto-detects nearby devices, and one **Exchange** tap sends this device's card (identity public key + Settings node name) in a CRC32-checked envelope. The receiver confirms before saving, then automatically sends its own card back, so both devices end up in each other's Contacts, DM-ready. Nothing is saved without confirmation on first contact; unanswered cards decline after 30 s and both screens time out after 60 s.
+- **Device Info, Claim & Repeater Admin:** Claim repeaters with an admin password verified over MeshCore AnonReq (ECDH), stored encrypted in internal flash. The Admin app manages claimed repeaters (Device / Status / Radio / Position / Reboot) through a per-section job engine with Direct-path learning; the **Terminal** targets only this T-Deck or claimed devices and runs remote CLI after logging in with the saved admin password.
 - **Security & OTA:** Power-cut-safe `flash_kv` settings, PBKDF2 + ChaCha20-Poly1305 encrypted backups, and Ed25519-signed dual-slot (`ota_0`/`ota_1`) firmware installer with automatic rollback.
 
 ## Building & Flashing Firmware (T-Deck Plus)
@@ -35,26 +37,34 @@ espflash flash --flash-size 16mb --flash-mode qio --flash-freq 80mhz \
   target/xtensa-esp32s3-none-elf/release/metis-mesh-firmware --monitor
 ```
 
+After every release build, run the size gate from the workspace root: `./scripts/check-firmware-size.sh`. The ceiling is the 5 MiB OTA slot minus a 128 KiB reserve (**5,111,808 bytes**). Current image (2026-12-02): **5,034,496 bytes** (77,312 bytes under the cap).
+
 See [`crates/metis-mesh-firmware/README.md`](crates/metis-mesh-firmware/README.md) for prerequisites, partition layout, storage paths, and Ed25519 firmware signing.
 
 ## Workspace Layout
 
-- `crates/metis-mesh-firmware`: Bare-metal ESP32-S3 firmware (`esp-hal 0.23` + `embassy`) for LILYGO T-Deck Plus.
-- `crates/metis-mesh-core` (`no_std` + `alloc`): MeshCore protocol, `.mapp` bundle codec & sandboxed bytecode VM, LittleFS volume wrapper, `flash_kv`/`flash_log`, GNSS NMEA parser, BLE companion protocol, language/theme/emoji pack codecs, encrypted backups, and OTA verification.
-- `crates/metis-mesh-ui`: Shared `320×240` Slint 1.19 UI (Lock Screen, Home, Chat, Contacts, Map, Files, Metis Market + `.mapp` Host, and consolidated 6-page Settings).
+- `crates/metis-mesh-firmware`: Bare-metal ESP32-S3 firmware (`esp-hal 1.2` + `embassy`) for LILYGO T-Deck Plus.
+- `crates/metis-mesh-core` (`no_std` + `alloc`): MeshCore protocol, `.mapp` bundle codec & sandboxed bytecode VM, LittleFS volume wrapper, `flash_kv`/`flash_log`, GNSS NMEA parser, BLE companion + Contact Exchange wire format (`transfer.rs`), language/theme/emoji pack codecs, encrypted backups, and OTA verification.
+- `crates/metis-mesh-ui`: Shared `320×240` Slint 1.19 UI (Lock Screen, Home, Chat, Contacts, Map, Files, Metis Market + `.mapp` Host, Admin, Terminal, Contact Exchange, and consolidated 6-page Settings).
 - `crates/metis-mesh-tools`: Host CLI (`sign-firmware`) for Ed25519 keygen/signing, `pack-blob`, `build-packs`, `build-sample-apps`, and `verify-app`.
 - `crates/metis-mesh-sim`: Native desktop simulator for rapid UI development and layout testing without flashing hardware.
 
 ## Desktop Simulator & Host Tests
 
-If `export-esp.sh` is sourced in your shell, unset `LIBCLANG_PATH` for host builds/tests:
+Host builds must not inherit the ESP toolchain's bindgen/target settings:
 
 ```bash
-# Run core unit tests (209 tests)
-env -u LIBCLANG_PATH cargo test -p metis-mesh-core
+unset LIBCLANG_PATH CARGO_TARGET_DIR BINDGEN_EXTRA_CLANG_ARGS
+HOST=$(rustc -vV | sed -n 's/^host: //p')
+
+# Core unit tests (221 passed, 1 ignored as of 2026-12-02)
+cargo test -p metis-mesh-core --target "$HOST"
+
+# Type-check the shared UI + desktop simulator
+cargo check -p metis-mesh-ui -p metis-mesh-sim --target "$HOST"
 
 # Launch the desktop UI simulator
-env -u LIBCLANG_PATH cargo run -p metis-mesh-sim
+cargo run -p metis-mesh-sim --target "$HOST"
 ```
 
 ## Documentation

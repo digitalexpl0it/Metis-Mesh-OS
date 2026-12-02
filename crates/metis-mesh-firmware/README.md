@@ -1,6 +1,6 @@
 # `metis-mesh-firmware` — ESP32-S3 (LILYGO T-Deck Plus)
 
-Bare-metal `no_std` + `alloc` Rust firmware built on `esp-hal 0.23`, `embassy`, `mipidsi`, and `slint 1.19` (`renderer-software`).
+Bare-metal `no_std` + `alloc` Rust firmware built on `esp-hal 1.2`, `embassy`, `mipidsi`, and `slint 1.19` (`renderer-software`).
 
 ## Current Hardware Status (Verified on T-Deck Plus)
 
@@ -11,7 +11,8 @@ Bare-metal `no_std` + `alloc` Rust firmware built on `esp-hal 0.23`, `embassy`, 
 - **Keyboard (`src/keyboard.rs`):** BlackBerry Q10 I2C keyboard (`0x55`) polled on the same `I2C0` task with C3 boot-settle retries, ASCII/control key dispatch to Slint, and Quick Settings `AUTO` / `ON` / `OFF` backlight policy.
 - **LoRa Radio (`src/radio.rs`):** SX1262 on shared `SPI2` (with 40 MHz LCD clock restore), live MeshCore flood/direct TX & RX, regional presets, and signed adverts.
 - **GNSS (`src/gps.rs`):** `UART1` NMEA parser (`GGA`/`RMC`/`GSV`/`GSA`) with strict fix-quality gating, wall-clock sync, and first-fix regional LoRa preset auto-detection.
-- **Wireless (`src/wireless.rs`):** BLE MeshCore companion bridge (`trouble-host`, NUS GATT + persisted bonds) and Wi-Fi scan/connect.
+- **Wireless (`src/wireless.rs`):** BLE MeshCore companion bridge (`trouble-host`, NUS GATT + persisted bonds), Wi-Fi scan/connect, and the Contact Exchange Xfer GATT service (custom service + Contact/Status characteristics; peripheral advertising on Receive, central scan/connect/write on Send, with the return-card leg queued across the first connection's disconnect).
+- **Claim & Repeater Admin (`src/admin.rs`):** Encrypted claim table (admin passwords in the `kv` DualSlot), AnonReq/ECDH login, per-section job engine (one outstanding request, echo-timestamp correlation, Direct out-path learning), and the Terminal path — remote commands auto-login with the saved admin password and print raw CliData replies. Contact persistence invariant: a `Node-XXXX` placeholder label can never overwrite a known real contact name in the flash contact ring (`src/storage.rs`).
 - **Audio (`src/audio.rs`):** `I2S0` + DMA (`GPIO5/7/6`, 16 kHz) for MAX98357A speaker chimes, key clicks, and DND mute.
 - **microSD (`src/sd.rs`):** Shared `SPI2` (`CS=GPIO39`) with fast `CMD0` (~1.2 ms) presence probe and `CMD13` (<0.1 ms) hot-unplug check so missing or removed cards never stall the UI.
 - **Metis Market & `.mapp` Runtime (`src/apps.rs`):** Seeds starter `.mapp` bundles once into `/flash/APPS/`, scans `/flash/APPS/` first and `/sd/APPS/` second, auto-rescans on SD mount/removal, and runs sandboxed bytecode apps via `metis_mesh_core::mapp_vm`.
@@ -49,7 +50,7 @@ cargo +esp build --release
 espflash flash --flash-size 16mb --flash-mode qio --flash-freq 80mhz --partition-table partitions.csv target/xtensa-esp32s3-none-elf/release/metis-mesh-firmware
 ```
 
-The real flash ceiling is the 5 MiB OTA slot (`0x500000` = 5,242,880 bytes in `partitions.csv`; `esp-hal 1.2` maps a 32 MB IROM/DROM window). Dependencies build with `opt-level = "z"` in `Cargo.toml`; the firmware crate stays at `"s"` because of an Xtensa LLVM crash in Slint-generated code. Run `./scripts/check-firmware-size.sh` after each release build to verify the `espflash save-image` output stays under `5,111,808` bytes (5 MiB minus a 128 KiB reserve).
+The real flash ceiling is the 5 MiB OTA slot (`0x500000` = 5,242,880 bytes in `partitions.csv`; `esp-hal 1.2` maps a 32 MB IROM/DROM window). Dependencies build with `opt-level = "z"` in `Cargo.toml`; the firmware crate stays at `"s"` because of an Xtensa LLVM crash in Slint-generated code. Run `./scripts/check-firmware-size.sh` after each release build to verify the `espflash save-image` output stays under `5,111,808` bytes (5 MiB minus a 128 KiB reserve). Current image (2026-12-02): **5,034,496 bytes** (77,312 bytes under the cap).
 
 ## Storage Layout
 
@@ -88,7 +89,7 @@ FAT 8.3 names only on the card. Backups and firmware images must never be commit
    cargo run -p metis-mesh-tools --bin sign-firmware -- sign --secret ~/keys/metis.mmkey --image update.bin --out update.sig
    ```
 
-3. Copy both files to `FIRMWARE/` on the microSD card (or use the Wi-Fi Transfer app once it exists).
+3. Copy both files to `FIRMWARE/` on the microSD card (any USB reader works; the BLE Contact Exchange app swaps contacts only, not files).
 4. On the device, open **Settings > System > Install firmware from SD** and confirm.
 
 The device verifies the signature before writing anything, writes the inactive slot, reads it back, and restarts. If the new image does not reach the lock screen within three boots, the next boot restores the previous slot and shows a notice.
@@ -102,6 +103,12 @@ cargo run -p metis-mesh-tools --bin sign-firmware -- keygen --secret ~/keys/meti
 - The secret key is mode 0600 and must stay **outside** this repository. The tool refuses to create or use a key inside a git work tree.
 - The printed `FIRMWARE_PUBLIC_KEY` line goes into `src/installer.rs`. Until it is set, every install is refused with a clear message.
 - Losing the secret key means no further updates can be signed for devices built with that public key.
+
+## Hardware Checklist (2026-12-02 additions — awaiting verification on T-Deck Plus)
+
+- **Contact Exchange (needs two T-Decks):** Exchange in both directions — the receiver's Save stores the sender's card and the automatic return card lands on the initiator without a second prompt; both devices can then DM each other. Also: Decline path, 30 s no-answer decline, 60 s screen timeout, Send with the companion phone connected (scan/send guard), and Bluetooth-off prompt. Serial markers: `Xfer send queued until disconnect`, `Xfer contact write`, `contact upserted via Transfer`.
+- **Terminal (remote):** select a claimed repeater, run `get radio` — expect "Logging in with saved admin password…", "Logged in · admin", then the raw reply. Guest-only and wrong saved passwords must produce their specific terminal messages, not silence.
+- **Claimed-name persistence:** claim a repeater, Refresh in Admin so the real name lands, then reboot/flash — the name must survive (contact ring no longer persists `Node-XXXX` placeholders).
 
 ## Hardware Checklist (Phase 4 — awaiting verification on T-Deck Plus)
 

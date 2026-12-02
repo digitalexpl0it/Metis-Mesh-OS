@@ -11,6 +11,20 @@ use alloc::vec::Vec;
 /// Maximum length of a legacy BLE Advertising Data or Scan Response payload.
 pub const MAX_ADV_LEN: usize = 31;
 
+/// MetisMesh contact-transfer (Xfer) GATT service UUID, canonical string form.
+/// The Contact characteristic is `...6c02`, the Status characteristic `...6c03`.
+pub const XFER_SERVICE_UUID: &str = "3f6a1c8e-9d4b-4e7a-b2c5-8d1f0a9e6c01";
+/// Xfer Contact characteristic (sender writes one contact envelope here).
+pub const XFER_CONTACT_UUID: &str = "3f6a1c8e-9d4b-4e7a-b2c5-8d1f0a9e6c02";
+/// Xfer Status characteristic (receiver notifies 1 = accepted, 2 = declined).
+pub const XFER_STATUS_UUID: &str = "3f6a1c8e-9d4b-4e7a-b2c5-8d1f0a9e6c03";
+
+/// Xfer service UUID in BLE little-endian wire order (for AD payloads).
+pub const XFER_SERVICE_UUID_LE: [u8; 16] = [
+    0x01, 0x6C, 0x9E, 0x0A, 0x1F, 0x8D, 0xC5, 0xB2,
+    0x7A, 0x4E, 0x4B, 0x9D, 0x8E, 0x1C, 0x6A, 0x3F,
+];
+
 /// MeshCore / Nordic UART Service (NUS) 128-bit UUID (`6E400001-B5A3-F393-E0A9-E50E24DCCA9E`),
 /// stored in BLE little-endian wire order.
 pub const NUS_SERVICE_UUID_LE: [u8; 16] = [
@@ -34,6 +48,9 @@ const AD_NAME_COMPLETE: u8 = 0x09;
 pub struct ParsedAdv {
     pub name: Option<String>,
     pub has_nus_service: bool,
+    /// True if the device advertises the MetisMesh contact-transfer service
+    /// (i.e. it is sitting on the Transfer Receive screen).
+    pub has_xfer_service: bool,
 }
 
 /// One discovered BLE device from an HCI `LE Advertising Report` event.
@@ -47,6 +64,8 @@ pub struct BleScanReport {
     pub name: Option<String>,
     /// True if the device advertises the Nordic UART / MeshCore companion UUID.
     pub has_nus_service: bool,
+    /// True if the device advertises the MetisMesh contact-transfer service.
+    pub has_xfer_service: bool,
 }
 
 /// Formats a 6-byte MSB-first MAC address as `"AA:BB:CC:DD:EE:FF"`.
@@ -106,6 +125,20 @@ pub fn build_nus_scan_rsp() -> ([u8; MAX_ADV_LEN], u8) {
     (buf, 18)
 }
 
+/// Builds a legacy BLE Scan Response payload advertising the MetisMesh
+/// contact-transfer service UUID, used while the Transfer Receive screen is open
+/// so senders can find this device (and only this kind of device).
+///
+/// Returns `(buffer, used_len)` ready for `HCI_LE_Set_Scan_Response_Data`.
+pub fn build_xfer_scan_rsp() -> ([u8; MAX_ADV_LEN], u8) {
+    let mut buf = [0u8; MAX_ADV_LEN];
+    // [len=17, type=0x07 (Complete 128-bit UUIDs), 16 UUID bytes]
+    buf[0] = 17;
+    buf[1] = AD_UUID128_COMPLETE;
+    buf[2..18].copy_from_slice(&XFER_SERVICE_UUID_LE);
+    (buf, 18)
+}
+
 /// Parses BLE AD structures from raw advertising or scan-response data.
 /// Never panics on malformed or truncated frames.
 pub fn parse_adv_data(data: &[u8]) -> ParsedAdv {
@@ -137,6 +170,9 @@ pub fn parse_adv_data(data: &[u8]) -> ParsedAdv {
                 for chunk in val.chunks_exact(16) {
                     if chunk == NUS_SERVICE_UUID_LE {
                         out.has_nus_service = true;
+                    }
+                    if chunk == XFER_SERVICE_UUID_LE {
+                        out.has_xfer_service = true;
                     }
                 }
             }
@@ -190,6 +226,7 @@ pub fn parse_le_adv_report_event(params: &[u8]) -> Vec<BleScanReport> {
             rssi,
             name: parsed.name,
             has_nus_service: parsed.has_nus_service,
+            has_xfer_service: parsed.has_xfer_service,
         });
         off = data_end + 1;
     }
@@ -231,6 +268,15 @@ mod tests {
         let (buf, len) = build_nus_scan_rsp();
         let parsed = parse_adv_data(&buf[..len as usize]);
         assert!(parsed.has_nus_service);
+        assert!(!parsed.has_xfer_service);
+    }
+
+    #[test]
+    fn xfer_scan_response_is_recognized() {
+        let (buf, len) = build_xfer_scan_rsp();
+        let parsed = parse_adv_data(&buf[..len as usize]);
+        assert!(parsed.has_xfer_service);
+        assert!(!parsed.has_nus_service);
     }
 
     #[test]

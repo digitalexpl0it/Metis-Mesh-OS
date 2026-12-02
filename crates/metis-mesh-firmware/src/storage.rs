@@ -512,8 +512,34 @@ impl ContactStore {
         a == b || a[..8] == b[..8]
     }
 
+    /// True for fallback labels like `Node-AD412ECC` (no real name heard yet).
+    /// A placeholder must never overwrite a known real name in the store:
+    /// boot once persisted a materialized claimed placeholder and the
+    /// latest-wins ring replay then reverted a learned repeater name on
+    /// every reboot.
+    fn is_placeholder_name(name: &str) -> bool {
+        let rest = match name.strip_prefix("Node-") {
+            Some(r) if !r.is_empty() => r,
+            _ => return false,
+        };
+        rest.len() <= 16 && rest.chars().all(|c| c.is_ascii_hexdigit())
+    }
+
+    /// Returns `incoming` with its name protected: a placeholder (or empty)
+    /// label never downgrades a real name already known for the same key.
+    fn protect_name(existing: &StoredContact, mut incoming: StoredContact) -> StoredContact {
+        if !existing.name.is_empty()
+            && !Self::is_placeholder_name(&existing.name)
+            && (incoming.name.is_empty() || Self::is_placeholder_name(&incoming.name))
+        {
+            incoming.name = existing.name.clone();
+        }
+        incoming
+    }
+
     /// Replays the contact ring oldest-to-newest, applying upserts and delete tombstones,
     /// and returns up to `max_contacts` live contacts.
+    #[inline(never)]
     pub fn load(&mut self, flash: &mut InternalFlash, max_contacts: usize) -> Vec<StoredContact> {
         self.live.clear();
         match self.log.scan(flash, |sec, payload| {
@@ -527,9 +553,21 @@ impl ContactStore {
                     .iter_mut()
                     .find(|(k, _)| Self::same_key(&k.public_key, &c.public_key))
                 {
-                    *slot = (c, sec);
+                    let merged = Self::protect_name(&slot.0, c);
+                    *slot = (merged, sec);
                 } else if self.live.len() < max_contacts {
                     self.live.push((c, sec));
+                } else if c.claimed || c.favorite || c.saved {
+                    // The window is full of plain heard nodes: an important
+                    // contact (claimed/favorite/saved) displaces the stalest
+                    // disposable row instead of vanishing until the next boot.
+                    if let Some(pos) = self
+                        .live
+                        .iter()
+                        .position(|(k, _)| !k.claimed && !k.favorite && !k.saved)
+                    {
+                        self.live[pos] = (c, sec);
+                    }
                 }
             }
         }) {
@@ -574,11 +612,25 @@ impl ContactStore {
     }
 
     /// Durably upserts a contact (keyed by 32-byte Ed25519 public key).
+    #[inline(never)]
     pub fn upsert(
         &mut self,
         flash: &mut InternalFlash,
         contact: &StoredContact,
     ) -> Result<(), KvError<FlashStorageError>> {
+        // Never let a placeholder label downgrade a known real name, in the
+        // appended record or the live set.
+        let protected;
+        let contact = if let Some((existing, _)) = self
+            .live
+            .iter()
+            .find(|(k, _)| Self::same_key(&k.public_key, &contact.public_key))
+        {
+            protected = Self::protect_name(existing, contact.clone());
+            &protected
+        } else {
+            contact
+        };
         let encoded = encode_stored_contact(contact);
         self.prepare_for_write(flash, encoded.len())?;
         let sec = self.log.append(flash, &encoded)?;

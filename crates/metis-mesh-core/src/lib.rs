@@ -33,6 +33,7 @@ pub mod records;
 pub mod settings;
 pub mod store;
 pub mod theme_pack;
+pub mod transfer;
 
 #[cfg(feature = "demo")]
 pub mod demo;

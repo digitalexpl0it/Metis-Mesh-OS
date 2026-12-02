@@ -58,6 +58,12 @@ export struct ComposerRun {
     icon: image,
 }
 
+/// One nearby device advertising the contact-transfer service (Transfer app).
+export struct XferPeer {
+    name: string,
+    rssi: int,
+}
+
 export struct ContactItem {
     node-id: int,
     name: string,
@@ -189,6 +195,7 @@ export struct AdminClaimedNode {
 export struct AdminNeighbor {
     name: string,
     detail: string,
+    pubkey-prefix: string,
 }
 
 export struct AdminAclEntry {
@@ -196,4 +203,9 @@ export struct AdminAclEntry {
     perm-label: string,
     can-revoke: bool,
     revoke-cmd: string,
+}
+
+export struct AdminRegion {
+    name: string,
+    detail: string,
 }

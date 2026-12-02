@@ -1,9 +1,16 @@
 import { Theme } from "theme.slint";
 import { MarqueeText } from "components.slint";
+import { AdminClaimedNode } from "types.slint";
 
 export component TerminalView inherits Rectangle {
     in property <[string]> lines;
+    /// Claimed devices only (host syncs this from the claim table). The local
+    /// T-Deck is always offered as the first row; nothing else is selectable.
+    in property <[AdminClaimedNode]> targets;
+    /// This device's Settings node name, shown for the local target.
+    in property <string> self-name: "";
     in-out property <string> target-name: "Local (Self)";
+    in-out property <bool> target-local: true;
     in-out property <string> cmd-input: "";
     property <bool> cmd-picker-open: false;
     property <bool> target-picker-open: false;
@@ -11,7 +18,8 @@ export component TerminalView inherits Rectangle {
     callback back-home();
     callback run-command(string);
     callback clear-log();
-    callback select-target(string);
+    /// node-id of the chosen target (0 = this T-Deck).
+    callback select-target(int);
 
     width: 320px;
     height: Theme.full-viewport-h;
@@ -43,14 +51,14 @@ export component TerminalView inherits Rectangle {
                 }
             }
 
-            // Target selector pill (Local Companion vs Remote Repeater)
+            // Target selector pill (this T-Deck vs a claimed device)
             Rectangle {
                 horizontal-stretch: 1;
                 height: 22px;
                 border-radius: 6px;
                 background: Theme.card-bg;
                 border-width: 1px;
-                border-color: root.target-name == "Local (Self)" ? Theme.accent : Theme.mention-gold;
+                border-color: root.target-local ? Theme.accent : Theme.mention-gold;
                 TouchArea { clicked => { root.target-picker-open = true; } }
                 HorizontalLayout {
                     padding-left: 7px;
@@ -58,8 +66,8 @@ export component TerminalView inherits Rectangle {
                     alignment: space-between;
                     MarqueeText {
                         horizontal-stretch: 1;
-                        text: ">_ " + root.target-name;
-                        text-color: root.target-name == "Local (Self)" ? Theme.accent : Theme.mention-gold;
+                        text: ">_ " + (root.target-local ? (root.self-name == "" ? "This T-Deck" : root.self-name) : root.target-name);
+                        text-color: root.target-local ? Theme.accent : Theme.mention-gold;
                         font-size: 11.5px * Theme.font-scale;
                         font-weight: 700;
                     }
@@ -283,7 +291,7 @@ export component TerminalView inherits Rectangle {
     }
 
     // =========================================================================
-    // OVERLAY: SELECT TARGET (LOCAL COMPANION VS REMOTE REPEATER)
+    // OVERLAY: SELECT TARGET (THIS T-DECK OR A CLAIMED DEVICE — NOTHING ELSE)
     // =========================================================================
     if root.target-picker-open : Rectangle {
         x: 0px; y: 0px; width: 320px; height: Theme.full-viewport-h;
@@ -291,7 +299,7 @@ export component TerminalView inherits Rectangle {
         TouchArea { clicked => { root.target-picker-open = false; } }
 
         Rectangle {
-            x: 24px; y: 24px; width: 272px; height: 156px;
+            x: 24px; y: 14px; width: 272px; height: 188px;
             border-radius: 10px;
             background: Theme.drawer-bg;
             border-width: 1px; border-color: Theme.accent;
@@ -313,27 +321,68 @@ export component TerminalView inherits Rectangle {
                     }
                 }
 
-                for tgt in [
-                    { name: "Local (Self)", role: "Companion CLI" },
-                    { name: "📡 FolsomRpt", role: "Repeater Admin" },
-                    { name: "⛰️ TahoeRelay", role: "Repeater Admin" },
-                ] : Rectangle {
-                    height: 28px;
-                    border-radius: 6px;
-                    background: root.target-name == tgt.name ? Theme.accent-soft : Theme.card-bg;
-                    border-width: 1px;
-                    border-color: root.target-name == tgt.name ? Theme.accent : Theme.card-border;
-                    TouchArea {
-                        clicked => {
-                            root.target-name = tgt.name;
-                            root.target-picker-open = false;
-                            root.select-target(tgt.name);
+                Flickable {
+                    width: 256px;
+                    vertical-stretch: 1;
+                    content-width: 256px;
+                    content-height: max(self.height, target-list.preferred-height + 6px);
+
+                    target-list := VerticalLayout {
+                        width: 256px;
+                        spacing: 4px;
+                        alignment: start;
+
+                        // This device (always available)
+                        Rectangle {
+                            height: 28px;
+                            border-radius: 6px;
+                            background: root.target-local ? Theme.accent-soft : Theme.card-bg;
+                            border-width: 1px;
+                            border-color: root.target-local ? Theme.accent : Theme.card-border;
+                            TouchArea {
+                                clicked => {
+                                    root.target-local = true;
+                                    root.target-name = root.self-name == "" ? "This T-Deck" : root.self-name;
+                                    root.target-picker-open = false;
+                                    root.select-target(0);
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 8px; alignment: space-between;
+                                Text { text: root.self-name == "" ? "This T-Deck" : root.self-name; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; overflow: elide; }
+                                Text { text: "This T-Deck"; color: Theme.accent; font-size: 10px * Theme.font-scale; vertical-alignment: center; }
+                            }
                         }
-                    }
-                    HorizontalLayout {
-                        padding-left: 8px; padding-right: 8px; alignment: space-between;
-                        Text { text: tgt.name; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
-                        Text { text: tgt.role; color: Theme.accent; font-size: 10px * Theme.font-scale; vertical-alignment: center; }
+
+                        // Claimed devices only
+                        for tgt in root.targets : Rectangle {
+                            height: 28px;
+                            border-radius: 6px;
+                            background: !root.target-local && root.target-name == tgt.name ? Theme.accent-soft : Theme.card-bg;
+                            border-width: 1px;
+                            border-color: !root.target-local && root.target-name == tgt.name ? Theme.accent : Theme.card-border;
+                            TouchArea {
+                                clicked => {
+                                    root.target-local = false;
+                                    root.target-name = tgt.name;
+                                    root.target-picker-open = false;
+                                    root.select-target(tgt.node-id);
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 8px; alignment: space-between;
+                                Text { text: tgt.name; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; overflow: elide; }
+                                Text { text: tgt.role-label; color: Theme.accent; font-size: 10px * Theme.font-scale; vertical-alignment: center; }
+                            }
+                        }
+
+                        Text {
+                            visible: root.targets.length == 0;
+                            text: "No claimed devices yet.\nClaim a repeater from Discover or Contacts → Device Info to manage it here.";
+                            color: Theme.text-muted;
+                            font-size: 10.5px * Theme.font-scale;
+                            wrap: word-wrap;
+                        }
                     }
                 }
             }

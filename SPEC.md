@@ -184,7 +184,7 @@ Matches the Q10 lock screen layout:
    - **Swipe-Up Full App Drawer (`320×216px`, `y: 24..240`):**
      - Swiping up on the dock (or tapping the grab handle) smoothly expands up to the bottom edge of the Top Action Bar.
      - Scrollable 4-column grid (`74×58px` tiles: `24×24px` icon + `11px` label) containing all apps & tools:
-       - **Chat**, **Contacts**, **Map**, **Nodes / Radar**, **Repeater Admin**, **Regions**, **Radio Presets**, **Wi-Fi Transfer**, **Files / SD**, **GPS Skyplot**, **Diagnostics**, **Settings**.
+       - **Chat**, **Contacts**, **Map**, **Nodes / Radar**, **Repeater Admin**, **Regions**, **Radio Presets**, **Contact Exchange**, **Terminal**, **Files / SD**, **GPS Skyplot**, **Diagnostics**, **Settings**.
      - Swiping down or pressing Trackball Click (`GPIO0`) collapses the drawer back to the dock or returns to Home.
 
 ---
@@ -248,10 +248,10 @@ Matches the Q10 lock screen layout:
 - **GPS Skyplot:** Satellite constellation & per-PRN SNR view in the GPS diagnostics app.
 - **Offline City Locator (Optional):** Load `cities.bin` (US Census TIGER/Line simplified polygons, ≤ 4 MB) in non-blocking slices into PSRAM on first GPS fix; run point-in-polygon check every `10 s` with 2-check hysteresis (`~20 s`) to display current town/city with zero internet or mesh traffic.
 
-### Wi-Fi Transfer, Files & OTA
+### Contact Exchange, Files & OTA
 - **Encrypted settings backups (Phase 4, awaiting hardware check):** Settings > System > Export / Import writes `BACKUPS/BKPnnnnn.MBK` on the microSD card. The file is keyed by a passphrase typed on the Q10 (8–64 characters, PBKDF2-HMAC-SHA256 with 120 000 iterations by default, ChaCha20-Poly1305 with the header as associated data). Export reads the file back and compares it before reporting success. Import applies settings only after the file authenticates.
-- **Firmware installer (Phase 4, awaiting hardware check):** Settings > System > Install firmware reads `FIRMWARE/UPDATE.BIN` and `FIRMWARE/UPDATE.SIG` from the microSD card. The signature is Ed25519 over a fixed context, the image length, and the SHA-256 of the image. The image is hashed and verified before any flash write, written into the inactive `ota_0` / `ota_1` slot one 4 KB frame at a time, read back and hashed again, then committed through the otadata entry and a restart. The new image runs as a trial; it is confirmed when the lock screen appears, and after three boots that never reach it, the next boot restores the previous slot and shows a notice. Installs are refused until a signing key is provisioned in the firmware. No Wi-Fi download is involved; the file comes from a computer or the Wi-Fi Transfer app.
-- **Wi-Fi Transfer App:** When launched, starts an authenticated local HTTP server with a 6-digit session code so a browser on the same LAN can upload `.pack` / `.pmtiles` map packs, `cities.bin`, or assets directly to microSD (with resume/skip-existing support).
+- **Firmware installer (Phase 4, awaiting hardware check):** Settings > System > Install firmware reads `FIRMWARE/UPDATE.BIN` and `FIRMWARE/UPDATE.SIG` from the microSD card. The signature is Ed25519 over a fixed context, the image length, and the SHA-256 of the image. The image is hashed and verified before any flash write, written into the inactive `ota_0` / `ota_1` slot one 4 KB frame at a time, read back and hashed again, then committed through the otadata entry and a restart. The new image runs as a trial; it is confirmed when the lock screen appears, and after three boots that never reach it, the next boot restores the previous slot and shows a notice. Installs are refused until a signing key is provisioned in the firmware. No Wi-Fi download is involved; the file comes from a computer over USB/SD.
+- **Contact Exchange App (implemented 2026-12-02):** BLE-only card swap between two MetisMesh devices (custom Xfer GATT service; CRC32-checked contact envelope). Updated 2026-12-02: The earlier Wi-Fi Transfer design (LAN HTTP server with session PIN) was removed; the app always exchanges this device's own contact card, the receiver confirms before saving, and the receiver's card is automatically sent back so both sides can DM each other. It does not transfer files.
 - **OTA Updates:** Optional HTTP OTA over Wi-Fi using an NVS-preserving partition layout so identity keys, contacts, channels, and Wi-Fi credentials survive firmware upgrades.
 
 ---
@@ -278,4 +278,4 @@ Structure the project as a Cargo workspace so the **exact same `.slint` UI and `
 3. **Hardware Input Subsystem (`src/input/`):** Implement `mod.rs` (`InputEvent` channel), `trackball.rs` (dual-edge hall sensors, axis-locking, velocity curve, momentum, click-jitter guard), `gt911.rs` (polarity detection, `0x814E` clear, `7 px` slop, lift debounce), Q10 I2C keyboard (`0x55` + backlight commands), and `src/platform/slint_backend.rs`.
 4. **Persistence & Audio:** Implement atomic flash/SD persistence for contacts, channels, messages, and settings, plus MAX98357A I2S alert chimes.
 5. **MeshCore Radio & Protocol:** Integrate `lora-phy` (SX1262 + 1.8 V TCXO), MeshCore crypto/framing/routing, advert/discovery, region discovery & channel flood scopes, and Repeater Admin.
-6. **Map Engine, GNSS & Utilities:** Build the PSRAM tile blitter + `.pack` (and optional PMTiles) SD reader, zoom/overzoom controls, MIA-M10Q/L76K GNSS + Skyplot + Offline City Locator, Wi-Fi Transfer server, and Light Sleep power management.
+6. **Map Engine, GNSS & Utilities:** Build the PSRAM tile blitter + `.pack` (and optional PMTiles) SD reader, zoom/overzoom controls, MIA-M10Q/L76K GNSS + Skyplot + Offline City Locator, and Light Sleep power management. (The planned Wi-Fi Transfer server was dropped in favor of the BLE Contact Exchange app.)

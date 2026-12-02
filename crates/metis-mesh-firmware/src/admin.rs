@@ -3,7 +3,7 @@
 //! Slint callbacks only record intent in [`AdminEvents`]; the render loop runs
 //! [`AdminState::process`] so LoRa TX and flash writes never happen inside a callback.
 
-use alloc::{format, string::String, vec::Vec};
+use alloc::{collections::VecDeque, format, string::String, vec::Vec};
 use core::cell::{Cell, RefCell};
 use embassy_time::{Duration, Instant};
 use esp_println::println;
@@ -12,11 +12,16 @@ use slint::{ModelRc, SharedString, VecModel};
 use metis_mesh_core::claim_store::{decode_claims_blob, encode_claims_blob, ClaimEntry};
 use metis_mesh_core::identity::{bytes_to_hex_upper, NodeIdentity};
 use metis_mesh_core::meshcore::{
-    encode_anon_login_payload, AnonLoginPlain, CliTextMsg, DedupCache, LoginOkResponse,
-    NodeReqPlain, NodeRespPlain, Packet, PayloadType, PeerDatagram, RepeaterStats, RouteType,
+    cli_reply_value, community_presets, encode_anon_login_payload, is_admin_password_changed_reply,
+    parse_cli_f32, parse_cli_i32, parse_cli_on_off, parse_cli_path_hash_mode, parse_cli_radio,
+    parse_cli_region_home, parse_cli_region_tree, AnonLoginPlain, CliTextMsg, DedupCache,
+    LoginOkResponse, NodeReqPlain, NodeRespPlain, Packet, PayloadType, PeerDatagram, RepeaterStats,
+    RouteType, TXT_TYPE_CLI_DATA,
 };
 use metis_mesh_core::records::StoredContact;
-use metis_mesh_ui::{AdminAclEntry, AdminClaimedNode, AdminNeighbor, ContactItem, MetisMeshWindow};
+use metis_mesh_ui::{
+    AdminAclEntry, AdminClaimedNode, AdminNeighbor, AdminRegion, ContactItem, MetisMeshWindow,
+};
 
 use crate::radio::Sx1262Radio;
 use crate::show_toast;
@@ -24,9 +29,14 @@ use crate::storage::{self, InternalFlash};
 
 pub type Heard = [(StoredContact, ContactItem, Option<Instant>)];
 
-const TX_GAP: Duration = Duration::from_secs(3);
-const REPLY_TIMEOUT: Duration = Duration::from_secs(20);
-const MAX_CLI_LEN: usize = 120;
+// Next step is only sent after the previous reply (or timeout), so the gap
+// mostly covers the repeater's TX turnaround — 1.5 s keeps multi-step
+// refreshes snappy without colliding with the reply still on air.
+const TX_GAP: Duration = Duration::from_millis(1500);
+// Replies from a reachable repeater land in ~1-3 s; 12 s is generous for
+// multi-hop Flood while keeping a lost reply from stalling a section.
+const REPLY_TIMEOUT: Duration = Duration::from_secs(12);
+const MAX_CLI_LEN: usize = 160;
 const NEIGHBOUR_PAGE: u8 = 8;
 const SCREEN_STATUS: i32 = 3;
 const SCREEN_NEIGHBOURS: i32 = 4;
@@ -34,6 +44,11 @@ const SCREEN_ACL: i32 = 5;
 const SCREEN_RADIO: i32 = 6;
 const SCREEN_DEVICE: i32 = 8;
 const SCREEN_PATH_HASH: i32 = 9;
+const SCREEN_POSITION: i32 = 10;
+const SCREEN_SECURITY: i32 = 11;
+const SCREEN_MAINT: i32 = 12;
+/// Job tag for Terminal-app commands (replies go to the terminal, not a section).
+const SCREEN_TERMINAL: i32 = 90;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pending {
@@ -43,7 +58,6 @@ enum Pending {
     Status,
     Neighbours,
     Acl,
-    CliRadio,
     CliOther,
 }
 
@@ -69,6 +83,15 @@ pub enum CliKind {
     Reboot,
 }
 
+pub struct RadioApply {
+    pub freq: String,
+    pub bw: String,
+    pub sf: String,
+    pub cr: String,
+    pub tx: String,
+    pub repeat: bool,
+}
+
 /// Intent recorded by Slint callbacks, drained once per render-loop iteration.
 #[derive(Default)]
 pub struct AdminEvents {
@@ -83,6 +106,14 @@ pub struct AdminEvents {
     pub set_position: Cell<bool>,
     /// `Some(false)` = force Flood; `Some(true)` = re-enable learned Direct path.
     pub path_direct: Cell<Option<bool>>,
+    pub apply_position: RefCell<Option<(String, String)>>,
+    pub apply_radio: RefCell<Option<RadioApply>>,
+    pub apply_preset: RefCell<Option<String>>,
+    /// `(is_admin_password, new_password)` — never logged.
+    pub password_change: RefCell<Option<(bool, String)>>,
+    pub confirm_save_password: Cell<bool>,
+    pub neighbor_remove: RefCell<Option<String>>,
+    pub discover_neighbors: Cell<bool>,
 }
 
 #[allow(dead_code)]
@@ -90,6 +121,7 @@ pub struct AdminSession {
     pub peer_pubkey: [u8; 32],
     pub shared_secret: [u8; 32],
     pub permissions: u8,
+    pub firmware_ver_level: u8,
     pub last_ok_at: Option<Instant>,
     pub logged_in: bool,
     pub is_admin: bool,
@@ -97,20 +129,99 @@ pub struct AdminSession {
     pub out_path: Vec<u8>,
     pub out_path_hash_size: u8,
     pub has_out_path: bool,
+    /// Learned path timed out; prefer Flood until a fresh path is learned.
+    pub route_stale: bool,
+}
+
+/// A learned fact Admin cannot persist itself; drained by the firmware main loop.
+pub enum AdminOutcome {
+    ContactNameLearned { pubkey: [u8; 32], name: String },
+    ContactPositionLearned { pubkey: [u8; 32], lat_e6: i32, lon_e6: i32 },
+    AdminPasswordChanged { pubkey: [u8; 32], new_password: String },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BinaryKind {
+    Status,
+    Neighbours(u16),
+    Acl,
+}
+
+#[derive(Clone)]
+struct JobStep {
+    cmd: String,
+    binary: Option<BinaryKind>,
+    attempts: u8,
+}
+
+impl JobStep {
+    fn cli(cmd: impl Into<String>) -> Self {
+        Self { cmd: cmd.into(), binary: None, attempts: 0 }
+    }
+    fn binary(kind: BinaryKind) -> Self {
+        Self { cmd: String::new(), binary: Some(kind), attempts: 0 }
+    }
+    fn is_mutating(&self) -> bool {
+        if self.binary.is_some() {
+            return false;
+        }
+        is_mutating_cmd(&self.cmd)
+    }
+}
+
+struct AdminJob {
+    screen: i32,
+    steps: VecDeque<JobStep>,
+    /// Step count at enqueue time (progress display; paging may append more).
+    total: usize,
+}
+
+struct ActiveReq {
+    kind: Pending,
+    at: Instant,
+    screen: i32,
+    cmd: String,
+    request_ts: u32,
+    session_gen: u32,
 }
 
 pub struct AdminState {
     pub claims: Vec<ClaimEntry>,
     pub selected: Option<[u8; 32]>,
     pub session: Option<AdminSession>,
-    pending: Option<(Pending, Instant)>,
+    pending: Option<ActiveReq>,
+    active_job: Option<AdminJob>,
+    jobs: VecDeque<AdminJob>,
+    session_gen: u32,
     last_tx: Option<Instant>,
     last_ts: u32,
     /// Password being checked with the repeater before we write the claim table.
     claim_verify: Option<ClaimVerify>,
     claim_outcome: Option<ClaimOutcome>,
-    /// Queued CLI gets after Device → Pull (drained one-at-a-time with TX_GAP).
-    cli_queue: Vec<String>,
+    outcomes: Vec<AdminOutcome>,
+    neighbour_accum: Vec<AdminNeighbor>,
+    fetched_lat_e6: Option<i32>,
+    fetched_lon_e6: Option<i32>,
+    position_outcome_sent: bool,
+    pending_admin_password: Option<String>,
+    password_relogin_needed: bool,
+    login_is_password_verify: bool,
+    /// Last CLI reply body + the step it answered (duplicate-copy suppression).
+    last_cli_raw: String,
+    last_cli_cmd: String,
+    last_cli_at: Option<Instant>,
+    /// Single automatic retry for claim-verify / login when no reply arrives
+    /// (one lost Flood packet must not fail the whole attempt).
+    claim_attempts: u8,
+    claim_retry_needed: bool,
+    login_attempts: u8,
+    login_retry_needed: bool,
+    login_saved: bool,
+    /// Terminal command waiting for a saved-password login to complete.
+    terminal_wait: Option<String>,
+    /// Terminal output lines produced by logins/replies/timeouts; the main
+    /// loop drains these into the Terminal screen's line model.
+    terminal_out: Vec<String>,
 }
 
 /// Everything a TX needs, borrowed for one `process` call.
@@ -163,12 +274,37 @@ impl AdminState {
             selected: None,
             session: None,
             pending: None,
+            active_job: None,
+            jobs: VecDeque::new(),
+            session_gen: 0,
             last_tx: None,
             last_ts: 0,
             claim_verify: None,
             claim_outcome: None,
-            cli_queue: Vec::new(),
+            outcomes: Vec::new(),
+            neighbour_accum: Vec::new(),
+            fetched_lat_e6: None,
+            fetched_lon_e6: None,
+            position_outcome_sent: false,
+            pending_admin_password: None,
+            password_relogin_needed: false,
+            login_is_password_verify: false,
+            last_cli_raw: String::new(),
+            last_cli_cmd: String::new(),
+            last_cli_at: None,
+            claim_attempts: 0,
+            claim_retry_needed: false,
+            login_attempts: 0,
+            login_retry_needed: false,
+            login_saved: true,
+            terminal_wait: None,
+            terminal_out: Vec::new(),
         }
+    }
+
+    /// Drains pending Terminal output lines (login results, CLI replies).
+    pub fn take_terminal_lines(&mut self) -> Vec<String> {
+        core::mem::take(&mut self.terminal_out)
     }
 
     /// Drains a finished Claim verify (success → persist password; failure → toast + abort).
@@ -176,12 +312,16 @@ impl AdminState {
         self.claim_outcome.take()
     }
 
+    pub fn take_outcomes(&mut self) -> Vec<AdminOutcome> {
+        core::mem::take(&mut self.outcomes)
+    }
+
     pub fn claim_verify_in_flight(&self) -> bool {
         self.claim_verify.is_some()
             && self
                 .pending
                 .as_ref()
-                .is_some_and(|(k, _)| *k == Pending::ClaimVerify)
+                .is_some_and(|a| a.kind == Pending::ClaimVerify)
     }
 
     pub fn password(&self, pk: &[u8; 32]) -> Option<&str> {
@@ -263,11 +403,27 @@ impl AdminState {
     #[inline(never)]
     pub fn drain<const N: usize>(&mut self, ev: &AdminEvents, k: &mut Link<N>, heard: &Heard) {
         self.tick(k.ui);
-        self.tick_cli_queue(k);
+        if self.password_relogin_needed {
+            self.password_relogin_needed = false;
+            self.start_password_relogin(k);
+        }
+        if self.claim_retry_needed {
+            self.claim_retry_needed = false;
+            self.resend_claim_verify(k);
+        }
+        if self.login_retry_needed {
+            self.login_retry_needed = false;
+            let saved = self.login_saved;
+            self.connect(k, saved);
+            self.login_attempts = 1; // the retry itself must not re-arm another
+        }
+        self.tick_jobs(k);
         if let Some(id) = ev.select.take() {
             self.select(k.ui, id, heard);
         }
         if let Some(saved) = ev.connect.take() {
+            self.login_attempts = 0;
+            self.login_saved = saved;
             self.connect(k, saved);
         }
         if let Some(s) = ev.section.take() {
@@ -285,9 +441,41 @@ impl AdminState {
         if let Some(want_direct) = ev.path_direct.take() {
             self.set_path_mode(k.ui, want_direct);
         }
+        if let Some((lat, lon)) = ev.apply_position.borrow_mut().take() {
+            self.queue_apply_position(k.ui, &lat, &lon);
+        }
+        if let Some(r) = ev.apply_radio.borrow_mut().take() {
+            self.queue_apply_radio(k.ui, &r);
+        }
+        if let Some(name) = ev.apply_preset.borrow_mut().take() {
+            self.apply_preset(k.ui, &name);
+        }
+        if let Some((is_admin, pw)) = ev.password_change.borrow_mut().take() {
+            self.queue_password_change(k.ui, is_admin, pw);
+        }
+        if ev.confirm_save_password.take() {
+            if let (Some(pk), Some(pw)) = (self.selected, self.pending_admin_password.take()) {
+                self.outcomes.push(AdminOutcome::AdminPasswordChanged { pubkey: pk, new_password: pw });
+                k.ui.set_admin_password_verify_failed(false);
+                show_toast(k.ui, "success", "Admin", "New password saved on this device");
+            }
+        }
+        if let Some(prefix) = ev.neighbor_remove.borrow_mut().take() {
+            self.enqueue_job(SCREEN_NEIGHBOURS, alloc::vec![
+                JobStep::cli(format!("neighbor.remove {prefix}")),
+                JobStep::binary(BinaryKind::Neighbours(0)),
+            ]);
+        }
+        if ev.discover_neighbors.take() {
+            self.enqueue_job(SCREEN_NEIGHBOURS, alloc::vec![
+                JobStep::cli("discover.neighbors"),
+                JobStep::binary(BinaryKind::Neighbours(0)),
+            ]);
+        }
         if let Some((kind, cmd)) = ev.cli.borrow_mut().take() {
             self.send_cli(k, kind, &cmd);
         }
+        self.tick_jobs(k);
     }
 
     #[inline(never)]
@@ -329,36 +517,113 @@ impl AdminState {
     pub fn reset_session(&mut self, ui: &MetisMeshWindow) {
         self.session = None;
         self.pending = None;
+        self.active_job = None;
+        self.jobs.clear();
+        self.session_gen = self.session_gen.wrapping_add(1);
+        self.neighbour_accum.clear();
+        self.pending_admin_password = None;
+        self.password_relogin_needed = false;
+        self.login_is_password_verify = false;
+        self.claim_retry_needed = false;
+        self.login_retry_needed = false;
+        self.claim_attempts = 0;
+        self.login_attempts = 0;
+        self.terminal_wait = None;
         ui.set_admin_session_status(SharedString::from("Idle"));
         ui.set_admin_session_connected(false);
         ui.set_admin_session_admin(false);
         ui.set_admin_refresh_busy(false);
+        ui.set_admin_password_verify_failed(false);
         clear_sections(ui);
     }
 
     #[inline(never)]
     fn tick(&mut self, ui: &MetisMeshWindow) {
-        let Some((kind, at)) = self.pending else { return };
-        if at.elapsed() < REPLY_TIMEOUT {
+        let Some(active) = self.pending.take() else { return };
+        if active.at.elapsed() < REPLY_TIMEOUT {
+            self.pending = Some(active);
             return;
         }
-        self.pending = None;
+        // Recomputed below for step timeouts; login/claim timeouts end the session.
         ui.set_admin_refresh_busy(false);
-        match kind {
+        match active.kind {
             Pending::Login => {
-                self.session = None;
-                ui.set_admin_session_status(SharedString::from("No reply from repeater"));
-                show_toast(ui, "warn", "Admin", "No reply from repeater");
+                let was_pw_verify = self.login_is_password_verify;
+                self.login_is_password_verify = false;
+                if !was_pw_verify && self.login_attempts == 0 {
+                    // One lost Flood packet must not fail the login: retry once.
+                    self.login_attempts = 1;
+                    self.login_retry_needed = true;
+                    ui.set_admin_session_status(SharedString::from("No reply — retrying login…"));
+                    println!("admin: login no reply — scheduling one retry");
+                } else {
+                    self.session = None;
+                    if was_pw_verify {
+                        ui.set_admin_password_verify_failed(true);
+                        show_toast(ui, "warn", "Admin", "Password changed but re-login timed out — confirm save below");
+                    } else {
+                        ui.set_admin_session_status(SharedString::from("No reply from repeater"));
+                        show_toast(ui, "warn", "Admin", "No reply from repeater");
+                        if self.terminal_wait.take().is_some() {
+                            self.terminal_out.push(String::from(
+                                "No reply from repeater — login timed out. Check range and try again.",
+                            ));
+                        }
+                    }
+                }
             }
             Pending::ClaimVerify => {
-                self.claim_verify = None;
-                self.session = None;
-                self.claim_outcome = Some(ClaimOutcome::Failed(
-                    "No reply — check radio range / clock sync, then try again",
-                ));
+                if self.claim_attempts == 0 && self.claim_verify.is_some() {
+                    // Same one-shot retry for claim password verification.
+                    self.claim_attempts = 1;
+                    self.claim_retry_needed = true;
+                    ui.set_passphrase_hint(SharedString::from(
+                        "No reply yet — retrying password check…",
+                    ));
+                    println!("admin: claim verify no reply — scheduling one retry");
+                } else {
+                    self.claim_verify = None;
+                    self.session = None;
+                    self.claim_outcome = Some(ClaimOutcome::Failed(
+                        "No reply — check radio range / clock sync, then try again",
+                    ));
+                }
             }
-            Pending::Status | Pending::Neighbours | Pending::Acl | Pending::CliRadio | Pending::CliOther => {
-                show_toast(ui, "warn", "Admin", "No reply from repeater — tap Refresh to retry");
+            Pending::Status | Pending::Neighbours | Pending::Acl | Pending::CliOther => {
+                // Fail or retry this step only; never wedge the whole section queue.
+                let mut retry_step = None;
+                if let Some(job) = self.active_job.as_mut() {
+                    if let Some(step) = job.steps.pop_front() {
+                        if !step.is_mutating() && step.attempts == 0 {
+                            let mut s = step;
+                            s.attempts = 1;
+                            retry_step = Some(s);
+                        }
+                    }
+                }
+                if let Some(step) = retry_step {
+                    if let Some(s) = self.session.as_mut() {
+                        if s.has_out_path {
+                            s.route_stale = true;
+                            println!("admin: Direct path timed out — retrying via Flood");
+                        }
+                    }
+                    if let Some(job) = self.active_job.as_mut() {
+                        job.steps.push_front(step);
+                    }
+                    ui.set_admin_section_status(SharedString::from("No reply — retrying via Flood…"));
+                } else {
+                    ui.set_admin_section_status(SharedString::from("No reply from repeater"));
+                    show_toast(ui, "warn", "Admin", "No reply — section step skipped");
+                    if active.screen == SCREEN_TERMINAL {
+                        self.terminal_out
+                            .push(String::from("No reply from repeater (command timed out)."));
+                    }
+                }
+                if self.active_job.as_ref().is_some_and(|j| j.steps.is_empty()) {
+                    self.active_job = None;
+                }
+                ui.set_admin_refresh_busy(self.active_job.is_some() || !self.jobs.is_empty());
             }
         }
     }
@@ -375,6 +640,36 @@ impl AdminState {
         if self.claim_verify_in_flight() {
             return Err("Already verifying a claim");
         }
+        self.claim_attempts = 0;
+        self.tx_claim_login(k, pk, &password)?;
+        self.claim_verify = Some(ClaimVerify { pubkey: pk, password });
+        self.claim_outcome = None;
+        Ok(())
+    }
+
+    /// Re-sends the claim login after a no-reply timeout (one automatic retry).
+    fn resend_claim_verify<const N: usize>(&mut self, k: &mut Link<N>) {
+        let Some(cv) = self
+            .claim_verify
+            .as_ref()
+            .map(|c| (c.pubkey, c.password.clone()))
+        else {
+            return;
+        };
+        if let Err(e) = self.tx_claim_login(k, cv.0, &cv.1) {
+            self.claim_verify = None;
+            self.session = None;
+            self.claim_outcome = Some(ClaimOutcome::Failed(e));
+        }
+    }
+
+    /// TXs the AnonReq login for a claim check and arms the ClaimVerify pending.
+    fn tx_claim_login<const N: usize>(
+        &mut self,
+        k: &mut Link<N>,
+        pk: [u8; 32],
+        password: &str,
+    ) -> Result<(), &'static str> {
         let Some(ts) = self.gate(k, false) else {
             return Err(if k.wall_unix.is_none() {
                 "Clock not synced yet — wait for GPS time"
@@ -385,27 +680,35 @@ impl AdminState {
         let secret = shared_secret(k.identity, &pk).ok_or("Node key is not a valid Ed25519 key")?;
         let plain = AnonLoginPlain {
             timestamp: ts,
-            password: password.clone(),
+            password: String::from(password),
         };
         let payload = login_payload(k.identity, &pk, &secret, &plain);
         let pkt = Packet::new(RouteType::Flood, PayloadType::AnonReq, payload);
         tx_packet(k, &pkt)?;
         self.last_tx = Some(Instant::now());
         self.selected = Some(pk);
+        self.session_gen = self.session_gen.wrapping_add(1);
         self.session = Some(AdminSession {
             peer_pubkey: pk,
             shared_secret: secret,
             permissions: 0,
+            firmware_ver_level: 0,
             last_ok_at: None,
             logged_in: false,
             is_admin: false,
             out_path: Vec::new(),
             out_path_hash_size: 1,
             has_out_path: false,
+            route_stale: false,
         });
-        self.claim_verify = Some(ClaimVerify { pubkey: pk, password });
-        self.pending = Some((Pending::ClaimVerify, Instant::now()));
-        self.claim_outcome = None;
+        self.pending = Some(ActiveReq {
+            kind: Pending::ClaimVerify,
+            at: Instant::now(),
+            screen: 1,
+            cmd: String::new(),
+            request_ts: ts,
+            session_gen: self.session_gen,
+        });
         k.ui.set_passphrase_hint(SharedString::from(
             "Checking password with repeater…",
         ));
@@ -465,18 +768,28 @@ impl AdminState {
         match tx_packet(k, &pkt) {
             Ok(()) => {
                 self.last_tx = Some(Instant::now());
+                self.session_gen = self.session_gen.wrapping_add(1);
                 self.session = Some(AdminSession {
                     peer_pubkey: pk,
                     shared_secret: secret,
                     permissions: 0,
+                    firmware_ver_level: 0,
                     last_ok_at: None,
                     logged_in: false,
                     is_admin: false,
                     out_path: Vec::new(),
                     out_path_hash_size: 1,
                     has_out_path: false,
+                    route_stale: false,
                 });
-                self.pending = Some((Pending::Login, Instant::now()));
+                self.pending = Some(ActiveReq {
+                    kind: Pending::Login,
+                    at: Instant::now(),
+                    screen: 1,
+                    cmd: String::new(),
+                    request_ts: ts,
+                    session_gen: self.session_gen,
+                });
                 k.ui.set_admin_session_connected(false);
                 k.ui.set_admin_session_admin(false);
                 k.ui.set_admin_session_status(SharedString::from("Logging in..."));
@@ -490,49 +803,18 @@ impl AdminState {
 
     #[inline(never)]
     fn open_section<const N: usize>(&mut self, k: &mut Link<N>, screen: i32, heard: &Heard) {
-        // On-demand only: clear the panel and leave Refresh idle. Auto-fetching here raced
-        // the post-login TX gap, left the header stuck on "…", and timed out with no hint.
-        k.ui.set_admin_refresh_busy(false);
-        self.cli_queue.clear();
-        match screen {
-            SCREEN_STATUS => k.ui.set_admin_status_text(SharedString::new()),
-            SCREEN_NEIGHBOURS => {
-                k.ui.set_admin_neighbors(ModelRc::new(VecModel::from(Vec::<AdminNeighbor>::new())))
-            }
-            SCREEN_ACL => {
-                k.ui.set_admin_acl_entries(ModelRc::new(VecModel::from(Vec::<AdminAclEntry>::new())))
-            }
-            SCREEN_RADIO => k.ui.set_admin_radio_text(SharedString::new()),
-            SCREEN_DEVICE => {
-                k.ui.set_admin_device_text(SharedString::from(
-                    device_local_blurb(self.selected.as_ref(), heard, k.our_loc, k.ui.get_distance_miles())
-                        .as_str(),
-                ));
-            }
-            SCREEN_PATH_HASH => {
-                let route = self.session.as_ref().map(|s| {
-                    if s.has_out_path {
-                        if s.out_path.is_empty() {
-                            String::from("Direct (0 hop)")
-                        } else {
-                            format!(
-                                "Direct {} B path ({}-byte hashes)",
-                                s.out_path.len(),
-                                s.out_path_hash_size.max(1)
-                            )
-                        }
-                    } else {
-                        String::from("Flood (no learned path)")
-                    }
-                }).unwrap_or_else(|| String::from("Not connected"));
-                k.ui.set_admin_device_text(SharedString::from(
-                    format!(
-                        "Route: {route}\nTap Refresh for path.hash.mode, or set 1 / 2 / 3 byte advert hash size."
-                    )
+        // On-demand only, and cached: opening a section binds prior fetched state.
+        // It must not clear models, drafts, or queued jobs.
+        if screen == SCREEN_DEVICE && k.ui.get_admin_device_text().is_empty() {
+            k.ui.set_admin_device_text(SharedString::from(
+                device_local_blurb(self.selected.as_ref(), heard, k.our_loc, k.ui.get_distance_miles())
                     .as_str(),
-                ));
-            }
-            _ => {}
+            ));
+        }
+        if screen == SCREEN_PATH_HASH && k.ui.get_admin_path_text().is_empty() {
+            k.ui.set_admin_path_text(SharedString::from(
+                "Tap Refresh for path.hash.mode and regions.",
+            ));
         }
     }
 
@@ -548,63 +830,188 @@ impl AdminState {
         self.fetch(k, screen, quiet);
     }
 
-    #[inline(never)]
-    fn fetch<const N: usize>(&mut self, k: &mut Link<N>, screen: i32, quiet: bool) {
-        if self.pending.is_some() {
-            if !quiet {
-                show_toast(k.ui, "info", "Admin", "Waiting for previous reply");
-            }
+    fn enqueue_job(&mut self, screen: i32, steps: Vec<JobStep>) {
+        if steps.is_empty() {
             return;
         }
-        if screen == SCREEN_DEVICE {
-            self.cli_queue = alloc::vec![
-                String::from("get name"),
-                String::from("get owner.info"),
-                String::from("get lat"),
-                String::from("get lon"),
-                String::from("get path.hash.mode"),
-            ];
-            self.pump_cli_queue(k);
-            return;
-        }
-        if screen == SCREEN_PATH_HASH {
-            let Some(ts) = self.gate(k, quiet) else { return };
-            let sent = self.send_txt(k, &CliTextMsg::cli_command(ts, "get path.hash.mode"));
-            self.after_tx(k.ui, Pending::CliOther, sent);
-            return;
-        }
-        let Some(ts) = self.gate(k, quiet) else { return };
-        let (pend, sent) = match screen {
-            SCREEN_STATUS => (
-                Pending::Status,
-                self.send_req(k, NodeReqPlain::get_status(ts)),
-            ),
-            SCREEN_NEIGHBOURS => (
-                Pending::Neighbours,
-                self.send_req(k, NodeReqPlain::get_neighbours(ts, NEIGHBOUR_PAGE, 0)),
-            ),
-            SCREEN_ACL => (Pending::Acl, self.send_req(k, NodeReqPlain::get_acl(ts))),
-            SCREEN_RADIO => (
-                Pending::CliRadio,
-                self.send_txt(k, &CliTextMsg::cli_command(ts, "get radio")),
-            ),
-            _ => return,
-        };
-        self.after_tx(k.ui, pend, sent);
+        let total = steps.len();
+        self.jobs.push_back(AdminJob { screen, steps: steps.into(), total });
+    }
+
+    /// True when a job for `screen` is already running or queued (Refresh coalescing).
+    fn job_pending_for(&self, screen: i32) -> bool {
+        self.active_job.as_ref().is_some_and(|j| j.screen == screen)
+            || self.jobs.iter().any(|j| j.screen == screen)
     }
 
     #[inline(never)]
-    fn pump_cli_queue<const N: usize>(&mut self, k: &mut Link<N>) {
+    fn fetch<const N: usize>(&mut self, k: &mut Link<N>, screen: i32, _quiet: bool) {
+        // Coalesce: a second Refresh tap while this section is already being
+        // fetched would otherwise queue a duplicate job behind the first,
+        // making the section look hung when the stale job finally runs.
+        if self.job_pending_for(screen) {
+            k.ui.set_admin_section_status(SharedString::from("Already refreshing…"));
+            return;
+        }
+        k.ui.set_admin_section_status(SharedString::from("Refreshing…"));
+        let cli = |c: &str| JobStep::cli(c);
+        match screen {
+            SCREEN_STATUS => self.enqueue_job(screen, alloc::vec![
+                JobStep::binary(BinaryKind::Status),
+                cli("clock"),
+                cli("ver"),
+            ]),
+            SCREEN_NEIGHBOURS => {
+                self.neighbour_accum.clear();
+                self.enqueue_job(screen, alloc::vec![JobStep::binary(BinaryKind::Neighbours(0))]);
+            }
+            SCREEN_ACL => self.enqueue_job(screen, alloc::vec![JobStep::binary(BinaryKind::Acl)]),
+            SCREEN_RADIO => self.enqueue_job(screen, alloc::vec![cli("get radio"), cli("get tx"), cli("get repeat")]),
+            SCREEN_DEVICE => self.enqueue_job(screen, alloc::vec![cli("get name"), cli("get owner.info")]),
+            SCREEN_POSITION => {
+                self.fetched_lat_e6 = None;
+                self.fetched_lon_e6 = None;
+                self.position_outcome_sent = false;
+                self.enqueue_job(screen, alloc::vec![cli("get lat"), cli("get lon")]);
+            }
+            SCREEN_PATH_HASH => self.enqueue_job(screen, alloc::vec![
+                cli("get path.hash.mode"),
+                cli("region"),
+                cli("region home"),
+            ]),
+            SCREEN_SECURITY => self.enqueue_job(screen, alloc::vec![cli("get guest.password")]),
+            SCREEN_MAINT => self.enqueue_job(screen, alloc::vec![
+                cli("clock"),
+                cli("ver"),
+                cli("get flood.advert.interval"),
+                cli("get advert.interval"),
+            ]),
+            _ => {}
+        }
+    }
+
+    /// Scheduler: one outstanding request, silent TX-gap handling.
+    pub fn tick_jobs<const N: usize>(&mut self, k: &mut Link<N>) {
         if self.pending.is_some() {
             return;
         }
-        let Some(cmd) = self.cli_queue.first().cloned() else {
+        if self.active_job.is_none() {
+            self.active_job = self.jobs.pop_front();
+        }
+        let Some(step) = self.active_job.as_ref().and_then(|j| j.steps.front().cloned()) else {
+            if self.active_job.is_some() {
+                self.active_job = None;
+            }
             k.ui.set_admin_refresh_busy(false);
             return;
         };
-        let Some(ts) = self.gate(k, false) else { return };
-        let sent = self.send_txt(k, &CliTextMsg::cli_command(ts, &cmd));
-        self.after_tx(k.ui, Pending::CliOther, sent);
+        if self.last_tx.is_some_and(|t| t.elapsed() < TX_GAP) {
+            return;
+        }
+        let Some(ts) = self.gate(k, true) else {
+            k.ui.set_admin_section_status(SharedString::from("Clock not synced yet"));
+            return;
+        };
+        let screen = self.active_job.as_ref().map(|j| j.screen).unwrap_or(0);
+        let (kind, sent) = if let Some(binary) = step.binary {
+            let req = match binary {
+                BinaryKind::Status => NodeReqPlain::get_status(ts),
+                BinaryKind::Neighbours(off) => NodeReqPlain::get_neighbours(ts, NEIGHBOUR_PAGE, off),
+                BinaryKind::Acl => NodeReqPlain::get_acl(ts),
+            };
+            let kind = match binary {
+                BinaryKind::Status => Pending::Status,
+                BinaryKind::Neighbours(_) => Pending::Neighbours,
+                BinaryKind::Acl => Pending::Acl,
+            };
+            (kind, self.send_req(k, req))
+        } else if step.cmd.starts_with("get ") || step.cmd == "clock" || step.cmd == "ver" || step.cmd == "region" || step.cmd.starts_with("region ") {
+            (Pending::CliOther, self.send_txt(k, &CliTextMsg::cli_command(ts, &step.cmd)))
+        } else {
+            (Pending::CliOther, self.send_txt(k, &CliTextMsg::cli_command(ts, &step.cmd)))
+        };
+        match sent {
+            Ok(()) => {
+                self.last_tx = Some(Instant::now());
+                self.pending = Some(ActiveReq {
+                    kind,
+                    at: Instant::now(),
+                    screen,
+                    cmd: step.cmd.clone(),
+                    request_ts: ts,
+                    session_gen: self.session_gen,
+                });
+                k.ui.set_admin_refresh_busy(true);
+                // Per-step progress (counts only — never echoes command text,
+                // so password steps stay secret).
+                if let Some(job) = self.active_job.as_ref() {
+                    let idx = (job.total + 1).saturating_sub(job.steps.len()).min(job.total.max(1));
+                    k.ui.set_admin_section_status(SharedString::from(
+                        format!("Working… step {idx}/{}", job.total.max(1)).as_str(),
+                    ));
+                }
+            }
+            Err(e) => {
+                show_toast(k.ui, "error", "Admin", e);
+                if let Some(job) = self.active_job.as_mut() {
+                    job.steps.pop_front();
+                }
+            }
+        }
+    }
+
+    /// Terminal app entry point: run one raw CLI command on a claimed device.
+    ///
+    /// Uses the cached (saved) admin password: when no live admin session for
+    /// `pk` exists, this logs in first and runs the command once Login-OK
+    /// arrives. All feedback lands in `terminal_out` for the Terminal screen —
+    /// previously the Terminal had no firmware handler at all, so commands
+    /// silently did nothing (and never logged in).
+    #[inline(never)]
+    pub fn terminal_command<const N: usize>(&mut self, k: &mut Link<N>, pk: [u8; 32], cmd: &str) {
+        let cmd = cmd.trim();
+        if cmd.is_empty() || cmd.len() > MAX_CLI_LEN || cmd.chars().any(|c| c.is_control()) {
+            self.terminal_out.push(String::from("Invalid command."));
+            return;
+        }
+        if is_blocked_cli(cmd) {
+            self.terminal_out
+                .push(String::from("That command is blocked here — use the Admin app screens."));
+            return;
+        }
+        self.selected = Some(pk);
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|s| s.peer_pubkey == pk && s.logged_in && s.is_admin)
+        {
+            self.enqueue_job(SCREEN_TERMINAL, alloc::vec![JobStep::cli(cmd)]);
+            return;
+        }
+        if self.password(&pk).is_none() {
+            self.terminal_out.push(String::from(
+                "No saved admin password for this device — claim it first (Discover → Device Info → Claim).",
+            ));
+            return;
+        }
+        if self.pending.is_some() || self.claim_verify.is_some() {
+            self.terminal_out
+                .push(String::from("Busy — wait for the current request to finish."));
+            return;
+        }
+        self.terminal_out
+            .push(String::from("Logging in with saved admin password…"));
+        self.terminal_wait = Some(String::from(cmd));
+        self.login_attempts = 0;
+        self.login_saved = true;
+        self.connect(k, true);
+        if self.pending.is_none() && self.terminal_wait.is_some() {
+            // Login could not even start (TX gate: clock not synced / too fast).
+            self.terminal_wait = None;
+            self.terminal_out.push(String::from(
+                "Could not start login — wait for a GPS clock sync and try again.",
+            ));
+        }
     }
 
     #[inline(never)]
@@ -614,18 +1021,17 @@ impl AdminState {
             show_toast(k.ui, "warn", "Admin", "Invalid command");
             return;
         }
+        if is_blocked_cli(cmd) {
+            show_toast(k.ui, "warn", "Admin", "Use the guided Security/Device screens for that");
+            return;
+        }
         if !self.session.as_ref().is_some_and(|s| s.logged_in && s.is_admin) {
             show_toast(k.ui, "warn", "Admin", "Admin login required");
             return;
         }
-        if self.pending.is_some() && kind != CliKind::Reboot {
-            show_toast(k.ui, "info", "Admin", "Waiting for previous reply");
-            return;
-        }
-        let Some(ts) = self.gate(k, false) else { return };
-        let sent = self.send_txt(k, &CliTextMsg::cli_command(ts, cmd));
         if kind == CliKind::Reboot {
-            match sent {
+            let Some(ts) = self.gate(k, false) else { return };
+            match self.send_txt(k, &CliTextMsg::cli_command(ts, "reboot")) {
                 Ok(()) => {
                     self.last_tx = Some(Instant::now());
                     self.reset_session(k.ui);
@@ -637,18 +1043,24 @@ impl AdminState {
             }
             return;
         }
-        self.after_tx(k.ui, Pending::CliOther, sent);
+        let screen = k.ui.get_admin_screen();
+        let mut steps = alloc::vec![JobStep::cli(cmd)];
+        steps.extend(verify_steps_for(cmd));
+        self.enqueue_job(screen, steps);
     }
 
-    fn after_tx(&mut self, ui: &MetisMeshWindow, pend: Pending, sent: Result<(), &'static str>) {
-        match sent {
-            Ok(()) => {
-                self.last_tx = Some(Instant::now());
-                self.pending = Some((pend, Instant::now()));
-                ui.set_admin_refresh_busy(true);
+    fn finish_step(&mut self, ui: &MetisMeshWindow) {
+        self.pending = None;
+        if let Some(job) = self.active_job.as_mut() {
+            job.steps.pop_front();
+            if job.steps.is_empty() {
+                self.active_job = None;
             }
-            Err(e) => show_toast(ui, "error", "Admin", e),
         }
+        if let Some(s) = self.session.as_mut() {
+            s.last_ok_at = Some(Instant::now());
+        }
+        ui.set_admin_refresh_busy(self.pending.is_some() || self.active_job.is_some() || !self.jobs.is_empty());
     }
 
     fn peer_secret(&self) -> Option<([u8; 32], [u8; 32])> {
@@ -681,7 +1093,7 @@ impl AdminState {
     ) -> Result<(), &'static str> {
         let mut pkt = Packet::new(RouteType::Flood, payload_type, payload);
         if let Some(s) = self.session.as_ref() {
-            if s.has_out_path {
+            if s.has_out_path && !s.route_stale {
                 pkt.route = RouteType::Direct;
                 pkt.path = s.out_path.clone();
                 pkt.path_hash_size = s.out_path_hash_size.clamp(1, 3);
@@ -724,6 +1136,7 @@ impl AdminState {
                         s.out_path = reverse_path_hops(&path, hash_size);
                         s.out_path_hash_size = hash_size.clamp(1, 3) as u8;
                         s.has_out_path = true;
+                        s.route_stale = false;
                         println!(
                             "admin: learned Direct path {} B (hash={} B)",
                             s.out_path.len(),
@@ -754,7 +1167,12 @@ impl AdminState {
         identity: &NodeIdentity,
         heard: &Heard,
     ) {
-        let Some((pend, _)) = self.pending else { return };
+        let Some(active) = self.pending.as_ref() else { return };
+        if active.session_gen != self.session_gen {
+            return;
+        }
+        let pend = active.kind;
+        let request_ts = active.request_ts;
         match pend {
             Pending::Login | Pending::ClaimVerify => {
                 let is_claim = pend == Pending::ClaimVerify;
@@ -765,9 +1183,18 @@ impl AdminState {
                         self.session = None;
                         self.claim_outcome =
                             Some(ClaimOutcome::Failed("Wrong password — login rejected"));
+                    } else if self.login_is_password_verify {
+                        self.login_is_password_verify = false;
+                        ui.set_admin_password_verify_failed(true);
+                        show_toast(ui, "warn", "Admin", "Password changed but re-login was rejected");
                     } else {
                         ui.set_admin_session_status(SharedString::from("Login rejected"));
                         show_toast(ui, "error", "Admin", "Login rejected");
+                        if self.terminal_wait.take().is_some() {
+                            self.terminal_out.push(String::from(
+                                "Login rejected — the saved password is not accepted as admin. Re-claim from Device Info.",
+                            ));
+                        }
                     }
                     return;
                 };
@@ -787,6 +1214,7 @@ impl AdminState {
                         s.logged_in = true;
                         s.is_admin = true;
                         s.permissions = ok.permissions;
+                        s.firmware_ver_level = ok.firmware_ver_level;
                         s.last_ok_at = Some(Instant::now());
                     }
                     ui.set_admin_session_connected(true);
@@ -798,21 +1226,44 @@ impl AdminState {
                     });
                     return;
                 }
+                let was_pw_verify = self.login_is_password_verify;
+                self.login_is_password_verify = false;
                 if let Some(s) = self.session.as_mut() {
                     s.logged_in = true;
                     s.is_admin = ok.is_admin;
                     s.permissions = ok.permissions;
+                    s.firmware_ver_level = ok.firmware_ver_level;
                     s.last_ok_at = Some(Instant::now());
                 }
                 ui.set_admin_session_connected(true);
                 ui.set_admin_session_admin(ok.is_admin);
+                if was_pw_verify && ok.is_admin {
+                    if let (Some(pk), Some(pw)) = (self.selected, self.pending_admin_password.take()) {
+                        self.outcomes.push(AdminOutcome::AdminPasswordChanged { pubkey: pk, new_password: pw });
+                    }
+                    ui.set_admin_password_verify_failed(false);
+                    ui.set_admin_session_status(SharedString::from("Logged in · admin (new password)"));
+                    show_toast(ui, "success", "Admin", "New admin password verified and saved");
+                    return;
+                }
+                // A Terminal command was waiting on this login: run it now
+                // (admin only) and leave the Admin app's screen state alone.
+                if let Some(cmd) = self.terminal_wait.take() {
+                    if ok.is_admin {
+                        self.terminal_out.push(String::from("Logged in · admin"));
+                        self.enqueue_job(SCREEN_TERMINAL, alloc::vec![JobStep::cli(cmd)]);
+                    } else {
+                        self.terminal_out.push(String::from(
+                            "Saved password is guest-only — admin commands need the admin password. Re-claim from Device Info.",
+                        ));
+                    }
+                    return;
+                }
                 ui.set_admin_session_status(SharedString::from(if ok.is_admin {
                     "Logged in · admin"
                 } else {
                     "Logged in · guest"
                 }));
-                // Jump straight to the Manage hub so Status/Neighbors/ACL/Radio/Reboot
-                // are visible even when the Connect card would clip Manage →.
                 ui.set_admin_screen(2);
                 show_toast(
                     ui,
@@ -829,86 +1280,281 @@ impl AdminState {
                     ok.is_admin, ok.permissions, ok.firmware_ver_level
                 );
             }
-            Pending::Status => {
-                let Some(stats) = NodeRespPlain::decode(body).and_then(|r| r.as_stats()) else { return };
-                ui.set_admin_status_text(SharedString::from(status_text(&stats).as_str()));
-                self.done(ui);
+            Pending::Status | Pending::Neighbours | Pending::Acl => {
+                let Some(resp) = NodeRespPlain::decode(body) else {
+                    ui.set_admin_section_status(SharedString::from("Bad reply from repeater"));
+                    self.finish_step(ui);
+                    return;
+                };
+                if resp.echo_timestamp != request_ts {
+                    return; // stale reply for an older request
+                }
+                match pend {
+                    Pending::Status => {
+                        let Some(stats) = resp.as_stats() else {
+                            ui.set_admin_section_status(SharedString::from("Bad status reply"));
+                            self.finish_step(ui);
+                            return;
+                        };
+                        ui.set_admin_status_text(SharedString::from(status_text(&stats).as_str()));
+                        self.finish_step(ui);
+                    }
+                    Pending::Neighbours => {
+                        let total = if resp.body.len() >= 2 {
+                            usize::from(u16::from_le_bytes([resp.body[0], resp.body[1]]))
+                        } else {
+                            0
+                        };
+                        let rows = neighbour_rows(&resp.body, heard);
+                        let got = rows.len();
+                        self.neighbour_accum.extend(rows);
+                        ui.set_admin_neighbors(ModelRc::new(VecModel::from(self.neighbour_accum.clone())));
+                        if total > self.neighbour_accum.len() && got > 0 {
+                            let off = self.neighbour_accum.len() as u16;
+                            if let Some(job) = self.active_job.as_mut() {
+                                job.steps.push_back(JobStep::binary(BinaryKind::Neighbours(off)));
+                            }
+                        }
+                        self.finish_step(ui);
+                    }
+                    _ => {
+                        let can_admin = self.session.as_ref().is_some_and(|s| s.is_admin);
+                        let rows = acl_rows(&resp.body, heard, identity, peer, can_admin);
+                        ui.set_admin_acl_entries(ModelRc::new(VecModel::from(rows)));
+                        self.finish_step(ui);
+                    }
+                }
             }
-            Pending::Neighbours => {
-                let Some(resp) = NodeRespPlain::decode(body) else { return };
-                let rows = neighbour_rows(&resp.body, heard);
-                ui.set_admin_neighbors(ModelRc::new(VecModel::from(rows)));
-                self.done(ui);
-            }
-            Pending::Acl => {
-                let Some(resp) = NodeRespPlain::decode(body) else { return };
-                let can_admin = self.session.as_ref().is_some_and(|s| s.is_admin);
-                let rows = acl_rows(&resp.body, heard, identity, peer, can_admin);
-                ui.set_admin_acl_entries(ModelRc::new(VecModel::from(rows)));
-                self.done(ui);
-            }
-            Pending::CliRadio | Pending::CliOther => {}
+            Pending::CliOther => {}
         }
     }
 
     #[inline(never)]
     fn on_text(&mut self, ui: &MetisMeshWindow, body: &[u8], heard: &mut Heard) {
-        let Some((pend, _)) = self.pending else { return };
-        if !matches!(pend, Pending::CliRadio | Pending::CliOther) {
+        let Some(active) = self.pending.as_ref() else { return };
+        if active.kind != Pending::CliOther {
             return;
         }
+        if active.session_gen != self.session_gen {
+            return;
+        }
+        let cmd = active.cmd.clone();
+        let screen = active.screen;
         let Some(msg) = CliTextMsg::decode(body) else { return };
-        let text = msg.message.trim_end_matches('\0').trim();
-        let screen = ui.get_admin_screen();
-        if pend == Pending::CliRadio || screen == SCREEN_RADIO {
-            ui.set_admin_radio_text(SharedString::from(text));
-            self.done(ui);
+        if msg.txt_type != TXT_TYPE_CLI_DATA {
             return;
         }
-        if screen == SCREEN_DEVICE || screen == SCREEN_PATH_HASH {
-            let cmd = self.cli_queue.first().cloned().unwrap_or_default();
-            if !self.cli_queue.is_empty() {
-                self.cli_queue.remove(0);
+        let raw = msg.message.trim_end_matches('\0').trim();
+
+        // A reply can reach us twice (Direct + a re-flooded copy seconds later).
+        // The first copy completes its step; an exact repeat landing on the NEXT
+        // step would be mistaken for that step's answer (e.g. the owner field
+        // filled with the repeater name). Drop repeats of a just-answered `get …`
+        // while a different step is outstanding; keep waiting for the real reply.
+        if !raw.is_empty()
+            && raw == self.last_cli_raw
+            && cmd != self.last_cli_cmd
+            && self.last_cli_cmd.starts_with("get ")
+            && self.last_cli_at.is_some_and(|t| t.elapsed() < Duration::from_secs(20))
+        {
+            println!("admin: duplicate CLI reply copy ignored (active step '{cmd}')");
+            return;
+        }
+
+        // Admin password: never render or log the echoed secret.
+        if cmd.starts_with("password ") {
+            if is_admin_password_changed_reply(raw) {
+                ui.set_admin_section_status(SharedString::from("Password changed — verifying new login…"));
+                self.password_relogin_needed = true;
+            } else {
+                ui.set_admin_section_status(SharedString::from("Password change failed"));
+                self.pending_admin_password = None;
+                show_toast(ui, "error", "Admin", "Password change failed");
             }
-            if cmd == "get name" {
-                let name = text.trim();
+            self.finish_step(ui);
+            return;
+        }
+
+        self.last_cli_raw = String::from(raw);
+        self.last_cli_cmd = cmd.clone();
+        self.last_cli_at = Some(Instant::now());
+
+        // Terminal jobs show the repeater's raw CLI output verbatim.
+        if screen == SCREEN_TERMINAL {
+            self.terminal_out.push(String::from(raw));
+            self.finish_step(ui);
+            return;
+        }
+
+        let value = match cli_reply_value(raw) {
+            Ok(v) => v,
+            Err(e) => {
+                ui.set_admin_section_status(SharedString::from(e.as_str()));
+                show_toast(ui, "error", "Repeater", e.as_str());
+                self.finish_step(ui);
+                return;
+            }
+        };
+
+        match cmd.as_str() {
+            "get name" => {
+                let name = value.trim();
                 if !name.is_empty() {
                     ui.set_admin_target_name(SharedString::from(name));
-                    if let Some(pk) = self.selected.as_ref() {
-                        if apply_contact_name(heard, pk, name) {
-                            sync_claimed_list(ui, heard, &self.claims);
+                    ui.set_admin_name_draft(SharedString::from(name));
+                    if let Some(pk) = self.selected {
+                        if !apply_contact_name(heard, &pk, name) {
+                            println!(
+                                "admin: get name '{name}' — no heard contact matches {:02x}{:02x}{:02x}{:02x}… (outcome will create it)",
+                                pk[0], pk[1], pk[2], pk[3]
+                            );
+                        }
+                        sync_claimed_list(ui, heard, &self.claims);
+                        self.outcomes.push(AdminOutcome::ContactNameLearned {
+                            pubkey: pk,
+                            name: String::from(name),
+                        });
+                    }
+                }
+                append_text(ui.get_admin_device_text(), &format!("get name → {name}"), |s| ui.set_admin_device_text(s));
+            }
+            "get owner.info" => {
+                ui.set_admin_owner_draft(SharedString::from(value.as_str()));
+                append_text(ui.get_admin_device_text(), &format!("get owner.info → {value}"), |s| ui.set_admin_device_text(s));
+            }
+            "get lat" | "get lon" => {
+                if let Some(v) = parse_cli_f32(raw) {
+                    let e6 = (v * 1_000_000.0) as i32;
+                    if cmd == "get lat" {
+                        ui.set_admin_lat_draft(SharedString::from(format!("{v:.5}").as_str()));
+                        self.fetched_lat_e6 = Some(e6);
+                    } else {
+                        ui.set_admin_lon_draft(SharedString::from(format!("{v:.5}").as_str()));
+                        self.fetched_lon_e6 = Some(e6);
+                    }
+                    if let (Some(pk), Some(la), Some(lo)) =
+                        (self.selected, self.fetched_lat_e6, self.fetched_lon_e6)
+                    {
+                        if !self.position_outcome_sent {
+                            self.position_outcome_sent = true;
+                            self.outcomes.push(AdminOutcome::ContactPositionLearned {
+                                pubkey: pk,
+                                lat_e6: la,
+                                lon_e6: lo,
+                            });
                         }
                     }
                 }
             }
-            let prev = ui.get_admin_device_text();
-            let line = if cmd.is_empty() {
-                String::from(text)
-            } else {
-                format!("{cmd} → {text}")
-            };
-            let placeholder = prev.is_empty()
-                || prev.as_str().starts_with("Tap ")
-                || prev.as_str().starts_with("Route:");
-            let merged = if placeholder && (cmd.starts_with("get ") || cmd.is_empty()) {
-                // Keep the local Device blurb (starts with Name:) and append pulls.
-                if prev.as_str().starts_with("Name:") {
-                    format!("{prev}\n—\n{line}")
+            "get radio" => {
+                if let Some(r) = parse_cli_radio(raw) {
+                    ui.set_admin_radio_freq_draft(SharedString::from(format!("{:.3}", r.freq_mhz).trim_end_matches('0').trim_end_matches('.')));
+                    ui.set_admin_radio_bw_draft(SharedString::from(format!("{:.1}", r.bw_khz).trim_end_matches('0').trim_end_matches('.')));
+                    ui.set_admin_radio_sf_draft(SharedString::from(format!("{}", r.sf).as_str()));
+                    ui.set_admin_radio_cr_draft(SharedString::from(format!("{}", r.cr).as_str()));
+                    ui.set_admin_radio_text(SharedString::from(
+                        format!("{:.3} MHz · {:.1} kHz · SF{} · CR{}", r.freq_mhz, r.bw_khz, r.sf, r.cr).as_str(),
+                    ));
                 } else {
-                    line
+                    ui.set_admin_radio_text(SharedString::from(value.as_str()));
                 }
-            } else if prev.is_empty() {
-                line
-            } else {
-                format!("{prev}\n{line}")
-            };
-            ui.set_admin_device_text(SharedString::from(merged.as_str()));
-            self.pending = None;
-            ui.set_admin_refresh_busy(!self.cli_queue.is_empty());
-            return;
+            }
+            "get tx" => {
+                if let Some(v) = parse_cli_i32(raw) {
+                    ui.set_admin_radio_tx_draft(SharedString::from(format!("{v}").as_str()));
+                }
+            }
+            "get repeat" => {
+                if let Some(on) = parse_cli_on_off(raw) {
+                    ui.set_admin_radio_repeat_on(on);
+                }
+            }
+            "get path.hash.mode" => {
+                if let Some(mode) = parse_cli_path_hash_mode(raw) {
+                    ui.set_admin_path_hash_mode(i32::from(mode));
+                    ui.set_admin_path_text(SharedString::from(
+                        format!("path.hash.mode → {} ({}-byte advert hashes)", mode, mode + 1).as_str(),
+                    ));
+                }
+            }
+            "region" => {
+                let regions = parse_cli_region_tree(raw);
+                let rows: Vec<AdminRegion> = regions
+                    .iter()
+                    .map(|r| AdminRegion {
+                        name: SharedString::from(r.name.as_str()),
+                        detail: SharedString::from(
+                            format!(
+                                "{}{}{}",
+                                "  ".repeat(r.depth),
+                                if r.is_home { "home " } else { "" },
+                                if r.flood_allowed { "F" } else { "" }
+                            )
+                            .as_str(),
+                        ),
+                    })
+                    .collect();
+                ui.set_admin_regions(ModelRc::new(VecModel::from(rows)));
+                ui.set_admin_region_text(SharedString::from(value.as_str()));
+            }
+            "region home" => {
+                if let Some(home) = parse_cli_region_home(raw) {
+                    ui.set_admin_region_home(SharedString::from(home.as_str()));
+                }
+                append_text(ui.get_admin_region_text(), &format!("region home → {value}"), |s| ui.set_admin_region_text(s));
+            }
+            "clock" => {
+                append_text(ui.get_admin_maint_text(), &format!("Clock: {value}"), |s| ui.set_admin_maint_text(s));
+                ui.set_admin_section_status(SharedString::from(format!("Remote clock: {value}").as_str()));
+            }
+            "ver" => {
+                ui.set_admin_fw_version(SharedString::from(value.as_str()));
+                append_text(ui.get_admin_maint_text(), &format!("Version: {value}"), |s| ui.set_admin_maint_text(s));
+            }
+            "get flood.advert.interval" => {
+                ui.set_admin_flood_interval_draft(SharedString::from(value.trim()));
+            }
+            "get advert.interval" => {
+                ui.set_admin_zero_interval_draft(SharedString::from(value.trim()));
+            }
+            "get guest.password" => {
+                ui.set_admin_guest_password_draft(SharedString::from(value.trim()));
+            }
+            _ => {
+                if cmd.starts_with("set radio") {
+                    ui.set_admin_radio_reboot_needed(true);
+                    ui.set_admin_section_status(SharedString::from("Radio saved — reboot repeater to apply"));
+                }
+                if cmd.starts_with("set name ") {
+                    let name = cmd.trim_start_matches("set name ").trim();
+                    ui.set_admin_name_draft(SharedString::from(name));
+                    ui.set_admin_target_name(SharedString::from(name));
+                }
+                // Route the acknowledgement to the section that issued it.
+                match screen {
+                    SCREEN_RADIO => append_text(ui.get_admin_radio_text(), &format!("{cmd} → {value}"), |s| ui.set_admin_radio_text(s)),
+                    SCREEN_DEVICE => append_text(ui.get_admin_device_text(), &format!("{cmd} → {value}"), |s| ui.set_admin_device_text(s)),
+                    SCREEN_PATH_HASH => {
+                        if cmd.starts_with("region") {
+                            append_text(ui.get_admin_region_text(), &format!("{cmd} → {value}"), |s| ui.set_admin_region_text(s))
+                        } else {
+                            append_text(ui.get_admin_path_text(), &format!("{cmd} → {value}"), |s| ui.set_admin_path_text(s))
+                        }
+                    }
+                    SCREEN_POSITION => {
+                        ui.set_admin_section_status(SharedString::from(format!("{cmd} → {value}").as_str()))
+                    }
+                    SCREEN_MAINT => append_text(ui.get_admin_maint_text(), &format!("{cmd} → {value}"), |s| ui.set_admin_maint_text(s)),
+                    SCREEN_SECURITY => {
+                        ui.set_admin_section_status(SharedString::from("Saved on repeater"))
+                    }
+                    _ => {
+                        ui.set_admin_section_status(SharedString::from(value.as_str()));
+                    }
+                }
+            }
         }
-        show_toast(ui, "success", "Repeater", text);
-        self.done(ui);
+        self.finish_step(ui);
     }
 
     fn copy_pubkey(&self, ui: &MetisMeshWindow) {
@@ -937,14 +1583,149 @@ impl AdminState {
         };
         let lat_s = format!("{:.5}", lat as f64 / 1_000_000.0);
         let lon_s = format!("{:.5}", lon as f64 / 1_000_000.0);
-        self.cli_queue = alloc::vec![
-            format!("set lat {lat_s}"),
-            format!("set lon {lon_s}"),
-            String::from("get lat"),
-            String::from("get lon"),
-        ];
-        k.ui.set_admin_screen(SCREEN_DEVICE);
-        self.pump_cli_queue(k);
+        self.queue_apply_position(k.ui, &lat_s, &lon_s);
+        k.ui.set_admin_screen(SCREEN_POSITION);
+    }
+
+    fn queue_apply_position(&mut self, ui: &MetisMeshWindow, lat_s: &str, lon_s: &str) {
+        let (Ok(lat), Ok(lon)) = (lat_s.trim().parse::<f32>(), lon_s.trim().parse::<f32>()) else {
+            show_toast(ui, "warn", "Admin", "Enter valid latitude/longitude");
+            return;
+        };
+        if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
+            show_toast(ui, "warn", "Admin", "Position out of range");
+            return;
+        }
+        self.fetched_lat_e6 = None;
+        self.fetched_lon_e6 = None;
+        self.position_outcome_sent = false;
+        self.enqueue_job(SCREEN_POSITION, alloc::vec![
+            JobStep::cli(format!("set lat {lat:.5}")),
+            JobStep::cli(format!("set lon {lon:.5}")),
+            JobStep::cli("get lat"),
+            JobStep::cli("get lon"),
+        ]);
+    }
+
+    fn queue_apply_radio(&mut self, ui: &MetisMeshWindow, r: &RadioApply) {
+        let (Ok(freq), Ok(bw), Ok(sf), Ok(cr), Ok(tx)) = (
+            r.freq.trim().parse::<f32>(),
+            r.bw.trim().parse::<f32>(),
+            r.sf.trim().parse::<u8>(),
+            r.cr.trim().parse::<u8>(),
+            r.tx.trim().parse::<i32>(),
+        ) else {
+            show_toast(ui, "warn", "Admin", "Check radio values");
+            return;
+        };
+        if !(150.0..=2500.0).contains(&freq)
+            || !(7.0..=500.0).contains(&bw)
+            || !(5..=12).contains(&sf)
+            || !(5..=8).contains(&cr)
+            || !(-9..=22).contains(&tx)
+        {
+            show_toast(ui, "warn", "Admin", "Radio value out of range");
+            return;
+        }
+        self.enqueue_job(SCREEN_RADIO, alloc::vec![
+            JobStep::cli(format!("set radio {freq:.3},{bw:.1},{sf},{cr}")),
+            JobStep::cli(format!("set tx {tx}")),
+            JobStep::cli(if r.repeat { "set repeat on" } else { "set repeat off" }),
+            JobStep::cli("get tx"),
+            JobStep::cli("get repeat"),
+        ]);
+    }
+
+    fn apply_preset(&mut self, ui: &MetisMeshWindow, name: &str) {
+        let Some(p) = community_presets().into_iter().find(|p| p.name == name) else {
+            show_toast(ui, "warn", "Admin", "Unknown preset");
+            return;
+        };
+        ui.set_admin_radio_freq_draft(SharedString::from(p.freq_mhz));
+        ui.set_admin_radio_bw_draft(SharedString::from(p.bw_khz));
+        ui.set_admin_radio_sf_draft(SharedString::from(p.sf_val));
+        ui.set_admin_radio_cr_draft(SharedString::from(p.cr_val));
+        ui.set_admin_radio_tx_draft(SharedString::from(p.tx_dbm_str));
+        ui.set_admin_section_status(SharedString::from("Preset loaded — tap Apply Radio"));
+    }
+
+    fn queue_password_change(&mut self, ui: &MetisMeshWindow, is_admin: bool, pw: String) {
+        if pw.is_empty() || pw.len() > 15 || pw.chars().any(|c| c.is_control()) {
+            show_toast(ui, "warn", "Admin", "Password must be 1-15 characters");
+            return;
+        }
+        if !self.session.as_ref().is_some_and(|s| s.logged_in && s.is_admin) {
+            show_toast(ui, "warn", "Admin", "Admin login required");
+            return;
+        }
+        if is_admin {
+            self.pending_admin_password = Some(pw.clone());
+            ui.set_admin_password_verify_failed(false);
+            self.enqueue_job(SCREEN_SECURITY, alloc::vec![JobStep::cli(format!("password {pw}"))]);
+        } else {
+            self.enqueue_job(SCREEN_SECURITY, alloc::vec![
+                JobStep::cli(format!("set guest.password {pw}")),
+                JobStep::cli("get guest.password"),
+            ]);
+        }
+    }
+
+    fn start_password_relogin<const N: usize>(&mut self, k: &mut Link<N>) {
+        let (Some(pk), Some(pw)) = (self.selected, self.pending_admin_password.clone()) else {
+            return;
+        };
+        if self.last_tx.is_some_and(|t| t.elapsed() < TX_GAP) {
+            self.password_relogin_needed = true;
+            return;
+        }
+        let Some(ts) = self.gate(k, true) else {
+            k.ui.set_admin_password_verify_failed(true);
+            return;
+        };
+        let secret = match shared_secret(k.identity, &pk) {
+            Some(s) => s,
+            None => {
+                k.ui.set_admin_password_verify_failed(true);
+                return;
+            }
+        };
+        let plain = AnonLoginPlain { timestamp: ts, password: pw };
+        let payload = login_payload(k.identity, &pk, &secret, &plain);
+        let pkt = Packet::new(RouteType::Flood, PayloadType::AnonReq, payload);
+        match tx_packet(k, &pkt) {
+            Ok(()) => {
+                self.last_tx = Some(Instant::now());
+                self.session_gen = self.session_gen.wrapping_add(1);
+                // Preserve learned route across the re-login.
+                let old = self.session.take();
+                self.session = Some(AdminSession {
+                    peer_pubkey: pk,
+                    shared_secret: secret,
+                    permissions: 0,
+                    firmware_ver_level: old.as_ref().map(|s| s.firmware_ver_level).unwrap_or(0),
+                    last_ok_at: None,
+                    logged_in: false,
+                    is_admin: false,
+                    out_path: old.as_ref().map(|s| s.out_path.clone()).unwrap_or_default(),
+                    out_path_hash_size: old.as_ref().map(|s| s.out_path_hash_size).unwrap_or(1),
+                    has_out_path: old.as_ref().is_some_and(|s| s.has_out_path),
+                    route_stale: old.as_ref().is_some_and(|s| s.route_stale),
+                });
+                self.login_is_password_verify = true;
+                self.pending = Some(ActiveReq {
+                    kind: Pending::Login,
+                    at: Instant::now(),
+                    screen: SCREEN_SECURITY,
+                    cmd: String::new(),
+                    request_ts: ts,
+                    session_gen: self.session_gen,
+                });
+            }
+            Err(e) => {
+                k.ui.set_admin_password_verify_failed(true);
+                show_toast(k.ui, "error", "Admin", e);
+            }
+        }
     }
 
     fn set_path_mode(&mut self, ui: &MetisMeshWindow, want_direct: bool) {
@@ -953,52 +1734,89 @@ impl AdminState {
             return;
         };
         if want_direct {
-            s.has_out_path = true;
-            let msg = if s.out_path.is_empty() {
-                "Using Direct (0 hop)"
+            if s.has_out_path {
+                s.route_stale = false;
+                show_toast(ui, "success", "Admin", "Using learned Direct path");
             } else {
-                "Using learned Direct path"
-            };
-            show_toast(ui, "success", "Admin", msg);
+                show_toast(ui, "warn", "Admin", "No learned path yet — refresh first");
+                return;
+            }
         } else {
-            s.has_out_path = false;
-            show_toast(ui, "info", "Admin", "Using Flood until a path is learned");
+            s.route_stale = true;
+            show_toast(ui, "info", "Admin", "Using Flood");
         }
-        if ui.get_admin_screen() == SCREEN_PATH_HASH {
-            let route = if s.has_out_path {
-                if s.out_path.is_empty() {
-                    String::from("Direct (0 hop)")
-                } else {
-                    format!("Direct {} B path", s.out_path.len())
-                }
+        let route = if s.has_out_path && !s.route_stale {
+            if s.out_path.is_empty() {
+                String::from("Direct (0 hop)")
             } else {
-                String::from("Flood")
-            };
-            ui.set_admin_device_text(SharedString::from(
-                format!("Route: {route}\nTap Refresh for path.hash.mode, or set 1 / 2 / 3 byte advert hash size.")
-                    .as_str(),
-            ));
-        }
+                format!("Direct {} B path", s.out_path.len())
+            }
+        } else {
+            String::from("Flood")
+        };
+        ui.set_admin_path_text(SharedString::from(
+            format!("Route: {route}\nTap Refresh for path.hash.mode and regions.").as_str(),
+        ));
     }
 
-    /// Continue Device pull queue from the render loop (respects TX_GAP).
-    pub fn tick_cli_queue<const N: usize>(&mut self, k: &mut Link<N>) {
-        let screen = k.ui.get_admin_screen();
-        if screen != SCREEN_DEVICE && screen != SCREEN_PATH_HASH {
-            return;
-        }
-        if self.cli_queue.is_empty() || self.pending.is_some() {
-            return;
-        }
-        self.pump_cli_queue(k);
-    }
+}
 
-    fn done(&mut self, ui: &MetisMeshWindow) {
-        self.pending = None;
-        ui.set_admin_refresh_busy(false);
-        if let Some(s) = self.session.as_mut() {
-            s.last_ok_at = Some(Instant::now());
-        }
+fn append_text(prev: SharedString, line: &str, set: impl FnOnce(SharedString)) {
+    let merged = if prev.is_empty() {
+        String::from(line)
+    } else {
+        format!("{prev}\n{line}")
+    };
+    set(SharedString::from(merged.as_str()));
+}
+
+fn is_mutating_cmd(cmd: &str) -> bool {
+    let c = cmd.trim();
+    c.starts_with("set ")
+        || c.starts_with("password ")
+        || c.starts_with("setperm")
+        || c.starts_with("neighbor.remove")
+        || c.starts_with("discover.neighbors")
+        || c == "clock sync"
+        || c == "advert"
+        || c == "advert.zerohop"
+        || c == "reboot"
+        || (c.starts_with("region ")
+            && c != "region home"
+            && !c.starts_with("region get"))
+}
+
+fn is_blocked_cli(cmd: &str) -> bool {
+    let c = cmd.trim().to_ascii_lowercase();
+    c.contains("prv.key")
+        || c.contains("prv_key")
+        || c.starts_with("password")
+        || c.contains("guest.password")
+        || c.contains("identity")
+}
+
+fn verify_steps_for(cmd: &str) -> Vec<JobStep> {
+    let c = cmd.trim();
+    if c.starts_with("set name ") {
+        alloc::vec![JobStep::cli("get name")]
+    } else if c.starts_with("set owner.info ") {
+        alloc::vec![JobStep::cli("get owner.info")]
+    } else if c.starts_with("set lat ") {
+        alloc::vec![JobStep::cli("get lat")]
+    } else if c.starts_with("set lon ") {
+        alloc::vec![JobStep::cli("get lon")]
+    } else if c.starts_with("set tx ") {
+        alloc::vec![JobStep::cli("get tx")]
+    } else if c.starts_with("set repeat ") {
+        alloc::vec![JobStep::cli("get repeat")]
+    } else if c.starts_with("set path.hash.mode ") {
+        alloc::vec![JobStep::cli("get path.hash.mode")]
+    } else if c.starts_with("setperm ") {
+        alloc::vec![JobStep::binary(BinaryKind::Acl)]
+    } else if c.starts_with("neighbor.remove ") {
+        alloc::vec![JobStep::binary(BinaryKind::Neighbours(0))]
+    } else {
+        Vec::new()
     }
 }
 
@@ -1201,8 +2019,13 @@ fn clear_sections(ui: &MetisMeshWindow) {
     ui.set_admin_status_text(SharedString::new());
     ui.set_admin_radio_text(SharedString::new());
     ui.set_admin_device_text(SharedString::new());
+    ui.set_admin_path_text(SharedString::new());
+    ui.set_admin_region_text(SharedString::new());
+    ui.set_admin_maint_text(SharedString::new());
+    ui.set_admin_section_status(SharedString::new());
     ui.set_admin_neighbors(ModelRc::new(VecModel::from(Vec::<AdminNeighbor>::new())));
     ui.set_admin_acl_entries(ModelRc::new(VecModel::from(Vec::<AdminAclEntry>::new())));
+    ui.set_admin_regions(ModelRc::new(VecModel::from(Vec::<AdminRegion>::new())));
 }
 
 fn node_id_from_pubkey(pk: &[u8; 32]) -> i32 {
@@ -1218,9 +2041,14 @@ fn node_id_from_pubkey(pk: &[u8; 32]) -> i32 {
 pub fn sync_claimed_list(ui: &MetisMeshWindow, heard: &Heard, claims: &[ClaimEntry]) {
     let mut rows: Vec<AdminClaimedNode> = Vec::new();
     for e in claims.iter() {
-        let contact = heard.iter().find(|(c, _, _)| {
-            !c.deleted && (c.public_key == e.pubkey || c.public_key[..8] == e.pubkey[..8])
-        });
+        // Prefer a duplicate/prefix entry that already has a real name over a
+        // placeholder first match, so a learned name is never masked.
+        let contact = heard
+            .iter()
+            .filter(|(c, _, _)| {
+                !c.deleted && (c.public_key == e.pubkey || c.public_key[..8] == e.pubkey[..8])
+            })
+            .max_by_key(|(c, _, _)| !c.name.is_empty() && !is_placeholder_name(&c.name));
         let (name, role, node_id) = if let Some((c, item, _)) = contact {
             (c.name.as_str(), item.kind_label.as_str(), item.node_id)
         } else {
@@ -1369,6 +2197,7 @@ fn neighbour_rows(body: &[u8], heard: &Heard) -> Vec<AdminNeighbor> {
         rows.push(AdminNeighbor {
             name: SharedString::from(name_for(heard, &chunk[..8]).as_str()),
             detail: SharedString::from(detail.as_str()),
+            pubkey_prefix: SharedString::from(bytes_to_hex_upper(&chunk[..8]).as_str()),
         });
     }
     rows

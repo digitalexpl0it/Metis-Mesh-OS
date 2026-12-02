@@ -1639,6 +1639,7 @@ async fn main(spawner: Spawner) {
     let mut discover_repeaters_only: bool = true;
     let mut discover_was_open: bool = false;
     let mut discover_scanning: bool = false;
+    let mut discover_reprobed: bool = false;
     let mut discover_countdown: i32 = 0;
     let mut discover_scan_tag: u32 = 0;
     let mut discover_results: alloc::vec::Vec<DiscoverEntry> = alloc::vec::Vec::new();
@@ -1696,6 +1697,54 @@ async fn main(spawner: Spawner) {
             }
             println!("admin: re-stamped claimed on {stamped} contact(s)");
         }
+        // Claimed nodes must always be visible in Contacts/Admin even when their
+        // contact record fell out of the 128-row restore window: synthesize a
+        // placeholder row (the real name replaces it on the next Device Refresh).
+        for e in admin.claims.iter() {
+            let known = heard_contacts.iter().any(|(c, _, _)| {
+                !c.deleted && (c.public_key == e.pubkey || c.public_key[..8] == e.pubkey[..8])
+            });
+            if known {
+                continue;
+            }
+            if heard_contacts.len() >= 128 && !evict_stalest_disposable(&mut heard_contacts) {
+                println!(
+                    "admin: no room to materialize claimed contact {:02x}{:02x}…",
+                    e.pubkey[0], e.pubkey[1]
+                );
+                continue;
+            }
+            let c = StoredContact {
+                public_key: e.pubkey,
+                name: format!(
+                    "Node-{:02X}{:02X}{:02X}{:02X}",
+                    e.pubkey[0], e.pubkey[1], e.pubkey[2], e.pubkey[3]
+                ),
+                role: node_role_to_u8(NodeRole::Repeater),
+                favorite: false,
+                saved: true,
+                claimed: true,
+                deleted: false,
+                rssi_dbm: 0,
+                snr_x10: 0,
+                hops: 0,
+                last_seen_ts: 0,
+                location_e6: None,
+            };
+            if heard_nodes.len() < 128 {
+                heard_nodes.push((c.public_key, NodeRole::Repeater));
+            }
+            let item = stored_contact_to_item(&c);
+            heard_contacts.push((c.clone(), item, Some(Instant::now())));
+            // RAM only — never persist the placeholder. The contact ring is
+            // latest-wins per key, so a stored `Node-XXXX` record would
+            // shadow the real learned name on every later boot (this is why
+            // a claimed repeater's name reverted after flashing/rebooting).
+            println!(
+                "admin: materialized claimed contact {:02x}{:02x}{:02x}{:02x}… into Contacts (placeholder, not persisted)",
+                e.pubkey[0], e.pubkey[1], e.pubkey[2], e.pubkey[3]
+            );
+        }
         if !heard_contacts.is_empty() {
             let repeaters = heard_nodes
                 .iter()
@@ -1721,8 +1770,48 @@ async fn main(spawner: Spawner) {
     let mut device_info_node: Option<i32> = None;
     let mut claims_dirty = false;
     let mut admin_was_open = false;
+    // Claim tapped before the node's advert (full key) was heard; the advert
+    // handler opens the password prompt as soon as the full key arrives.
+    let mut pending_claim_prefix: Option<[u8; 8]> = None;
     let admin_events: Rc<admin::AdminEvents> = Rc::new(admin::AdminEvents::default());
     wire_info_admin_callbacks(&ui, &pending_info_open, &pending_info_action, &admin_events);
+
+    // Terminal: callbacks only raise intent flags; `handle_terminal` (inside
+    // the admin pump) runs local commands or logs in to a claimed repeater
+    // with the saved admin password and runs the raw CLI there.
+    let terminal_events: Rc<TerminalEvents> = Rc::new(TerminalEvents::default());
+    let mut terminal_state = TerminalState::default();
+    {
+        let e = terminal_events.clone();
+        ui.on_terminal_select_target(move |id| e.select.set(Some(id)));
+        let e = terminal_events.clone();
+        ui.on_terminal_run_cmd(move |cmd| {
+            *e.run.borrow_mut() = Some(alloc::string::String::from(cmd.as_str()));
+        });
+        let e = terminal_events.clone();
+        ui.on_terminal_clear(move || e.clear.set(true));
+    }
+    term_push(&mut terminal_state, &ui, "Metis Mesh OS Terminal");
+    term_push(
+        &mut terminal_state,
+        &ui,
+        "Targets: this T-Deck or a claimed device. Type 'help'.",
+    );
+
+    // Transfer (BLE contact exchange): Slint callbacks only raise intent flags;
+    // the main loop's `pump_transfer` owns BLE commands, timeouts and saves.
+    let transfer_events: Rc<TransferEvents> = Rc::new(TransferEvents::default());
+    let mut transfer_state = TransferState::default();
+    {
+        let e = transfer_events.clone();
+        ui.on_transfer_scan(move || e.scan.set(true));
+        let e = transfer_events.clone();
+        ui.on_transfer_send_to(move |i| e.send_to.set(Some(i)));
+        let e = transfer_events.clone();
+        ui.on_transfer_decide(move |ok| e.decide.set(Some(ok)));
+        let e = transfer_events.clone();
+        ui.on_transfer_enable_bt(move || e.enable_bt.set(true));
+    }
 
     // Persistent contact management callbacks (Delete / Add).
     let pending_delete_contact: Rc<Cell<Option<i32>>> = Rc::new(Cell::new(None));
@@ -2677,6 +2766,156 @@ async fn main(spawner: Spawner) {
                 wireless::WirelessEvent::BtBondsChanged(blob) => {
                     ui.set_bt_bond_count(bond_count(&blob));
                 }
+                wireless::WirelessEvent::XferPeers(peers) => {
+                    transfer_state.peers = peers;
+                    let rows: alloc::vec::Vec<metis_mesh_ui::XferPeer> = transfer_state
+                        .peers
+                        .iter()
+                        .map(|p| metis_mesh_ui::XferPeer {
+                            name: SharedString::from(p.name.as_str()),
+                            rssi: i32::from(p.rssi),
+                        })
+                        .collect();
+                    let count = rows.len();
+                    ui.set_transfer_peers(ModelRc::new(VecModel::from(rows)));
+                    if ui.get_active_app().as_str() == "transfer" {
+                        ui.set_transfer_status(SharedString::from(if count == 0 {
+                            "No devices found — open Receive on the other device"
+                        } else {
+                            "Nearby devices — tap Exchange to swap cards"
+                        }));
+                    }
+                }
+                wireless::WirelessEvent::XferIncoming(bytes, from_addr, from_random) => {
+                    match metis_mesh_core::transfer::decode_contact_envelope(&bytes) {
+                        // Return leg of an exchange we started: we already chose
+                        // this device, so save its card without a second prompt.
+                        Some(contact)
+                            if ui.get_active_app().as_str() == "transfer"
+                                && transfer_state.expect_return.is_some() =>
+                        {
+                            let name = if contact.name.trim().is_empty() {
+                                alloc::string::String::from("contact")
+                            } else {
+                                contact.name.clone()
+                            };
+                            save_received_contact(
+                                &ui,
+                                &mut kv,
+                                &mut contact_store,
+                                &mut sd,
+                                &mut sd_contact_archive,
+                                &mut heard_contacts,
+                                contact,
+                                contacts_filter,
+                                contacts_sort,
+                                &contacts_search,
+                                &mut contacts_page,
+                            );
+                            wireless::send_cmd(wireless::WirelessCmd::XferDecision(true));
+                            transfer_state.expect_return = None;
+                            transfer_state.return_listening = false;
+                            wireless::send_cmd(wireless::WirelessCmd::XferReceiveStop);
+                            ui.set_transfer_status(SharedString::from(
+                                format!("Exchange complete — {name} saved. You can DM them now.")
+                                    .as_str(),
+                            ));
+                            show_toast(
+                                &ui,
+                                "success",
+                                "Contact Exchange",
+                                &format!("{name} is in your Contacts"),
+                            );
+                        }
+                        Some(contact)
+                            if ui.get_active_app().as_str() == "transfer"
+                                && transfer_state.pending.is_none() =>
+                        {
+                            let role = match contact.role {
+                                1 => "Repeater",
+                                2 => "Room server",
+                                _ => "Companion",
+                            };
+                            let mut detail = format!(
+                                "{role} · key {}…",
+                                bytes_to_hex_upper(&contact.public_key[..4])
+                            );
+                            if contact.location_e6.is_some() {
+                                detail.push_str(" · position included");
+                            }
+                            ui.set_transfer_incoming_name(SharedString::from(
+                                if contact.name.trim().is_empty() {
+                                    "Unknown contact"
+                                } else {
+                                    contact.name.as_str()
+                                },
+                            ));
+                            ui.set_transfer_incoming_detail(SharedString::from(detail.as_str()));
+                            ui.set_transfer_incoming_open(true);
+                            ui.set_transfer_status(SharedString::from("Incoming contact…"));
+                            transfer_state.pending =
+                                Some((contact, Instant::now(), from_addr, from_random));
+                        }
+                        Some(_) => {
+                            // Not on the Contact Exchange screen (or already deciding):
+                            // never save without the user's confirmation.
+                            wireless::send_cmd(wireless::WirelessCmd::XferDecision(false));
+                        }
+                        None => {
+                            wireless::send_cmd(wireless::WirelessCmd::XferDecision(false));
+                            show_toast(
+                                &ui,
+                                "error",
+                                "Contact Exchange",
+                                "Received unreadable contact data",
+                            );
+                        }
+                    }
+                }
+                wireless::WirelessEvent::XferSendResult(ok, msg) => {
+                    if transfer_state.return_in_flight {
+                        // This result is our card going back to a device whose
+                        // card we just saved — not a fresh send of ours.
+                        transfer_state.return_in_flight = false;
+                        let text = if ok {
+                            "Exchange complete — your card was sent back"
+                        } else {
+                            "Saved their card, but sending yours back failed"
+                        };
+                        ui.set_transfer_status(SharedString::from(text));
+                        show_toast(
+                            &ui,
+                            if ok { "success" } else { "warn" },
+                            "Contact Exchange",
+                            text,
+                        );
+                    } else if ok {
+                        // Our card was saved by the other device. Now listen
+                        // briefly for their card coming back so the exchange
+                        // completes both ways.
+                        let peer_name = transfer_state
+                            .last_sent
+                            .take()
+                            .map(|(_, _, n)| n)
+                            .unwrap_or_else(|| alloc::string::String::from("device"));
+                        transfer_state.expect_return =
+                            Some(Instant::now() + Duration::from_secs(25));
+                        transfer_state.return_listening = true;
+                        wireless::send_cmd(wireless::WirelessCmd::XferReceiveStart);
+                        ui.set_transfer_status(SharedString::from(
+                            format!("{peer_name} saved your card — waiting for theirs…")
+                                .as_str(),
+                        ));
+                        show_toast(&ui, "success", "Contact Exchange", &msg);
+                    } else {
+                        transfer_state.last_sent = None;
+                        ui.set_transfer_status(SharedString::from(msg.as_str()));
+                        show_toast(&ui, "warn", "Contact Exchange", &msg);
+                    }
+                }
+                wireless::WirelessEvent::XferState(msg) => {
+                    ui.set_transfer_status(SharedString::from(msg.as_str()));
+                }
             }
         }
 
@@ -3178,6 +3417,7 @@ async fn main(spawner: Spawner) {
                 last_discover_probe = Some(Instant::now());
                 discover_results.clear();
                 discover_scanning = true;
+                discover_reprobed = false;
                 discover_countdown = 15;
                 last_discover_tick = Instant::now();
                 send_discover_req(
@@ -3190,6 +3430,7 @@ async fn main(spawner: Spawner) {
                     &heard_contacts,
                     discover_repeaters_only,
                     discover_countdown,
+                    false,
                 );
             }
         }
@@ -3209,6 +3450,29 @@ async fn main(spawner: Spawner) {
                 discover_scanning = false;
             } else {
                 discover_countdown -= 1;
+            }
+            // One mid-scan re-probe (same tag) when the first probe heard nothing —
+            // a single collided Direct request must not waste the whole 15 s scan.
+            if discover_scanning
+                && !discover_reprobed
+                && discover_countdown <= 10
+                && discover_results.is_empty()
+            {
+                discover_reprobed = true;
+                last_discover_probe = Some(Instant::now());
+                println!("Metis Mesh OS: Discover re-probe (no results yet, same tag)");
+                send_discover_req(
+                    &ui,
+                    &mut radio,
+                    &mut dedup,
+                    &mut tx_direct_total,
+                    &mut discover_scan_tag,
+                    &discover_results,
+                    &heard_contacts,
+                    discover_repeaters_only,
+                    discover_countdown,
+                    true,
+                );
             }
             if discover_open_now {
                 sync_discover_to_ui(
@@ -3254,6 +3518,27 @@ async fn main(spawner: Spawner) {
             discover_scanning,
             discover_countdown,
             &mut admin_was_open,
+            &mut pending_claim_prefix,
+            &terminal_events,
+            &mut terminal_state,
+        );
+
+        // Transfer (BLE contact exchange) lifecycle: start/stop advertising
+        // with the screen, 60 s screen timeout, confirm-before-save decisions.
+        pump_transfer(
+            &ui,
+            &identity,
+            &transfer_events,
+            &mut transfer_state,
+            &mut heard_contacts,
+            &mut contact_store,
+            &mut kv,
+            &mut sd,
+            &mut sd_contact_archive,
+            contacts_filter,
+            contacts_sort,
+            &contacts_search,
+            &mut contacts_page,
         );
 
         // SX1262 LoRa TX (queued Advertise) + non-blocking RX poll (single GPIO read when idle).
@@ -3552,6 +3837,34 @@ async fn main(spawner: Spawner) {
                                                 );
                                             }
                                         }
+                                        // A Claim tapped before this advert arrived was
+                                        // deferred (prefix only). Now that the full key is
+                                        // known, open the password prompt automatically.
+                                        if pending_claim_prefix
+                                            .is_some_and(|p| p == adv.public_key[..8])
+                                        {
+                                            pending_claim_prefix = None;
+                                            claim_target.set(Some(adv.public_key));
+                                            ui.set_device_info_open(false);
+                                            passphrase_ui::open(
+                                                &ui,
+                                                &passphrase,
+                                                Purpose::ClaimAdmin,
+                                            );
+                                            show_toast(
+                                                &ui,
+                                                "info",
+                                                "Claim",
+                                                "Node heard — enter its admin password",
+                                            );
+                                            println!(
+                                                "admin: deferred claim resumed for {:02x}{:02x}{:02x}{:02x}…",
+                                                adv.public_key[0],
+                                                adv.public_key[1],
+                                                adv.public_key[2],
+                                                adv.public_key[3]
+                                            );
+                                        }
                                         println!(
                                             "Metis Mesh OS: verified advert from '{}' ({:?})",
                                             display_name, adv.role
@@ -3575,14 +3888,31 @@ async fn main(spawner: Spawner) {
                                         discover_countdown,
                                     );
                                 }
-                            } else if !is_dup
-                                && admin.session.is_some()
+                            } else if admin.session.is_some()
                                 && matches!(
                                     pkt.payload_type,
                                     PayloadType::Response | PayloadType::Path | PayloadType::TxtMsg
                                 )
                             {
+                                // Admin correlates replies itself; the shared dedup
+                                // cache must not veto a reply whose first copy
+                                // arrived before the request was outstanding.
                                 admin.on_rx(&ui, &identity, &pkt, &mut heard_contacts);
+                                claims_dirty |= apply_admin_outcomes(
+                                    &ui,
+                                    &identity,
+                                    &mut kv,
+                                    &mut rng,
+                                    &mut admin,
+                                    &mut heard_contacts,
+                                    &mut contact_store,
+                                    &mut sd,
+                                    &mut sd_contact_archive,
+                                    contacts_filter,
+                                    contacts_sort,
+                                    &contacts_search,
+                                    &mut contacts_page,
+                                );
                             } else if is_dup && pkt.payload_type == PayloadType::GrpTxt {
                                 // Count repeater echoes of our own outgoing messages (all channels)
                                 // and record each heard echo for the sent-bubble RX Heard Log overlay.
@@ -4244,7 +4574,7 @@ fn populate_app_shortcuts(
         AppShortcut { id: "terminal".into(), label: "Terminal".into(), glyph: ">".into(), accent: rgb(0x38BDF8), badge: 0, pinned: is_pinned("terminal") },
         AppShortcut { id: "admin".into(), label: "Admin".into(), glyph: "#".into(), accent: rgb(0xFACC15), badge: 0, pinned: is_pinned("admin") },
         AppShortcut { id: "airtime".into(), label: "Airtime".into(), glyph: "◷".into(), accent: rgb(0x818CF8), badge: 0, pinned: is_pinned("airtime") },
-        AppShortcut { id: "transfer".into(), label: "Transfer".into(), glyph: "⇅".into(), accent: rgb(0x38BDF8), badge: 0, pinned: is_pinned("transfer") },
+        AppShortcut { id: "transfer".into(), label: "Contact Exchange".into(), glyph: "⇅".into(), accent: rgb(0x38BDF8), badge: 0, pinned: is_pinned("transfer") },
         AppShortcut { id: "files".into(), label: "SD Files".into(), glyph: "▤".into(), accent: rgb(0xFBBF24), badge: 0, pinned: is_pinned("files") },
         AppShortcut { id: "market".into(), label: "Market".into(), glyph: "⊞".into(), accent: rgb(0x38BDF8), badge: 0, pinned: is_pinned("market") },
         AppShortcut { id: "settings".into(), label: "Settings".into(), glyph: "⚙".into(), accent: rgb(0x94A3B8), badge: 0, pinned: is_pinned("settings") },
@@ -4948,6 +5278,9 @@ fn pump_device_info_and_admin(
     discover_scanning: bool,
     discover_countdown: i32,
     admin_was_open: &mut bool,
+    pending_claim_prefix: &mut Option<[u8; 8]>,
+    terminal_events: &TerminalEvents,
+    terminal_state: &mut TerminalState,
 ) -> bool {
     let mut claims_dirty = false;
     if let Some(id) = pending_info_open.take() {
@@ -4966,7 +5299,9 @@ fn pump_device_info_and_admin(
             InfoAction::Add => info_add_fav = Some(false),
             InfoAction::Favorite => info_add_fav = Some(true),
             InfoAction::Claim => {
-                if let Some((pk, needs_add)) = begin_claim(ui, heard_contacts, discover_results, id) {
+                if let Some((pk, needs_add)) =
+                    begin_claim(ui, heard_contacts, discover_results, id, pending_claim_prefix)
+                {
                     if needs_add {
                         info_add_fav = Some(false);
                     }
@@ -5038,6 +5373,23 @@ fn pump_device_info_and_admin(
         admin,
         admin_events,
         heard_contacts,
+        terminal_events,
+        terminal_state,
+    );
+    claims_dirty |= apply_admin_outcomes(
+        ui,
+        identity,
+        kv,
+        rng,
+        admin,
+        heard_contacts,
+        contact_store,
+        sd,
+        sd_contact_archive,
+        contacts_filter,
+        contacts_sort,
+        contacts_search,
+        contacts_page,
     );
     // Timeouts finish here; LoRa replies are finished in the main loop after RX.
     claims_dirty |= complete_claim_verify(
@@ -5216,6 +5568,42 @@ fn wire_info_admin_callbacks(
     ui.on_admin_set_position(move || e.set_position.set(true));
     let e = ev.clone();
     ui.on_admin_path_direct(move |on| e.path_direct.set(Some(on)));
+    let e = ev.clone();
+    ui.on_admin_apply_position(move |lat, lon| {
+        *e.apply_position.borrow_mut() =
+            Some((alloc::string::String::from(lat.as_str()), alloc::string::String::from(lon.as_str())));
+    });
+    let e = ev.clone();
+    ui.on_admin_apply_radio(move |freq, bw, sf, cr, tx, repeat| {
+        *e.apply_radio.borrow_mut() = Some(admin::RadioApply {
+            freq: alloc::string::String::from(freq.as_str()),
+            bw: alloc::string::String::from(bw.as_str()),
+            sf: alloc::string::String::from(sf.as_str()),
+            cr: alloc::string::String::from(cr.as_str()),
+            tx: alloc::string::String::from(tx.as_str()),
+            repeat,
+        });
+    });
+    let e = ev.clone();
+    ui.on_admin_apply_preset(move |name| {
+        *e.apply_preset.borrow_mut() = Some(alloc::string::String::from(name.as_str()));
+    });
+    let e = ev.clone();
+    ui.on_admin_change_admin_password(move |pw| {
+        *e.password_change.borrow_mut() = Some((true, alloc::string::String::from(pw.as_str())));
+    });
+    let e = ev.clone();
+    ui.on_admin_change_guest_password(move |pw| {
+        *e.password_change.borrow_mut() = Some((false, alloc::string::String::from(pw.as_str())));
+    });
+    let e = ev.clone();
+    ui.on_admin_confirm_save_password(move || e.confirm_save_password.set(true));
+    let e = ev.clone();
+    ui.on_admin_neighbor_remove(move |prefix| {
+        *e.neighbor_remove.borrow_mut() = Some(alloc::string::String::from(prefix.as_str()));
+    });
+    let e = ev.clone();
+    ui.on_admin_discover_neighbors(move || e.discover_neighbors.set(true));
 }
 
 #[inline(never)]
@@ -5231,6 +5619,8 @@ fn admin_pump(
     admin: &mut admin::AdminState,
     events: &admin::AdminEvents,
     heard: &[(StoredContact, ContactItem, Option<Instant>)],
+    terminal_events: &TerminalEvents,
+    terminal_state: &mut TerminalState,
 ) {
     let wall_unix = wall_clock.map(|(base, at, _)| base.saturating_add(at.elapsed().as_secs() as u32));
     let mut link = admin::Link {
@@ -5243,6 +5633,151 @@ fn admin_pump(
         our_loc,
     };
     admin.drain(events, &mut link, heard);
+    handle_terminal(ui, terminal_events, terminal_state, admin, &mut link, heard, wall_unix);
+}
+
+/// Terminal intent handler: drains async output (login results, CLI replies),
+/// target switches, Clear, and command runs. Local commands answer from this
+/// device's real state; remote commands go through [`admin::AdminState::terminal_command`],
+/// which logs in with the saved admin password when needed.
+#[inline(never)]
+fn handle_terminal(
+    ui: &MetisMeshWindow,
+    ev: &TerminalEvents,
+    state: &mut TerminalState,
+    admin: &mut admin::AdminState,
+    link: &mut admin::Link<'_, '_, '_, 64>,
+    heard: &[(StoredContact, ContactItem, Option<Instant>)],
+    wall_unix: Option<u32>,
+) {
+    for line in admin.take_terminal_lines() {
+        term_push(state, ui, &line);
+    }
+    if ev.clear.take() {
+        state.lines.clear();
+        ui.set_terminal_lines(ModelRc::new(VecModel::from(
+            alloc::vec::Vec::<SharedString>::new(),
+        )));
+    }
+    if let Some(id) = ev.select.take() {
+        if id == 0 {
+            state.target = None;
+            term_push(state, ui, "— This T-Deck (local) —");
+        } else {
+            let pk = admin.pubkey_for_node_id(id).or_else(|| {
+                heard
+                    .iter()
+                    .find(|(c, item, _)| !c.deleted && c.claimed && item.node_id == id)
+                    .map(|(c, _, _)| c.public_key)
+            });
+            match pk {
+                Some(pk) => {
+                    state.target = Some(pk);
+                    let name = heard
+                        .iter()
+                        .find(|(c, _, _)| {
+                            !c.deleted
+                                && (c.public_key == pk || c.public_key[..8] == pk[..8])
+                                && !is_placeholder_node_name(&c.name)
+                        })
+                        .map(|(c, _, _)| c.name.clone())
+                        .unwrap_or_else(|| format!("Node-{:02X}{:02X}", pk[0], pk[1]));
+                    term_push(
+                        state,
+                        ui,
+                        &format!("— {name} (claimed) — first command logs in with the saved admin password"),
+                    );
+                }
+                None => term_push(state, ui, "That device is no longer claimed."),
+            }
+        }
+    }
+    let cmd = ev.run.borrow_mut().take();
+    if let Some(cmd) = cmd {
+        let cmd = cmd.trim();
+        if cmd.is_empty() {
+            return;
+        }
+        term_push(state, ui, &format!("> {cmd}"));
+        match state.target {
+            None => local_terminal_cmd(ui, state, cmd, heard, wall_unix, *link.tx_flood_total),
+            Some(pk) => admin.terminal_command(link, pk, cmd),
+        }
+    }
+}
+
+/// Answers a Terminal command from this device's own state (no radio TX).
+#[inline(never)]
+fn local_terminal_cmd(
+    ui: &MetisMeshWindow,
+    state: &mut TerminalState,
+    cmd: &str,
+    heard: &[(StoredContact, ContactItem, Option<Instant>)],
+    wall_unix: Option<u32>,
+    tx_flood_total: i32,
+) {
+    match cmd.to_ascii_lowercase().as_str() {
+        "help" => {
+            term_push(state, ui, "Local commands: help, ver, status, clock, neighbors, get radio, stats");
+            term_push(state, ui, "Claimed target: any repeater CLI (get radio, get name, stats, clock, ver…)");
+        }
+        "ver" => term_push(
+            state,
+            ui,
+            &format!(
+                "{} · Metis Mesh OS v{} · ESP32-S3 · SX1262",
+                ui.get_node_name(),
+                env!("CARGO_PKG_VERSION")
+            ),
+        ),
+        "status" => term_push(
+            state,
+            ui,
+            &format!(
+                "{} · Battery {}% · {} nodes heard · {} repeaters",
+                ui.get_node_name(),
+                ui.get_battery_pct().clamp(0, 100),
+                ui.get_nodes_heard(),
+                ui.get_repeaters_heard()
+            ),
+        ),
+        "clock" => match wall_unix {
+            Some(ts) => term_push(state, ui, &format!("Unix {ts} (GPS-synced clock)")),
+            None => term_push(state, ui, "Clock not synced yet — waiting for a GPS fix"),
+        },
+        "neighbors" | "neighbours" => {
+            let mut shown = 0;
+            for (c, _, _) in heard.iter().filter(|(c, _, _)| !c.deleted) {
+                if shown >= 8 {
+                    break;
+                }
+                term_push(
+                    state,
+                    ui,
+                    &format!("{} · {} dBm · {} hop(s)", c.name, c.rssi_dbm, c.hops),
+                );
+                shown += 1;
+            }
+            if shown == 0 {
+                term_push(state, ui, "No nodes heard yet.");
+            }
+        }
+        "get radio" => term_push(
+            state,
+            ui,
+            &format!("LoRa preset: {} (Settings → Radio)", ui.get_lora_preset()),
+        ),
+        "stats" => term_push(
+            state,
+            ui,
+            &format!("Flood TX packets: {tx_flood_total} · {} nodes heard", ui.get_nodes_heard()),
+        ),
+        other => term_push(
+            state,
+            ui,
+            &format!("Unknown local command '{other}'. Type 'help' — repeater CLI needs a claimed target."),
+        ),
+    }
 }
 
 /// Persists or aborts a Claim after AnonReq password verification completes.
@@ -5293,18 +5828,561 @@ fn complete_claim_verify(
     dirty
 }
 
+/// Persists what Admin learned from the repeater: real name/position become
+/// stored contacts (replacing `Node-XXXX`), and a verified new admin password
+/// replaces the saved claim credential.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn apply_admin_outcomes(
+    ui: &MetisMeshWindow,
+    identity: &NodeIdentity,
+    kv: &mut InternalFlash,
+    rng: &mut Rng,
+    admin: &mut admin::AdminState,
+    heard_contacts: &mut alloc::vec::Vec<(StoredContact, ContactItem, Option<Instant>)>,
+    contact_store: &mut ContactStore,
+    sd: &mut Option<sd::SdService>,
+    sd_contact_archive: &mut history::SdAppendCursor,
+    contacts_filter: i32,
+    contacts_sort: i32,
+    contacts_search: &str,
+    contacts_page: &mut usize,
+) -> bool {
+    let mut changed = false;
+    for outcome in admin.take_outcomes() {
+        match outcome {
+            admin::AdminOutcome::ContactNameLearned { pubkey, name } => {
+                changed = true;
+                persist_learned_contact(
+                    ui,
+                    kv,
+                    admin,
+                    heard_contacts,
+                    contact_store,
+                    sd,
+                    sd_contact_archive,
+                    contacts_filter,
+                    contacts_sort,
+                    contacts_search,
+                    contacts_page,
+                    &pubkey,
+                    Some(name),
+                    None,
+                );
+            }
+            admin::AdminOutcome::ContactPositionLearned { pubkey, lat_e6, lon_e6 } => {
+                changed = true;
+                persist_learned_contact(
+                    ui,
+                    kv,
+                    admin,
+                    heard_contacts,
+                    contact_store,
+                    sd,
+                    sd_contact_archive,
+                    contacts_filter,
+                    contacts_sort,
+                    contacts_search,
+                    contacts_page,
+                    &pubkey,
+                    None,
+                    Some((lat_e6, lon_e6)),
+                );
+            }
+            admin::AdminOutcome::AdminPasswordChanged { pubkey, new_password } => {
+                match set_claim_state(
+                    admin,
+                    ui,
+                    identity,
+                    kv,
+                    rng,
+                    heard_contacts,
+                    contact_store,
+                    &pubkey,
+                    Some(&new_password),
+                ) {
+                    Ok(_) => {
+                        changed = true;
+                        show_toast(ui, "success", "Admin", "Saved login updated to new password")
+                    }
+                    Err(e) => show_toast(ui, "error", "Admin", e),
+                }
+            }
+        }
+    }
+    changed
+}
+
+/// Transfer screen intent flags (Slint callbacks only set these; the main
+/// loop's `pump_transfer` does the BLE/persistence work).
+#[derive(Default)]
+struct TransferEvents {
+    scan: Cell<bool>,
+    send_to: Cell<Option<i32>>,
+    decide: Cell<Option<bool>>,
+    enable_bt: Cell<bool>,
+}
+
+/// Firmware-side Contact Exchange screen state, owned by the main loop.
+#[derive(Default)]
+struct TransferState {
+    /// Entry initialisation done for the current screen visit.
+    ble_started: bool,
+    /// Mode the current BLE work belongs to (true = receive/advertising).
+    mode_recv: bool,
+    /// Receive advertising actually requested (false while Bluetooth is off).
+    recv_advertising: bool,
+    open_since: Option<Instant>,
+    timed_out: bool,
+    peers: alloc::vec::Vec<wireless::XferPeer>,
+    /// Contact awaiting the user's Save/Decline: (contact, arrival, sender
+    /// BLE addr, sender addr is random). The address targets the return card.
+    pending: Option<(StoredContact, Instant, [u8; 6], bool)>,
+    /// Peer we last sent our card to: (addr, random, display name).
+    last_sent: Option<([u8; 6], bool, alloc::string::String)>,
+    /// Deadline while we wait for the other device's card to come back
+    /// after a successful send (mutual exchange, auto-saved on arrival).
+    expect_return: Option<Instant>,
+    /// We are advertising (Xfer) purely to receive the return card.
+    return_listening: bool,
+    /// We queued our card back to a device whose card we just saved; the
+    /// next send result belongs to that return leg.
+    return_in_flight: bool,
+}
+
+/// Terminal screen intent flags (Slint callbacks only set these; the main
+/// loop's `handle_terminal` does the work).
+#[derive(Default)]
+struct TerminalEvents {
+    select: Cell<Option<i32>>,
+    run: RefCell<Option<alloc::string::String>>,
+    clear: Cell<bool>,
+}
+
+/// Terminal screen state: selected target (`None` = this T-Deck) + lines.
+#[derive(Default)]
+struct TerminalState {
+    target: Option<[u8; 32]>,
+    lines: alloc::vec::Vec<SharedString>,
+}
+
+/// Appends terminal output (splitting multi-line replies) and syncs the model.
+fn term_push(state: &mut TerminalState, ui: &MetisMeshWindow, text: &str) {
+    for line in text.lines() {
+        state.lines.push(SharedString::from(line));
+    }
+    if state.lines.len() > 80 {
+        let drop = state.lines.len() - 80;
+        state.lines.drain(0..drop);
+    }
+    ui.set_terminal_lines(ModelRc::new(VecModel::from(state.lines.clone())));
+}
+
+/// The "My Card" contact offered as a send source: our identity key, the
+/// Settings node name and the Chat role. Never carries claim/RF state.
+fn my_card_contact(ui: &MetisMeshWindow, identity: &NodeIdentity) -> StoredContact {
+    StoredContact {
+        public_key: identity.public_key_bytes(),
+        name: alloc::string::String::from(ui.get_node_name().as_str()),
+        role: 0,
+        favorite: false,
+        saved: true,
+        claimed: false,
+        deleted: false,
+        rssi_dbm: 0,
+        snr_x10: 0,
+        hops: 0,
+        last_seen_ts: 0,
+        location_e6: None,
+    }
+}
+
+/// Persist a contact the user accepted on the Receive screen. Mirrors the
+/// learned-contact path: heard-list merge (keeping local claim/favorite),
+/// flash upsert (errors logged, never silent), optional SD archive, UI sync.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn save_received_contact(
+    ui: &MetisMeshWindow,
+    kv: &mut InternalFlash,
+    contact_store: &mut ContactStore,
+    sd: &mut Option<sd::SdService>,
+    sd_contact_archive: &mut history::SdAppendCursor,
+    heard_contacts: &mut alloc::vec::Vec<(StoredContact, ContactItem, Option<Instant>)>,
+    mut stored: StoredContact,
+    contacts_filter: i32,
+    contacts_sort: i32,
+    contacts_search: &str,
+    contacts_page: &mut usize,
+) {
+    stored.saved = true;
+    if let Some(entry) = heard_contacts
+        .iter_mut()
+        .find(|(c, _, _)| !c.deleted && c.public_key[..8] == stored.public_key[..8])
+    {
+        stored.claimed = entry.0.claimed;
+        stored.favorite = entry.0.favorite;
+        entry.0 = stored.clone();
+        entry.1 = stored_contact_to_item(&stored);
+    } else if heard_contacts.len() < 128 || evict_stalest_disposable(heard_contacts) {
+        let item = stored_contact_to_item(&stored);
+        heard_contacts.push((stored.clone(), item, Some(Instant::now())));
+    }
+    match contact_store.upsert(kv, &stored) {
+        Ok(()) => println!("Metis Mesh OS: contact upserted via Transfer: {}", stored.name),
+        Err(e) => println!("Metis Mesh OS: Transfer contact persist failed ({e:?})"),
+    }
+    if ui.get_save_to_sd() {
+        if let Some(service) = sd.as_mut().filter(|s| s.is_mounted()) {
+            if let Err(e) = sd_contact_archive.append_contact(service, &stored) {
+                println!("Metis Mesh OS: Transfer contact SD archive failed ({e:?})");
+            }
+        }
+    }
+    sync_contacts_to_ui(
+        ui,
+        heard_contacts,
+        contacts_filter,
+        contacts_sort,
+        contacts_search,
+        contacts_page,
+    );
+}
+
+/// Transfer screen lifecycle pump: screen/mode entry starts the right BLE
+/// work, leaving stops it, screens time out after 60 s, and an unanswered
+/// incoming contact is declined after 30 s so senders never hang.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn pump_transfer(
+    ui: &MetisMeshWindow,
+    identity: &NodeIdentity,
+    ev: &TransferEvents,
+    state: &mut TransferState,
+    heard_contacts: &mut alloc::vec::Vec<(StoredContact, ContactItem, Option<Instant>)>,
+    contact_store: &mut ContactStore,
+    kv: &mut InternalFlash,
+    sd: &mut Option<sd::SdService>,
+    sd_contact_archive: &mut history::SdAppendCursor,
+    contacts_filter: i32,
+    contacts_sort: i32,
+    contacts_search: &str,
+    contacts_page: &mut usize,
+) {
+    if ui.get_active_app().as_str() != "transfer" {
+        if state.recv_advertising || state.return_listening {
+            wireless::send_cmd(wireless::WirelessCmd::XferReceiveStop);
+        }
+        if state.pending.take().is_some() {
+            wireless::send_cmd(wireless::WirelessCmd::XferDecision(false));
+            ui.set_transfer_incoming_open(false);
+        }
+        state.ble_started = false;
+        state.recv_advertising = false;
+        state.return_listening = false;
+        state.expect_return = None;
+        state.last_sent = None;
+        state.open_since = None;
+        state.timed_out = false;
+        return;
+    }
+    let recv = ui.get_transfer_mode().as_str() != "send";
+    let bt_on = ui.get_bt_on();
+    // Screen (re)entry or Receive/Send switch: (re)start this mode's BLE work.
+    if !state.ble_started || state.mode_recv != recv {
+        if state.recv_advertising || state.return_listening {
+            wireless::send_cmd(wireless::WirelessCmd::XferReceiveStop);
+            state.recv_advertising = false;
+            state.return_listening = false;
+        }
+        state.expect_return = None;
+        state.mode_recv = recv;
+        state.ble_started = true;
+        state.timed_out = false;
+        state.open_since = Some(Instant::now());
+        if recv {
+            if bt_on {
+                wireless::send_cmd(wireless::WirelessCmd::XferReceiveStart);
+                state.recv_advertising = true;
+                ui.set_transfer_status(SharedString::from("Advertising — waiting for a contact card"));
+            } else {
+                ui.set_transfer_status(SharedString::from("Bluetooth is off"));
+            }
+        } else if bt_on {
+            wireless::send_cmd(wireless::WirelessCmd::XferScanReceivers);
+            ui.set_transfer_status(SharedString::from("Scanning for nearby devices…"));
+        } else {
+            ui.set_transfer_status(SharedString::from("Bluetooth is off"));
+        }
+    }
+    // Bluetooth switched on while sitting on the Receive screen.
+    if recv && bt_on && !state.recv_advertising && !state.timed_out {
+        wireless::send_cmd(wireless::WirelessCmd::XferReceiveStart);
+        state.recv_advertising = true;
+        ui.set_transfer_status(SharedString::from("Advertising — waiting for a contact card"));
+    }
+    if !bt_on {
+        state.recv_advertising = false;
+    }
+    // 60 s screen timeout: stop advertising and require a flip/re-entry.
+    if let Some(since) = state.open_since {
+        let elapsed = since.elapsed().as_secs();
+        ui.set_transfer_countdown(if state.timed_out {
+            0
+        } else {
+            (60i64 - elapsed as i64).max(0) as i32
+        });
+        if elapsed >= 60 && !state.timed_out {
+            state.timed_out = true;
+            if state.recv_advertising || state.return_listening {
+                wireless::send_cmd(wireless::WirelessCmd::XferReceiveStop);
+                state.recv_advertising = false;
+                state.return_listening = false;
+            }
+            state.expect_return = None;
+            ui.set_transfer_status(SharedString::from("Timed out — flip Receive/Send to restart"));
+        }
+    }
+    // Return-card wait expired: our card landed, theirs never arrived.
+    if let Some(deadline) = state.expect_return {
+        if Instant::now() >= deadline {
+            state.expect_return = None;
+            if state.return_listening {
+                wireless::send_cmd(wireless::WirelessCmd::XferReceiveStop);
+                state.return_listening = false;
+            }
+            ui.set_transfer_status(SharedString::from(
+                "They saved your card, but theirs didn't arrive — try Exchange again",
+            ));
+        }
+    }
+    if ev.enable_bt.take() {
+        // The existing settings-diff watcher sends SetBtEnabled (node name).
+        ui.set_bt_on(true);
+        ui.set_transfer_status(SharedString::from("Starting Bluetooth…"));
+    }
+    if ev.scan.take() {
+        if !bt_on {
+            show_toast(ui, "warn", "Contact Exchange", "Turn Bluetooth on first");
+        } else if !state.timed_out {
+            wireless::send_cmd(wireless::WirelessCmd::XferScanReceivers);
+            ui.set_transfer_status(SharedString::from("Scanning for nearby devices…"));
+        }
+    }
+    if let Some(idx) = ev.send_to.take() {
+        if !bt_on {
+            show_toast(ui, "warn", "Contact Exchange", "Turn Bluetooth on first");
+        } else if let Some(peer) = state.peers.get(idx as usize) {
+            // Exchange always sends this device's own card (My Card).
+            let (addr, random) = (peer.addr, peer.random);
+            let peer_name = if peer.name.trim().is_empty() {
+                alloc::string::String::from("Metis T-Deck")
+            } else {
+                peer.name.clone()
+            };
+            let payload =
+                metis_mesh_core::transfer::encode_contact_envelope(&my_card_contact(ui, identity));
+            state.last_sent = Some((addr, random, peer_name.clone()));
+            wireless::send_cmd(wireless::WirelessCmd::XferSendContact {
+                addr,
+                random,
+                payload,
+            });
+            ui.set_transfer_status(SharedString::from(
+                format!("Sending your card to {peer_name}…").as_str(),
+            ));
+        }
+    }
+    if let Some(ok) = ev.decide.take() {
+        if let Some((contact, _, from_addr, from_random)) = state.pending.take() {
+            ui.set_transfer_incoming_open(false);
+            if ok {
+                let name = if contact.name.trim().is_empty() {
+                    alloc::string::String::from("contact")
+                } else {
+                    contact.name.clone()
+                };
+                save_received_contact(
+                    ui,
+                    kv,
+                    contact_store,
+                    sd,
+                    sd_contact_archive,
+                    heard_contacts,
+                    contact,
+                    contacts_filter,
+                    contacts_sort,
+                    contacts_search,
+                    contacts_page,
+                );
+                wireless::send_cmd(wireless::WirelessCmd::XferDecision(true));
+                // Complete the exchange: send our card back to the sender so
+                // both devices end up in each other's Contacts (DM-ready).
+                let payload = metis_mesh_core::transfer::encode_contact_envelope(
+                    &my_card_contact(ui, identity),
+                );
+                state.return_in_flight = true;
+                wireless::send_cmd(wireless::WirelessCmd::XferSendContact {
+                    addr: from_addr,
+                    random: from_random,
+                    payload,
+                });
+                ui.set_transfer_status(SharedString::from("Saved — sending your card back…"));
+                show_toast(ui, "success", "Contact Exchange", &format!("Saved {name}"));
+            } else {
+                wireless::send_cmd(wireless::WirelessCmd::XferDecision(false));
+                ui.set_transfer_status(SharedString::from("Contact declined"));
+                show_toast(ui, "info", "Contact Exchange", "Contact declined");
+            }
+        }
+    }
+    // Unanswered incoming contact: decline after 30 s so the sender's
+    // screen resolves instead of hanging until its own timeout.
+    if let Some((_, at, _, _)) = &state.pending {
+        if at.elapsed() >= Duration::from_secs(30) {
+            state.pending = None;
+            ui.set_transfer_incoming_open(false);
+            wireless::send_cmd(wireless::WirelessCmd::XferDecision(false));
+            ui.set_transfer_status(SharedString::from("Missed a contact (no answer in 30 s)"));
+        }
+    }
+}
+
+/// Evicts the stalest heard entry that is safe to drop (not claimed/favorite)
+/// so a claimed or learned contact always fits the 128-row heard window.
+/// Returns false when nothing is disposable.
+fn evict_stalest_disposable(
+    heard_contacts: &mut alloc::vec::Vec<(StoredContact, ContactItem, Option<Instant>)>,
+) -> bool {
+    let Some(idx) = heard_contacts
+        .iter()
+        .enumerate()
+        .filter(|(_, (c, _, _))| !c.deleted && !c.claimed && !c.favorite)
+        .min_by_key(|(_, (c, _, _))| c.last_seen_ts)
+        .map(|(i, _)| i)
+    else {
+        return false;
+    };
+    println!(
+        "admin: evicting stale contact '{}' from heard window",
+        heard_contacts[idx].0.name
+    );
+    heard_contacts.remove(idx);
+    true
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn persist_learned_contact(
+    ui: &MetisMeshWindow,
+    kv: &mut InternalFlash,
+    admin: &admin::AdminState,
+    heard_contacts: &mut alloc::vec::Vec<(StoredContact, ContactItem, Option<Instant>)>,
+    contact_store: &mut ContactStore,
+    sd: &mut Option<sd::SdService>,
+    sd_contact_archive: &mut history::SdAppendCursor,
+    contacts_filter: i32,
+    contacts_sort: i32,
+    contacts_search: &str,
+    contacts_page: &mut usize,
+    pubkey: &[u8; 32],
+    learned_name: Option<alloc::string::String>,
+    learned_pos: Option<(i32, i32)>,
+) {
+    let pubkey = *pubkey;
+    {
+        let now = Instant::now();
+                // Match like every other Admin path: exact key OR 8-byte prefix.
+                // Exact-only matching missed prefix-only contacts (Discover adds),
+                // pushed a duplicate row, and left the visible Node-XXXX in place.
+                let matches = |c: &StoredContact| {
+                    !c.deleted && (c.public_key == pubkey || c.public_key[..8] == pubkey[..8])
+                };
+                let mut stored = if let Some((c, _, _)) =
+                    heard_contacts.iter().find(|(c, _, _)| matches(c))
+                {
+                    let mut s = c.clone();
+                    s.public_key = pubkey; // upgrade prefix-only key to the full claim key
+                    s
+                } else {
+                    StoredContact {
+                        public_key: pubkey,
+                        name: format!("Node-{:02X}{:02X}", pubkey[0], pubkey[1]),
+                        role: node_role_to_u8(NodeRole::Repeater),
+                        favorite: false,
+                        saved: true,
+                        claimed: admin.password(&pubkey).is_some(),
+                        deleted: false,
+                        rssi_dbm: 0,
+                        snr_x10: 0,
+                        hops: 0,
+                        last_seen_ts: 0,
+                        location_e6: None,
+                    }
+                };
+                if let Some(name) = learned_name {
+                    if !name.trim().is_empty() {
+                        stored.name = name;
+                    }
+                }
+                if let Some(pos) = learned_pos {
+                    stored.location_e6 = Some(pos);
+                }
+                stored.claimed = stored.claimed || admin.password(&pubkey).is_some();
+                if let Some(entry) = heard_contacts
+                    .iter_mut()
+                    .find(|(c, _, _)| matches(c))
+                {
+                    entry.0 = stored.clone();
+                    entry.1 = stored_contact_to_item(&stored);
+                } else if heard_contacts.len() < 128 || evict_stalest_disposable(heard_contacts) {
+                    let item = stored_contact_to_item(&stored);
+                    heard_contacts.push((stored.clone(), item, Some(now)));
+                } else {
+                    println!("admin: learned contact not added — heard window full of claimed/favorite rows");
+                }
+                match contact_store.upsert(kv, &stored) {
+                    Ok(()) => println!(
+                        "admin: learned '{}' for {:02x}{:02x}{:02x}{:02x}… persisted",
+                        stored.name, pubkey[0], pubkey[1], pubkey[2], pubkey[3]
+                    ),
+                    Err(e) => println!("admin: learned contact flash write failed ({e:?})"),
+                }
+                if ui.get_save_to_sd() {
+                    if let Some(service) = sd.as_mut().filter(|s| s.is_mounted()) {
+                        let _ = sd_contact_archive.append_contact(service, &stored);
+                    }
+                }
+                sync_contacts_to_ui(
+                    ui,
+                    heard_contacts,
+                    contacts_filter,
+                    contacts_sort,
+                    contacts_search,
+                    contacts_page,
+                );
+                admin::sync_claimed_list(ui, heard_contacts, &admin.claims);
+    }
+}
+
 fn pubkey_is_full(pk: &[u8; 32]) -> bool {
     pk[8..].iter().any(|&b| b != 0)
 }
 
 /// Resolves the full public key for a claim. `Some((pk, needs_add))` when claimable.
 /// Prefers a Discover/advert full key over a prefix-only saved contact.
+///
+/// When only the 8-byte prefix is known (Discover RESP heard, no advert yet), the
+/// claim cannot start — ECDH needs the full key. The prefix is then stored in
+/// `pending_prefix` and the main loop opens the password prompt automatically
+/// when the node's advert (which always carries the full key) arrives.
 #[inline(never)]
 fn begin_claim(
     ui: &MetisMeshWindow,
     heard: &[(StoredContact, ContactItem, Option<Instant>)],
     discover: &[DiscoverEntry],
     node_id: i32,
+    pending_prefix: &mut Option<[u8; 8]>,
 ) -> Option<([u8; 32], bool)> {
     let known = heard
         .iter()
@@ -5322,11 +6400,25 @@ fn begin_claim(
     match full {
         Some(pk) => Some((pk, known.is_none())),
         None => {
+            let prefix = disc.map(|e| e.pubkey_prefix).or_else(|| {
+                known.map(|k| {
+                    let mut p = [0u8; 8];
+                    p.copy_from_slice(&k[..8]);
+                    p
+                })
+            });
+            if let Some(p) = prefix {
+                *pending_prefix = Some(p);
+                println!(
+                    "admin: claim deferred for {:02x}{:02x}{:02x}{:02x}… — waiting for advert (full key)",
+                    p[0], p[1], p[2], p[3]
+                );
+            }
             show_toast(
                 ui,
                 "warn",
                 "Claim",
-                "Need full key — wait for this node's advert, then Claim again.",
+                "Waiting for this node's advert — password prompt opens when heard.",
             );
             None
         }
@@ -5762,15 +6854,19 @@ fn send_discover_req<const N: usize>(
     heard_contacts: &[(StoredContact, ContactItem, Option<Instant>)],
     discover_repeaters_only: bool,
     discover_countdown: i32,
+    reuse_tag: bool,
 ) {
-    let ticks = Instant::now().as_micros() as u32;
-    *discover_scan_tag = discover_scan_tag
-        .wrapping_mul(1_664_525)
-        .wrapping_add(1_013_904_223)
-        ^ ticks
-        ^ 0x5A3C_91E7;
-    if *discover_scan_tag == 0 {
-        *discover_scan_tag = 0x1357_9BDF;
+    // Mid-scan re-probes reuse the tag so late replies to the first probe still count.
+    if !reuse_tag {
+        let ticks = Instant::now().as_micros() as u32;
+        *discover_scan_tag = discover_scan_tag
+            .wrapping_mul(1_664_525)
+            .wrapping_add(1_013_904_223)
+            ^ ticks
+            ^ 0x5A3C_91E7;
+        if *discover_scan_tag == 0 {
+            *discover_scan_tag = 0x1357_9BDF;
+        }
     }
     sync_discover_to_ui(
         ui,
@@ -5804,16 +6900,18 @@ fn send_discover_req<const N: usize>(
                     req.type_filter,
                     wire.len()
                 );
-                show_toast(
-                    ui,
-                    "info",
-                    "Discover",
-                    if discover_repeaters_only {
-                        "Scanning nearby repeaters..."
-                    } else {
-                        "Scanning nearby nodes..."
-                    },
-                );
+                if !reuse_tag {
+                    show_toast(
+                        ui,
+                        "info",
+                        "Discover",
+                        if discover_repeaters_only {
+                            "Scanning nearby repeaters..."
+                        } else {
+                            "Scanning nearby nodes..."
+                        },
+                    );
+                }
             }
             Err(e) => {
                 println!("Metis Mesh OS: NODE_DISCOVER_REQ TX failed: {:?}", e);
