@@ -3522,6 +3522,14 @@ async fn main(spawner: Spawner) {
             &terminal_events,
             &mut terminal_state,
         );
+        // Local Terminal quick commands that need main-loop actuators.
+        if terminal_state.advert_request {
+            terminal_state.advert_request = false;
+            *pending_advert.borrow_mut() = Some(alloc::string::String::from("flood"));
+        }
+        if terminal_state.reboot_request {
+            restart();
+        }
 
         // Transfer (BLE contact exchange) lifecycle: start/stop advertising
         // with the screen, 60 s screen timeout, confirm-before-save decisions.
@@ -5767,6 +5775,14 @@ fn local_terminal_cmd(
             ui,
             &format!("LoRa preset: {} (Settings → Radio)", ui.get_lora_preset()),
         ),
+        "advert" => {
+            state.advert_request = true;
+            term_push(state, ui, "Broadcasting node advert (Flood)…");
+        }
+        "reboot" => {
+            state.reboot_request = true;
+            term_push(state, ui, "Rebooting this T-Deck…");
+        }
         "stats" => term_push(
             state,
             ui,
@@ -5964,6 +5980,10 @@ struct TerminalEvents {
 struct TerminalState {
     target: Option<[u8; 32]>,
     lines: alloc::vec::Vec<SharedString>,
+    /// Local `advert` quick command asked for a Flood advert TX.
+    advert_request: bool,
+    /// Local `reboot` quick command asked for a device restart.
+    reboot_request: bool,
 }
 
 /// Appends terminal output (splitting multi-line replies) and syncs the model.

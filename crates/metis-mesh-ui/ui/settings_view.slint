@@ -88,7 +88,6 @@ export component SettingsView inherits Rectangle {
     property <string> pin-entry-1: "";
     property <string> pin-entry-2: "";
     property <string> pin-error: "";
-    in-out property <int> speaker-volume: 75;
     in-out property <bool> sound-mention: true;
     in-out property <bool> sound-dm: true;
     in-out property <bool> kb-key-click: false;
@@ -148,7 +147,6 @@ export component SettingsView inherits Rectangle {
     property <bool> advert-sent-flash: false;
 
     // Device & Battery
-    in-out property <int> brightness: 12;
     in property <string> kb-light-label: "AUTO";
     in-out property <bool> battery-saver: false;
     in property <int> battery-raw-pct: 0;
@@ -182,7 +180,6 @@ export component SettingsView inherits Rectangle {
     callback clock-format-changed(bool);
     callback unblock-user(string);
     callback cycle-kb-light();
-    callback brightness-changed(int);
     callback pick-advert-from-map();
     callback back-home();
     pure callback tz-matches(string, string) -> bool;
@@ -760,14 +757,8 @@ export component SettingsView inherits Rectangle {
                     spacing: 5px;
                     SettingSectionHeader { text: "DISPLAY & THEME"; }
 
-                    FillSliderCard {
-                        label: "☀ Backlight (AW9364)";
-                        value-text: "Step " + root.brightness + "/16";
-                        minimum: 1;
-                        maximum: 16;
-                        value <=> root.brightness;
-                        changed(v) => { root.brightness-changed(v); }
-                    }
+                    // Backlight lives in the Quick Settings shade (same
+                    // brightness-step property) — no duplicate slider here.
 
                     FillSliderCard {
                         label: "⏱ Screen Timeout";
@@ -1106,13 +1097,8 @@ export component SettingsView inherits Rectangle {
                         }
                     }
 
-                    FillSliderCard {
-                        label: "🔊 Speaker Volume";
-                        value-text: root.speaker-volume + "%";
-                        minimum: 0;
-                        maximum: 100;
-                        value <=> root.speaker-volume;
-                    }
+                    // Speaker volume lives in the Quick Settings shade (same
+                    // speaker-volume property) — no duplicate slider here.
 
                     SettingSectionHeader { text: "KEYBOARD & TRACKBALL"; }
 

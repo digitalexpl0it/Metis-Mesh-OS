@@ -152,14 +152,20 @@ struct JobStep {
     cmd: String,
     binary: Option<BinaryKind>,
     attempts: u8,
+    /// Fire-and-forget (e.g. `reboot`): the repeater sends no reply, so the
+    /// step completes as soon as it is transmitted instead of timing out.
+    no_reply: bool,
 }
 
 impl JobStep {
     fn cli(cmd: impl Into<String>) -> Self {
-        Self { cmd: cmd.into(), binary: None, attempts: 0 }
+        Self { cmd: cmd.into(), binary: None, attempts: 0, no_reply: false }
+    }
+    fn cli_no_reply(cmd: impl Into<String>) -> Self {
+        Self { cmd: cmd.into(), binary: None, attempts: 0, no_reply: true }
     }
     fn binary(kind: BinaryKind) -> Self {
-        Self { cmd: String::new(), binary: Some(kind), attempts: 0 }
+        Self { cmd: String::new(), binary: Some(kind), attempts: 0, no_reply: false }
     }
     fn is_mutating(&self) -> bool {
         if self.binary.is_some() {
@@ -933,6 +939,28 @@ impl AdminState {
         match sent {
             Ok(()) => {
                 self.last_tx = Some(Instant::now());
+                if step.no_reply {
+                    // Nothing will answer (e.g. `reboot`): complete the step
+                    // now, drop the (about to die) session, and report.
+                    if let Some(job) = self.active_job.as_mut() {
+                        job.steps.pop_front();
+                        if job.steps.is_empty() {
+                            self.active_job = None;
+                        }
+                    }
+                    if step.cmd == "reboot" {
+                        self.session = None;
+                    }
+                    if screen == SCREEN_TERMINAL {
+                        self.terminal_out.push(String::from(
+                            "Reboot sent — no reply expected; reconnect shortly.",
+                        ));
+                    }
+                    k.ui.set_admin_refresh_busy(
+                        self.active_job.is_some() || !self.jobs.is_empty(),
+                    );
+                    return;
+                }
                 self.pending = Some(ActiveReq {
                     kind,
                     at: Instant::now(),
@@ -956,6 +984,31 @@ impl AdminState {
                 if let Some(job) = self.active_job.as_mut() {
                     job.steps.pop_front();
                 }
+            }
+        }
+    }
+
+    /// Queues one Terminal command. `status`/`stats`/`neighbors` have no CLI
+    /// text form on a MeshCore repeater (they are binary Req payloads — the
+    /// repeater answers the text forms with "Unknown command"), so they map
+    /// to binary steps; `reboot` is fire-and-forget.
+    fn enqueue_terminal(&mut self, cmd: &str) {
+        match cmd.to_ascii_lowercase().as_str() {
+            "status" | "stats" => {
+                self.enqueue_job(SCREEN_TERMINAL, alloc::vec![JobStep::binary(BinaryKind::Status)]);
+            }
+            "neighbors" | "neighbours" => {
+                self.neighbour_accum.clear();
+                self.enqueue_job(
+                    SCREEN_TERMINAL,
+                    alloc::vec![JobStep::binary(BinaryKind::Neighbours(0))],
+                );
+            }
+            "reboot" => {
+                self.enqueue_job(SCREEN_TERMINAL, alloc::vec![JobStep::cli_no_reply("reboot")]);
+            }
+            _ => {
+                self.enqueue_job(SCREEN_TERMINAL, alloc::vec![JobStep::cli(cmd)]);
             }
         }
     }
@@ -985,7 +1038,7 @@ impl AdminState {
             .as_ref()
             .is_some_and(|s| s.peer_pubkey == pk && s.logged_in && s.is_admin)
         {
-            self.enqueue_job(SCREEN_TERMINAL, alloc::vec![JobStep::cli(cmd)]);
+            self.enqueue_terminal(cmd);
             return;
         }
         if self.password(&pk).is_none() {
@@ -1251,7 +1304,7 @@ impl AdminState {
                 if let Some(cmd) = self.terminal_wait.take() {
                     if ok.is_admin {
                         self.terminal_out.push(String::from("Logged in · admin"));
-                        self.enqueue_job(SCREEN_TERMINAL, alloc::vec![JobStep::cli(cmd)]);
+                        self.enqueue_terminal(cmd.as_str());
                     } else {
                         self.terminal_out.push(String::from(
                             "Saved password is guest-only — admin commands need the admin password. Re-claim from Device Info.",
@@ -1297,6 +1350,9 @@ impl AdminState {
                             return;
                         };
                         ui.set_admin_status_text(SharedString::from(status_text(&stats).as_str()));
+                        if active.screen == SCREEN_TERMINAL {
+                            self.terminal_out.push(status_text(&stats));
+                        }
                         self.finish_step(ui);
                     }
                     Pending::Neighbours => {
@@ -1307,6 +1363,18 @@ impl AdminState {
                         };
                         let rows = neighbour_rows(&resp.body, heard);
                         let got = rows.len();
+                        if active.screen == SCREEN_TERMINAL {
+                            // Terminal prints the first page verbatim; no paging.
+                            if got == 0 {
+                                self.terminal_out.push(String::from("No neighbours heard."));
+                            }
+                            for r in rows.iter().take(8) {
+                                self.terminal_out
+                                    .push(format!("{} · {}", r.name, r.detail));
+                            }
+                            self.finish_step(ui);
+                            return;
+                        }
                         self.neighbour_accum.extend(rows);
                         ui.set_admin_neighbors(ModelRc::new(VecModel::from(self.neighbour_accum.clone())));
                         if total > self.neighbour_accum.len() && got > 0 {

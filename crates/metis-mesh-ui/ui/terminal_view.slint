@@ -14,6 +14,12 @@ export component TerminalView inherits Rectangle {
     in-out property <string> cmd-input: "";
     property <bool> cmd-picker-open: false;
     property <bool> target-picker-open: false;
+    // Console follow: stick to the bottom while output prints; dragging up
+    // pauses follow (reading history is never yanked away), dragging back
+    // to the bottom resumes it.
+    property <bool> follow-bottom: true;
+    property <int> last-line-count: -1;
+    property <bool> pending-scroll-bottom: false;
 
     callback back-home();
     callback run-command(string);
@@ -108,13 +114,38 @@ export component TerminalView inherits Rectangle {
             border-color: Theme.card-border;
             clip: true;
 
-            Flickable {
+            term-flick := Flickable {
                 x: 6px;
                 y: 4px;
                 width: parent.width - 12px;
                 height: parent.height - 8px;
                 content-width: self.width;
                 content-height: max(self.height, term-lines.preferred-height + 8px);
+
+                // User scrolled up → pause follow; back at the bottom → resume.
+                changed content-y => {
+                    root.follow-bottom = self.content-y <= min(0px, self.height - self.content-height) + 16px;
+                }
+
+                // Auto-scroll watcher (Chat pattern, two-phase so layout has
+                // settled): new lines mark a pending scroll; the next tick
+                // applies it — but only while following the bottom.
+                auto-scroll-timer := Timer {
+                    interval: 100ms;
+                    running: root.pending-scroll-bottom
+                        || root.lines.length != root.last-line-count;
+                    triggered => {
+                        if (root.pending-scroll-bottom) {
+                            root.pending-scroll-bottom = false;
+                            if (root.follow-bottom) {
+                                term-flick.content-y = min(0px, term-flick.height - term-flick.content-height);
+                            }
+                        } else if (root.lines.length != root.last-line-count) {
+                            root.last-line-count = root.lines.length;
+                            root.pending-scroll-bottom = true;
+                        }
+                    }
+                }
 
                 term-lines := VerticalLayout {
                     width: parent.width;

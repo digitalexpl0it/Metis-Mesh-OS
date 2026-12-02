@@ -525,14 +525,37 @@ impl ContactStore {
         rest.len() <= 16 && rest.chars().all(|c| c.is_ascii_hexdigit())
     }
 
-    /// Returns `incoming` with its name protected: a placeholder (or empty)
-    /// label never downgrades a real name already known for the same key.
+    /// Restore priority: claimed contacts always win a window slot, then
+    /// favorites, then saved, then plain heard nodes.
+    fn priority(c: &StoredContact) -> u8 {
+        if c.claimed {
+            3
+        } else if c.favorite {
+            2
+        } else if c.saved {
+            1
+        } else {
+            0
+        }
+    }
+
+    /// Returns `incoming` with its identity protected: a placeholder (or
+    /// empty) label never downgrades a real name already known for the same
+    /// key, and a placeholder-named record never clears the sticky
+    /// claimed/favorite/saved bits either. Placeholder records were written
+    /// into the ring by older firmware at every boot; without this, replaying
+    /// one after the real record silently un-favorited the contact even
+    /// though its name survived. Genuine un-favorite/unclaim writes always
+    /// carry the contact's real name, so latest-wins still applies to them.
     fn protect_name(existing: &StoredContact, mut incoming: StoredContact) -> StoredContact {
         if !existing.name.is_empty()
             && !Self::is_placeholder_name(&existing.name)
             && (incoming.name.is_empty() || Self::is_placeholder_name(&incoming.name))
         {
             incoming.name = existing.name.clone();
+            incoming.claimed |= existing.claimed;
+            incoming.favorite |= existing.favorite;
+            incoming.saved |= existing.saved;
         }
         incoming
     }
@@ -557,23 +580,34 @@ impl ContactStore {
                     *slot = (merged, sec);
                 } else if self.live.len() < max_contacts {
                     self.live.push((c, sec));
-                } else if c.claimed || c.favorite || c.saved {
-                    // The window is full of plain heard nodes: an important
-                    // contact (claimed/favorite/saved) displaces the stalest
-                    // disposable row instead of vanishing until the next boot.
-                    if let Some(pos) = self
+                } else {
+                    // Window full: a higher-priority contact (claimed >
+                    // favorite > saved > plain heard) displaces the stalest
+                    // lowest-priority row instead of vanishing until the next
+                    // boot. `saved` must NOT protect a row here — every
+                    // auto-heard advert is written with `saved: true`, so a
+                    // `!saved` victim search never finds one and claimed /
+                    // favorited repeaters fell out of the restore window on
+                    // every reboot once 128 distinct nodes had been heard.
+                    let incoming_prio = Self::priority(&c);
+                    let victim = self
                         .live
                         .iter()
-                        .position(|(k, _)| !k.claimed && !k.favorite && !k.saved)
-                    {
+                        .enumerate()
+                        .filter(|(_, (k, _))| Self::priority(k) < incoming_prio)
+                        .min_by_key(|(_, (k, _))| (Self::priority(k), k.last_seen_ts))
+                        .map(|(i, _)| i);
+                    if let Some(pos) = victim {
                         self.live[pos] = (c, sec);
                     }
                 }
             }
         }) {
             Ok(report) => {
+                let claimed = self.live.iter().filter(|(c, _)| c.claimed).count();
+                let favorites = self.live.iter().filter(|(c, _)| c.favorite).count();
                 println!(
-                    "storage: restored {} contacts ({} log records across {} sectors, {} torn)",
+                    "storage: restored {} contacts ({claimed} claimed, {favorites} favorite; {} log records across {} sectors, {} torn)",
                     self.live.len(),
                     report.records,
                     report.valid_sectors,
