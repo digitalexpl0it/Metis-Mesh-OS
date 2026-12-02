@@ -22,9 +22,11 @@ use metis_mesh_ui::passphrase::{
 };
 use metis_mesh_ui::settings_bridge::{apply_settings, read_settings};
 use metis_mesh_ui::{
-    AppShortcut, BleDeviceItem, ContactItem, ConversationItem, DiscoveredNode, MentionItem,
-    MessageItem, MetisMeshWindow, RxHeardEntry, SdEntry, SparkBar, WifiNetworkItem,
+    AdminAclEntry, AdminClaimedNode, AdminNeighbor, AppShortcut, BleDeviceItem, ContactItem,
+    ConversationItem, DiscoveredNode, MentionItem, MessageItem, MetisMeshWindow, RxHeardEntry,
+    SdEntry, SparkBar, WifiNetworkItem,
 };
+use std::collections::HashMap;
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 const LOCAL_NODE_NAME: &str = "Metis";
@@ -239,6 +241,7 @@ fn sync_mentions(ui: &MetisMeshWindow, state: &SimState) {
     ui.set_mentions_list(ModelRc::new(VecModel::from(items)));
 }
 
+#[derive(Clone)]
 struct SimDiscoveredNode {
     id: i32,
     name: String,
@@ -271,13 +274,18 @@ fn sync_discovered_nodes(ui: &MetisMeshWindow, state: &SimState) {
             rssi_dbm: n.rssi_dbm,
             distance: SharedString::from(n.distance.as_str()),
             route: SharedString::from(n.route.as_str()),
+            role: SharedString::from(if n.name.contains("Rpt") || n.name.contains("Relay") || n.name.contains("Net") { "Repeater" } else { "Companion" }),
             seen_secs: n.seen_secs,
             saved: state.contacts.iter().any(|c| c.name == n.name),
+            favorite: state.contacts.iter().any(|c| c.name == n.name && c.favorite),
+            claimed: state.contacts.iter().any(|c| c.name == n.name && contact_claimed(state, c.node_id as i32)),
+            pubkey_short: SharedString::from(format!("{:08X}", n.node_id)),
         })
         .collect();
     // Strongest signal first
     items.sort_by(|a, b| b.rssi_dbm.cmp(&a.rssi_dbm));
     ui.set_discovered_nodes(ModelRc::new(VecModel::from(items)));
+    ui.set_discover_scanning(state.discover_countdown > 0);
     ui.set_discover_refresh_secs(state.discover_countdown);
 }
 
@@ -285,6 +293,12 @@ struct SimState {
     conversations: Vec<Conversation>,
     messages: Vec<ChatMessage>,
     contacts: Vec<Contact>,
+    /// node_id -> admin password for claimed repeaters (sim-only; firmware uses flash_kv).
+    claimed_passwords: HashMap<i32, String>,
+    device_info_node: Option<i32>,
+    admin_target: Option<i32>,
+    admin_logged_in: bool,
+    admin_section: i32,
     mentions: Vec<SimMention>,
     discovered_nodes: Vec<SimDiscoveredNode>,
     discover_countdown: i32,
@@ -424,13 +438,15 @@ fn to_msg_item(m: &ChatMessage, saved_contacts: &[Contact], use_24h: bool) -> Me
     let split = metis_mesh_core::emoji::split_emoji_keys(&display_body);
     let emoji_items: Vec<slint::Image> = Vec::new();
 
+    let sender_split = metis_mesh_core::emoji::split_emoji_keys(&m.sender_name);
     MessageItem {
         id: m.id as i32,
-        sender_name: SharedString::from(m.sender_name.as_str()),
+        sender_name: SharedString::from(sender_split.text.as_str()),
         avatar: SharedString::from(avatar_glyph(&m.sender_name)),
         accent: rgb_to_color(accent_rgb(m.sender_node_id)),
         body: SharedString::from(split.text.as_str()),
         emoji_images: ModelRc::new(VecModel::from(emoji_items)),
+        sender_emoji_images: ModelRc::new(VecModel::<slint::Image>::from(Vec::new())),
         timestamp: SharedString::from(format_bubble_timestamp(&m.timestamp, use_24h)),
         status: SharedString::from(m.status.as_str()),
         hops: m.hops as i32,
@@ -452,7 +468,7 @@ fn to_msg_item(m: &ChatMessage, saved_contacts: &[Contact], use_24h: bool) -> Me
     }
 }
 
-fn to_contact_item(c: &Contact) -> ContactItem {
+fn to_contact_item(c: &Contact, claimed: bool) -> ContactItem {
     let kind_index = match c.kind {
         NodeKind::Companion => 0,
         NodeKind::Repeater => 1,
@@ -467,6 +483,7 @@ fn to_contact_item(c: &Contact) -> ContactItem {
         kind_index,
         favorite: c.favorite,
         saved: c.saved,
+        claimed,
         rssi: c.rssi_dbm as i32,
         snr: SharedString::from(format!("{:+.1}dB", c.snr_db)),
         hops: c.hops as i32,
@@ -475,6 +492,75 @@ fn to_contact_item(c: &Contact) -> ContactItem {
         lat: c.lat.unwrap_or(0.0) as f32,
         lon: c.lon.unwrap_or(0.0) as f32,
     }
+}
+
+fn contact_claimed(st: &SimState, node_id: i32) -> bool {
+    st.claimed_passwords.contains_key(&node_id)
+}
+
+fn sync_admin_claimed(ui: &MetisMeshWindow, st: &SimState) {
+    let rows: Vec<AdminClaimedNode> = st
+        .contacts
+        .iter()
+        .filter(|c| st.claimed_passwords.contains_key(&(c.node_id as i32)))
+        .map(|c| AdminClaimedNode {
+            node_id: c.node_id as i32,
+            name: SharedString::from(c.name.as_str()),
+            pubkey_short: SharedString::from(format!("{:08X}", c.node_id)),
+            role_label: SharedString::from(c.kind.label()),
+        })
+        .collect();
+    ui.set_admin_claimed_nodes(ModelRc::new(VecModel::from(rows)));
+}
+
+fn fill_device_info_sim(ui: &MetisMeshWindow, st: &SimState, node_id: i32, from_discover: bool) -> bool {
+    if let Some(c) = st.contacts.iter().find(|c| c.node_id as i32 == node_id) {
+        ui.set_device_info_name(SharedString::from(c.name.as_str()));
+        ui.set_device_info_role(SharedString::from(c.kind.label()));
+        ui.set_device_info_pubkey_short(SharedString::from(format!("{:08X}", c.node_id)));
+        ui.set_device_info_pubkey_full(SharedString::from(format!("sim-node-{:08x}", c.node_id)));
+        ui.set_device_info_rssi(c.rssi_dbm as i32);
+        ui.set_device_info_snr(SharedString::from(format!("{:+.1}dB", c.snr_db)));
+        ui.set_device_info_route(SharedString::from(if c.hops == 0 { "Direct" } else { "Multi-hop" }));
+        ui.set_device_info_last_seen(SharedString::from(c.last_heard.as_str()));
+        let loc = match (c.lat, c.lon) {
+            (Some(la), Some(lo)) => format!("{la:.4}, {lo:.4}"),
+            _ => String::new(),
+        };
+        ui.set_device_info_location(SharedString::from(loc));
+        ui.set_device_info_claimed(contact_claimed(st, node_id));
+        ui.set_device_info_favorite(c.favorite);
+        ui.set_device_info_saved(c.saved);
+        ui.set_device_info_avatar(SharedString::from(avatar_glyph(&c.name)));
+        ui.set_device_info_accent(rgb_to_color(accent_rgb(c.node_id)));
+        ui.set_device_info_from_discover(from_discover);
+        return true;
+    }
+    if let Some(n) = st.discovered_nodes.iter().find(|n| n.id == node_id || n.node_id as i32 == node_id) {
+        let role = if n.name.contains("Rpt") || n.name.contains("Relay") || n.name.contains("Net") {
+            "Repeater"
+        } else {
+            "Companion"
+        };
+        ui.set_device_info_name(SharedString::from(n.name.as_str()));
+        ui.set_device_info_role(SharedString::from(role));
+        ui.set_device_info_pubkey_short(SharedString::from(format!("{:08X}", n.node_id)));
+        ui.set_device_info_pubkey_full(SharedString::from(format!("sim-disc-{:08x}", n.node_id)));
+        ui.set_device_info_rssi(n.rssi_dbm);
+        ui.set_device_info_snr(SharedString::from("--"));
+        ui.set_device_info_route(SharedString::from(n.route.as_str()));
+        ui.set_device_info_last_seen(SharedString::from(format!("{}s ago", n.seen_secs)));
+        ui.set_device_info_location(SharedString::new());
+        let claimed = st.contacts.iter().any(|c| c.name == n.name && contact_claimed(st, c.node_id as i32));
+        ui.set_device_info_claimed(claimed);
+        ui.set_device_info_favorite(st.contacts.iter().any(|c| c.name == n.name && c.favorite));
+        ui.set_device_info_saved(st.contacts.iter().any(|c| c.name == n.name));
+        ui.set_device_info_avatar(SharedString::from(avatar_glyph(&n.name)));
+        ui.set_device_info_accent(rgb_to_color(accent_rgb(n.node_id)));
+        ui.set_device_info_from_discover(from_discover);
+        return true;
+    }
+    false
 }
 
 fn build_app_shortcuts(chat_unread: i32, pinned_ids: &[String]) -> Vec<AppShortcut> {
@@ -551,6 +637,14 @@ fn build_app_shortcuts(chat_unread: i32, pinned_ids: &[String]) -> Vec<AppShortc
             accent: rgb_to_color(0x38BDF8),
             badge: 0,
             pinned: is_pinned("terminal"),
+        },
+        AppShortcut {
+            id: "admin".into(),
+            label: "Admin".into(),
+            glyph: "#".into(),
+            accent: rgb_to_color(0xFACC15),
+            badge: 0,
+            pinned: is_pinned("admin"),
         },
         AppShortcut {
             id: "airtime".into(),
@@ -720,13 +814,16 @@ fn sync_contacts(
         _ => {}
     }
 
-    let filtered: Vec<ContactItem> = matched.into_iter().map(to_contact_item).collect();
+    let filtered: Vec<ContactItem> = matched
+        .into_iter()
+        .map(|c| to_contact_item(c, contact_claimed(state, c.node_id as i32)))
+        .collect();
     contacts_model.set_vec(filtered);
     let gps_contacts: Vec<ContactItem> = state
         .contacts
         .iter()
         .filter(|c| c.lat.is_some() && c.lon.is_some())
-        .map(to_contact_item)
+        .map(|c| to_contact_item(c, contact_claimed(state, c.node_id as i32)))
         .collect();
     ui.set_map_contacts(ModelRc::new(VecModel::from(gps_contacts)));
     ui.set_total_contacts(state.contacts.len() as i32);
@@ -743,6 +840,80 @@ fn run_passphrase_work(
     work: PendingPassphrase,
 ) {
     let status = match work.purpose() {
+        Purpose::ClaimAdmin => {
+            let password = String::from_utf8_lossy(work.passphrase()).into_owned();
+            // Simulator stand-in for AnonReq login: reject obvious bad passwords.
+            let pw_lc = password.to_ascii_lowercase();
+            if pw_lc.is_empty() || pw_lc == "wrong" || pw_lc == "bad" {
+                String::from("Claim failed: Wrong password — login rejected")
+            } else {
+            let mut st = state.borrow_mut();
+            if let Some(id) = st.device_info_node.take() {
+                // Resolve discover id -> contact node_id when needed.
+                let node_id = st
+                    .contacts
+                    .iter()
+                    .find(|c| c.node_id as i32 == id)
+                    .map(|c| c.node_id as i32)
+                    .or_else(|| {
+                        st.discovered_nodes.iter().find(|n| n.id == id).and_then(|n| {
+                            st.contacts
+                                .iter()
+                                .find(|c| c.name == n.name)
+                                .map(|c| c.node_id as i32)
+                                .or(Some(n.node_id as i32))
+                        })
+                    });
+                if let Some(nid) = node_id {
+                    // Ensure contact exists for discover claims.
+                    if !st.contacts.iter().any(|c| c.node_id as i32 == nid) {
+                        if let Some(n) = st
+                            .discovered_nodes
+                            .iter()
+                            .find(|n| n.id == id || n.node_id as i32 == nid)
+                            .cloned()
+                        {
+                            st.contacts.push(Contact {
+                                node_id: n.node_id,
+                                name: n.name.clone(),
+                                kind: if n.name.contains("Rpt") || n.name.contains("Relay") || n.name.contains("Net") {
+                                    NodeKind::Repeater
+                                } else {
+                                    NodeKind::Companion
+                                },
+                                favorite: false,
+                                saved: true,
+                                rssi_dbm: n.rssi_dbm as i16,
+                                snr_db: 7.5,
+                                hops: if n.route == "Direct" { 0 } else { 1 },
+                                last_heard: "Just now".into(),
+                                lat: None,
+                                lon: None,
+                            });
+                        }
+                    }
+                    if let Some(c) = st.contacts.iter_mut().find(|c| c.node_id as i32 == nid) {
+                        c.saved = true;
+                    }
+                    st.claimed_passwords.insert(nid, password);
+                    let items: Vec<ContactItem> = st
+                        .contacts
+                        .iter()
+                        .map(|c| to_contact_item(c, contact_claimed(&st, c.node_id as i32)))
+                        .collect();
+                    ui.set_contacts(ModelRc::new(VecModel::from(items)));
+                    sync_discovered_nodes(ui, &st);
+                    sync_admin_claimed(ui, &st);
+                    let name = st.contacts.iter().find(|c| c.node_id as i32 == nid).map(|c| c.name.clone()).unwrap_or_else(|| "node".into());
+                    format!("Claimed {name} (password verified).")
+                } else {
+                    "Claim target missing.".into()
+                }
+            } else {
+                "No claim target.".into()
+            }
+            }
+        }
         Purpose::Export => {
             let kb = state.borrow().kb_mode;
             let snapshot = read_settings(ui, kb);
@@ -854,9 +1025,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         conversations: initial_conversations(),
         messages: initial_messages(),
         contacts: initial_contacts(),
+        claimed_passwords: HashMap::new(),
+        device_info_node: None,
+        admin_target: None,
+        admin_logged_in: false,
+        admin_section: 0,
         mentions: initial_mentions(),
-        discovered_nodes: initial_discovered_nodes(),
-        discover_countdown: 5,
+        discovered_nodes: Vec::new(),
+        discover_countdown: 0,
         sd_nodes: initial_sd_nodes(),
         sd_cur_volume: StorageVolume::Sd,
         sd_cur_dir: None,
@@ -880,6 +1056,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         next_msg_id: 100,
         tick: 0,
     }));
+
+    let entry_slot: Rc<EntrySlot> = Rc::new(RefCell::new(None));
+    let queue: Rc<QueueSlot> = Rc::new(RefCell::new(None));
 
     // Debounced settings persistence (same policy as the firmware loop).
     let settings_timer = Timer::default();
@@ -1449,8 +1628,7 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
         });
         // Encrypted backups: the same passphrase overlay and rules as the device. The work
         // runs from a short single-shot timer so the "Working" frame is painted first.
-        let entry_slot: Rc<EntrySlot> = Rc::new(RefCell::new(None));
-        let queue: Rc<QueueSlot> = Rc::new(RefCell::new(None));
+        // `entry_slot` / `queue` live at main scope (shared with ClaimAdmin).
         ui.on_export_backup_sd({
             let ui_weak = ui.as_weak();
             let slot = entry_slot.clone();
@@ -2055,13 +2233,17 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
 
     // Discover app: continuous 1s countdown & 5s scan refresh
     sync_discovered_nodes(&ui, &state.borrow());
+    sync_admin_claimed(&ui, &state.borrow());
     let discover_timer = Timer::default();
     {
         let ui_weak = ui.as_weak();
         let state = state.clone();
         ui.on_discover_scan_now(move || {
             let mut st = state.borrow_mut();
-            st.discover_countdown = 5;
+            st.discover_countdown = 15;
+            if st.discovered_nodes.is_empty() {
+                st.discovered_nodes = initial_discovered_nodes();
+            }
             for (i, n) in st.discovered_nodes.iter_mut().enumerate() {
                 n.seen_secs = (i as i32) % 3;
             }
@@ -2109,6 +2291,400 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
                 let msg = format!("Added {name} to Contacts");
                 trigger_toast("Contact Saved", &msg, "success");
             }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let contacts_model = contacts_model.clone();
+        let trigger_toast = trigger_toast.clone();
+        ui.on_discover_toggle_favorite(move |disc_id| {
+            let mut st = state.borrow_mut();
+            let name = st
+                .discovered_nodes
+                .iter()
+                .find(|n| n.id == disc_id)
+                .map(|n| n.name.clone());
+            if let Some(name) = name {
+                if let Some(c) = st.contacts.iter_mut().find(|c| c.name == name) {
+                    c.favorite = !c.favorite;
+                    c.saved = true;
+                    let fav = c.favorite;
+                    if let Some(ui) = ui_weak.upgrade() {
+                        sync_contacts(&ui, &contacts_model, &st);
+                        sync_discovered_nodes(&ui, &st);
+                    }
+                    trigger_toast(
+                        if fav { "Favorited" } else { "Unfavorited" },
+                        &name,
+                        "info",
+                    );
+                } else {
+                    // Add then favorite
+                    if let Some(n) = st.discovered_nodes.iter().find(|n| n.id == disc_id).cloned() {
+                        st.contacts.push(Contact {
+                            node_id: n.node_id,
+                            name: n.name.clone(),
+                            kind: if n.name.contains("Rpt") || n.name.contains("Relay") || n.name.contains("Net") {
+                                NodeKind::Repeater
+                            } else {
+                                NodeKind::Companion
+                            },
+                            favorite: true,
+                            saved: true,
+                            rssi_dbm: n.rssi_dbm as i16,
+                            snr_db: 7.5,
+                            hops: if n.route == "Direct" { 0 } else { 1 },
+                            last_heard: "Just now".into(),
+                            lat: None,
+                            lon: None,
+                        });
+                        if let Some(ui) = ui_weak.upgrade() {
+                            sync_contacts(&ui, &contacts_model, &st);
+                            sync_discovered_nodes(&ui, &st);
+                        }
+                        trigger_toast("Favorited", &n.name, "info");
+                    }
+                }
+            }
+        });
+    }
+    // Device Info overlay + Claim / Unclaim (Discover + Contacts)
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_open_device_info(move |id| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut st = state.borrow_mut();
+                let from_discover = ui.get_active_app().as_str() == "discover";
+                if fill_device_info_sim(&ui, &st, id, from_discover) {
+                    st.device_info_node = Some(id);
+                    ui.set_device_info_open(true);
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let contacts_model = contacts_model.clone();
+        let trigger_toast = trigger_toast.clone();
+        ui.on_device_info_add(move || {
+            let id = state.borrow().device_info_node;
+            if let Some(id) = id {
+                // Reuse discover-add path by synthesizing the same contact add.
+                let mut st = state.borrow_mut();
+                if let Some(n) = st.discovered_nodes.iter().find(|n| n.id == id).cloned() {
+                    if !st.contacts.iter().any(|c| c.name == n.name) {
+                        st.contacts.push(Contact {
+                            node_id: n.node_id,
+                            name: n.name.clone(),
+                            kind: if n.name.contains("Rpt") || n.name.contains("Relay") || n.name.contains("Net") {
+                                NodeKind::Repeater
+                            } else {
+                                NodeKind::Companion
+                            },
+                            favorite: false,
+                            saved: true,
+                            rssi_dbm: n.rssi_dbm as i16,
+                            snr_db: 7.5,
+                            hops: if n.route == "Direct" { 0 } else { 1 },
+                            last_heard: "Just now".into(),
+                            lat: None,
+                            lon: None,
+                        });
+                    }
+                    if let Some(ui) = ui_weak.upgrade() {
+                        fill_device_info_sim(&ui, &st, id, true);
+                        sync_contacts(&ui, &contacts_model, &st);
+                        sync_discovered_nodes(&ui, &st);
+                    }
+                    trigger_toast("Contact Saved", &n.name, "success");
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let contacts_model = contacts_model.clone();
+        ui.on_device_info_toggle_favorite(move || {
+            let id = state.borrow().device_info_node;
+            if let Some(id) = id {
+                let mut st = state.borrow_mut();
+                let contact_id = st
+                    .contacts
+                    .iter()
+                    .find(|c| c.node_id as i32 == id)
+                    .map(|c| c.node_id as i32)
+                    .or_else(|| {
+                        st.discovered_nodes.iter().find(|n| n.id == id).and_then(|n| {
+                            st.contacts.iter().find(|c| c.name == n.name).map(|c| c.node_id as i32)
+                        })
+                    });
+                if let Some(cid) = contact_id {
+                    if let Some(c) = st.contacts.iter_mut().find(|c| c.node_id as i32 == cid) {
+                        c.favorite = !c.favorite;
+                        c.saved = true;
+                    }
+                }
+                if let Some(ui) = ui_weak.upgrade() {
+                    fill_device_info_sim(&ui, &st, id, ui.get_device_info_from_discover());
+                    sync_contacts(&ui, &contacts_model, &st);
+                    sync_discovered_nodes(&ui, &st);
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let entry_slot = entry_slot.clone();
+        ui.on_device_info_claim(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_device_info_open(false);
+                passphrase_ui::open(&ui, &entry_slot, Purpose::ClaimAdmin);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let contacts_model = contacts_model.clone();
+        let trigger_toast = trigger_toast.clone();
+        ui.on_device_info_unclaim(move || {
+            let mut st = state.borrow_mut();
+            if let Some(id) = st.device_info_node {
+                let nid = st
+                    .contacts
+                    .iter()
+                    .find(|c| c.node_id as i32 == id)
+                    .map(|c| c.node_id as i32)
+                    .or_else(|| {
+                        st.discovered_nodes.iter().find(|n| n.id == id).and_then(|n| {
+                            st.contacts.iter().find(|c| c.name == n.name).map(|c| c.node_id as i32)
+                        })
+                    });
+                if let Some(nid) = nid {
+                    st.claimed_passwords.remove(&nid);
+                    let name = st
+                        .contacts
+                        .iter()
+                        .find(|c| c.node_id as i32 == nid)
+                        .map(|c| c.name.clone())
+                        .unwrap_or_else(|| "node".into());
+                    if let Some(ui) = ui_weak.upgrade() {
+                        fill_device_info_sim(&ui, &st, id, ui.get_device_info_from_discover());
+                        sync_contacts(&ui, &contacts_model, &st);
+                        sync_discovered_nodes(&ui, &st);
+                        sync_admin_claimed(&ui, &st);
+                    }
+                    trigger_toast("Unclaimed", &name, "info");
+                }
+            }
+        });
+    }
+    // Admin app stubs (fake Refresh payloads)
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_admin_select_claimed(move |id| {
+            let mut st = state.borrow_mut();
+            st.admin_target = Some(id);
+            st.admin_logged_in = false;
+            if let Some(ui) = ui_weak.upgrade() {
+                if let Some(c) = st.contacts.iter().find(|c| c.node_id as i32 == id) {
+                    ui.set_admin_target_name(SharedString::from(c.name.as_str()));
+                    ui.set_admin_target_pubkey_short(SharedString::from(format!("{:08X}", c.node_id)));
+                    ui.set_admin_has_saved_password(st.claimed_passwords.contains_key(&id));
+                    ui.set_admin_session_status(SharedString::from("Idle"));
+                    ui.set_admin_session_connected(false);
+                    ui.set_admin_session_admin(false);
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let trigger_toast = trigger_toast.clone();
+        ui.on_admin_connect_saved(move || {
+            let st = state.borrow();
+            if let Some(ui) = ui_weak.upgrade() {
+                if let Some(id) = st.admin_target {
+                    if st.claimed_passwords.contains_key(&id) {
+                        drop(st);
+                        state.borrow_mut().admin_logged_in = true;
+                        ui.set_admin_session_status(SharedString::from("Logged in · admin"));
+                        ui.set_admin_session_connected(true);
+                        ui.set_admin_session_admin(true);
+                        ui.set_admin_screen(2);
+                        trigger_toast("Admin", "Logged in (sim)", "success");
+                    } else {
+                        ui.set_admin_session_status(SharedString::from("Failed — no password"));
+                        trigger_toast("Admin", "No saved password", "error");
+                    }
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let trigger_toast = trigger_toast.clone();
+        ui.on_admin_connect_blank(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                state.borrow_mut().admin_logged_in = true;
+                ui.set_admin_session_status(SharedString::from("Logged in · admin"));
+                ui.set_admin_session_connected(true);
+                ui.set_admin_session_admin(true);
+                ui.set_admin_screen(2);
+                trigger_toast("Admin", "Blank-password session (sim)", "success");
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let contacts_model = contacts_model.clone();
+        let trigger_toast = trigger_toast.clone();
+        ui.on_admin_forget_password(move || {
+            let mut st = state.borrow_mut();
+            if let Some(id) = st.admin_target.take() {
+                st.claimed_passwords.remove(&id);
+                st.admin_logged_in = false;
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_admin_screen(0);
+                    ui.set_admin_session_connected(false);
+                    ui.set_admin_session_admin(false);
+                    ui.set_admin_session_status(SharedString::from("Idle"));
+                    sync_admin_claimed(&ui, &st);
+                    sync_contacts(&ui, &contacts_model, &st);
+                    sync_discovered_nodes(&ui, &st);
+                }
+                trigger_toast("Admin", "Password forgotten", "info");
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        ui.on_admin_open_section(move |s| {
+            state.borrow_mut().admin_section = s;
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let trigger_toast = trigger_toast.clone();
+        ui.on_admin_refresh_section(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                if !state.borrow().admin_logged_in {
+                    trigger_toast("Admin", "Connect first", "warn");
+                    return;
+                }
+                ui.set_admin_refresh_busy(true);
+                let section = state.borrow().admin_section;
+                match section {
+                    3 => {
+                        ui.set_admin_status_text(SharedString::from(
+                            "Batt 4120 mV\nUptime 12h 4m\nRX 1842 / TX 391\nAirtime TX 18s RX 142s\nLast RSSI -91 / SNR +6.5\nTX queue 2",
+                        ));
+                    }
+                    4 => {
+                        ui.set_admin_neighbors(ModelRc::new(VecModel::from(vec![
+                            AdminNeighbor {
+                                name: SharedString::from("PineRidge"),
+                                detail: SharedString::from("SNR +9.0 · 2m ago"),
+                            },
+                            AdminNeighbor {
+                                name: SharedString::from("FolsomRpt"),
+                                detail: SharedString::from("SNR +4.2 · 8m ago"),
+                            },
+                        ])));
+                    }
+                    5 => {
+                        ui.set_admin_acl_entries(ModelRc::new(VecModel::from(vec![
+                            AdminAclEntry {
+                                name: SharedString::from("Metis (you)"),
+                                perm_label: SharedString::from("admin"),
+                                can_revoke: false,
+                                revoke_cmd: SharedString::new(),
+                            },
+                            AdminAclEntry {
+                                name: SharedString::from("Guest-01"),
+                                perm_label: SharedString::from("read"),
+                                can_revoke: true,
+                                revoke_cmd: SharedString::from("setperm Guest-01 0"),
+                            },
+                        ])));
+                    }
+                    6 => {
+                        ui.set_admin_radio_text(SharedString::from(
+                            "freq 910.525 MHz\nbw 62.5\nsf 7\ncr 5\ntx 14 dBm",
+                        ));
+                    }
+                    8 => {
+                        ui.set_admin_device_text(SharedString::from(
+                            "Name: FolsomRpt\nRole: Repeater\nHops: Direct\nLast advert: 12s ago\nPosition: 38.67890,-121.17600\nDistance: 1.6 mi\nPubkey: AD412ECC…\nget name → FolsomRpt\nget owner.info → K6DR\nget lat → 38.67890\nget lon → -121.17600\nget path.hash.mode → 2",
+                        ));
+                    }
+                    9 => {
+                        ui.set_admin_device_text(SharedString::from(
+                            "Route: Direct (0 hop)\nget path.hash.mode → 2 (3-byte hashes)",
+                        ));
+                    }
+                    _ => {}
+                }
+                ui.set_admin_refresh_busy(false);
+                trigger_toast("Admin", "Refreshed (sim)", "info");
+            }
+        });
+    }
+    {
+        let trigger_toast = trigger_toast.clone();
+        ui.on_admin_send_radio_cmd(move |cmd| {
+            trigger_toast("Radio CLI", cmd.as_str(), "info");
+        });
+    }
+    {
+        let trigger_toast = trigger_toast.clone();
+        ui.on_admin_confirm_reboot(move || {
+            trigger_toast("Admin", "Reboot sent (sim)", "warn");
+        });
+    }
+    {
+        let trigger_toast = trigger_toast.clone();
+        ui.on_admin_setperm(move |cmd| {
+            trigger_toast("ACL", cmd.as_str(), "info");
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let trigger_toast = trigger_toast.clone();
+        ui.on_admin_copy_pubkey(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let prev = ui.get_admin_device_text();
+                let line = "Pubkey:\nAD412ECC00112233445566778899AABBCCDDEEFF00112233445566778899AABB";
+                ui.set_admin_device_text(SharedString::from(
+                    if prev.is_empty() { line.to_string() } else { format!("{prev}\n{line}") }.as_str(),
+                ));
+            }
+            trigger_toast("Admin", "Public key shown", "success");
+        });
+    }
+    {
+        let trigger_toast = trigger_toast.clone();
+        ui.on_admin_set_position(move || {
+            trigger_toast("Admin", "set lat/lon from GPS (sim)", "info");
+        });
+    }
+    {
+        let trigger_toast = trigger_toast.clone();
+        ui.on_admin_path_direct(move |on| {
+            trigger_toast(
+                "Admin",
+                if on { "Using Direct path (sim)" } else { "Using Flood (sim)" },
+                "info",
+            );
         });
     }
     {
@@ -2320,7 +2896,7 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
                 .contacts
                 .iter()
                 .filter(|c| c.lat.is_some() && c.lon.is_some() && fuzzy_matches(&c.name, q))
-                .map(to_contact_item)
+                .map(|c| to_contact_item(c, contact_claimed(&st, c.node_id as i32)))
                 .collect();
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_map_contacts(ModelRc::new(VecModel::from(gps_contacts)));

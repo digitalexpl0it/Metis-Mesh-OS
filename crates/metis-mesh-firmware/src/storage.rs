@@ -42,6 +42,8 @@ const CHANNELS_SLOT: DualSlot = DualSlot::new(KV_OFFSET + 6 * FlashStorage::SECT
 const FS_MARKER_SLOT: DualSlot = DualSlot::new(KV_OFFSET + 8 * FlashStorage::SECTOR_SIZE);
 /// BLE bond table (`metis_mesh_core::bonds` blob), sectors 10-11.
 const BLE_BONDS_SLOT: DualSlot = DualSlot::new(KV_OFFSET + 10 * FlashStorage::SECTOR_SIZE);
+/// Claimed admin-password table (`metis_mesh_core::claim_store` blob), sectors 12-13.
+const CLAIMS_SLOT: DualSlot = DualSlot::new(KV_OFFSET + 12 * FlashStorage::SECTOR_SIZE);
 /// Payload stored in [`FS_MARKER_SLOT`]. Only its presence matters.
 const FS_MARKER_PAYLOAD: &[u8] = b"LFS1";
 
@@ -52,9 +54,9 @@ pub const OTADATA_SECTOR: u32 = 0x1000;
 /// Absolute offsets of the two app slots. Must match `partitions.csv`.
 pub const OTA_SLOT_OFFSETS: [u32; 2] = [0x60000, 0x560000];
 
-// The settings, boot-record, identity, channels, and filesystem-marker pairs must all fit inside
-// the kv partition, and the otadata partition must start on a sector boundary.
-const _: () = assert!(KV_SIZE >= 10 * FlashStorage::SECTOR_SIZE);
+// Settings, boot-record, identity, channels, FS marker, BLE bonds, and claims pairs
+// (sectors 0..13) must fit inside kv. otadata must be sector-aligned.
+const _: () = assert!(KV_SIZE >= 14 * FlashStorage::SECTOR_SIZE);
 const _: () = assert!(OTADATA_OFFSET % FlashStorage::SECTOR_SIZE == 0);
 
 /// Adapts `esp-storage` (absolute offsets, 4-byte writes, 4 KiB erase) to [`FlashIo`].
@@ -286,6 +288,26 @@ pub fn save_ble_bonds(
     BLE_BONDS_SLOT.save(flash, blob).map(|_seq| ())
 }
 
+/// Loads the encrypted admin-claim blob. Empty on first boot or damaged storage.
+pub fn load_claims(flash: &mut InternalFlash) -> Vec<u8> {
+    match CLAIMS_SLOT.load(flash) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => Vec::new(),
+        Err(e) => {
+            println!("claims: flash read failed ({e:?}), starting empty");
+            Vec::new()
+        }
+    }
+}
+
+/// Saves the encrypted admin-claim blob (CRC-checked dual-slot write).
+pub fn save_claims(
+    flash: &mut InternalFlash,
+    blob: &[u8],
+) -> Result<(), KvError<FlashStorageError>> {
+    CLAIMS_SLOT.save(flash, blob).map(|_seq| ())
+}
+
 pub fn save_identity(
     flash: &mut InternalFlash,
     id: &NodeIdentity,
@@ -485,6 +507,11 @@ impl ContactStore {
         }
     }
 
+    /// True when keys are identical or share an 8-byte MeshCore prefix (prefix→full upgrade).
+    fn same_key(a: &[u8; 32], b: &[u8; 32]) -> bool {
+        a == b || a[..8] == b[..8]
+    }
+
     /// Replays the contact ring oldest-to-newest, applying upserts and delete tombstones,
     /// and returns up to `max_contacts` live contacts.
     pub fn load(&mut self, flash: &mut InternalFlash, max_contacts: usize) -> Vec<StoredContact> {
@@ -492,11 +519,13 @@ impl ContactStore {
         match self.log.scan(flash, |sec, payload| {
             if let Ok(c) = decode_stored_contact(payload) {
                 if c.deleted {
-                    self.live.retain(|(k, _)| k.public_key != c.public_key);
+                    // Tombstones match exact or prefix so upgraded keys clear the old row.
+                    self.live
+                        .retain(|(k, _)| !Self::same_key(&k.public_key, &c.public_key));
                 } else if let Some(slot) = self
                     .live
                     .iter_mut()
-                    .find(|(k, _)| k.public_key == c.public_key)
+                    .find(|(k, _)| Self::same_key(&k.public_key, &c.public_key))
                 {
                     *slot = (c, sec);
                 } else if self.live.len() < max_contacts {
@@ -556,7 +585,7 @@ impl ContactStore {
         if let Some(slot) = self
             .live
             .iter_mut()
-            .find(|(k, _)| k.public_key == contact.public_key)
+            .find(|(k, _)| Self::same_key(&k.public_key, &contact.public_key))
         {
             *slot = (contact.clone(), sec);
         } else {
@@ -577,6 +606,7 @@ impl ContactStore {
             role: 0,
             favorite: false,
             saved: false,
+            claimed: false,
             deleted: true,
             rssi_dbm: 0,
             snr_x10: 0,
@@ -587,7 +617,8 @@ impl ContactStore {
         let encoded = encode_stored_contact(&tombstone);
         self.prepare_for_write(flash, encoded.len())?;
         self.log.append(flash, &encoded)?;
-        self.live.retain(|(k, _)| k.public_key != public_key);
+        self.live
+            .retain(|(k, _)| !Self::same_key(&k.public_key, &public_key));
         Ok(())
     }
 }

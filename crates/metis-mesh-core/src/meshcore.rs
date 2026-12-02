@@ -63,6 +63,7 @@ pub enum PayloadType {
     Path = 8,
     Trace = 9,
     Multipart = 10,
+    Control = 11,
     RawCustom = 15,
 }
 
@@ -80,6 +81,7 @@ impl PayloadType {
             8 => Self::Path,
             9 => Self::Trace,
             10 => Self::Multipart,
+            11 => Self::Control,
             _ => Self::RawCustom,
         }
     }
@@ -101,6 +103,8 @@ pub struct Packet {
     pub version: u8,
     pub transport_codes: Option<[u16; 2]>,
     pub path: Vec<u8>,
+    /// Path hash size in bytes (`1..=3`). Encoded in the high bits of `path_len`.
+    pub path_hash_size: u8,
     pub payload: Vec<u8>,
 }
 
@@ -112,12 +116,22 @@ impl Packet {
             version: 0,
             transport_codes: None,
             path: Vec::new(),
+            path_hash_size: 1,
             payload,
         }
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, PacketError> {
-        if self.path.len() > MAX_PATH_LEN {
+        let hash_size = usize::from(self.path_hash_size.clamp(1, 3));
+        if !self.path.is_empty() && self.path.len() % hash_size != 0 {
+            return Err(PacketError::PathTooLong);
+        }
+        let hop_count = if self.path.is_empty() {
+            0
+        } else {
+            self.path.len() / hash_size
+        };
+        if hop_count > 0x3F || self.path.len() > MAX_PATH_LEN {
             return Err(PacketError::PathTooLong);
         }
         let extra = if self.route.has_transport_codes() { 4 } else { 0 };
@@ -135,7 +149,9 @@ impl Packet {
             out.extend_from_slice(&codes[0].to_le_bytes());
             out.extend_from_slice(&codes[1].to_le_bytes());
         }
-        out.push(self.path.len() as u8);
+        // MeshCore v1.12+: bits 6..8 = hash_size-1, bits 0..6 = hop count.
+        let path_len_byte = (((hash_size - 1) as u8) << 6) | (hop_count as u8);
+        out.push(path_len_byte);
         out.extend_from_slice(&self.path);
         out.extend_from_slice(&self.payload);
         Ok(out)
@@ -197,6 +213,7 @@ impl Packet {
             version,
             transport_codes,
             path,
+            path_hash_size: hash_size as u8,
             payload,
         })
     }
@@ -848,6 +865,426 @@ fn truncate_utf8(s: &str, max: usize) -> &str {
     &s[..end]
 }
 
+// ============================================================================
+// MeshCore Active Node Discovery (PayloadType::Control = 11)
+// ============================================================================
+
+/// Control packet sub-type (upper nibble) for `NODE_DISCOVER_REQ`.
+pub const CTRL_SUBTYPE_DISCOVER_REQ: u8 = 0x80;
+/// Control packet sub-type (upper nibble) for `NODE_DISCOVER_RESP`.
+pub const CTRL_SUBTYPE_DISCOVER_RESP: u8 = 0x90;
+
+/// Type-filter bitmask bits for `NodeDiscoverReq::type_filter`.
+pub const DISCOVER_TYPE_CHAT: u8 = 1 << 1;
+pub const DISCOVER_TYPE_REPEATER: u8 = 1 << 2;
+pub const DISCOVER_TYPE_ROOM: u8 = 1 << 3;
+pub const DISCOVER_TYPE_SENSOR: u8 = 1 << 4;
+pub const DISCOVER_TYPE_ALL: u8 =
+    DISCOVER_TYPE_CHAT | DISCOVER_TYPE_REPEATER | DISCOVER_TYPE_ROOM | DISCOVER_TYPE_SENSOR;
+
+/// MeshCore `NODE_DISCOVER_REQ` control payload (`RouteType::Direct`, `PayloadType::Control`).
+///
+/// Wire format:
+/// `[0x80 | prefix_only(bit0), type_filter, tag(4 LE), optional since(4 LE)]`
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NodeDiscoverReq {
+    pub prefix_only: bool,
+    pub type_filter: u8,
+    pub tag: u32,
+    pub since: Option<u32>,
+}
+
+impl NodeDiscoverReq {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(if self.since.is_some() { 10 } else { 6 });
+        out.push(CTRL_SUBTYPE_DISCOVER_REQ | u8::from(self.prefix_only));
+        out.push(self.type_filter);
+        out.extend_from_slice(&self.tag.to_le_bytes());
+        if let Some(s) = self.since {
+            out.extend_from_slice(&s.to_le_bytes());
+        }
+        out
+    }
+
+    pub fn decode(data: &[u8]) -> Option<Self> {
+        if data.len() < 6 || (data[0] & 0xF0) != CTRL_SUBTYPE_DISCOVER_REQ {
+            return None;
+        }
+        let prefix_only = (data[0] & 0x01) != 0;
+        let type_filter = data[1];
+        let tag = u32::from_le_bytes([data[2], data[3], data[4], data[5]]);
+        let since = if data.len() >= 10 {
+            Some(u32::from_le_bytes([data[6], data[7], data[8], data[9]]))
+        } else {
+            None
+        };
+        Some(Self {
+            prefix_only,
+            type_filter,
+            tag,
+            since,
+        })
+    }
+}
+
+/// MeshCore `NODE_DISCOVER_RESP` control payload (`RouteType::Direct`, `PayloadType::Control`).
+///
+/// Wire format:
+/// `[0x90 | node_type(4 bits), remote_snr_q4(i8), tag(4 LE), pubkey(8 or 32 bytes)]`
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NodeDiscoverResp {
+    /// MeshCore node type (`1` = Chat, `2` = Repeater, `3` = Room, `4` = Sensor).
+    pub node_type: u8,
+    /// Remote node's RX SNR of our request, in quarter-dB (`value / 4` dB).
+    pub remote_snr_q4: i8,
+    /// Echoed 32-bit scan tag from `NodeDiscoverReq`.
+    pub tag: u32,
+    /// 8-byte pubkey prefix or full 32-byte Ed25519 public key.
+    pub pubkey: Vec<u8>,
+}
+
+impl NodeDiscoverResp {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(6 + self.pubkey.len());
+        out.push(CTRL_SUBTYPE_DISCOVER_RESP | (self.node_type & 0x0F));
+        out.push(self.remote_snr_q4 as u8);
+        out.extend_from_slice(&self.tag.to_le_bytes());
+        out.extend_from_slice(&self.pubkey);
+        out
+    }
+
+    pub fn decode(data: &[u8]) -> Option<Self> {
+        if data.len() < 14 || (data[0] & 0xF0) != CTRL_SUBTYPE_DISCOVER_RESP {
+            return None;
+        }
+        let node_type = data[0] & 0x0F;
+        let remote_snr_q4 = data[1] as i8;
+        let tag = u32::from_le_bytes([data[2], data[3], data[4], data[5]]);
+        let key_len = if data.len() >= 38 { 32 } else { 8 };
+        let pubkey = data[6..6 + key_len].to_vec();
+        Some(Self {
+            node_type,
+            remote_snr_q4,
+            tag,
+            pubkey,
+        })
+    }
+
+    /// Remote SNR in whole dB (rounded toward zero).
+    pub fn remote_snr_db(&self) -> i32 {
+        (self.remote_snr_q4 as i32) / 4
+    }
+}
+
+// ============================================================================
+// MeshCore Repeater Admin (AnonReq login, Req/Response, CliData DM)
+// ============================================================================
+
+pub const RESP_SERVER_LOGIN_OK: u8 = 0x00; // mirrored from MeshCore simple_repeater
+pub const REQ_TYPE_GET_STATUS: u8 = 0x01;
+pub const REQ_TYPE_GET_ACCESS_LIST: u8 = 0x05;
+pub const REQ_TYPE_GET_NEIGHBOURS: u8 = 0x06;
+pub const TXT_TYPE_PLAIN: u8 = 0x00;
+pub const TXT_TYPE_CLI_DATA: u8 = 0x01;
+pub const TXT_TYPE_CLI_CMD: u8 = 0x03;
+
+/// Plaintext body of a repeater/sensor login AnonReq (before encrypt-then-MAC).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnonLoginPlain {
+    pub timestamp: u32,
+    pub password: String,
+}
+
+impl AnonLoginPlain {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(4 + self.password.len() + 1);
+        out.extend_from_slice(&self.timestamp.to_le_bytes());
+        out.extend_from_slice(self.password.as_bytes());
+        out.push(0); // MeshCore treats password as a C string
+        out
+    }
+
+    pub fn decode(data: &[u8]) -> Option<Self> {
+        if data.len() < 4 {
+            return None;
+        }
+        let timestamp = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
+        let pass_bytes = &data[4..];
+        let end = pass_bytes.iter().position(|&b| b == 0).unwrap_or(pass_bytes.len());
+        let password = String::from_utf8_lossy(&pass_bytes[..end]).into_owned();
+        Some(Self { timestamp, password })
+    }
+}
+
+/// Builds a full AnonReq payload: `dest_hash | sender_pubkey[32] | mac|ciphertext`.
+pub fn encode_anon_login_payload(
+    dest_hash: u8,
+    sender_pubkey: &[u8; 32],
+    shared_secret: &[u8; 32],
+    plain: &AnonLoginPlain,
+) -> Vec<u8> {
+    let enc = crate::mesh_crypto::encrypt_then_mac(shared_secret, &plain.encode());
+    let mut out = Vec::with_capacity(1 + 32 + enc.len());
+    out.push(dest_hash);
+    out.extend_from_slice(sender_pubkey);
+    out.extend_from_slice(&enc);
+    out
+}
+
+/// Parsed login-OK response plaintext (after MAC-then-decrypt).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoginOkResponse {
+    pub server_timestamp: u32,
+    pub is_admin: bool,
+    pub permissions: u8,
+    pub firmware_ver_level: u8,
+}
+
+impl LoginOkResponse {
+    pub fn decode(data: &[u8]) -> Option<Self> {
+        if data.len() < 8 {
+            return None;
+        }
+        if data[4] != RESP_SERVER_LOGIN_OK {
+            return None;
+        }
+        let permissions = data.get(7).copied().unwrap_or(0);
+        // Repeater: byte6 == 1 for admin. Also accept ACL role ADMIN (low 2 bits == 3).
+        // Do NOT treat room-server guest marker (byte6 == 2) as admin.
+        let is_admin = data.get(6).copied().unwrap_or(0) == 1 || (permissions & 0x03) == 3;
+        Some(Self {
+            server_timestamp: u32::from_le_bytes([data[0], data[1], data[2], data[3]]),
+            is_admin,
+            permissions,
+            firmware_ver_level: data.get(12).copied().unwrap_or(0),
+        })
+    }
+}
+
+/// Encrypted peer datagram header fields shared by Req / Response / TxtMsg payloads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PeerDatagram {
+    pub dest_hash: u8,
+    pub src_hash: u8,
+    pub mac_and_cipher: Vec<u8>,
+}
+
+impl PeerDatagram {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(2 + self.mac_and_cipher.len());
+        out.push(self.dest_hash);
+        out.push(self.src_hash);
+        out.extend_from_slice(&self.mac_and_cipher);
+        out
+    }
+
+    pub fn decode(data: &[u8]) -> Option<Self> {
+        if data.len() < 2 + 2 + 16 {
+            return None;
+        }
+        Some(Self {
+            dest_hash: data[0],
+            src_hash: data[1],
+            mac_and_cipher: data[2..].to_vec(),
+        })
+    }
+
+    pub fn seal(
+        dest_hash: u8,
+        src_hash: u8,
+        shared_secret: &[u8; 32],
+        plaintext: &[u8],
+    ) -> Self {
+        Self {
+            dest_hash,
+            src_hash,
+            mac_and_cipher: crate::mesh_crypto::encrypt_then_mac(shared_secret, plaintext),
+        }
+    }
+
+    pub fn open(&self, shared_secret: &[u8; 32]) -> Result<Vec<u8>, crate::mesh_crypto::MeshCryptoError> {
+        crate::mesh_crypto::mac_then_decrypt(shared_secret, &self.mac_and_cipher)
+    }
+}
+
+/// Plaintext for `PayloadType::Req` after decrypt: `timestamp | req_type | data…`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NodeReqPlain {
+    pub timestamp: u32,
+    pub req_type: u8,
+    pub data: Vec<u8>,
+}
+
+impl NodeReqPlain {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(5 + self.data.len());
+        out.extend_from_slice(&self.timestamp.to_le_bytes());
+        out.push(self.req_type);
+        out.extend_from_slice(&self.data);
+        out
+    }
+
+    pub fn decode(data: &[u8]) -> Option<Self> {
+        if data.len() < 5 {
+            return None;
+        }
+        Some(Self {
+            timestamp: u32::from_le_bytes([data[0], data[1], data[2], data[3]]),
+            req_type: data[4],
+            data: data[5..].to_vec(),
+        })
+    }
+
+    pub fn get_status(timestamp: u32) -> Self {
+        Self {
+            timestamp,
+            req_type: REQ_TYPE_GET_STATUS,
+            data: Vec::new(),
+        }
+    }
+
+    pub fn get_acl(timestamp: u32) -> Self {
+        Self {
+            timestamp,
+            req_type: REQ_TYPE_GET_ACCESS_LIST,
+            data: alloc::vec![0, 0],
+        }
+    }
+
+    /// Neighbours query: reserved, count, offset_le, order_by, pubkey_prefix_len.
+    pub fn get_neighbours(timestamp: u32, count: u8, offset: u16) -> Self {
+        let mut data = alloc::vec![0u8]; // reserved
+        data.push(count);
+        data.extend_from_slice(&offset.to_le_bytes());
+        data.push(0); // newest_to_oldest
+        data.push(8); // pubkey prefix length
+        Self {
+            timestamp,
+            req_type: REQ_TYPE_GET_NEIGHBOURS,
+            data,
+        }
+    }
+}
+
+/// MeshCore `RepeaterStats` blob (little-endian, packed as in simple_repeater).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub struct RepeaterStats {
+    pub batt_milli_volts: u16,
+    pub curr_tx_queue_len: u16,
+    pub noise_floor: i16,
+    pub last_rssi: i16,
+    pub n_packets_recv: u32,
+    pub n_packets_sent: u32,
+    pub total_air_time_secs: u32,
+    pub total_up_time_secs: u32,
+    pub n_sent_flood: u32,
+    pub n_sent_direct: u32,
+    pub n_recv_flood: u32,
+    pub n_recv_direct: u32,
+    pub err_events: u16,
+    pub last_snr_q4: i16,
+    pub n_direct_dups: u16,
+    pub n_flood_dups: u16,
+    pub total_rx_air_time_secs: u32,
+    pub n_recv_errors: u32,
+}
+
+impl RepeaterStats {
+    pub const WIRE_LEN: usize = 56;
+
+    pub fn decode(data: &[u8]) -> Option<Self> {
+        if data.len() < Self::WIRE_LEN {
+            return None;
+        }
+        let d = data;
+        Some(Self {
+            batt_milli_volts: u16::from_le_bytes([d[0], d[1]]),
+            curr_tx_queue_len: u16::from_le_bytes([d[2], d[3]]),
+            noise_floor: i16::from_le_bytes([d[4], d[5]]),
+            last_rssi: i16::from_le_bytes([d[6], d[7]]),
+            n_packets_recv: u32::from_le_bytes([d[8], d[9], d[10], d[11]]),
+            n_packets_sent: u32::from_le_bytes([d[12], d[13], d[14], d[15]]),
+            total_air_time_secs: u32::from_le_bytes([d[16], d[17], d[18], d[19]]),
+            total_up_time_secs: u32::from_le_bytes([d[20], d[21], d[22], d[23]]),
+            n_sent_flood: u32::from_le_bytes([d[24], d[25], d[26], d[27]]),
+            n_sent_direct: u32::from_le_bytes([d[28], d[29], d[30], d[31]]),
+            n_recv_flood: u32::from_le_bytes([d[32], d[33], d[34], d[35]]),
+            n_recv_direct: u32::from_le_bytes([d[36], d[37], d[38], d[39]]),
+            err_events: u16::from_le_bytes([d[40], d[41]]),
+            last_snr_q4: i16::from_le_bytes([d[42], d[43]]),
+            n_direct_dups: u16::from_le_bytes([d[44], d[45]]),
+            n_flood_dups: u16::from_le_bytes([d[46], d[47]]),
+            total_rx_air_time_secs: u32::from_le_bytes([d[48], d[49], d[50], d[51]]),
+            n_recv_errors: u32::from_le_bytes([d[52], d[53], d[54], d[55]]),
+        })
+    }
+}
+
+/// Response plaintext: `echo_timestamp(4) | body…` (status body starts with RepeaterStats).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NodeRespPlain {
+    pub echo_timestamp: u32,
+    pub body: Vec<u8>,
+}
+
+impl NodeRespPlain {
+    pub fn decode(data: &[u8]) -> Option<Self> {
+        if data.len() < 4 {
+            return None;
+        }
+        Some(Self {
+            echo_timestamp: u32::from_le_bytes([data[0], data[1], data[2], data[3]]),
+            body: data[4..].to_vec(),
+        })
+    }
+
+    pub fn as_stats(&self) -> Option<RepeaterStats> {
+        RepeaterStats::decode(&self.body)
+    }
+}
+
+/// Direct `TxtMsg` plaintext: `timestamp | (txt_type<<2)|attempt | message`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CliTextMsg {
+    pub timestamp: u32,
+    pub txt_type: u8,
+    pub attempt: u8,
+    pub message: String,
+}
+
+impl CliTextMsg {
+    pub fn cli_command(timestamp: u32, message: &str) -> Self {
+        Self {
+            timestamp,
+            txt_type: TXT_TYPE_CLI_DATA,
+            attempt: 0,
+            message: String::from(message),
+        }
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(5 + self.message.len());
+        out.extend_from_slice(&self.timestamp.to_le_bytes());
+        out.push(((self.txt_type & 0x3F) << 2) | (self.attempt & 0x03));
+        out.extend_from_slice(self.message.as_bytes());
+        out
+    }
+
+    pub fn decode(data: &[u8]) -> Option<Self> {
+        if data.len() < 5 {
+            return None;
+        }
+        let flags = data[4];
+        Some(Self {
+            timestamp: u32::from_le_bytes([data[0], data[1], data[2], data[3]]),
+            txt_type: flags >> 2,
+            attempt: flags & 0x03,
+            message: String::from_utf8_lossy(&data[5..]).into_owned(),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -869,6 +1306,15 @@ mod tests {
         let enc2 = tp.encode().expect("encode transport");
         let dec2 = Packet::decode(&enc2).expect("decode transport");
         assert_eq!(tp, dec2);
+
+        // Multi-byte path hashes: 2 hops × 3 bytes → path_len high bits = 2.
+        let mut mb = Packet::new(RouteType::Direct, PayloadType::TxtMsg, alloc::vec![0x10]);
+        mb.path = alloc::vec![0x11, 0x22, 0x33, 0x44, 0x55, 0x66];
+        mb.path_hash_size = 3;
+        let enc3 = mb.encode().expect("encode multi-byte path");
+        assert_eq!(enc3[1], (2 << 6) | 2); // hash_mode=2, hop_count=2
+        let dec3 = Packet::decode(&enc3).expect("decode multi-byte path");
+        assert_eq!(mb, dec3);
     }
 
     #[test]
@@ -991,5 +1437,97 @@ mod tests {
         assert_eq!(preset_for_location(-36.8485, 174.7633).unwrap().name, "New Zealand (Rec)");
         // Invalid coordinates -> None
         assert!(preset_for_location(f64::NAN, 0.0).is_none());
+    }
+
+    #[test]
+    fn node_discover_req_and_resp_round_trip() {
+        let req = NodeDiscoverReq {
+            prefix_only: false,
+            type_filter: DISCOVER_TYPE_REPEATER,
+            tag: 0xDEAD_BEEF,
+            since: None,
+        };
+        let wire = req.encode();
+        assert_eq!(wire.len(), 6);
+        assert_eq!(wire[0], CTRL_SUBTYPE_DISCOVER_REQ);
+        assert_eq!(NodeDiscoverReq::decode(&wire), Some(req));
+
+        let req_since = NodeDiscoverReq {
+            prefix_only: true,
+            type_filter: DISCOVER_TYPE_ALL,
+            tag: 0x1234_5678,
+            since: Some(1_700_000_000),
+        };
+        let wire_since = req_since.encode();
+        assert_eq!(wire_since.len(), 10);
+        assert_eq!(NodeDiscoverReq::decode(&wire_since), Some(req_since));
+
+        // 8-byte prefix response
+        let resp8 = NodeDiscoverResp {
+            node_type: 2, // Repeater
+            remote_snr_q4: 36, // +9.0 dB
+            tag: 0xDEAD_BEEF,
+            pubkey: alloc::vec![0xAA; 8],
+        };
+        let w8 = resp8.encode();
+        assert_eq!(w8.len(), 14);
+        assert_eq!(NodeDiscoverResp::decode(&w8), Some(resp8.clone()));
+        assert_eq!(resp8.remote_snr_db(), 9);
+
+        // 32-byte full pubkey response
+        let resp32 = NodeDiscoverResp {
+            node_type: 1, // Chat
+            remote_snr_q4: -20, // -5.0 dB
+            tag: 0x1234_5678,
+            pubkey: alloc::vec![0x55; 32],
+        };
+        let w32 = resp32.encode();
+        assert_eq!(w32.len(), 38);
+        assert_eq!(NodeDiscoverResp::decode(&w32), Some(resp32.clone()));
+        assert_eq!(resp32.remote_snr_db(), -5);
+
+        // Wrong subtype rejected
+        assert_eq!(NodeDiscoverResp::decode(&wire), None);
+        assert_eq!(NodeDiscoverReq::decode(&w8), None);
+    }
+
+    #[test]
+    fn anon_login_cli_and_stats_codecs_round_trip() {
+        let login = AnonLoginPlain {
+            timestamp: 1_700_000_000,
+            password: String::from("secret"),
+        };
+        assert_eq!(AnonLoginPlain::decode(&login.encode()), Some(login));
+
+        let cli = CliTextMsg::cli_command(42, "get radio");
+        assert_eq!(CliTextMsg::decode(&cli.encode()), Some(cli));
+
+        let mut stats_bytes = [0u8; RepeaterStats::WIRE_LEN];
+        stats_bytes[0] = 0xE8;
+        stats_bytes[1] = 0x0F; // 4072 mV
+        stats_bytes[6] = 0xCE;
+        stats_bytes[7] = 0xFF; // -50 rssi
+        let stats = RepeaterStats::decode(&stats_bytes).expect("stats");
+        assert_eq!(stats.batt_milli_volts, 4072);
+        assert_eq!(stats.last_rssi, -50);
+
+        let req = NodeReqPlain::get_status(99);
+        assert_eq!(NodeReqPlain::decode(&req.encode()), Some(req));
+
+        // Login-OK: admin via byte6==1, guest via byte6==2 must not count as admin.
+        let mut admin_ok = [0u8; 13];
+        admin_ok[4] = RESP_SERVER_LOGIN_OK;
+        admin_ok[6] = 1;
+        admin_ok[7] = 3; // PERM_ACL_ADMIN
+        let a = LoginOkResponse::decode(&admin_ok).expect("admin");
+        assert!(a.is_admin);
+        assert_eq!(a.permissions, 3);
+
+        let mut guest_ok = [0u8; 13];
+        guest_ok[4] = RESP_SERVER_LOGIN_OK;
+        guest_ok[6] = 2; // room-server guest marker
+        guest_ok[7] = 0;
+        let g = LoginOkResponse::decode(&guest_ok).expect("guest");
+        assert!(!g.is_admin);
     }
 }

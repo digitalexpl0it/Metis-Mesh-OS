@@ -1,7 +1,7 @@
 // import "../assets/fonts/NotoEmoji-Subset.ttf";
 import { Theme } from "theme.slint";
 import { I18n } from "i18n.slint";
-import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, EmojiPickerEntry, ComposerRun, PktGraphPoint, WifiNetworkItem, BleDeviceItem, MarketAppItem, HostWidgetItem, SatDot } from "types.slint";
+import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, EmojiPickerEntry, ComposerRun, PktGraphPoint, WifiNetworkItem, BleDeviceItem, MarketAppItem, HostWidgetItem, SatDot, AdminClaimedNode, AdminNeighbor, AdminAclEntry } from "types.slint";
 import { LockScreen } from "lock_screen.slint";
 import { TopActionBar, QuickSettingsShade } from "top_bar.slint";
 import { HomeKpiView } from "home_kpi.slint";
@@ -17,6 +17,8 @@ import { MentionsView } from "mentions_view.slint";
 import { SignalView } from "signal_view.slint";
 import { DiscoverView } from "discover_view.slint";
 import { TerminalView } from "terminal_view.slint";
+import { AdminView } from "admin_view.slint";
+import { DeviceInfoOverlay } from "device_info_overlay.slint";
 import { AirtimeView } from "airtime_view.slint";
 import { TransferView } from "transfer_view.slint";
 import { BootScreen } from "boot_screen.slint";
@@ -24,7 +26,7 @@ import { ToastOverlay } from "components.slint";
 import { FocusRegistry, FocusTarget } from "focus_target.slint";
 export { FocusRegistry, Theme, I18n }
 
-export { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, PktGraphPoint, WifiNetworkItem, BleDeviceItem }
+export { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, PktGraphPoint, WifiNetworkItem, BleDeviceItem, AdminClaimedNode, AdminNeighbor, AdminAclEntry }
 
 export component MetisMeshWindow inherits Window {
     forward-focus: key-scope;
@@ -192,6 +194,8 @@ export component MetisMeshWindow inherits Window {
     in property <[ContactItem]> contacts;
     in property <[ContactItem]> map-contacts;
     in property <int> total-contacts: 0;
+    in property <int> contacts-page-index: 0;
+    in property <int> contacts-page-count: 1;
 
     // Map state
     in-out property <int> map-zoom: 12;
@@ -237,6 +241,8 @@ export component MetisMeshWindow inherits Window {
     callback save-shared-contact(int, string);
     callback open-gps-pin(float, float, string);
     callback filter-contacts(int, int, string);
+    callback contacts-prev-page();
+    callback contacts-next-page();
     callback add-contact(string, string);
     callback delete-contact(int);
     callback block-contact(int);
@@ -259,6 +265,9 @@ export component MetisMeshWindow inherits Window {
     in property <string> passphrase-title: "Backup passphrase";
     in property <string> passphrase-hint: "";
     in property <string> passphrase-dots: "";
+    /// Plain typed text for the eye-reveal toggle (cleared when the overlay closes).
+    in property <string> passphrase-plain: "";
+    in-out property <bool> passphrase-reveal: false;
     in property <bool> passphrase-busy: false;
     callback passphrase-char(string);
     callback passphrase-backspace();
@@ -320,9 +329,66 @@ export component MetisMeshWindow inherits Window {
 
     // Discover app state & callback
     in property <[DiscoveredNode]> discovered-nodes;
-    in property <int> discover-refresh-secs: 5;
+    in property <int> discover-refresh-secs: 0;
+    in property <bool> discover-scanning: false;
+    in-out property <bool> discover-repeaters-only: true;
     callback discover-scan-now();
     callback discover-add-contact(int);
+    callback discover-toggle-favorite(int);
+    callback discover-filter-changed(bool);
+    callback open-device-info(int);
+
+    // Device Info overlay (Discover + Contacts)
+    in-out property <bool> device-info-open: false;
+    in property <bool> device-info-from-discover: false;
+    in property <string> device-info-name: "";
+    in property <string> device-info-role: "";
+    in property <string> device-info-pubkey-short: "";
+    in property <string> device-info-pubkey-full: "";
+    in property <int> device-info-rssi: 0;
+    in property <string> device-info-snr: "";
+    in property <string> device-info-route: "";
+    in property <string> device-info-last-seen: "";
+    in property <string> device-info-location: "";
+    in property <bool> device-info-claimed: false;
+    in property <bool> device-info-favorite: false;
+    in property <bool> device-info-saved: false;
+    in property <string> device-info-avatar: "?";
+    in property <color> device-info-accent: #38bdf8;
+    callback device-info-add();
+    callback device-info-toggle-favorite();
+    callback device-info-claim();
+    callback device-info-unclaim();
+
+    // Admin (repeater) app state & callbacks
+    in-out property <int> admin-screen: 0;
+    in property <[AdminClaimedNode]> admin-claimed-nodes;
+    in property <string> admin-target-name: "";
+    in property <string> admin-target-pubkey-short: "";
+    in property <bool> admin-has-saved-password: false;
+    in property <string> admin-session-status: "Idle";
+    in property <bool> admin-session-connected: false;
+    in property <bool> admin-session-admin: false;
+    in property <string> admin-status-text: "";
+    in property <[AdminNeighbor]> admin-neighbors;
+    in property <[AdminAclEntry]> admin-acl-entries;
+    in property <string> admin-radio-text: "";
+    in-out property <string> admin-radio-draft: "";
+    in property <string> admin-device-text: "";
+    in-out property <string> admin-device-draft: "";
+    in property <bool> admin-refresh-busy: false;
+    callback admin-select-claimed(int);
+    callback admin-connect-saved();
+    callback admin-connect-blank();
+    callback admin-forget-password();
+    callback admin-open-section(int);
+    callback admin-refresh-section();
+    callback admin-send-radio-cmd(string);
+    callback admin-confirm-reboot();
+    callback admin-setperm(string);
+    callback admin-copy-pubkey();
+    callback admin-set-position();
+    callback admin-path-direct(bool);
 
     // Spectrum Analyzer app state
     // Terminal app state & callbacks
@@ -676,11 +742,16 @@ export component MetisMeshWindow inherits Window {
                 y: Theme.top-bar-h;
                 contacts: root.contacts;
                 total-count: root.total-contacts;
+                page-index: root.contacts-page-index;
+                page-count: root.contacts-page-count;
                 filter-sort-changed(filt, sort, q) => { root.filter-contacts(filt, sort, q); }
+                prev-page => { root.contacts-prev-page(); }
+                next-page => { root.contacts-next-page(); }
                 add-contact(name, key) => { root.add-contact(name, key); }
                 delete-contact(node-id) => { root.delete-contact(node-id); }
                 block-contact(node-id) => { root.block-contact(node-id); }
                 open-dm(node-id) => { root.open-contact-dm(node-id); }
+                open-device-info(node-id) => { root.open-device-info(node-id); }
                 locate-on-map(lat, lon, name) => { root.open-gps-pin(lat, lon, name); }
                 back-home => { root.active-app = "home"; }
             }
@@ -917,9 +988,49 @@ export component MetisMeshWindow inherits Window {
                 y: Theme.top-bar-h;
                 nodes: root.discovered-nodes;
                 refresh-secs: root.discover-refresh-secs;
+                scanning: root.discover-scanning;
+                repeaters-only <=> root.discover-repeaters-only;
                 back-home => { root.active-app = "home"; }
                 scan-now => { root.discover-scan-now(); }
                 add-contact(id) => { root.discover-add-contact(id); }
+                toggle-favorite(id) => { root.discover-toggle-favorite(id); }
+                filter-changed(ro) => { root.discover-filter-changed(ro); }
+                open-device-info(id) => { root.open-device-info(id); }
+            }
+
+            if root.active-app == "admin" : AdminView {
+                x: 0px;
+                y: Theme.top-bar-h;
+                screen <=> root.admin-screen;
+                claimed-nodes: root.admin-claimed-nodes;
+                target-name: root.admin-target-name;
+                target-pubkey-short: root.admin-target-pubkey-short;
+                has-saved-password: root.admin-has-saved-password;
+                session-status: root.admin-session-status;
+                session-connected: root.admin-session-connected;
+                session-admin: root.admin-session-admin;
+                status-text: root.admin-status-text;
+                neighbors: root.admin-neighbors;
+                acl-entries: root.admin-acl-entries;
+                radio-text: root.admin-radio-text;
+                radio-draft <=> root.admin-radio-draft;
+                device-text: root.admin-device-text;
+                device-draft <=> root.admin-device-draft;
+                refresh-busy: root.admin-refresh-busy;
+                back-home => { root.active-app = "home"; }
+                select-claimed(id) => { root.admin-select-claimed(id); }
+                connect-saved => { root.admin-connect-saved(); }
+                connect-blank-session => { root.admin-connect-blank(); }
+                forget-password => { root.admin-forget-password(); }
+                unclaim-node => { root.admin-forget-password(); }
+                open-section(s) => { root.admin-open-section(s); }
+                refresh-section => { root.admin-refresh-section(); }
+                send-radio-cmd(cmd) => { root.admin-send-radio-cmd(cmd); }
+                confirm-reboot => { root.admin-confirm-reboot(); }
+                setperm(cmd) => { root.admin-setperm(cmd); }
+                copy-pubkey => { root.admin-copy-pubkey(); }
+                set-position => { root.admin-set-position(); }
+                path-direct(on) => { root.admin-path-direct(on); }
             }
 
             // Terminal app (Local Companion CLI / Remote Repeater Admin)
@@ -977,7 +1088,7 @@ export component MetisMeshWindow inherits Window {
             }
 
             // Secondary tool screen placeholder
-            if root.active-app != "home" && root.active-app != "chat" && root.active-app != "contacts" && root.active-app != "map" && root.active-app != "settings" && root.active-app != "files" && root.active-app != "market" && root.active-app != "advertise" && root.active-app != "mentions" && root.active-app != "signal" && root.active-app != "discover" && root.active-app != "spectrum" && root.active-app != "terminal" && root.active-app != "airtime" && root.active-app != "gps" && root.active-app != "transfer" : Rectangle {
+            if root.active-app != "home" && root.active-app != "chat" && root.active-app != "contacts" && root.active-app != "map" && root.active-app != "settings" && root.active-app != "files" && root.active-app != "market" && root.active-app != "advertise" && root.active-app != "mentions" && root.active-app != "signal" && root.active-app != "discover" && root.active-app != "admin" && root.active-app != "spectrum" && root.active-app != "terminal" && root.active-app != "airtime" && root.active-app != "gps" && root.active-app != "transfer" : Rectangle {
                 x: 0px;
                 y: Theme.top-bar-h;
                 width: 320px;
@@ -1033,7 +1144,7 @@ export component MetisMeshWindow inherits Window {
                 active-app: root.active-app;
                 select-app(id) => {
                     root.drawer-open = false;
-                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "signal" || id == "discover" || id == "terminal" || id == "airtime" || id == "transfer") {
+                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "signal" || id == "discover" || id == "admin" || id == "terminal" || id == "airtime" || id == "transfer") {
                         root.active-app = id;
                     } else {
                         // Launched straight from the launcher: Back returns Home, not the Market list.
@@ -1053,7 +1164,7 @@ export component MetisMeshWindow inherits Window {
                 pinned-count: root.pinned-count;
                 select-app(id) => {
                     root.drawer-open = false;
-                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "signal" || id == "discover" || id == "terminal" || id == "airtime" || id == "transfer") {
+                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "signal" || id == "discover" || id == "admin" || id == "terminal" || id == "airtime" || id == "transfer") {
                         root.active-app = id;
                     } else {
                         // Launched straight from the launcher: Back returns Home, not the Market list.
@@ -1077,6 +1188,7 @@ export component MetisMeshWindow inherits Window {
                 dnd-on <=> root.dnd-on;
                 kb-light-label: root.kb-light-label;
                 brightness-step <=> root.brightness-step;
+                speaker-volume <=> root.speaker-volume;
                 cycle-kb-light => { root.cycle-kb-light(); }
                 brightness-changed(step) => { root.brightness-changed(step); }
                 lock-now => {
@@ -1094,6 +1206,29 @@ export component MetisMeshWindow inherits Window {
                 message: root.toast-message;
                 kind: root.toast-kind;
                 dismiss => { root.toast-visible = false; }
+            }
+
+            if root.device-info-open : DeviceInfoOverlay {
+                node-name: root.device-info-name;
+                role-label: root.device-info-role;
+                pubkey-short: root.device-info-pubkey-short;
+                pubkey-full: root.device-info-pubkey-full;
+                rssi-dbm: root.device-info-rssi;
+                snr: root.device-info-snr;
+                route: root.device-info-route;
+                last-seen: root.device-info-last-seen;
+                location: root.device-info-location;
+                claimed: root.device-info-claimed;
+                favorite: root.device-info-favorite;
+                saved: root.device-info-saved;
+                show-add: root.device-info-from-discover;
+                avatar: root.device-info-avatar;
+                accent: root.device-info-accent;
+                closed => { root.device-info-open = false; }
+                add-contact => { root.device-info-add(); }
+                toggle-favorite => { root.device-info-toggle-favorite(); }
+                claim => { root.device-info-claim(); }
+                unclaim => { root.device-info-unclaim(); }
             }
 
             // PASSPHRASE OVERLAY for encrypted backups (Q10 keys or touch)
@@ -1120,22 +1255,50 @@ export component MetisMeshWindow inherits Window {
                             font-weight: 700;
                         }
 
-                        // Masked input: one dot per character, never the text itself.
-                        Rectangle {
+                        // Masked by default; eye toggle reveals typed text (Wi-Fi passphrase pattern).
+                        HorizontalLayout {
                             height: 34px;
-                            border-radius: 8px;
-                            background: Theme.card-bg;
-                            border-width: 1px;
-                            border-color: Theme.accent;
-                            Text {
-                                x: 10px;
-                                width: parent.width - 20px;
-                                height: parent.height;
-                                text: root.passphrase-dots == "" ? "…" : root.passphrase-dots + "|";
-                                color: root.passphrase-dots == "" ? Theme.text-muted : Theme.text-primary;
-                                font-size: 13px;
-                                vertical-alignment: center;
-                                overflow: elide;
+                            spacing: 6px;
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                border-radius: 8px;
+                                background: Theme.card-bg;
+                                border-width: 1px;
+                                border-color: Theme.accent;
+                                Text {
+                                    x: 10px;
+                                    width: parent.width - 20px;
+                                    height: parent.height;
+                                    text: root.passphrase-dots == "" ? "…"
+                                        : (root.passphrase-reveal
+                                            ? (root.passphrase-plain + "|")
+                                            : (root.passphrase-dots + "|"));
+                                    color: root.passphrase-dots == "" ? Theme.text-muted : Theme.text-primary;
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                            Rectangle {
+                                width: 34px;
+                                border-radius: 8px;
+                                background: root.passphrase-reveal ? Theme.accent-soft : Theme.card-bg;
+                                border-width: 1px;
+                                border-color: root.passphrase-reveal ? Theme.accent : Theme.card-border;
+                                TouchArea {
+                                    enabled: !root.passphrase-busy;
+                                    clicked => { root.passphrase-reveal = !root.passphrase-reveal; }
+                                }
+                                Image {
+                                    x: (parent.width - 18px) / 2;
+                                    y: (parent.height - 18px) / 2;
+                                    width: 18px;
+                                    height: 18px;
+                                    source: root.passphrase-reveal
+                                        ? @image-url("../assets/icons/eye.svg")
+                                        : @image-url("../assets/icons/eye_off.svg");
+                                    colorize: root.passphrase-reveal ? Theme.accent : Theme.text-secondary;
+                                }
                             }
                         }
 

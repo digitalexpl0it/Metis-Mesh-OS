@@ -43,6 +43,8 @@ export struct MessageItem {
     gps-lon: float,
     reaction: string,
     emoji-images: [image],
+    // Full-color emoji.pack / builtin bitmaps extracted from sender-name (emoji-only names).
+    sender-emoji-images: [image],
 }
 
 export struct EmojiPickerEntry {
@@ -65,6 +67,7 @@ export struct ContactItem {
     kind-index: int, // 0=Companion, 1=Repeater, 2=Room
     favorite: bool,
     saved: bool,
+    claimed: bool,
     rssi: int,
     snr: string,
     hops: int,
@@ -116,8 +119,12 @@ export struct DiscoveredNode {
     rssi-dbm: int,
     distance: string,
     route: string,
+    role: string,
     seen-secs: int,
     saved: bool,
+    favorite: bool,
+    claimed: bool,
+    pubkey-short: string,
 }
 
 export struct PktGraphPoint {
@@ -170,4 +177,23 @@ export struct HostWidgetItem {
     d: string,
     flag: bool,
     img: image,
+}
+
+export struct AdminClaimedNode {
+    node-id: int,
+    name: string,
+    pubkey-short: string,
+    role-label: string,
+}
+
+export struct AdminNeighbor {
+    name: string,
+    detail: string,
+}
+
+export struct AdminAclEntry {
+    name: string,
+    perm-label: string,
+    can-revoke: bool,
+    revoke-cmd: string,
 }

@@ -21,6 +21,8 @@ pub const MAX_PASSPHRASE_CHARS: usize = 64;
 pub enum Purpose {
     Export,
     Import,
+    /// Admin password for claiming a repeater (stored encrypted in flash_kv).
+    ClaimAdmin,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +67,7 @@ impl PassphraseEntry {
         match purpose {
             Purpose::Export => "At least 8 characters. Enter to continue, Esc to cancel.",
             Purpose::Import => "Enter the passphrase used for this backup.",
+            Purpose::ClaimAdmin => "Enter the repeater admin password. Esc to cancel.",
         }
     }
 
@@ -77,6 +80,7 @@ impl PassphraseEntry {
             (Purpose::Export, Step::Enter) => "Create backup passphrase",
             (Purpose::Export, Step::Confirm) => "Confirm passphrase",
             (Purpose::Import, _) => "Backup passphrase",
+            (Purpose::ClaimAdmin, _) => "Claim admin password",
         }
     }
 
@@ -87,6 +91,11 @@ impl PassphraseEntry {
     /// Number of characters typed so far. The UI shows this many masked dots.
     pub fn masked_len(&self) -> usize {
         self.buf.chars().count()
+    }
+
+    /// Current typed buffer (for the eye-reveal overlay). Empty when idle.
+    pub fn plain_text(&self) -> &str {
+        &self.buf
     }
 
     /// Appends typed text. Control characters and the keyboard's private-use key codes
@@ -118,6 +127,10 @@ impl PassphraseEntry {
                 } else {
                     Outcome::Ready(core::mem::take(&mut self.buf))
                 }
+            }
+            (Purpose::ClaimAdmin, _) => {
+                // Repeater admin passwords may be empty (open ACL) or short; accept as typed.
+                Outcome::Ready(core::mem::take(&mut self.buf))
             }
             (Purpose::Export, Step::Enter) => {
                 if self.masked_len() < MIN_PASSPHRASE_LEN {
@@ -182,13 +195,14 @@ fn is_private_use(c: char) -> bool {
     ('\u{E000}'..='\u{F8FF}').contains(&c)
 }
 
-/// Pushes the entry's display state into the overlay properties. Only masked dots reach the
-/// UI, never the typed characters.
+/// Pushes the entry's display state into the overlay. Masked dots are always set; the plain
+/// buffer is also mirrored so the eye toggle can reveal it without another Rust round-trip.
 pub fn sync_ui(ui: &MetisMeshWindow, entry: &PassphraseEntry) {
     ui.set_passphrase_title(SharedString::from(entry.title()));
     ui.set_passphrase_hint(SharedString::from(entry.hint()));
     let dots = "•".repeat(entry.masked_len());
     ui.set_passphrase_dots(SharedString::from(dots.as_str()));
+    ui.set_passphrase_plain(SharedString::from(entry.plain_text()));
 }
 
 /// Where the typed passphrase lives while the overlay is open.
@@ -225,14 +239,17 @@ pub const NO_CARD_STATUS: &str = "No microSD card detected.";
 
 /// Opens the overlay for an export or import. Refuses when no card is mounted, so the user
 /// is never asked for a passphrase that cannot be used.
+///
+/// [`Purpose::ClaimAdmin`] does not need microSD (credentials live in internal flash).
 pub fn open(ui: &MetisMeshWindow, slot: &EntrySlot, purpose: Purpose) {
-    if !ui.get_sd_card_mounted() {
+    if purpose != Purpose::ClaimAdmin && !ui.get_sd_card_mounted() {
         ui.set_backup_status(SharedString::from(NO_CARD_STATUS));
         return;
     }
     let entry = PassphraseEntry::new(purpose);
     sync_ui(ui, &entry);
     *slot.borrow_mut() = Some(entry);
+    ui.set_passphrase_reveal(false);
     ui.set_passphrase_busy(false);
     ui.set_passphrase_open(true);
 }
@@ -240,6 +257,9 @@ pub fn open(ui: &MetisMeshWindow, slot: &EntrySlot, purpose: Purpose) {
 /// Closes the overlay and drops any typed passphrase (the entry wipes itself on drop).
 pub fn close(ui: &MetisMeshWindow, slot: &EntrySlot) {
     let _ = slot.borrow_mut().take();
+    ui.set_passphrase_plain(SharedString::new());
+    ui.set_passphrase_dots(SharedString::new());
+    ui.set_passphrase_reveal(false);
     ui.set_passphrase_busy(false);
     ui.set_passphrase_open(false);
 }
@@ -276,11 +296,17 @@ pub fn submit(ui: &MetisMeshWindow, slot: &EntrySlot, queue: &QueueSlot) {
             // Dropping the entry wipes its buffers.
             *entry_slot = None;
             ui.set_passphrase_dots(SharedString::from(""));
+            ui.set_passphrase_plain(SharedString::from(""));
+            ui.set_passphrase_reveal(false);
             ui.set_passphrase_title(SharedString::from(match purpose {
                 Purpose::Export => "Encrypting backup",
                 Purpose::Import => "Decrypting backup",
+                Purpose::ClaimAdmin => "Verifying claim",
             }));
-            ui.set_passphrase_hint(SharedString::from(BUSY_HINT));
+            ui.set_passphrase_hint(SharedString::from(match purpose {
+                Purpose::ClaimAdmin => "Checking password with repeater…",
+                _ => BUSY_HINT,
+            }));
             ui.set_passphrase_busy(true);
             *queue.borrow_mut() = Some(PendingPassphrase {
                 purpose,
@@ -317,6 +343,9 @@ pub fn take_ready(queue: &QueueSlot) -> Option<PendingPassphrase> {
 /// Ends a queued operation: closes the overlay, shows `status`, and wipes the passphrase.
 pub fn finish(ui: &MetisMeshWindow, pending: PendingPassphrase, status: &str) {
     drop(pending);
+    ui.set_passphrase_plain(SharedString::new());
+    ui.set_passphrase_dots(SharedString::new());
+    ui.set_passphrase_reveal(false);
     ui.set_passphrase_busy(false);
     ui.set_passphrase_open(false);
     ui.set_backup_status(SharedString::from(status));

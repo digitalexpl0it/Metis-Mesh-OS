@@ -12,8 +12,8 @@ component ConversationRow inherits Rectangle {
     callback cancel-delete();
     callback confirm-delete(int);
 
-    height: 44px;
-    border-radius: 7px;
+    height: 52px;
+    border-radius: 8px;
     background: delete-open ? #2a121b : Theme.card-bg;
     border-width: 1px;
     border-color: item.has-mention ? Theme.mention-gold : (delete-open ? Theme.danger-red : Theme.card-border);
@@ -50,23 +50,25 @@ component ConversationRow inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 7px;
-        padding-right: root.delete-open ? 64px : 8px;
-        spacing: 8px;
+        padding-left: 10px;
+        padding-right: root.delete-open ? 66px : 10px;
+        padding-top: 5px;
+        padding-bottom: 5px;
+        spacing: 9px;
 
         VerticalLayout {
             alignment: center;
             AvatarBadge {
                 glyph: root.item.avatar;
                 accent: root.item.accent;
-                size: 26px;
+                size: 28px;
             }
         }
 
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
-            spacing: 2px;
+            spacing: 3px;
 
             HorizontalLayout {
                 alignment: space-between;
@@ -137,7 +139,7 @@ component ConversationRow inherits Rectangle {
         x: parent.width - 58px;
         y: 4px;
         width: 54px;
-        height: 36px;
+        height: 44px;
         border-radius: 6px;
         background: Theme.danger-red;
 
@@ -371,7 +373,7 @@ export component ChatView inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
                 content-width: parent.width;
-                content-height: (root.active-tab == 0 ? root.channels.length : root.dms.length) * 49px + 18px;
+                content-height: (root.active-tab == 0 ? root.channels.length : root.dms.length) * 57px + 18px;
 
                 VerticalLayout {
                     spacing: 5px;
@@ -632,11 +634,14 @@ export component ChatView inherits Rectangle {
                         horizontal-alignment: msg.outgoing ? right : left;
                     }
 
+                    // Wider bubbles with a small opposite-side gutter (left for sent, right for received).
                     HorizontalLayout {
+                        padding-left: msg.outgoing ? 18px : 0px;
+                        padding-right: msg.outgoing ? 0px : 18px;
                         alignment: msg.outgoing ? end : start;
 
                         Rectangle {
-                            width: 248px;
+                            width: 286px;
                             border-radius: 9px;
                             background: Theme.color-chat-bubbles
                                 ? (msg.outgoing ? #132d4a : msg.accent.darker(0.84))
@@ -697,23 +702,49 @@ export component ChatView inherits Rectangle {
                                 padding-bottom: Theme.compact-messages ? 3px : 5px;
                                 spacing: Theme.compact-messages ? 2px : 4px;
 
-                                // Sender Header Row (compact avatar + sender name)
+                                // Sender Header Row (compact avatar + bold name + full-color name emojis)
                                 HorizontalLayout {
                                     spacing: Theme.compact-messages ? 4px : 5px;
                                     alignment: start;
 
-                                    if !msg.outgoing : AvatarBadge {
+                                    if !msg.outgoing && msg.sender-emoji-images.length > 0 : Rectangle {
+                                        width: Theme.compact-messages ? 13px : 16px;
+                                        height: self.width;
+                                        border-radius: self.width / 2;
+                                        background: msg.accent.darker(0.65);
+                                        border-width: 1px;
+                                        border-color: msg.accent;
+                                        Image {
+                                            x: 1.5px; y: 1.5px;
+                                            width: parent.width - 3px;
+                                            height: parent.height - 3px;
+                                            source: msg.sender-emoji-images[0];
+                                        }
+                                    }
+                                    if !msg.outgoing && msg.sender-emoji-images.length == 0 : AvatarBadge {
                                         glyph: msg.avatar;
                                         accent: msg.accent;
                                         size: Theme.compact-messages ? 13px : 16px;
                                     }
 
-                                    Text {
+                                    if msg.sender-name != "" : Text {
                                         text: msg.sender-name;
                                         color: Theme.text-primary;
                                         font-size: (Theme.compact-messages ? 10.5px : 11.5px) * Theme.font-scale;
-                                        font-weight: 700;
+                                        font-weight: 800;
                                         vertical-alignment: center;
+                                    }
+                                    if msg.sender-emoji-images.length > 0 : HorizontalLayout {
+                                        spacing: 2px;
+                                        alignment: start;
+                                        for img[i] in msg.sender-emoji-images : Image {
+                                            // Received avatar already shows the first emoji — skip it here.
+                                            visible: msg.outgoing || i > 0;
+                                            source: img;
+                                            width: (Theme.compact-messages ? 12px : 14px) * Theme.font-scale;
+                                            height: self.width;
+                                            vertical-alignment: center;
+                                        }
                                     }
                                 }
 
@@ -721,9 +752,9 @@ export component ChatView inherits Rectangle {
                                 if msg.mention-pill != "" && msg.mention-before-body : HorizontalLayout {
                                     alignment: start;
                                     Rectangle {
-                                        height: 15px;
+                                        height: 16px;
                                         border-radius: 7px;
-                                        background: msg.has-self-mention ? #f59e0b33 : #10b98133;
+                                        background: #050911;
                                         border-width: 1px;
                                         border-color: msg.has-self-mention ? Theme.mention-gold : Theme.good-green;
                                         HorizontalLayout {
@@ -769,9 +800,9 @@ export component ChatView inherits Rectangle {
                                     alignment: start;
 
                                     if msg.mention-pill != "" && !msg.mention-before-body : Rectangle {
-                                        height: 15px;
+                                        height: 16px;
                                         border-radius: 7px;
-                                        background: msg.has-self-mention ? #f59e0b33 : #10b98133;
+                                        background: #050911;
                                         border-width: 1px;
                                         border-color: msg.has-self-mention ? Theme.mention-gold : Theme.good-green;
                                         HorizontalLayout {
@@ -2070,9 +2101,9 @@ export component ChatView inherits Rectangle {
 
         Rectangle {
             x: 16px;
-            y: 26px;
+            y: (parent.height - self.height) / 2;
             width: parent.width - 32px;
-            height: 146px;
+            height: 168px;
             border-radius: 10px;
             background: #0c172b;
             border-width: 1px;
@@ -2081,8 +2112,8 @@ export component ChatView inherits Rectangle {
             TouchArea {}
 
             VerticalLayout {
-                padding: 10px;
-                spacing: 7px;
+                padding: 12px;
+                spacing: 8px;
 
                 HorizontalLayout {
                     height: 18px;

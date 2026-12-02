@@ -1,0 +1,986 @@
+import { Theme } from "theme.slint";
+import { AdminClaimedNode, AdminNeighbor, AdminAclEntry } from "types.slint";
+import { ConfirmModal } from "components.slint";
+
+/// Guided MeshCore repeater admin: claimed list → connect → on-demand sections.
+///
+/// Layout mirrors DiscoverView: one stretch body Rectangle with absolute-sized
+/// panels. Stretch-as-Flickable siblings collapse to 0 height on this screen.
+export component AdminView inherits Rectangle {
+    // 0=list, 1=connect, 2=hub, 3=status, 4=neighbors, 5=acl, 6=radio, 7=reboot, 8=device, 9=path
+    in-out property <int> screen: 0;
+    in property <[AdminClaimedNode]> claimed-nodes;
+    in property <string> target-name: "";
+    in property <string> target-pubkey-short: "";
+    in property <bool> has-saved-password: false;
+    in property <string> session-status: "Idle";
+    in property <bool> session-connected: false;
+    in property <bool> session-admin: false;
+    in property <string> status-text: "";
+    in property <[AdminNeighbor]> neighbors;
+    in property <[AdminAclEntry]> acl-entries;
+    in property <string> radio-text: "";
+    in-out property <string> radio-draft: "";
+    in property <string> device-text: "";
+    in-out property <string> device-draft: "";
+    in property <bool> refresh-busy: false;
+    property <bool> reboot-confirm-open: false;
+    property <bool> acl-confirm-open: false;
+    property <string> acl-pending-cmd: "";
+
+    callback back-home();
+    callback select-claimed(int);
+    callback connect-saved();
+    callback connect-blank-session();
+    callback forget-password();
+    callback unclaim-node();
+    callback open-section(int);
+    callback refresh-section();
+    callback send-radio-cmd(string);
+    callback confirm-reboot();
+    callback setperm(string);
+    callback copy-pubkey();
+    callback set-position();
+    callback path-direct(bool);
+
+    width: 320px;
+    height: Theme.full-viewport-h;
+    background: Theme.bg-deep;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 5px;
+
+        HorizontalLayout {
+            height: 22px;
+            spacing: 5px;
+            Rectangle {
+                width: 26px;
+                height: 22px;
+                border-radius: 6px;
+                background: Theme.card-bg;
+                border-width: 1px;
+                border-color: Theme.card-border;
+                TouchArea {
+                    clicked => {
+                        if (root.screen <= 1) {
+                            if (root.screen == 1) {
+                                root.screen = 0;
+                            } else {
+                                root.back-home();
+                            }
+                        } else if (root.screen == 2) {
+                            root.screen = 1;
+                        } else {
+                            root.screen = 2;
+                        }
+                    }
+                }
+                Text {
+                    text: "◀";
+                    color: Theme.text-secondary;
+                    font-size: 12px * Theme.font-scale;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.screen == 0 ? ("Admin (" + root.claimed-nodes.length + ")")
+                    : root.screen == 1 ? "Connect"
+                    : root.screen == 2 ? root.target-name
+                    : root.screen == 3 ? "Status"
+                    : root.screen == 4 ? "Neighbors"
+                    : root.screen == 5 ? "ACL"
+                    : root.screen == 6 ? "Radio"
+                    : root.screen == 7 ? "Reboot"
+                    : root.screen == 8 ? "Device"
+                    : "Path";
+                color: Theme.text-primary;
+                font-size: 12px * Theme.font-scale;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Rectangle {
+                visible: (root.screen >= 3 && root.screen <= 6) || root.screen == 8 || root.screen == 9;
+                width: 64px;
+                height: 22px;
+                border-radius: 6px;
+                background: root.refresh-busy ? Theme.accent-soft : Theme.accent;
+                border-width: 1px;
+                border-color: root.refresh-busy ? Theme.accent : Theme.accent;
+                TouchArea {
+                    enabled: !root.refresh-busy;
+                    clicked => { root.refresh-section(); }
+                }
+                Text {
+                    text: root.refresh-busy ? "Wait…" : "Refresh";
+                    color: root.refresh-busy ? Theme.accent : #090e18;
+                    font-size: 10px * Theme.font-scale;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Single stretch body — panels fill via absolute width/height (Discover pattern).
+        Rectangle {
+            vertical-stretch: 1;
+            width: 304px; // 320 - 8px padding × 2
+            clip: true;
+
+            // Empty state (centered). Kept separate from the Flickable so a short
+            // claimed list is not vertically centered inside a full-height content box.
+            VerticalLayout {
+                visible: root.screen == 0 && root.claimed-nodes.length == 0;
+                x: 0px; y: 0px;
+                width: parent.width;
+                height: parent.height;
+                alignment: center;
+                padding: 16px;
+                Text {
+                    text: "Claim a repeater from Discover\nor Contacts → Device Info";
+                    color: Theme.text-secondary;
+                    font-size: 11px * Theme.font-scale;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+
+            // Claimed list — pinned under the header (top of the stretch body)
+            Flickable {
+                visible: root.screen == 0 && root.claimed-nodes.length > 0;
+                x: 0px; y: 0px;
+                width: parent.width;
+                height: parent.height;
+                content-width: parent.width;
+                // Prefer the column's natural height so rows sit at y=0, not mid-viewport.
+                content-height: claimed-col.preferred-height + 8px;
+
+                claimed-col := VerticalLayout {
+                    width: parent.width;
+                    spacing: 4px;
+                    alignment: start;
+                    for n in root.claimed-nodes : Rectangle {
+                        width: parent.width;
+                        height: 42px;
+                        border-radius: 7px;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: Theme.mention-gold;
+                        clip: true;
+                        TouchArea { clicked => { root.select-claimed(n.node-id); root.screen = 1; } }
+                        VerticalLayout {
+                            width: parent.width;
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            padding-top: 5px;
+                            padding-bottom: 5px;
+                            spacing: 1px;
+                            Text {
+                                width: parent.width - 16px;
+                                text: n.name;
+                                color: Theme.text-primary;
+                                font-size: 11px * Theme.font-scale;
+                                font-weight: 700;
+                                overflow: elide;
+                            }
+                            Text {
+                                width: parent.width - 16px;
+                                text: n.pubkey-short + " · " + n.role-label;
+                                color: Theme.text-muted;
+                                font-size: 9px * Theme.font-scale;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Connect card (scrollable — Manage / Unclaim used to clip under the fold)
+            Flickable {
+                visible: root.screen == 1;
+                x: 0px; y: 0px;
+                width: parent.width;
+                height: parent.height;
+                content-width: parent.width;
+                content-height: connect-col.preferred-height + 8px;
+
+                connect-col := VerticalLayout {
+                    width: parent.width;
+                    spacing: 5px;
+                    alignment: start;
+                    Rectangle {
+                        width: parent.width;
+                        height: 48px;
+                        border-radius: 8px;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        VerticalLayout {
+                            width: parent.width;
+                            padding: 7px;
+                            spacing: 2px;
+                            Text {
+                                width: parent.width - 14px;
+                                text: root.target-name;
+                                color: Theme.text-primary;
+                                font-size: 12px * Theme.font-scale;
+                                font-weight: 700;
+                                overflow: elide;
+                            }
+                            Text {
+                                width: parent.width - 14px;
+                                text: root.target-pubkey-short;
+                                color: Theme.text-muted;
+                                font-size: 9.5px * Theme.font-scale;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                    Text {
+                        width: parent.width;
+                        text: root.session-status;
+                        color: root.session-admin ? Theme.good-green
+                            : (root.session-connected ? Theme.accent : Theme.text-secondary);
+                        font-size: 10.5px * Theme.font-scale;
+                        font-weight: 700;
+                    }
+                    Rectangle {
+                        width: parent.width;
+                        height: 28px;
+                        border-radius: 7px;
+                        background: Theme.accent;
+                        TouchArea { clicked => { root.connect-saved(); } }
+                        Text {
+                            text: root.has-saved-password ? "Connect (saved password)" : "Connect";
+                            color: #090e18;
+                            font-size: 11px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle {
+                        width: parent.width;
+                        height: 28px;
+                        border-radius: 7px;
+                        background: Theme.bg-mid;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        TouchArea { clicked => { root.connect-blank-session(); } }
+                        Text {
+                            text: "Use existing session";
+                            color: Theme.text-primary;
+                            font-size: 11px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle {
+                        visible: root.session-connected;
+                        width: parent.width;
+                        height: 28px;
+                        border-radius: 7px;
+                        background: Theme.mention-gold;
+                        TouchArea { clicked => { root.screen = 2; } }
+                        Text {
+                            text: root.session-admin ? "Manage →" : "Manage (guest) →";
+                            color: #090e18;
+                            font-size: 11px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle {
+                        visible: root.has-saved-password;
+                        width: parent.width;
+                        height: 26px;
+                        border-radius: 7px;
+                        background: Theme.bg-mid;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        TouchArea { clicked => { root.forget-password(); } }
+                        Text {
+                            text: "Forget password";
+                            color: Theme.text-secondary;
+                            font-size: 10.5px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle {
+                        width: parent.width;
+                        height: 26px;
+                        border-radius: 7px;
+                        background: Theme.bg-mid;
+                        border-width: 1px;
+                        border-color: Theme.danger-red;
+                        TouchArea { clicked => { root.unclaim-node(); } }
+                        Text {
+                            text: "Unclaim";
+                            color: Theme.danger-red;
+                            font-size: 10.5px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            // Manage hub (scrollable — Device / Path / … used to clip)
+            Flickable {
+                visible: root.screen == 2;
+                x: 0px; y: 0px;
+                width: parent.width;
+                height: parent.height;
+                content-width: parent.width;
+                content-height: hub-col.preferred-height + 8px;
+
+                hub-col := VerticalLayout {
+                    width: parent.width;
+                    spacing: 5px;
+                    alignment: start;
+                    Rectangle {
+                        width: parent.width;
+                        height: 32px;
+                        border-radius: 7px;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        TouchArea { clicked => { root.open-section(8); root.screen = 8; } }
+                        Text {
+                            text: "Device";
+                            color: Theme.text-primary;
+                            font-size: 12px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle {
+                        width: parent.width;
+                        height: 32px;
+                        border-radius: 7px;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        TouchArea { clicked => { root.open-section(3); root.screen = 3; } }
+                        Text {
+                            text: "Status";
+                            color: Theme.text-primary;
+                            font-size: 12px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle {
+                        width: parent.width;
+                        height: 32px;
+                        border-radius: 7px;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        TouchArea { clicked => { root.open-section(4); root.screen = 4; } }
+                        Text {
+                            text: "Neighbors";
+                            color: Theme.text-primary;
+                            font-size: 12px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle {
+                        width: parent.width;
+                        height: 32px;
+                        border-radius: 7px;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        TouchArea { clicked => { root.open-section(5); root.screen = 5; } }
+                        Text {
+                            text: "ACL";
+                            color: Theme.text-primary;
+                            font-size: 12px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle {
+                        width: parent.width;
+                        height: 32px;
+                        border-radius: 7px;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        TouchArea { clicked => { root.open-section(6); root.screen = 6; } }
+                        Text {
+                            text: "Radio";
+                            color: Theme.text-primary;
+                            font-size: 12px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle {
+                        width: parent.width;
+                        height: 32px;
+                        border-radius: 7px;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        TouchArea { clicked => { root.open-section(9); root.screen = 9; } }
+                        Text {
+                            text: "Path / Hash";
+                            color: Theme.text-primary;
+                            font-size: 12px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle {
+                        width: parent.width;
+                        height: 32px;
+                        border-radius: 7px;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: Theme.danger-red;
+                        TouchArea { clicked => { root.open-section(7); root.screen = 7; } }
+                        Text {
+                            text: "Reboot";
+                            color: Theme.danger-red;
+                            font-size: 12px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            // Status
+            Flickable {
+                visible: root.screen == 3;
+                x: 0px; y: 0px;
+                width: parent.width;
+                height: parent.height;
+                content-width: self.width;
+                content-height: max(self.height, status-col.preferred-height);
+                status-col := VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: root.refresh-busy ? "Refreshing repeater stats…"
+                            : (root.status-text == "" ? "Tap Refresh (top right) to load repeater stats." : root.status-text);
+                        color: Theme.text-secondary;
+                        font-size: 10px * Theme.font-scale;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            // Neighbors
+            Flickable {
+                visible: root.screen == 4;
+                x: 0px; y: 0px;
+                width: parent.width;
+                height: parent.height;
+                content-width: self.width;
+                content-height: max(self.height, neigh-col.preferred-height);
+                neigh-col := VerticalLayout {
+                    spacing: 3px;
+                    Text {
+                        visible: root.neighbors.length == 0;
+                        text: root.refresh-busy ? "Refreshing neighbors…" : "Tap Refresh (top right) to load neighbors.";
+                        color: Theme.text-secondary;
+                        font-size: 10px * Theme.font-scale;
+                    }
+                    for n in root.neighbors : Rectangle {
+                        height: 36px;
+                        border-radius: 6px;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        VerticalLayout {
+                            padding: 5px;
+                            spacing: 1px;
+                            Text {
+                                text: n.name;
+                                color: Theme.text-primary;
+                                font-size: 10.5px * Theme.font-scale;
+                                font-weight: 700;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: n.detail;
+                                color: Theme.text-muted;
+                                font-size: 9px * Theme.font-scale;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ACL
+            Flickable {
+                visible: root.screen == 5;
+                x: 0px; y: 0px;
+                width: parent.width;
+                height: parent.height;
+                content-width: self.width;
+                content-height: max(self.height, acl-col.preferred-height);
+                acl-col := VerticalLayout {
+                    spacing: 3px;
+                    Text {
+                        visible: root.acl-entries.length == 0;
+                        text: root.refresh-busy ? "Refreshing ACL…" : "Tap Refresh (top right) to load ACL.";
+                        color: Theme.text-secondary;
+                        font-size: 10px * Theme.font-scale;
+                    }
+                    for e in root.acl-entries : Rectangle {
+                        height: 36px;
+                        border-radius: 6px;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        HorizontalLayout {
+                            padding: 5px;
+                            spacing: 6px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 1px;
+                                Text {
+                                    text: e.name;
+                                    color: Theme.text-primary;
+                                    font-size: 10.5px * Theme.font-scale;
+                                    font-weight: 700;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: e.perm-label;
+                                    color: Theme.text-muted;
+                                    font-size: 9px * Theme.font-scale;
+                                    overflow: elide;
+                                }
+                            }
+                            Rectangle {
+                                visible: e.can-revoke;
+                                width: 54px;
+                                border-radius: 5px;
+                                background: Theme.bg-mid;
+                                border-width: 1px;
+                                border-color: Theme.danger-red;
+                                TouchArea {
+                                    clicked => {
+                                        root.acl-pending-cmd = e.revoke-cmd;
+                                        root.acl-confirm-open = true;
+                                    }
+                                }
+                                Text {
+                                    text: "Revoke";
+                                    color: Theme.danger-red;
+                                    font-size: 9.5px * Theme.font-scale;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Radio
+            VerticalLayout {
+                visible: root.screen == 6;
+                x: 0px; y: 0px;
+                width: parent.width;
+                height: parent.height;
+                spacing: 5px;
+                Flickable {
+                    vertical-stretch: 1;
+                    width: parent.width;
+                    content-width: self.width;
+                    content-height: max(self.height, radio-col.preferred-height);
+                    radio-col := VerticalLayout {
+                        Text {
+                            text: root.refresh-busy ? "Refreshing radio settings…"
+                                : (root.radio-text == "" ? "Tap Refresh (top right) for radio settings, or send a CLI command." : root.radio-text);
+                            color: Theme.text-secondary;
+                            font-size: 10px * Theme.font-scale;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    height: 26px;
+                    spacing: 5px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 6px;
+                        background: Theme.bg-mid;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        TextInput {
+                            x: 6px;
+                            y: 1px;
+                            width: parent.width - 12px;
+                            height: parent.height - 2px;
+                            text <=> root.radio-draft;
+                            color: Theme.text-primary;
+                            font-size: 10.5px * Theme.font-scale;
+                            single-line: true;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            visible: root.radio-draft == "";
+                            x: 6px;
+                            text: "CLI command…";
+                            color: Theme.text-muted;
+                            font-size: 10.5px * Theme.font-scale;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle {
+                        width: 48px;
+                        border-radius: 6px;
+                        background: Theme.accent;
+                        TouchArea {
+                            clicked => {
+                                if (root.radio-draft != "") {
+                                    root.send-radio-cmd(root.radio-draft);
+                                    root.radio-draft = "";
+                                }
+                            }
+                        }
+                        Text {
+                            text: "Send";
+                            color: #090e18;
+                            font-size: 10.5px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            // Reboot
+            VerticalLayout {
+                visible: root.screen == 7;
+                x: 0px; y: 0px;
+                width: parent.width;
+                height: parent.height;
+                spacing: 8px;
+                alignment: center;
+                Text {
+                    text: "Reboot the remote repeater?\nNo reply is expected.";
+                    color: Theme.text-secondary;
+                    font-size: 11px * Theme.font-scale;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                Rectangle {
+                    width: 140px;
+                    height: 30px;
+                    border-radius: 7px;
+                    background: #ef444433;
+                    border-width: 1px;
+                    border-color: Theme.danger-red;
+                    TouchArea { clicked => { root.reboot-confirm-open = true; } }
+                    Text {
+                        text: "Reboot now";
+                        color: Theme.danger-red;
+                        font-size: 11.5px * Theme.font-scale;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Device — name / owner / pubkey / position / hops / distance
+            VerticalLayout {
+                visible: root.screen == 8;
+                x: 0px; y: 0px;
+                width: parent.width;
+                height: parent.height;
+                spacing: 4px;
+                Flickable {
+                    vertical-stretch: 1;
+                    width: parent.width;
+                    content-width: self.width;
+                    content-height: max(self.height, device-col.preferred-height);
+                    device-col := VerticalLayout {
+                        Text {
+                            text: root.refresh-busy ? "Pulling device info…"
+                                : (root.device-text == "" ? "Tap Refresh to pull name / owner / position." : root.device-text);
+                            color: Theme.text-secondary;
+                            font-size: 10px * Theme.font-scale;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    height: 24px;
+                    spacing: 4px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 6px;
+                        background: Theme.bg-mid;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        TextInput {
+                            x: 5px; y: 1px;
+                            width: parent.width - 10px;
+                            height: parent.height - 2px;
+                            text <=> root.device-draft;
+                            color: Theme.text-primary;
+                            font-size: 10px * Theme.font-scale;
+                            single-line: true;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            visible: root.device-draft == "";
+                            x: 5px;
+                            text: "Name or owner…";
+                            color: Theme.text-muted;
+                            font-size: 10px * Theme.font-scale;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle {
+                        width: 48px;
+                        border-radius: 6px;
+                        background: Theme.accent;
+                        TouchArea {
+                            clicked => {
+                                if (root.device-draft != "") {
+                                    root.send-radio-cmd("set name " + root.device-draft);
+                                    root.device-draft = "";
+                                }
+                            }
+                        }
+                        Text {
+                            text: "Name";
+                            color: #090e18;
+                            font-size: 9.5px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle {
+                        width: 48px;
+                        border-radius: 6px;
+                        background: Theme.accent;
+                        TouchArea {
+                            clicked => {
+                                if (root.device-draft != "") {
+                                    root.send-radio-cmd("set owner.info " + root.device-draft);
+                                    root.device-draft = "";
+                                }
+                            }
+                        }
+                        Text {
+                            text: "Owner";
+                            color: #090e18;
+                            font-size: 9.5px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    height: 24px;
+                    spacing: 4px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 6px;
+                        background: Theme.bg-mid;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        TouchArea { clicked => { root.copy-pubkey(); } }
+                        Text {
+                            text: "Copy pubkey";
+                            color: Theme.text-primary;
+                            font-size: 10px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 6px;
+                        background: Theme.bg-mid;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        TouchArea { clicked => { root.set-position(); } }
+                        Text {
+                            text: "Set GPS pos";
+                            color: Theme.text-primary;
+                            font-size: 10px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            // Path / hash size
+            VerticalLayout {
+                visible: root.screen == 9;
+                x: 0px; y: 0px;
+                width: parent.width;
+                height: parent.height;
+                spacing: 4px;
+                Flickable {
+                    vertical-stretch: 1;
+                    width: parent.width;
+                    content-width: self.width;
+                    content-height: max(self.height, path-col.preferred-height);
+                    path-col := VerticalLayout {
+                        Text {
+                            text: root.refresh-busy ? "Reading path.hash.mode…"
+                                : (root.device-text == "" ? "Tap Refresh for path.hash.mode." : root.device-text);
+                            color: Theme.text-secondary;
+                            font-size: 10px * Theme.font-scale;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                Text {
+                    text: "Advert path hash size";
+                    color: Theme.text-muted;
+                    font-size: 9.5px * Theme.font-scale;
+                }
+                HorizontalLayout {
+                    height: 26px;
+                    spacing: 4px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 6px;
+                        background: Theme.bg-mid;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        TouchArea { clicked => { root.send-radio-cmd("set path.hash.mode 0"); } }
+                        Text {
+                            text: "1 byte";
+                            color: Theme.text-primary;
+                            font-size: 10px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 6px;
+                        background: Theme.bg-mid;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        TouchArea { clicked => { root.send-radio-cmd("set path.hash.mode 1"); } }
+                        Text {
+                            text: "2 bytes";
+                            color: Theme.text-primary;
+                            font-size: 10px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 6px;
+                        background: Theme.bg-mid;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        TouchArea { clicked => { root.send-radio-cmd("set path.hash.mode 2"); } }
+                        Text {
+                            text: "3 bytes";
+                            color: Theme.text-primary;
+                            font-size: 10px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                Text {
+                    text: "Session route to this repeater";
+                    color: Theme.text-muted;
+                    font-size: 9.5px * Theme.font-scale;
+                }
+                HorizontalLayout {
+                    height: 26px;
+                    spacing: 4px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 6px;
+                        background: Theme.bg-mid;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        TouchArea { clicked => { root.path-direct(false); } }
+                        Text {
+                            text: "Flood";
+                            color: Theme.text-primary;
+                            font-size: 10px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 6px;
+                        background: Theme.accent;
+                        TouchArea { clicked => { root.path-direct(true); } }
+                        Text {
+                            text: "Use Direct path";
+                            color: #090e18;
+                            font-size: 10px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.reboot-confirm-open : ConfirmModal {
+        title: "Confirm reboot";
+        body: "Send CliData reboot to " + root.target-name + "?";
+        confirm-label: "Reboot";
+        danger: true;
+        closed => { root.reboot-confirm-open = false; }
+        confirmed => { root.confirm-reboot(); }
+    }
+
+    if root.acl-confirm-open : ConfirmModal {
+        title: "Revoke ACL";
+        body: "Send: " + root.acl-pending-cmd;
+        confirm-label: "Revoke";
+        danger: true;
+        closed => { root.acl-confirm-open = false; root.acl-pending-cmd = ""; }
+        confirmed => {
+            root.setperm(root.acl-pending-cmd);
+            root.acl-pending-cmd = "";
+        }
+    }
+}

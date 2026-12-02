@@ -4,12 +4,16 @@ import { AvatarBadge } from "components.slint";
 
 export component DiscoverView inherits Rectangle {
     in property <[DiscoveredNode]> nodes;
-    in property <int> refresh-secs: 5;
-    in property <bool> scanning: true;
+    in property <int> refresh-secs: 0;
+    in property <bool> scanning: false;
+    in-out property <bool> repeaters-only: true;
 
     callback back-home();
     callback scan-now();
     callback add-contact(int);
+    callback toggle-favorite(int);
+    callback filter-changed(bool);
+    callback open-device-info(int);
 
     width: 320px;
     height: Theme.full-viewport-h;
@@ -43,36 +47,65 @@ export component DiscoverView inherits Rectangle {
 
             Text {
                 horizontal-stretch: 1;
-                text: "Discover (" + root.nodes.length + ")";
+                text: (root.repeaters-only ? "Repeaters" : "All Nodes") + " (" + root.nodes.length + ")";
                 color: Theme.text-primary;
                 font-size: 11px * Theme.font-scale;
                 font-weight: 700;
                 vertical-alignment: center;
+                overflow: elide;
             }
 
-            // Live refresh countdown pill (tap to scan immediately)
+            // Repeaters / All filter pill
+            Rectangle {
+                height: 20px;
+                y: 2px;
+                border-radius: 10px;
+                background: root.repeaters-only ? Theme.accent-soft : Theme.card-bg;
+                border-width: 1px;
+                border-color: root.repeaters-only ? Theme.accent : Theme.card-border;
+                TouchArea {
+                    clicked => {
+                        root.repeaters-only = !root.repeaters-only;
+                        root.filter-changed(root.repeaters-only);
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 7px;
+                    padding-right: 7px;
+                    Text {
+                        text: root.repeaters-only ? "Repeaters" : "All";
+                        color: root.repeaters-only ? Theme.accent : Theme.text-secondary;
+                        font-size: 9.5px * Theme.font-scale;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Scan / live countdown pill (tap to scan immediately)
             Rectangle {
                 height: 20px;
                 y: 2px;
                 border-radius: 10px;
                 background: Theme.accent-soft;
                 border-width: 1px;
-                border-color: Theme.good-green;
+                border-color: root.scanning ? Theme.good-green : Theme.accent;
                 TouchArea { clicked => { root.scan-now(); } }
                 HorizontalLayout {
                     padding-left: 7px;
                     padding-right: 7px;
-                    spacing: 4px;
+                    spacing: 3px;
                     Text {
+                        visible: root.scanning;
                         text: "●";
                         color: Theme.good-green;
-                        font-size: 10.5px * Theme.font-scale;
+                        font-size: 9.5px * Theme.font-scale;
                         vertical-alignment: center;
                     }
                     Text {
-                        text: "Refresh " + root.refresh-secs + "s";
-                        color: Theme.good-green;
-                        font-size: 10.5px * Theme.font-scale;
+                        text: root.scanning ? (root.refresh-secs + "s") : "Scan";
+                        color: root.scanning ? Theme.good-green : Theme.accent;
+                        font-size: 9.5px * Theme.font-scale;
                         font-weight: 700;
                         vertical-alignment: center;
                     }
@@ -80,66 +113,115 @@ export component DiscoverView inherits Rectangle {
             }
         }
 
-        // Scrollable list of nearby discovered nodes (Direct / 1 hop)
-        Flickable {
-            width: 304px;
+        // Single stretch body so the result list always pins under the header
+        // (avoids the empty-state stretch leaving a huge gap after nodes arrive).
+        Rectangle {
             vertical-stretch: 1;
-            content-width: 304px;
-            content-height: max(self.height, disc-list.preferred-height + 8px);
+            width: 304px;
 
-            disc-list := VerticalLayout {
-                width: 304px;
-                spacing: 4px;
-                alignment: start;
+            // Empty state (idle or scanning with 0 replies so far)
+            VerticalLayout {
+                visible: root.nodes.length == 0;
+                width: parent.width;
+                height: parent.height;
+                alignment: center;
+                spacing: 8px;
+                padding: 16px;
 
-                if root.nodes.length == 0 : Rectangle {
-                    height: 52px;
-                    border-radius: 8px;
-                    background: Theme.card-bg;
-                    border-width: 1px;
-                    border-color: Theme.card-border;
-                    VerticalLayout {
-                        alignment: center;
-                        spacing: 2px;
-                        Text { text: "Scanning nearby mesh…"; color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; }
-                        Text { text: "Listening for Direct & 1-hop nodes"; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; horizontal-alignment: center; }
+                Text {
+                    text: root.scanning
+                        ? (root.repeaters-only ? "Scanning for nearby repeaters..." : "Scanning for nearby nodes...")
+                        : "Ready to Discover";
+                    color: Theme.text-primary;
+                    font-size: 13px * Theme.font-scale;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: root.scanning
+                        ? ("Listening for zero-hop replies (" + root.refresh-secs + "s)")
+                        : (root.repeaters-only
+                            ? "Tap Scan Now to probe nearby repeaters"
+                            : "Tap Scan Now to probe nearby mesh nodes");
+                    color: Theme.text-secondary;
+                    font-size: 10.5px * Theme.font-scale;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 112px;
+                        height: 28px;
+                        border-radius: 7px;
+                        background: root.scanning ? Theme.card-bg : Theme.accent;
+                        border-width: 1px;
+                        border-color: root.scanning ? Theme.good-green : Theme.accent;
+                        TouchArea { clicked => { root.scan-now(); } }
+                        Text {
+                            text: root.scanning ? "Rescan" : "Scan Now";
+                            color: root.scanning ? Theme.good-green : #090e18;
+                            font-size: 11.5px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
                     }
                 }
+            }
 
-                for node in root.nodes : Rectangle {
-                    height: 40px;
-                    border-radius: 7px;
-                    background: Theme.card-bg;
-                    border-width: 1px;
-                    border-color: Theme.card-border;
+            // Scrollable list of nearby discovered nodes — fills from the top
+            Flickable {
+                visible: root.nodes.length > 0;
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                content-width: parent.width;
+                content-height: max(self.height, disc-list.preferred-height + 8px);
 
-                    HorizontalLayout {
-                        padding-left: 7px;
-                        padding-right: 7px;
-                        spacing: 7px;
+                disc-list := VerticalLayout {
+                    width: parent.width;
+                    spacing: 4px;
+                    alignment: start;
 
-                        VerticalLayout {
-                            alignment: center;
-                            AvatarBadge {
-                                glyph: node.avatar;
-                                accent: node.accent;
-                            }
+                    for node in root.nodes : Rectangle {
+                        height: 58px;
+                        border-radius: 8px;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: node.claimed ? Theme.mention-gold : Theme.card-border;
+
+                        TouchArea {
+                            clicked => { root.open-device-info(node.id); }
                         }
 
                         VerticalLayout {
-                            horizontal-stretch: 1;
-                            alignment: center;
-                            spacing: 2px;
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            padding-top: 5px;
+                            padding-bottom: 5px;
+                            spacing: 4px;
 
+                            // Row 1: avatar + name + RSSI
                             HorizontalLayout {
-                                spacing: 5px;
+                                spacing: 7px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    AvatarBadge {
+                                        glyph: node.avatar;
+                                        accent: node.accent;
+                                        size: 26px;
+                                    }
+                                }
                                 Text {
+                                    horizontal-stretch: 1;
                                     text: node.name;
                                     color: Theme.text-primary;
                                     font-size: 11.5px * Theme.font-scale;
                                     font-weight: 700;
                                     overflow: elide;
-                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
                                 }
                                 Text {
                                     text: node.rssi-dbm + " dBm";
@@ -150,22 +232,43 @@ export component DiscoverView inherits Rectangle {
                                 }
                             }
 
+                            // Row 2: badges + ★ / + Add (kept fully on-screen)
                             HorizontalLayout {
-                                spacing: 6px;
-                                // Direct / 1 hop badge
+                                spacing: 5px;
+                                alignment: start;
+
                                 Rectangle {
-                                    height: 13px;
+                                    height: 16px;
                                     border-radius: 4px;
                                     background: Theme.bg-mid;
                                     border-width: 1px;
                                     border-color: node.route == "Direct" ? Theme.good-green : Theme.accent;
                                     HorizontalLayout {
-                                        padding-left: 4px;
-                                        padding-right: 4px;
+                                        padding-left: 5px;
+                                        padding-right: 5px;
                                         Text {
                                             text: node.route;
                                             color: node.route == "Direct" ? Theme.good-green : Theme.accent;
-                                            font-size: 10px * Theme.font-scale;
+                                            font-size: 9.5px * Theme.font-scale;
+                                            font-weight: 700;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    height: 16px;
+                                    border-radius: 4px;
+                                    background: Theme.bg-mid;
+                                    border-width: 1px;
+                                    border-color: node.role == "Repeater" ? Theme.mention-gold : Theme.card-border;
+                                    HorizontalLayout {
+                                        padding-left: 5px;
+                                        padding-right: 5px;
+                                        Text {
+                                            text: node.role;
+                                            color: node.role == "Repeater" ? Theme.mention-gold : Theme.text-secondary;
+                                            font-size: 9px * Theme.font-scale;
                                             font-weight: 700;
                                             vertical-alignment: center;
                                         }
@@ -173,53 +276,59 @@ export component DiscoverView inherits Rectangle {
                                 }
 
                                 Text {
-                                    text: node.distance;
-                                    color: Theme.text-secondary;
-                                    font-size: 10.5px * Theme.font-scale;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-
-                                Rectangle { horizontal-stretch: 1; background: transparent; }
-
-                                Text {
+                                    horizontal-stretch: 1;
                                     text: node.seen-secs + "s ago";
                                     color: Theme.text-muted;
-                                    font-size: 10px * Theme.font-scale;
+                                    font-size: 9.5px * Theme.font-scale;
                                     vertical-alignment: center;
                                 }
-                            }
-                        }
 
-                        // Add to Contacts button
-                        VerticalLayout {
-                            alignment: center;
-                            Rectangle {
-                                width: 38px;
-                                height: 22px;
-                                border-radius: 5px;
-                                background: node.saved ? Theme.accent-soft : Theme.bg-mid;
-                                border-width: 1px;
-                                border-color: node.saved ? Theme.good-green : Theme.accent;
-                                TouchArea {
-                                    clicked => {
-                                        if (!node.saved) {
-                                            root.add-contact(node.id);
-                                        }
+                                Rectangle {
+                                    width: 24px;
+                                    height: 20px;
+                                    border-radius: 5px;
+                                    background: node.favorite ? #451a03 : Theme.bg-mid;
+                                    border-width: 1px;
+                                    border-color: node.favorite ? Theme.mention-gold : Theme.card-border;
+                                    TouchArea {
+                                        clicked => { root.toggle-favorite(node.id); }
+                                    }
+                                    Text {
+                                        text: "★";
+                                        color: node.favorite ? Theme.mention-gold : Theme.text-muted;
+                                        font-size: 11px * Theme.font-scale;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
                                     }
                                 }
-                                Text {
-                                    text: node.saved ? "✓" : "+ Add";
-                                    color: node.saved ? Theme.good-green : Theme.accent;
-                                    font-size: 10.5px * Theme.font-scale;
-                                    font-weight: 700;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
+
+                                Rectangle {
+                                    width: 42px;
+                                    height: 20px;
+                                    border-radius: 5px;
+                                    background: node.saved ? Theme.accent-soft : Theme.bg-mid;
+                                    border-width: 1px;
+                                    border-color: node.saved ? Theme.good-green : Theme.accent;
+                                    TouchArea {
+                                        clicked => {
+                                            if (!node.saved) {
+                                                root.add-contact(node.id);
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        text: node.saved ? "✓" : "+ Add";
+                                        color: node.saved ? Theme.good-green : Theme.accent;
+                                        font-size: 10px * Theme.font-scale;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
                                 }
                             }
                         }
                     }
-                }
+            }
             }
         }
     }

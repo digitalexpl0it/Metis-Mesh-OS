@@ -139,7 +139,7 @@ export component LockScreen inherits Rectangle {
     in property <int> latest-rx-count: 0;
     in property <bool> latest-rx-is-dm: false;
 
-    // Packets Heard 24h timeline (only hours with >0 packets are plotted)
+    // Packets Heard 24h timeline (30-min slots with >0 packets are plotted)
     in property <int> packets-heard: 0;
     in property <image> pkt-graph-img;
     in property <[PktGraphPoint]> pkt-points;
@@ -239,14 +239,14 @@ export component LockScreen inherits Rectangle {
     // RIGHT PANE (x: 48..320, width: 272px): Top-Center Clock, Date, Latest RX Card
     // =========================================================================
 
-    // Large Clock — Top Center
+    // Large Clock — Top Center (AM/PM sits bottom-right of the digits)
     HorizontalLayout {
         x: 48px;
         y: 12px;
         width: 272px;
         height: 54px;
         alignment: center;
-        spacing: 5px;
+        spacing: 4px;
 
         Text {
             text: root.time-str;
@@ -256,12 +256,16 @@ export component LockScreen inherits Rectangle {
             letter-spacing: -1px;
             vertical-alignment: center;
         }
-        Text {
-            text: root.ampm-str;
-            color: Theme.text-secondary;
-            font-size: 13px;
-            font-weight: 500;
-            vertical-alignment: bottom;
+        VerticalLayout {
+            alignment: end;
+            padding-bottom: 6px;
+            Text {
+                text: root.ampm-str;
+                color: Theme.text-secondary;
+                font-size: 13px;
+                font-weight: 500;
+                horizontal-alignment: left;
+            }
         }
     }
 
@@ -356,7 +360,7 @@ export component LockScreen inherits Rectangle {
         }
     }
 
-    // Borderless Compact 24h Packets Heard Line Graph (omits empty hours)
+    // Borderless Compact 24h Packets Heard Line Graph (30-min slots; omits empty buckets)
     Rectangle {
         x: 62px;
         y: 158px;
@@ -390,7 +394,7 @@ export component LockScreen inherits Rectangle {
             vertical-alignment: center;
         }
 
-        // Crisp polyline graph across active hours only (explicit width/height for software renderer)
+        // Crisp polyline graph across active 30-min slots (explicit width/height for software renderer)
         Rectangle {
             x: 0px;
             y: 15px;
@@ -429,7 +433,7 @@ export component LockScreen inherits Rectangle {
                 image-fit: fill;
             }
 
-            // Dynamic data point dots (latest active hour highlighted in green)
+            // Dynamic data point dots (latest active slot highlighted in green)
             for pt in root.pkt-points : Rectangle {
                 x: pt.x-px * 1px - (pt.is-latest ? 3px : 2px);
                 y: pt.y-px * 1px - (pt.is-latest ? 3px : 2px);
@@ -442,7 +446,7 @@ export component LockScreen inherits Rectangle {
             }
         }
 
-        // Dynamic hour labels only for hours with data
+        // Dynamic time labels only for slots with data
         for pt in root.pkt-points : Rectangle {
             x: 0px;
             y: 44px;

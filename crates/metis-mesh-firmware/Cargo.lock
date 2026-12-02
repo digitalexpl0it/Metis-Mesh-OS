@@ -3886,6 +3886,7 @@ dependencies = [
  "esp-rtos",
  "esp-storage",
  "heapless 0.9.4",
+ "libm",
  "littlefs2",
  "metis-mesh-core",
  "metis-mesh-ui",

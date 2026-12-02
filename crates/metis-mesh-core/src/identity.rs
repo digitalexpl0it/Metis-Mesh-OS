@@ -66,6 +66,19 @@ impl NodeIdentity {
         out
     }
 
+    /// Raw Ed25519 seed (needed for claim-password key derivation).
+    pub fn seed_bytes(&self) -> [u8; 32] {
+        self.seed
+    }
+
+    /// MeshCore peer ECDH shared secret with `peer_public_key`.
+    pub fn calc_shared_secret(
+        &self,
+        peer_public_key: &[u8; 32],
+    ) -> Result<[u8; 32], crate::mesh_crypto::MeshCryptoError> {
+        crate::mesh_crypto::calc_shared_secret(&self.keypair.sk, peer_public_key)
+    }
+
     /// Verifies an Ed25519 signature from another node.
     pub fn verify(public_key: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool {
         let Ok(pk) = PublicKey::from_slice(public_key) else {

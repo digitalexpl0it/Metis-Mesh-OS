@@ -1,0 +1,209 @@
+import { Theme } from "theme.slint";
+import { ModalShell, AvatarBadge } from "components.slint";
+
+/// Shared Device Info card for Discover + Contacts row taps.
+export component DeviceInfoOverlay inherits ModalShell {
+    in property <string> node-name: "";
+    in property <string> role-label: "";
+    in property <string> pubkey-short: "";
+    in property <string> pubkey-full: "";
+    in property <int> rssi-dbm: 0;
+    in property <string> snr: "";
+    in property <string> route: "";
+    in property <string> last-seen: "";
+    in property <string> location: "";
+    in property <bool> claimed: false;
+    in property <bool> favorite: false;
+    in property <bool> saved: false;
+    in property <bool> show-add: false;
+    in property <string> avatar: "?";
+    in property <color> accent: Theme.accent;
+
+    callback add-contact();
+    callback toggle-favorite();
+    callback claim();
+    callback unclaim();
+
+    title: "Device Info";
+    card-width: 296px;
+    card-height: 208px;
+    border-accent: root.claimed ? Theme.mention-gold : Theme.accent;
+
+    VerticalLayout {
+        spacing: 5px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                AvatarBadge {
+                    glyph: root.avatar;
+                    accent: root.accent;
+                    size: 28px;
+                }
+            }
+            VerticalLayout {
+                spacing: 2px;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.node-name;
+                    color: Theme.text-primary;
+                    font-size: 12px * Theme.font-scale;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.role-label + " · " + root.pubkey-short;
+                    color: Theme.text-secondary;
+                    font-size: 9.5px * Theme.font-scale;
+                    overflow: elide;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 4px;
+            Rectangle {
+                visible: root.claimed;
+                height: 15px;
+                border-radius: 4px;
+                background: #451a03;
+                border-width: 1px;
+                border-color: Theme.mention-gold;
+                HorizontalLayout {
+                    padding-left: 5px;
+                    padding-right: 5px;
+                    Text {
+                        text: "Claimed";
+                        color: Theme.mention-gold;
+                        font-size: 9px * Theme.font-scale;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            Rectangle {
+                visible: root.favorite;
+                height: 15px;
+                border-radius: 4px;
+                background: #451a03;
+                border-width: 1px;
+                border-color: Theme.mention-gold;
+                HorizontalLayout {
+                    padding-left: 5px;
+                    padding-right: 5px;
+                    Text {
+                        text: "★ Fav";
+                        color: Theme.mention-gold;
+                        font-size: 9px * Theme.font-scale;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            Rectangle {
+                visible: root.saved;
+                height: 15px;
+                border-radius: 4px;
+                background: Theme.accent-soft;
+                border-width: 1px;
+                border-color: Theme.good-green;
+                HorizontalLayout {
+                    padding-left: 5px;
+                    padding-right: 5px;
+                    Text {
+                        text: "Saved";
+                        color: Theme.good-green;
+                        font-size: 9px * Theme.font-scale;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        Text {
+            text: root.rssi-dbm + " dBm  ·  SNR " + root.snr + "  ·  " + root.route;
+            color: Theme.text-secondary;
+            font-size: 9.5px * Theme.font-scale;
+            overflow: elide;
+        }
+        Text {
+            text: "Seen " + root.last-seen + (root.location == "" ? "" : ("  ·  " + root.location));
+            color: Theme.text-muted;
+            font-size: 9px * Theme.font-scale;
+            overflow: elide;
+        }
+        Text {
+            visible: root.pubkey-full != "";
+            text: root.pubkey-full;
+            color: Theme.text-muted;
+            font-size: 8.5px * Theme.font-scale;
+            wrap: char-wrap;
+        }
+
+        HorizontalLayout {
+            spacing: 5px;
+            height: 26px;
+
+            Rectangle {
+                visible: root.show-add && !root.saved;
+                width: 52px;
+                border-radius: 6px;
+                background: Theme.bg-mid;
+                border-width: 1px;
+                border-color: Theme.accent;
+                TouchArea { clicked => { root.add-contact(); } }
+                Text {
+                    text: "+ Add";
+                    color: Theme.accent;
+                    font-size: 10px * Theme.font-scale;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            Rectangle {
+                width: 44px;
+                border-radius: 6px;
+                background: root.favorite ? #451a03 : Theme.bg-mid;
+                border-width: 1px;
+                border-color: root.favorite ? Theme.mention-gold : Theme.card-border;
+                TouchArea { clicked => { root.toggle-favorite(); } }
+                Text {
+                    text: "★";
+                    color: root.favorite ? Theme.mention-gold : Theme.text-muted;
+                    font-size: 12px * Theme.font-scale;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 6px;
+                background: root.claimed ? Theme.bg-mid : Theme.accent;
+                border-width: 1px;
+                border-color: root.claimed ? Theme.danger-red : Theme.accent;
+                TouchArea {
+                    clicked => {
+                        if (root.claimed) {
+                            root.unclaim();
+                        } else {
+                            root.claim();
+                        }
+                    }
+                }
+                Text {
+                    text: root.claimed ? "Unclaim" : "Claim";
+                    color: root.claimed ? Theme.danger-red : #090e18;
+                    font-size: 11px * Theme.font-scale;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}

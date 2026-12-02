@@ -42,9 +42,22 @@
 - [x] MAX98357A I2S alert chimes & key-click audio: `esp-hal` I2S0 + DMA on GPIO5/7/6 at 16 kHz, software-generated chimes, key click (off by default), DND mute. Host-tested; awaiting speaker check. DM and `@mention` chimes have no trigger until the Phase 5 radio exists.
 
 ## Phase 5: MeshCore Radio & Protocol
+- [x] **Contacts Polish, Heard Pill & Live Discover (`contacts_view.slint`, `discover_view.slint`, `main.rs`):**
+  - Contacts 16-item pagination (`< Prev` / `Next >`), live filter/sort/search wired on firmware (`All`, `Repeaters`, `Companions`, `Rooms`, `Favorites`, `Has Location`, `Direct 0-Hop`), and removed the empty right-hand emoji map-pin box.
+  - Outgoing `"N heard"` bubble pill now updates live across all channels/DMs (`recent_tx_hashes` tracks `conv_id`).
+  - Active **Discover** app on hardware (`PayloadType::Control` `NODE_DISCOVER_REQ` / `NODE_DISCOVER_RESP`): starts empty until **Scan Now** is tapped, transmits a tagged zero-hop discovery request (defaulting to **Repeaters** with one-tap `Repeaters`/`All` toggle), collects live replies with RSSI & remote SNR during the 15 s scan window, and supports `+ Add` and persistent `★` Favorite repeaters saved to flash for the upcoming Repeater Admin app.
+  - Quick Settings & Chat/Contacts UI polish: added Volume slider under Brightness in Quick Settings (fixed header alignment/dead space), enlarged Join/Create Channel modal height, and added breathing room to Contacts and Channels/DMs list cards.
+- [x] **Device Info, Claim & Firmware Repeater Admin:**
+  - Shared Device Info overlay from Discover/Contacts row taps (Add / Favorite / Claim / Unclaim).
+  - Claim (2A): passphrase overlay → AnonReq password verify → encrypted admin password in internal `flash_kv` DualSlot + `StoredContact.claimed` (wrong/guest/no-reply does not save).
+  - Admin app (1C): claimed list, AnonReq login / blank ACL session, on-demand section Refresh with 3 s TX rate-limit; PATH returns learn Direct out-path for reliable CLI/status decrypt.
+    - **Device:** pull/set name & owner, show pubkey, hops / last advert / distance, set lat/lon from GNSS.
+    - **Status / Neighbors / ACL / Radio / Reboot:** MeshCore Req + CliData manage pages.
+    - **Path / Hash:** `path.hash.mode` 1/2/3-byte advert hashes; Flood vs learned Direct session route.
+  - Simulator stubs exercise the same Admin UI without LoRa.
 - [ ] `lora-phy` SX1262 + 1.8 V TCXO integration
 - [ ] `no_std` MeshCore packet framing, AES/Ed25519 crypto, routing, and region flood scopes
-- [ ] Node adverts, auto-discovery, and repeater admin
+- [ ] Node adverts and broader auto-discovery polish (Advert flood path exists; Claim/Admin landed above)
 
 ## Phase 6: Map Engine, GNSS & Power Management
 - [ ] PSRAM `.pack` / `.pmtiles` tile blitter from microSD

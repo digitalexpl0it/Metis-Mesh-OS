@@ -13,7 +13,7 @@ littlefs = ["dep:littlefs2", "dep:typenum"]
 
 [dependencies]
 aes = { version = "0.8", default-features = false }
-ed25519-compact = { version = "2", default-features = false }
+ed25519-compact = { version = "2", default-features = false, features = ["x25519", "opt_size"] }
 sha2 = { version = "0.10", default-features = false }
 hmac = { version = "0.12", default-features = false }
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }

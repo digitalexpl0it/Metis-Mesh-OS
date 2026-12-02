@@ -5,6 +5,13 @@ All notable changes to **Metis Mesh OS** are documented here.
 ## [Unreleased] — Phase 5–7 Radio, GNSS, External Packs & Metis Market
 
 ### Added
+- **Device Info, Claim & Repeater Admin (`claim_store.rs`, `mesh_crypto.rs`, `admin.rs`, `device_info_overlay.slint`, `admin_view.slint`):**
+  - MeshCore-compatible ECDH shared-secret helpers plus AnonReq login, Req/Response, and CliData codecs with unit tests.
+  - Encrypted per-pubkey admin password table in internal flash (`CLAIMS_SLOT`); `StoredContact.claimed` flag (passwords never mirrored to SD).
+  - Shared Device Info overlay from Discover/Contacts; Claim opens the passphrase overlay immediately and persists credentials.
+  - Firmware Admin app with claimed list, Connect / existing ACL session, and on-demand Refresh for Device, Status, Neighbors, ACL, Radio, Path / Hash, and Reboot (3 s TX rate-limit). Simulator stubs exercise the same UI without LoRa.
+  - **Device section:** pull/set name & owner (`get`/`set name`, `owner.info`), show full pubkey, hops / last advert / distance from GNSS, set repeater lat/lon from the T-Deck GPS fix.
+  - **Path / Hash section:** set advert `path.hash.mode` to 1 / 2 / 3 byte hashes; toggle session routing Flood vs learned Direct out-path.
 - **Metis Market & `.mapp` Sandboxed Runtime (`mapp.rs`, `mapp_vm.rs`, `apps.rs`, `market_view.slint`):**
   - Self-contained `MAPP` v1 binary bundle codec with CRC32 integrity, permission bitmasks, `runtime_kind` header, and optional Ed25519 signature verification.
   - Sandboxed `no_std` bytecode VM with a 4,096-step tick budget, permission-gated OS syscalls, and native `Theme`-styled Slint host widgets (`section`, `kpi`, `card`, `badge`, `button`, `toggle`) honoring `Theme.font-scale` and `MarqueeText`.
@@ -15,9 +22,21 @@ All notable changes to **Metis Mesh OS** are documented here.
 - **External Language & Theme Packs (`lang_pack.rs`, `theme_pack.rs`, `packs.rs`):** Flash-seeded `.LPK` language packs (`ES`, `DE`, `FR`) and `.THE` theme packs (`SOLAR`, `NORDIC`, `EMERALD`) with dynamic Settings pickers and live switching.
 - **LoRa MeshCore Radio, GNSS & Wireless:** Live SX1262 LoRa TX/RX, `UART1` GNSS NMEA parser with strict `GGA`/`RMC` fix gating, BLE MeshCore companion bridge (`trouble-host`), Wi-Fi scan/connect with password visibility toggle (`eye.svg`/`eye_off.svg`), and single-shot Wi-Fi Connected toast deduplication.
 
+### Fixed
+- **Admin blank claimed list:** Admin now builds its list from the encrypted claim table (not only restored contacts), so claimed repeaters still appear when they fall outside the 128-contact restore window; select/connect use the full claim pubkey. List panels use Discover’s stretch-body layout so rows actually get height on the 240px screen.
+- **Admin claimed-row clip:** Claimed list rows are width-constrained and top-aligned so they no longer sit off the bottom edge or spill past the right side of the 320px screen.
+- **Claim passphrase eye toggle:** Passphrase overlay (Claim / backup) has an eye icon to reveal typed text, matching Wi-Fi settings.
+- **Admin Path-return MAC / Direct routing:** After login, PATH replies learn a reversed Direct out-path (including 0-hop). Subsequent Req/CliData use Direct so Flood 1-byte hash collisions no longer fail MAC on Status/CLI replies. Multi-byte MeshCore `path_len` encode/decode (`path_hash_size` 1–3) is corrected.
+
 ### Changed
+- **Claim verifies password first:** Entering a Claim password sends MeshCore AnonReq login and only persists the claim after Login-OK with admin; wrong password / no reply / guest-only show an error toast and do not save.
+- **Admin Connect → Manage:** Successful Connect / existing-session login jumps to the Manage hub (Device / Status / Neighbors / ACL / Radio / Path·Hash / Reboot). Connect is scrollable with Manage, Forget password, and Unclaim; `is_admin` also honors ACL role bits.
 - **Slint Footprint Optimization (−286 KB reclaimed → 4.83 MB, ~406 KiB OTA headroom):** Removed `slint/software-renderer-path` (`zeno` + vector path rasterizer) in favor of a lightweight `no_std` polyline rasterizer (`graph_img.rs`) and `bolt.svg`, merged ~40 layout-safe `if` conditionals to cut `Conditional<T>` monomorphizations, and dropped the single-use `19px` boot-splash font size.
 - **Market UI Readability (`market_view.slint`, `trash.svg`):** Bumped card/button/hint typography for the 2.8" T-Deck screen, added rounded author/size/source metadata pills, and replaced `"Del"` with a `trash.svg` icon button.
+- **Contacts Polish & Pagination (`contacts_view.slint`, `main.rs`):** Added 16-contact pagination, wired firmware filter/sort/search, and removed the empty right-hand map-pin box.
+- **Channel/DM Heard Pill Fix (`main.rs`):** Tracked `conv_id` in `recent_tx_hashes` so repeated TX copies increment the `"N heard"` pill on both `#Public` and custom channels/DMs.
+- **Active MeshCore Discover (`meshcore.rs`, `discover_view.slint`, `main.rs`):** Implemented `PayloadType::Control` (`11`) `NODE_DISCOVER_REQ` / `NODE_DISCOVER_RESP` codec and active scan flow — Discover now opens empty until **Scan Now** is tapped, transmits a tagged zero-hop discovery request, collects live repeater/node replies (with RSSI & remote SNR), and supports `Repeaters`/`All` filtering, `+ Add`, and flash-persisted `★` Favorite repeaters.
+- **UI Polish (`top_bar.slint`, `chat_view.slint`, `contacts_view.slint`):** Added a touch-draggable **Volume** slider under Brightness in Quick Settings (eliminating header dead space and aligning `T-Deck Plus` top-right), increased Join/Create Channel modal height so action buttons sit cleanly inside the card, and increased card padding/typography on Contacts and Channels/DMs lists.
 - **Settings UI Refactor (`settings_view.slint`, `components.slint`):** Consolidated 10 sub-pages into 6 pages using shared UI primitives (`SettingSectionHeader`, `SettingActionRow`, `ModalShell`, `ListPickerModal`, `ConfirmModal`), saving ~57 KB of firmware flash.
 - **microSD Hot-Swap Reliability (`sd.rs`):** Added fast `CMD0` (~1.2 ms) presence probe and `CMD13` (<0.1 ms) mounted health check so booting without an SD card or hot-unplugging never stalls the render loop.
 - **BLE Bond Boot Handling (`bonds.rs`):** Blank bond flash slots now decode cleanly as empty instead of logging a truncation error.

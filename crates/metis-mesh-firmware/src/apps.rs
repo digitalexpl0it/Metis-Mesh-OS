@@ -481,7 +481,7 @@ impl MarketRuntime {
 
 const BUILTIN_APP_IDS: &[&str] = &[
     "chat", "contacts", "map", "mentions", "advertise", "signal", "discover",
-    "terminal", "airtime", "transfer", "files", "market", "settings",
+    "terminal", "admin", "airtime", "transfer", "files", "market", "settings",
 ];
 
 /// Merges installed `.mapp` apps into the App Drawer (and preserves Dock pins).

@@ -393,6 +393,8 @@ pub struct StoredContact {
     pub role: u8,
     pub favorite: bool,
     pub saved: bool,
+    /// Bit 4: admin password claimed for this node (password itself lives in claim_store).
+    pub claimed: bool,
     pub deleted: bool,
     pub rssi_dbm: i16,
     pub snr_x10: i16,
@@ -420,10 +422,12 @@ pub fn encode_stored_contact(c: &StoredContact) -> Vec<u8> {
     w.bytes(&c.public_key);
     w.u8(c.role);
     let has_pos = c.location_e6.is_some();
+    // Bit 0 favorite, 1 saved, 2 has_pos, 3 deleted, 4 claimed (passwords stay in claim_store).
     let flags = u8::from(c.favorite)
         | (u8::from(c.saved) << 1)
         | (u8::from(has_pos) << 2)
-        | (u8::from(c.deleted) << 3);
+        | (u8::from(c.deleted) << 3)
+        | (u8::from(c.claimed) << 4);
     w.u8(flags);
     w.i16(c.rssi_dbm);
     w.i16(c.snr_x10);
@@ -456,6 +460,7 @@ pub fn decode_stored_contact(bytes: &[u8]) -> Result<StoredContact, RecordError>
         favorite: flags & 0b0001 != 0,
         saved: flags & 0b0010 != 0,
         deleted: flags & 0b1000 != 0,
+        claimed: flags & 0b1_0000 != 0,
         rssi_dbm,
         snr_x10,
         hops,
@@ -633,6 +638,7 @@ mod tests {
             role: 1,
             favorite: true,
             saved: true,
+            claimed: true,
             deleted: false,
             rssi_dbm: -88,
             snr_x10: 85,

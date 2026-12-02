@@ -73,6 +73,7 @@ trouble-host = { version = "0.7", features = [
 bt-hci = "0.9"
 embedded-io-async = "0.7"
 heapless = "0.9"
+libm = "0.2"
 # Static storage for the GATT server attribute values (used by trouble-host-macros).
 static_cell = "2"
 
