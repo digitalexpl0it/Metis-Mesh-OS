@@ -1050,6 +1050,9 @@ async fn main(spawner: Spawner) {
                 avatar: SharedString::from(avatar_glyph("#Public").as_str()),
                 accent: rgb_color(accent_rgb_for_name("#Public")),
                 is_dm: false,
+                is_private: false,
+                // Hashtag channel: the key derives from the name, invites omit it.
+                secret: SharedString::new(),
                 region_scope: SharedString::from("Flood"),
                 preview: SharedString::from(preview),
                 time: SharedString::from(time),
@@ -1082,6 +1085,13 @@ async fn main(spawner: Spawner) {
                     avatar: SharedString::from(avatar_glyph(&ch.name).as_str()),
                     accent: rgb_color(accent_rgb_for_name(&ch.name)),
                     is_dm: false,
+                    is_private: ch.is_private,
+                    // Only private channels carry a shareable key in their invites.
+                    secret: if ch.is_private {
+                        SharedString::from(ch.secret.to_hex().as_str())
+                    } else {
+                        SharedString::new()
+                    },
                     region_scope: SharedString::from(if ch.is_private { "Private" } else { "Flood" }),
                     preview: SharedString::from(ch_preview.as_str()),
                     time: ch_time,
@@ -1207,12 +1217,33 @@ async fn main(spawner: Spawner) {
                 ui.invoke_open_conversation(0);
                 return;
             }
+            // Flip stored invite chips for this channel to "Joined" in every thread
+            // (covers joins from a bubble chip and from the Join/Create overlay alike).
+            let mark_invites_joined = |name: &str,
+                                       public_messages: &Rc<RefCell<alloc::vec::Vec<MessageItem>>>,
+                                       extra_channels: &Rc<RefCell<alloc::vec::Vec<ExtraChannel>>>| {
+                let key = channel_name_key(name);
+                let mut stamp = |msgs: &mut alloc::vec::Vec<MessageItem>| {
+                    for item in msgs.iter_mut() {
+                        if !item.channel_share.is_empty()
+                            && channel_name_key(item.channel_share.as_str()) == key
+                        {
+                            item.channel_joined = true;
+                        }
+                    }
+                };
+                stamp(&mut public_messages.borrow_mut());
+                for ch in extra_channels.borrow_mut().iter_mut() {
+                    stamp(&mut ch.messages);
+                }
+            };
             if let Some(existing_id) = extra_channels
                 .borrow()
                 .iter()
                 .find(|c| c.name.eq_ignore_ascii_case(&name))
                 .map(|c| c.id)
             {
+                mark_invites_joined(&name, &public_messages, &extra_channels);
                 show_toast(&ui, "info", "Channel", &format!("Already in {name}"));
                 ui.invoke_open_conversation(existing_id);
                 return;
@@ -1241,6 +1272,7 @@ async fn main(spawner: Spawner) {
                 messages: alloc::vec::Vec::new(),
                 unread: 0,
             });
+            mark_invites_joined(&name, &public_messages, &extra_channels);
             channels_dirty.set(true);
             let msgs = public_messages.borrow();
             let preview = msgs
@@ -1594,6 +1626,13 @@ async fn main(spawner: Spawner) {
             alloc::string::String,
         )> = None;
         {
+            let joined_titles = joined_channel_titles(
+                &extra_channels
+                    .borrow()
+                    .iter()
+                    .map(|c| c.name.clone())
+                    .collect::<alloc::vec::Vec<_>>(),
+            );
             let mut msgs = public_messages.borrow_mut();
             for m in &restored {
                 if m.id > max_id {
@@ -1604,7 +1643,7 @@ async fn main(spawner: Spawner) {
                 }
                 if m.conversation_id == 0 {
                     let local_name = ui.get_node_name();
-                    let mut item = stored_message_to_item(m, &emoji_registry.borrow(), local_name.as_str());
+                    let mut item = stored_message_to_item(m, &emoji_registry.borrow(), local_name.as_str(), &joined_titles);
                     let display_t = if m.timestamp_s >= 1_700_000_000 {
                         let t = format_time_hm(m.timestamp_s, boot_tz, boot_24h);
                         item.timestamp = SharedString::from(t.as_str());
@@ -2956,7 +2995,14 @@ async fn main(spawner: Spawner) {
                 channel_tag: tx_channel_tag,
                 time_label: time_label.clone(),
             };
-            let mut item = stored_message_to_item(&stored, &emoji_registry.borrow(), ui.get_node_name().as_str());
+            let joined_titles = joined_channel_titles(
+                &extra_channels
+                    .borrow()
+                    .iter()
+                    .map(|c| c.name.clone())
+                    .collect::<alloc::vec::Vec<_>>(),
+            );
+            let mut item = stored_message_to_item(&stored, &emoji_registry.borrow(), ui.get_node_name().as_str(), &joined_titles);
             item.status = SharedString::from("sending");
             if active_conv_id == 0 {
                 let mut msgs = public_messages.borrow_mut();
@@ -3929,7 +3975,14 @@ async fn main(spawner: Spawner) {
                                                     .append_message(service, &stored);
                                             }
                                         }
-                                        let item = stored_message_to_item(&stored, &emoji_registry.borrow(), ui.get_node_name().as_str());
+                                        let joined_titles = joined_channel_titles(
+                                            &extra_channels
+                                                .borrow()
+                                                .iter()
+                                                .map(|c| c.name.clone())
+                                                .collect::<alloc::vec::Vec<_>>(),
+                                        );
+                                        let item = stored_message_to_item(&stored, &emoji_registry.borrow(), ui.get_node_name().as_str(), &joined_titles);
                                         let actively_viewing = !ui.get_locked()
                                             && ui.get_active_app().as_str() == "chat"
                                             && ui.get_open_conversation_id() == 0;
@@ -3982,6 +4035,13 @@ async fn main(spawner: Spawner) {
                                         let mut matched = false;
                                         if let Some(&hdr_hash) = pkt.payload.first() {
                                             let mut chs = extra_channels.borrow_mut();
+                                            // Snapshot member titles before the mutable loop so
+                                            // invite chips can stamp their joined state.
+                                            let joined_titles = joined_channel_titles(
+                                                &chs.iter()
+                                                    .map(|c| c.name.clone())
+                                                    .collect::<alloc::vec::Vec<_>>(),
+                                            );
                                             for ch in chs.iter_mut() {
                                                 if ch.secret.channel_hash() != hdr_hash {
                                                     continue;
@@ -4011,7 +4071,7 @@ async fn main(spawner: Spawner) {
                                                         channel_tag: ch.name.clone(),
                                                         time_label,
                                                     };
-                                                    let item = stored_message_to_item(&stored, &emoji_registry.borrow(), ui.get_node_name().as_str());
+                                                    let item = stored_message_to_item(&stored, &emoji_registry.borrow(), ui.get_node_name().as_str(), &joined_titles);
                                                     if ch.messages.len() >= 64 {
                                                         ch.messages.remove(0);
                                                     }
@@ -4543,8 +4603,9 @@ fn populate_app_shortcuts(
     all
 }
 
-/// Holds the 16 built-in full-color emojis plus an optional WADAMESH `emoji.pack`
-/// loaded from microSD into the T-Deck's 8 MB PSRAM.
+/// Holds the 9 built-in full-color emojis (flash is nearly full; each embedded
+/// glyph costs ~1.7 KB) plus an optional WADAMESH `emoji.pack` loaded from microSD
+/// into the T-Deck's 8 MB PSRAM, which provides the full Twemoji set.
 struct EmojiRegistry {
     builtins: alloc::vec::Vec<(u32, metis_mesh_ui::EmojiPickerEntry)>,
     pack: Option<metis_mesh_core::emoji_pack::EmojiPack>,
@@ -4659,7 +4720,7 @@ impl EmojiRegistry {
         out
     }
 
-    /// Returns picker items for `cat` (`-1` = built-in 16 Quick emojis; `0..=10` = `emoji.pack` category).
+    /// Returns picker items for `cat` (`-1` = built-in Quick emojis; `0..=10` = `emoji.pack` category).
     fn picker_entries(&self, cat: i32) -> alloc::vec::Vec<metis_mesh_ui::EmojiPickerEntry> {
         if cat < 0 {
             return self.builtins.iter().map(|(_, e)| e.clone()).collect();
@@ -5129,10 +5190,24 @@ fn contact_role_to_node_role(role: u8) -> NodeRole {
     }
 }
 
+/// FNV-1a key for channel-name membership checks: case-insensitive and indifferent
+/// to a leading '#', so `socal`, `#socal`, and `#SoCal` all key the same. Lets
+/// invite chips test membership against a compact `&[u64]` with zero allocation
+/// (this runs on the RX path, so no per-message `Vec<String>` building).
+fn channel_name_key(name: &str) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in name.trim_start_matches('#').bytes() {
+        hash ^= u64::from(b.to_ascii_lowercase());
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
 fn stored_message_to_item(
     m: &StoredMessage,
     emojis: &EmojiRegistry,
     local_node_name: &str,
+    joined_keys: &[u64],
 ) -> MessageItem {
     let parsed = metis_mesh_core::parser::parse_message(&m.body, local_node_name);
     let (body_without_mention, mention_before_body) = if let Some(ref pill) = parsed.mention_pill {
@@ -5167,6 +5242,10 @@ fn stored_message_to_item(
         }
     };
     let contact_share = parsed.shared_contact_name.unwrap_or_default();
+    let channel_share = parsed.shared_channel_name.unwrap_or_default();
+    let channel_share_secret = parsed.shared_channel_secret.unwrap_or_default();
+    let channel_joined = !channel_share.is_empty()
+        && joined_keys.contains(&channel_name_key(&channel_share));
     let (gps_label, gps_lat, gps_lon) = match parsed.gps_coords {
         Some((lat, lon)) => (
             format!("{:.4}, {:.4}", lat, lon),
@@ -5212,6 +5291,9 @@ fn stored_message_to_item(
         channel_tag: SharedString::from(m.channel_tag.as_str()),
         contact_share: SharedString::from(contact_share.as_str()),
         contact_saved: false,
+        channel_share: SharedString::from(channel_share.as_str()),
+        channel_share_secret: SharedString::from(channel_share_secret.as_str()),
+        channel_joined,
         gps_label: SharedString::from(gps_label.as_str()),
         gps_lat,
         gps_lon,

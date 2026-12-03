@@ -7,18 +7,25 @@ pub struct ParsedMessage {
     pub mention_pill: Option<String>,
     pub channel_tag: Option<String>,
     pub shared_contact_name: Option<String>,
+    /// Channel name from a `meshcore://channel/<name>` invite link.
+    pub shared_channel_name: Option<String>,
+    /// Hex PSK from a `meshcore://channel/<name>/<hex-key>` invite link (private channels).
+    pub shared_channel_secret: Option<String>,
     pub gps_coords: Option<(f64, f64)>,
 }
 
 /// Zero-regex, `no_std` smart parser run once on packet receive.
 /// Extracts `@mentions`, `#channels`, `meshcore://contact/<name>` shares,
-/// and inline `lat, lon` GPS coordinates.
+/// `meshcore://channel/<name>[/<hex-key>]` channel invites, and inline
+/// `lat, lon` GPS coordinates.
 pub fn parse_message(body: &str, local_node_name: &str) -> ParsedMessage {
     let mut result = ParsedMessage {
         has_self_mention: false,
         mention_pill: None,
         channel_tag: None,
         shared_contact_name: None,
+        shared_channel_name: None,
+        shared_channel_secret: None,
         gps_coords: None,
     };
 
@@ -75,6 +82,22 @@ pub fn parse_message(body: &str, local_node_name: &str) -> ParsedMessage {
                 let name = rest.split('?').next().unwrap_or(rest);
                 if !name.is_empty() {
                     result.shared_contact_name = Some(name.replace('_', " "));
+                }
+            }
+        } else if let Some(rest) = token.strip_prefix("meshcore://channel/") {
+            // Invite link: `meshcore://channel/<name>` for hashtag channels, or
+            // `meshcore://channel/<name>/<32-hex-psk>` for private channels. The key
+            // is carried verbatim; it is validated when the recipient taps Join.
+            if result.shared_channel_name.is_none() {
+                let (name, key) = match rest.split_once('/') {
+                    Some((n, k)) => (n, Some(k)),
+                    None => (rest, None),
+                };
+                // Require at least one letter/digit so a bare "#" is not an invite.
+                if name.chars().any(|c| c.is_alphanumeric()) {
+                    result.shared_channel_name = Some(String::from(name));
+                    result.shared_channel_secret =
+                        key.filter(|k| !k.is_empty()).map(String::from);
                 }
             }
         }
@@ -135,5 +158,28 @@ mod tests {
         assert_eq!(p.channel_tag.as_deref(), Some("#trailhead"));
         assert_eq!(p.shared_contact_name.as_deref(), Some("Sierra Repeater"));
         assert_eq!(p.gps_coords, Some((38.7521, -121.2880)));
+    }
+
+    #[test]
+    fn parses_channel_invite_links() {
+        // Hashtag invite: name only, no key (the PSK derives from the name).
+        let p = parse_message("join us meshcore://channel/#socal tonight", "Metis");
+        assert_eq!(p.shared_channel_name.as_deref(), Some("#socal"));
+        assert_eq!(p.shared_channel_secret, None);
+
+        // Private invite: name plus 32-hex PSK; trailing sentence punctuation is trimmed.
+        let p = parse_message(
+            "meshcore://channel/OpsRoom/8b3387e9c5cdea6ac9e5edbaa115cd72.",
+            "Metis",
+        );
+        assert_eq!(p.shared_channel_name.as_deref(), Some("OpsRoom"));
+        assert_eq!(
+            p.shared_channel_secret.as_deref(),
+            Some("8b3387e9c5cdea6ac9e5edbaa115cd72")
+        );
+
+        // Empty invite payload is ignored.
+        let p = parse_message("meshcore://channel/ meshcore://channel/#", "Metis");
+        assert_eq!(p.shared_channel_name, None);
     }
 }

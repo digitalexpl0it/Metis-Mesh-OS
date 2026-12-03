@@ -189,6 +189,8 @@ export component ChatView inherits Rectangle {
     property <string> join-channel-name: "";
     property <string> join-channel-error: "";
     property <bool> attach-menu-open: false;
+    property <bool> share-pick-mode: false;
+    property <int> share-pick-return-id: -1;
     property <bool> msg-menu-open: false;
     property <bool> conv-settings-open: false;
     property <bool> region-scope-open: false;
@@ -248,6 +250,30 @@ export component ChatView inherits Rectangle {
         padding-top: 6px;
         padding-bottom: 6px;
         spacing: 6px;
+
+        // Share-pick banner (visible only while choosing a channel to invite to)
+        Rectangle {
+            visible: root.share-pick-mode;
+            height: 20px;
+            border-radius: 6px;
+            background: Theme.accent-soft;
+            border-width: 1px;
+            border-color: Theme.accent;
+            TouchArea {
+                clicked => {
+                    root.share-pick-mode = false;
+                    root.open-conversation(root.share-pick-return-id);
+                }
+            }
+            Text {
+                text: "Tap a channel to insert its invite · tap here to cancel";
+                color: Theme.text-primary;
+                font-size: 10px * Theme.font-scale;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
 
         // Top Segmented Bar: Back + Add (+) + Channels | DMs pills
         HorizontalLayout {
@@ -334,6 +360,7 @@ export component ChatView inherits Rectangle {
                     clicked => {
                         root.active-tab = 1;
                         root.delete-armed-id = -1;
+                        root.share-pick-mode = false;
                     }
                 }
                 Text {
@@ -358,10 +385,10 @@ export component ChatView inherits Rectangle {
                     if (ev.kind == PointerEventKind.down) {
                         self.press-x = self.mouse-x;
                     } else if (ev.kind == PointerEventKind.up) {
-                        if (self.press-x - self.mouse-x > 48px && root.active-tab == 0) {
+                        if (self.press-x - self.mouse-x > 48px && root.active-tab == 0 && !root.share-pick-mode) {
                             root.active-tab = 1;
                             root.delete-armed-id = -1;
-                        } else if (self.mouse-x - self.press-x > 48px && root.active-tab == 1) {
+                        } else if (self.mouse-x - self.press-x > 48px && root.active-tab == 1 && !root.share-pick-mode) {
                             root.active-tab = 0;
                             root.delete-armed-id = -1;
                         }
@@ -369,58 +396,62 @@ export component ChatView inherits Rectangle {
                 }
             }
 
-            Flickable {
+            list-flick := Flickable {
                 width: parent.width;
                 height: parent.height;
                 content-width: parent.width;
-                content-height: (root.active-tab == 0 ? root.channels.length : root.dms.length) * 57px + 18px;
+                content-height: max(self.height, (root.active-tab == 0 ? root.channels.length : root.dms.length) * 57px + 22px);
 
-                VerticalLayout {
-                    spacing: 5px;
-                    alignment: start;
-
-                    if root.active-tab == 0 : VerticalLayout {
-                        spacing: 5px;
-                        for ch in root.channels : ConversationRow {
-                            item: ch;
-                            delete-open: root.delete-armed-id == ch.id;
-                            open-thread(id) => {
-                                root.pending-scroll-bottom = true;
-                                root.open-conversation(id);
-                            }
-                            reveal-delete(id) => { root.delete-armed-id = id; }
-                            cancel-delete => { root.delete-armed-id = -1; }
-                            confirm-delete(id) => {
-                                root.delete-armed-id = -1;
-                                root.delete-conversation(id);
-                            }
+                // Windowed rows: rows are absolutely positioned at idx * 57px and only
+                // the ones near the viewport stay `visible`, so the layout engine and
+                // the software renderer skip everything off-screen. This keeps touch
+                // scrolling smooth even with dozens of channels/DMs on the T-Deck.
+                for conv[idx] in (root.active-tab == 0 ? root.channels : root.dms) : ConversationRow {
+                    y: idx * 57px;
+                    width: parent.width;
+                    // Windowed rows, plus: in share-pick mode the channel you came
+                    // from is hidden (inviting a channel into itself is pointless).
+                    visible: (idx + 1) * 57px > -list-flick.content-y - 57px
+                        && idx * 57px < -list-flick.content-y + list-flick.height + 57px
+                        && !(root.share-pick-mode && conv.id == root.share-pick-return-id);
+                    item: conv;
+                    delete-open: root.delete-armed-id == conv.id;
+                    open-thread(id) => {
+                        if (root.share-pick-mode && root.active-tab == 0) {
+                            // Insert the invite (with PSK for private channels) and
+                            // return to the thread the user started from.
+                            root.composer-text = root.composer-text + (conv.secret != ""
+                                ? "meshcore://channel/" + conv.title + "/" + conv.secret + " "
+                                : "meshcore://channel/" + conv.title + " ");
+                            root.composer-text-changed(root.composer-text);
+                            root.share-pick-mode = false;
+                            root.open-conversation(root.share-pick-return-id);
+                            root.composer-focus-seq += 1;
+                        } else {
+                            root.pending-scroll-bottom = true;
+                            root.open-conversation(id);
                         }
                     }
-
-                    if root.active-tab == 1 : VerticalLayout {
-                        spacing: 5px;
-                        for dm in root.dms : ConversationRow {
-                            item: dm;
-                            delete-open: root.delete-armed-id == dm.id;
-                            open-thread(id) => {
-                                root.pending-scroll-bottom = true;
-                                root.open-conversation(id);
-                            }
-                            reveal-delete(id) => { root.delete-armed-id = id; }
-                            cancel-delete => { root.delete-armed-id = -1; }
-                            confirm-delete(id) => {
-                                root.delete-armed-id = -1;
-                                root.delete-conversation(id);
-                            }
+                    reveal-delete(id) => {
+                        if (!root.share-pick-mode) {
+                            root.delete-armed-id = id;
                         }
                     }
-
-                    Text {
-                        text: "Hold & swipe left on a row to delete • Swipe tab bar for Channels / DMs";
-                        color: Theme.text-muted;
-                        font-size: 10.5px * Theme.font-scale;
-                        horizontal-alignment: center;
+                    cancel-delete => { root.delete-armed-id = -1; }
+                    confirm-delete(id) => {
+                        root.delete-armed-id = -1;
+                        root.delete-conversation(id);
                     }
+                }
+
+                Text {
+                    y: (root.active-tab == 0 ? root.channels.length : root.dms.length) * 57px + 6px;
+                    width: parent.width;
+                    visible: (root.active-tab == 0 ? root.channels.length : root.dms.length) * 57px < -list-flick.content-y + list-flick.height + 57px;
+                    text: "Hold & swipe left on a row to delete • Swipe tab bar for Channels / DMs";
+                    color: Theme.text-muted;
+                    font-size: 10.5px * Theme.font-scale;
+                    horizontal-alignment: center;
                 }
             }
         }
@@ -643,14 +674,21 @@ export component ChatView inherits Rectangle {
                         Rectangle {
                             width: 286px;
                             border-radius: 9px;
+                            // Solid, darker-than-card fills: they read better against the
+                            // app background and rasterize cheaper than the translucent
+                            // gradient card brush while scrolling.
                             background: Theme.color-chat-bubbles
-                                ? (msg.outgoing ? #132d4a : msg.accent.darker(0.84))
-                                : Theme.card-bg;
+                                ? (msg.outgoing
+                                    ? (Theme.light-mode ? #bcd3ee : #0c1f36)
+                                    : (Theme.light-mode ? msg.accent.brighter(1.2) : msg.accent.darker(1.25)))
+                                : (Theme.light-mode
+                                    ? (msg.outgoing ? #c3d4ea : #d9e4f0)
+                                    : (msg.outgoing ? #10253c : #0a1626));
                             border-width: msg.has-self-mention ? 1.5px : 1px;
                             border-color: msg.has-self-mention
                                 ? Theme.mention-gold
                                 : (Theme.color-chat-bubbles
-                                    ? (msg.outgoing ? #26598a : msg.accent.darker(0.35))
+                                    ? (msg.outgoing ? #1d456e : msg.accent.darker(0.55))
                                     : Theme.card-border);
 
                             // Long-press (450ms) timer & touch area for bubble menu
@@ -794,8 +832,8 @@ export component ChatView inherits Rectangle {
                                     }
                                 }
 
-                                // Smart Interactive Action Chips (trailing @mention, Contact Share, GPS Pin)
-                                if (msg.mention-pill != "" && !msg.mention-before-body) || msg.contact-share != "" || msg.gps-label != "" : HorizontalLayout {
+                                // Smart Interactive Action Chips (trailing @mention, Contact Share, Channel Invite, GPS Pin)
+                                if (msg.mention-pill != "" && !msg.mention-before-body) || msg.contact-share != "" || msg.channel-share != "" || msg.gps-label != "" : HorizontalLayout {
                                     spacing: 4px;
                                     alignment: start;
 
@@ -834,6 +872,32 @@ export component ChatView inherits Rectangle {
                                         }
                                         Text {
                                             text: msg.contact-saved ? "✓ Saved" : ("+ Add " + msg.contact-share);
+                                            color: Theme.text-primary;
+                                            font-size: 10.5px * Theme.font-scale;
+                                            font-weight: 700;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    if msg.channel-share != "" : Rectangle {
+                                        height: 16px;
+                                        border-radius: 5px;
+                                        background: msg.channel-joined ? #14532d : #172554;
+                                        border-width: 1px;
+                                        border-color: msg.channel-joined ? Theme.good-green : Theme.accent;
+                                        TouchArea {
+                                            clicked => {
+                                                // Host handles both cases: joins (validating the
+                                                // key on private invites) or just opens the channel
+                                                // when the user is already a member.
+                                                root.join-channel(msg.channel-share, msg.channel-share-secret != "", msg.channel-share-secret);
+                                            }
+                                        }
+                                        width: ch-chip-lbl.preferred-width + 12px;
+                                        ch-chip-lbl := Text {
+                                            width: parent.width;
+                                            text: msg.channel-joined ? ("✓ Joined " + msg.channel-share) : ("+ Join " + msg.channel-share);
                                             color: Theme.text-primary;
                                             font-size: 10.5px * Theme.font-scale;
                                             font-weight: 700;
@@ -1149,7 +1213,7 @@ export component ChatView inherits Rectangle {
     }
 
     // =========================================================================
-    // EMOJI PICKER POPUP (48 built-in + full SD emoji.pack categories in PSRAM)
+    // EMOJI PICKER POPUP (9 built-in + full SD emoji.pack categories in PSRAM)
     // =========================================================================
     if root.open-conversation-id >= 0 && root.emoji-picker-open : Rectangle {
         x: 6px;
@@ -1196,6 +1260,16 @@ export component ChatView inherits Rectangle {
                         }
                     }
                 }
+            }
+
+            // Without a pack, received/sent emojis outside the 9 built-ins cannot be
+            // drawn (no emoji font on device) — tell the user how to get the full set.
+            Text {
+                visible: !root.emoji-pack-loaded;
+                text: "Full emoji set: put emoji.pack in SD /emoji/";
+                color: Theme.text-muted;
+                font-size: 9.5px * Theme.font-scale;
+                horizontal-alignment: center;
             }
 
             Flickable {
@@ -1304,14 +1378,15 @@ export component ChatView inherits Rectangle {
                 background: Theme.bg-mid;
                 TouchArea {
                     clicked => {
-                        if (root.open-conversation-secret != "") {
-                            root.composer-text = root.composer-text + "meshcore://channel/" + root.open-conversation-title + "/" + root.open-conversation-secret + " ";
-                        } else {
-                            root.composer-text = root.composer-text + "meshcore://channel/" + root.open-conversation-title + " ";
-                        }
-                        root.composer-text-changed(root.composer-text);
+                        // Pick which member channel to invite people to (the old
+                        // behavior shared the channel you were already chatting in):
+                        // jump to the channel list in pick mode; tapping a channel
+                        // inserts its invite link and returns to this thread.
+                        root.share-pick-return-id = root.open-conversation-id;
+                        root.share-pick-mode = true;
+                        root.active-tab = 0;
                         root.attach-menu-open = false;
-                        root.composer-focus-seq += 1;
+                        root.close-conversation();
                     }
                 }
                 HorizontalLayout {

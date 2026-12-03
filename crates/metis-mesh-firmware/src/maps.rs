@@ -228,9 +228,14 @@ pub fn compose_viewport(
                         ((b5 << 3) | (b5 >> 2)) as u8,
                     );
                     if night {
-                        r = ((255u16 - u16::from(r)) * 78 / 100) as u8;
-                        g = ((255u16 - u16::from(g)) * 85 / 100) as u8;
-                        b = ((255u16 - u16::from(b)) * 96 / 100) as u8;
+                        // Dim, don't invert: hues survive, so road colors
+                        // and the freeway shields baked into the tiles stay
+                        // legible (full inversion turned them to mush). The
+                        // stronger blue channel keeps the night feel.
+                        // (Simulator tiles.rs uses the same constants.)
+                        r = (u16::from(r) * 52 / 100) as u8;
+                        g = (u16::from(g) * 58 / 100) as u8;
+                        b = (u16::from(b) * 72 / 100) as u8;
                     }
                     pixels[(dst_y * map_tiles::MAP_W + dst_x) as usize] =
                         Rgba8Pixel::new(r, g, b, 255);

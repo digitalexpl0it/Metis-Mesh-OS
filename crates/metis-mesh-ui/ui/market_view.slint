@@ -79,8 +79,12 @@ export component MarketView inherits Rectangle {
             font-weight: 700;
         }
 
-        // Sync: rescans local storage & fetches GitHub catalog when Wi-Fi is connected.
+        // Sync: rescans local storage & fetches GitHub catalog when Wi-Fi
+        // is connected. Market mode ONLY — while a downloaded app runs,
+        // this Market chrome must not leak into the app (apps render their
+        // own labeled buttons, e.g. "Refresh Now", in the content area).
         Rectangle {
+            visible: root.active-app-id == "";
             x: 240px;
             y: 3px;
             width: 74px;
@@ -99,12 +103,8 @@ export component MarketView inherits Rectangle {
             }
             TouchArea {
                 clicked => {
-                    if (root.active-app-id == "") {
-                        if (!root.syncing) {
-                            root.refresh-market();
-                        }
-                    } else {
-                        root.app-action(0);
+                    if (!root.syncing) {
+                        root.refresh-market();
                     }
                 }
             }

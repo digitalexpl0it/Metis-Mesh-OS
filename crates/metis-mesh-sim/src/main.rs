@@ -357,6 +357,18 @@ fn format_list_timestamp(raw: &str, use_24h: bool) -> String {
 }
 
 fn to_conv_item(c: &Conversation, use_24h: bool) -> ConversationItem {
+    let is_private = c.kind == ConversationKind::Channel && c.region_scope == "Private";
+    // Sim stand-in key (the desktop sim has no real PSK store): derived from the
+    // title so picker shares and invite chips stay self-consistent in the simulator.
+    let secret = if is_private {
+        metis_mesh_core::meshcore::ChannelSecret::from_hashtag(&format!(
+            "sim-channel-key:{}",
+            c.title
+        ))
+        .to_hex()
+    } else {
+        String::new()
+    };
     ConversationItem {
         id: c.id as i32,
         node_id: c.node_id as i32,
@@ -364,6 +376,8 @@ fn to_conv_item(c: &Conversation, use_24h: bool) -> ConversationItem {
         avatar: SharedString::from(avatar_glyph(&c.title)),
         accent: rgb_to_color(accent_rgb(c.node_id)),
         is_dm: c.kind == ConversationKind::Dm,
+        is_private,
+        secret: SharedString::from(secret.as_str()),
         region_scope: SharedString::from(c.region_scope.as_str()),
         preview: SharedString::from(c.last_preview.as_str()),
         time: SharedString::from(format_list_timestamp(&c.last_time, use_24h)),
@@ -394,7 +408,30 @@ fn format_bubble_timestamp(raw: &str, use_24h: bool) -> String {
     format!("Nov 24, 2026 {}", raw)
 }
 
-fn to_msg_item(m: &ChatMessage, saved_contacts: &[Contact], use_24h: bool) -> MessageItem {
+/// Built-in emoji artwork keyed by emoji lookup key (Unicode scalar / flag-pair key),
+/// mirroring the firmware `EmojiRegistry`. On hardware the full Twemoji set comes from
+/// `emoji.pack` decoded into PSRAM; the sim resolves the same built-ins so received
+/// chats show the same artwork (everything else degrades like the firmware).
+fn builtin_emoji_icons(ui: &MetisMeshWindow) -> HashMap<u32, slint::Image> {
+    let model = ui.get_builtin_emojis();
+    let mut icons = HashMap::new();
+    for i in 0..model.row_count() {
+        if let Some(entry) = model.row_data(i) {
+            if let Some(key) = metis_mesh_core::emoji_pack::lead_key_for_str(entry.ch.as_str()) {
+                icons.insert(key, entry.icon);
+            }
+        }
+    }
+    icons
+}
+
+fn to_msg_item(
+    m: &ChatMessage,
+    saved_contacts: &[Contact],
+    use_24h: bool,
+    emoji_icons: &HashMap<u32, slint::Image>,
+    member_channel_titles: &[String],
+) -> MessageItem {
     let parsed = parse_message(&m.body, LOCAL_NODE_NAME);
     let contact_share = parsed.shared_contact_name.unwrap_or_default();
     let contact_saved = !contact_share.is_empty()
@@ -439,17 +476,44 @@ fn to_msg_item(m: &ChatMessage, saved_contacts: &[Contact], use_24h: bool) -> Me
     };
 
     let split = metis_mesh_core::emoji::split_emoji_keys(&display_body);
-    let emoji_items: Vec<slint::Image> = Vec::new();
+    let mut emoji_items: Vec<slint::Image> = Vec::new();
+    let mut missing_artwork = 0usize;
+    for key in &split.keys {
+        match emoji_icons.get(key) {
+            Some(icon) => emoji_items.push(icon.clone()),
+            None => missing_artwork += 1,
+        }
+    }
+    // Emoji-only message whose artwork is unavailable (the full set needs `emoji.pack`):
+    // show an honest placeholder instead of an empty bubble, matching the firmware.
+    let body_text = if split.text.is_empty() && emoji_items.is_empty() && missing_artwork > 0 {
+        "[emoji]".to_string()
+    } else {
+        split.text.clone()
+    };
 
     let sender_split = metis_mesh_core::emoji::split_emoji_keys(&m.sender_name);
+    let sender_emoji_items: Vec<slint::Image> = sender_split
+        .keys
+        .iter()
+        .filter_map(|key| emoji_icons.get(key).cloned())
+        .collect();
+
+    let channel_share = parsed.shared_channel_name.clone().unwrap_or_default();
+    let channel_share_secret = parsed.shared_channel_secret.clone().unwrap_or_default();
+    let channel_joined = !channel_share.is_empty()
+        && member_channel_titles.iter().any(|t| {
+            t.trim_start_matches('#')
+                .eq_ignore_ascii_case(channel_share.trim_start_matches('#'))
+        });
     MessageItem {
         id: m.id as i32,
         sender_name: SharedString::from(sender_split.text.as_str()),
         avatar: SharedString::from(avatar_glyph(&m.sender_name)),
         accent: rgb_to_color(accent_rgb(m.sender_node_id)),
-        body: SharedString::from(split.text.as_str()),
+        body: SharedString::from(body_text.as_str()),
         emoji_images: ModelRc::new(VecModel::from(emoji_items)),
-        sender_emoji_images: ModelRc::new(VecModel::<slint::Image>::from(Vec::new())),
+        sender_emoji_images: ModelRc::new(VecModel::from(sender_emoji_items)),
         timestamp: SharedString::from(format_bubble_timestamp(&m.timestamp, use_24h)),
         status: SharedString::from(m.status.as_str()),
         hops: m.hops as i32,
@@ -464,6 +528,9 @@ fn to_msg_item(m: &ChatMessage, saved_contacts: &[Contact], use_24h: bool) -> Me
         channel_tag: SharedString::from(parsed.channel_tag.unwrap_or_default()),
         contact_share: SharedString::from(contact_share),
         contact_saved,
+        channel_share: SharedString::from(channel_share.as_str()),
+        channel_share_secret: SharedString::from(channel_share_secret.as_str()),
+        channel_joined,
         gps_label: SharedString::from(gps_label),
         gps_lat,
         gps_lon,
@@ -992,11 +1059,18 @@ fn sync_open_thread(ui: &MetisMeshWindow, state: &SimState) {
         ui.set_open_conversation_title(SharedString::from(conv.title.as_str()));
         ui.set_open_conversation_scope(SharedString::from(conv.region_scope.as_str()));
 
+        let emoji_icons = builtin_emoji_icons(ui);
+        let member_channel_titles: Vec<String> = state
+            .conversations
+            .iter()
+            .filter(|c| c.kind == ConversationKind::Channel)
+            .map(|c| c.title.clone())
+            .collect();
         let msgs: Vec<MessageItem> = state
             .messages
             .iter()
             .filter(|m| m.conversation_id == conv.id)
-            .map(|m| to_msg_item(m, &state.contacts, state.use_24h))
+            .map(|m| to_msg_item(m, &state.contacts, state.use_24h, &emoji_icons, &member_channel_titles))
             .collect();
         ui.set_messages(ModelRc::new(VecModel::from(msgs)));
     }

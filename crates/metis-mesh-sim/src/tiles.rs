@@ -127,10 +127,12 @@ pub fn render_map_viewport(
                         }
                         let p = tile.get_pixel(px as u32, py as u32);
                         let (r, g, b) = if night_mode {
-                            // Clean dark-mode map inversion with subtle midnight-blue tint
-                            let ir = (255u8.saturating_sub(p[0]) as u16 * 78 / 100) as u8;
-                            let ig = (255u8.saturating_sub(p[1]) as u16 * 85 / 100) as u8;
-                            let ib = (255u8.saturating_sub(p[2]) as u16 * 96 / 100).min(255) as u8;
+                            // Dim rather than invert (mirrors the firmware
+                            // compositor): road colors and the freeway
+                            // shields baked into the tiles stay legible.
+                            let ir = (p[0] as u16 * 52 / 100) as u8;
+                            let ig = (p[1] as u16 * 58 / 100) as u8;
+                            let ib = (p[2] as u16 * 72 / 100) as u8;
                             (ir, ig, ib)
                         } else {
                             (p[0], p[1], p[2])

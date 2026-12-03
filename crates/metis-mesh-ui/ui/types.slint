@@ -5,6 +5,10 @@ export struct ConversationItem {
     avatar: string,
     accent: color,
     is-dm: bool,
+    is-private: bool,
+    // Hex PSK for sharing a private channel invite ("" for hashtag/public channels,
+    // whose key derives from the name). Only ever shown to the channel's own members.
+    secret: string,
     region-scope: string,
     preview: string,
     time: string,
@@ -38,6 +42,12 @@ export struct MessageItem {
     channel-tag: string,
     contact-share: string,
     contact-saved: bool,
+    // Channel invite extracted from a `meshcore://channel/...` link in the body:
+    // name ("" = no invite), hex PSK ("" = hashtag invite), and whether the local
+    // user already belongs to that channel.
+    channel-share: string,
+    channel-share-secret: string,
+    channel-joined: bool,
     gps-label: string,
     gps-lat: float,
     gps-lon: float,

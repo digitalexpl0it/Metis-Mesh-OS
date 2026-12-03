@@ -49,9 +49,21 @@ export component MetisMeshWindow inherits Window {
     in-out property <bool> emoji-pack-loaded: false;
     in-out property <[ComposerRun]> composer-runs: [];
     in-out property <[EmojiPickerEntry]> emoji-picker-items: root.builtin-emojis;
+    // Built-in emoji artwork is deliberately small: each embedded SVG costs ~1.7 KB of
+    // flash (rasterized texture + table entry), and the OTA slot is nearly full. This set covers
+    // the most common one-tap reactions so received chats render without an emoji.pack;
+    // the full Twemoji set comes from `emoji.pack` on SD/flash (decoded into PSRAM).
+    // Assets live in ../assets/emojis/ (subset of metis-mesh-core's ART_CODEPOINTS).
     out property <[EmojiPickerEntry]> builtin-emojis: [
         { ch: "👍", icon: @image-url("../assets/emojis/1f44d.svg") },
         { ch: "❤️", icon: @image-url("../assets/emojis/2764.svg") },
+        { ch: "😂", icon: @image-url("../assets/emojis/1f602.svg") },
+        { ch: "😊", icon: @image-url("../assets/emojis/1f60a.svg") },
+        { ch: "🔥", icon: @image-url("../assets/emojis/1f525.svg") },
+        { ch: "🎉", icon: @image-url("../assets/emojis/1f389.svg") },
+        { ch: "👋", icon: @image-url("../assets/emojis/1f44b.svg") },
+        { ch: "👏", icon: @image-url("../assets/emojis/1f44f.svg") },
+        { ch: "🙏", icon: @image-url("../assets/emojis/1f64f.svg") },
     ];
     callback composer-text-changed(string);
     callback select-emoji-category(int);
@@ -198,7 +210,7 @@ export component MetisMeshWindow inherits Window {
     in property <int> contacts-page-count: 1;
 
     // Map state
-    in-out property <int> map-zoom: 12;
+    in-out property <int> map-zoom: 13;
     in-out property <bool> map-auto-follow: true;
     in-out property <bool> map-night-mode: true;
     in-out property <bool> map-topo: false;
