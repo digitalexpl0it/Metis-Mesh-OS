@@ -944,7 +944,134 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
         .map_err(|e| format!("write {}: {e}", xfer_path.display()))?;
     println!("wrote {} ({} bytes)", xfer_path.display(), xfer_bytes.len());
 
+    // 6. Signal & Traffic (`SIGNAL.MAP`) — live RF metrics + session traffic
+    // counters; the firmware keeps the counters and the Discover probe engine,
+    // this app is its screen.
+    let sig_manifest = MappManifest {
+        id: "signal".into(),
+        name: "Signal & Traffic".into(),
+        version: "1.0.0".into(),
+        author: "Metis".into(),
+        description: "Live SNR/RSSI, flood/direct traffic counters, and repeater probing.".into(),
+        icon: "signal".into(),
+        runtime: RuntimeKind::MetisBytecodeV1,
+        permissions: perm::RADIO_RX | perm::RADIO_TX,
+        min_os_api: CURRENT_OS_API,
+        signed: signing_seed.is_some(),
+    };
+    let sig_bytes = mapp::encode(&sig_manifest, &signal_payload(), signing_seed.as_ref())
+        .map_err(|e| format!("encode signal: {e:?}"))?;
+    let sig_path = apps_dir.join("SIGNAL.MAP");
+    fs::write(&sig_path, &sig_bytes)
+        .map_err(|e| format!("write {}: {e}", sig_path.display()))?;
+    println!("wrote {} ({} bytes)", sig_path.display(), sig_bytes.len());
+
     Ok(())
+}
+
+/// Bytecode for the Signal & Traffic app. The firmware keeps the RF counters
+/// and the Discover probe engine; this program only renders live metrics and
+/// forwards taps: action 1 = Probe Now, 2 = Auto-Discover toggle,
+/// 10/11/12/13 = poll interval 1/5/15/30 min. The host is the source of truth
+/// for every value (Settings-backed), so the program itself is stateless.
+fn signal_payload() -> Vec<u8> {
+    use metis_mesh_core::mapp_vm::{sys, ProgramBuilder};
+
+    let mut x = ProgramBuilder::new();
+    let mut to_render: Vec<usize> = Vec::new();
+
+    // ---- Event dispatch ---------------------------------------------------
+    // Event 1: Probe Now.
+    x.load_event();
+    x.push_i32(1);
+    x.eq();
+    let skip = x.jump_if_zero_placeholder();
+    x.sys_act(sys::SIG_PROBE);
+    to_render.push(x.jump_placeholder());
+    x.patch_jump(skip);
+
+    // Event 2: Auto-Discover toggle (flip the host's current value).
+    x.load_event();
+    x.push_i32(2);
+    x.eq();
+    let skip = x.jump_if_zero_placeholder();
+    x.push_i32(1);
+    x.sys_i32(sys::SIG_AUTO_DISCOVER);
+    x.sub();
+    x.sys_act_at(sys::SIG_SET_AUTO);
+    to_render.push(x.jump_placeholder());
+    x.patch_jump(skip);
+
+    // Events 10..13: poll interval 1 / 5 / 15 / 30 minutes.
+    for (event, mins) in [(10, 1), (11, 5), (12, 15), (13, 30)] {
+        x.load_event();
+        x.push_i32(event);
+        x.eq();
+        let skip = x.jump_if_zero_placeholder();
+        x.push_i32(mins);
+        x.sys_act_at(sys::SIG_SET_POLL);
+        to_render.push(x.jump_placeholder());
+        x.patch_jump(skip);
+    }
+
+    // ---- Render -----------------------------------------------------------
+    for patch in to_render {
+        x.patch_jump(patch);
+    }
+
+    x.emit_section("SIGNAL");
+    x.push_str("SNR");
+    x.sys_str(sys::SIG_SNR_STR);
+    x.push_str("Bars");
+    x.sys_i32(sys::SIG_BARS);
+    x.fmt_int("", " / 5");
+    x.emit_kpi();
+    x.push_str("RSSI");
+    x.sys_i32(sys::LORA_RSSI);
+    x.fmt_int("", " dBm");
+    x.push_str("Heard");
+    x.sys_i32(sys::SIG_HEARD);
+    x.fmt_int("", "");
+    x.emit_kpi();
+
+    x.emit_section("TRAFFIC");
+    x.push_str("Sent Flood");
+    x.sys_i32(sys::SIG_SENT_FLOOD);
+    x.fmt_int("", "");
+    x.push_str("Sent Direct");
+    x.sys_i32(sys::SIG_SENT_DIRECT);
+    x.fmt_int("", "");
+    x.emit_kpi();
+    x.push_str("Recv Flood");
+    x.sys_i32(sys::SIG_RECV_FLOOD);
+    x.fmt_int("", "");
+    x.push_str("Recv Direct");
+    x.sys_i32(sys::SIG_RECV_DIRECT);
+    x.fmt_int("", "");
+    x.emit_kpi();
+
+    x.emit_section("SIGNAL PROBE");
+    x.sys_i32(sys::SIG_AUTO_DISCOVER);
+    x.emit_toggle(2, "Auto-Discover", "Ping nearby repeaters for live RF");
+    x.push_str("Poll Interval");
+    x.push_str("How often Auto-Discover probes when it is on");
+    x.emit_card();
+    for (event, mins, label) in
+        [(10, 1, "1 min"), (11, 5, "5 min"), (12, 15, "15 min"), (13, 30, "30 min")]
+    {
+        x.sys_i32(sys::SIG_POLL_MINS);
+        x.push_i32(mins);
+        x.eq();
+        let plain = x.jump_if_zero_placeholder();
+        x.emit_button(event, label, "", true);
+        let after = x.jump_placeholder();
+        x.patch_jump(plain);
+        x.emit_button(event, label, "", false);
+        x.patch_jump(after);
+    }
+    x.emit_button(1, "📡 Probe Now", "Ping nearby repeaters once", true);
+    x.halt();
+    x.finish()
 }
 
 /// Bytecode for the Contact Exchange app. The host (firmware) owns the BLE
@@ -1277,6 +1404,88 @@ mod tests {
         let raw = metis_mesh_core::mapp::encode(&manifest, &payload, None).unwrap();
         let decoded = metis_mesh_core::mapp::decode(&raw).unwrap();
         assert_eq!(decoded.manifest.permissions, perm::BLE);
+        assert_eq!(decoded.payload, payload);
+    }
+
+    #[derive(Default)]
+    struct SigHost {
+        probed: bool,
+        auto: bool,
+        poll: i32,
+        set_auto: Option<bool>,
+        set_poll: Option<i32>,
+    }
+
+    impl HostContext for SigHost {
+        fn node_name(&self) -> &str { "Metis-01" }
+        fn public_key_short(&self) -> &str { "8F9188D1" }
+        fn battery_pct(&self) -> i32 { 87 }
+        fn battery_mv(&self) -> i32 { 4080 }
+        fn uptime_secs(&self) -> i32 { 320 }
+        fn lora_freq_mhz(&self) -> &str { "927.875 MHz" }
+        fn lora_rssi(&self) -> i32 { -62 }
+        fn lora_snr_x10(&self) -> i32 { 85 }
+        fn contacts_count(&self) -> i32 { 14 }
+        fn messages_count(&self) -> i32 { 42 }
+        fn gps_has_fix(&self) -> bool { false }
+        fn gps_sats(&self) -> i32 { 0 }
+        fn gps_lat_e6(&self) -> i32 { 0 }
+        fn gps_lon_e6(&self) -> i32 { 0 }
+        fn sig_bars(&self) -> i32 { 4 }
+        fn sig_snr_str(&self) -> &str { "+7.5 dB" }
+        fn sig_heard(&self) -> i32 { 23 }
+        fn sig_sent_flood(&self) -> i32 { 11 }
+        fn sig_sent_direct(&self) -> i32 { 3 }
+        fn sig_recv_flood(&self) -> i32 { 17 }
+        fn sig_recv_direct(&self) -> i32 { 5 }
+        fn sig_auto_discover(&self) -> bool { self.auto }
+        fn sig_poll_mins(&self) -> i32 { self.poll }
+        fn on_sig_probe(&mut self) { self.probed = true; }
+        fn on_sig_set_auto(&mut self, on: bool) { self.set_auto = Some(on); self.auto = on; }
+        fn on_sig_set_poll(&mut self, mins: i32) { self.set_poll = Some(mins); self.poll = mins; }
+    }
+
+    #[test]
+    fn signal_program_renders_metrics_and_forwards_controls() {
+        let payload = signal_payload();
+        let mut host = SigHost { poll: 5, ..Default::default() };
+        let mut state = VmState::new(perm::RADIO_RX | perm::RADIO_TX);
+
+        // Live metrics land in KPI rows; toggle off; 5-min interval accented.
+        let w = run_tick(&payload, &mut state, 0, &mut host).unwrap();
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::KpiRow { val1, val2, .. } if val1 == "+7.5 dB" && val2 == "4 / 5")));
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::KpiRow { val1, val2, .. } if val1 == "11" && val2 == "3")));
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::ToggleRow { action_id: 2, checked: false, .. })));
+        assert!(matches!(button(&w, 11), Some(HostWidget::ActionButton { accent: true, .. })));
+        assert!(matches!(button(&w, 12), Some(HostWidget::ActionButton { accent: false, .. })));
+
+        // Controls reach the host with their arguments.
+        run_tick(&payload, &mut state, 1, &mut host).unwrap();
+        assert!(host.probed);
+        run_tick(&payload, &mut state, 2, &mut host).unwrap();
+        assert_eq!(host.set_auto, Some(true));
+        run_tick(&payload, &mut state, 13, &mut host).unwrap();
+        assert_eq!(host.set_poll, Some(30));
+
+        // The bundle encodes/decodes with both radio permissions.
+        let manifest = MappManifest {
+            id: "signal".into(),
+            name: "Signal & Traffic".into(),
+            version: "1.0.0".into(),
+            author: "Metis".into(),
+            description: "Live SNR/RSSI and traffic counters.".into(),
+            icon: "signal".into(),
+            runtime: RuntimeKind::MetisBytecodeV1,
+            permissions: perm::RADIO_RX | perm::RADIO_TX,
+            min_os_api: CURRENT_OS_API,
+            signed: false,
+        };
+        let raw = metis_mesh_core::mapp::encode(&manifest, &payload, None).unwrap();
+        let decoded = metis_mesh_core::mapp::decode(&raw).unwrap();
+        assert_eq!(decoded.manifest.permissions, perm::RADIO_RX | perm::RADIO_TX);
         assert_eq!(decoded.payload, payload);
     }
 

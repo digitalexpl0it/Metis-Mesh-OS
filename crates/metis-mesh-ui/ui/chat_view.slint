@@ -222,7 +222,7 @@ export component ChatView inherits Rectangle {
     callback close-conversation();
     callback delete-conversation(int);
     callback send-message(string);
-    callback save-shared-contact(int, string);
+    callback save-shared-contact(int, string, string);
     callback open-gps-pin(float, float, string);
     callback message-action(int, string);
     callback conv-action(int, string);
@@ -828,7 +828,7 @@ export component ChatView inherits Rectangle {
                                 }
 
                                 // Smart Interactive Action Chips (trailing @mention, Contact Share, Channel Invite, GPS Pin)
-                                if (msg.mention-pill != "" && !msg.mention-before-body) || msg.contact-share != "" || msg.channel-share != "" || msg.gps-label != "" : HorizontalLayout {
+                                if (msg.mention-pill != "" && !msg.mention-before-body) || msg.contact-share != "" || msg.contact-share-key != "" || msg.channel-share != "" || msg.gps-label != "" : HorizontalLayout {
                                     spacing: 4px;
                                     alignment: start;
 
@@ -851,7 +851,8 @@ export component ChatView inherits Rectangle {
                                         }
                                     }
 
-                                    if msg.contact-share != "" : Rectangle {
+                                    Rectangle {
+                                        visible: msg.contact-share != "" || msg.contact-share-key != "";
                                         height: 16px;
                                         width: 104px;
                                         border-radius: 5px;
@@ -861,15 +862,17 @@ export component ChatView inherits Rectangle {
                                         TouchArea {
                                             clicked => {
                                                 if (!msg.contact-saved) {
-                                                    root.save-shared-contact(msg.id, msg.contact-share);
+                                                    root.save-shared-contact(msg.id, msg.contact-share, msg.contact-share-key);
                                                 }
                                             }
                                         }
                                         Text {
-                                            text: msg.contact-saved ? "✓ Saved" : ("+ Add " + msg.contact-share);
+                                            width: parent.width;
+                                            text: msg.contact-saved ? "✓ Saved" : (msg.contact-share != "" ? ("+ Add " + msg.contact-share) : "+ Add Contact");
                                             color: Theme.text-primary;
                                             font-size: 10.5px * Theme.font-scale;
                                             font-weight: 700;
+                                            overflow: elide;
                                             horizontal-alignment: center;
                                             vertical-alignment: center;
                                         }

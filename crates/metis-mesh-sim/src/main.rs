@@ -425,6 +425,17 @@ fn builtin_emoji_icons(ui: &MetisMeshWindow) -> HashMap<u32, slint::Image> {
     icons
 }
 
+/// Label the sim assigns to contacts saved from a key-only share (mirrors the
+/// firmware's `Contact <KEY8>` placeholder until a real name is heard).
+fn key_contact_label(key: &str) -> String {
+    let short: String = key.chars().take(8).collect();
+    if short.is_empty() {
+        String::from("Shared Contact")
+    } else {
+        format!("Contact {}", short.to_uppercase())
+    }
+}
+
 fn to_msg_item(
     m: &ChatMessage,
     saved_contacts: &[Contact],
@@ -434,10 +445,17 @@ fn to_msg_item(
 ) -> MessageItem {
     let parsed = parse_message(&m.body, LOCAL_NODE_NAME);
     let contact_share = parsed.shared_contact_name.unwrap_or_default();
-    let contact_saved = !contact_share.is_empty()
+    let contact_share_key = parsed.shared_contact_pubkey.unwrap_or_default();
+    // Mirrors firmware: key shares count as saved once a contact exists under
+    // the key-derived label the sim save handler assigns; name shares by name.
+    let contact_saved = (!contact_share.is_empty()
         && saved_contacts
             .iter()
-            .any(|c| c.name.eq_ignore_ascii_case(&contact_share));
+            .any(|c| c.name.eq_ignore_ascii_case(&contact_share)))
+        || (!contact_share_key.is_empty()
+            && saved_contacts
+                .iter()
+                .any(|c| c.name == key_contact_label(&contact_share_key)));
     let (gps_label, gps_lat, gps_lon) = match parsed.gps_coords {
         Some((lat, lon)) => (format_coords(lat, lon), lat as f32, lon as f32),
         None => (String::new(), 0.0, 0.0),
@@ -527,6 +545,7 @@ fn to_msg_item(
         mention_before_body,
         channel_tag: SharedString::from(parsed.channel_tag.unwrap_or_default()),
         contact_share: SharedString::from(contact_share),
+        contact_share_key: SharedString::from(contact_share_key),
         contact_saved,
         channel_share: SharedString::from(channel_share.as_str()),
         channel_share_secret: SharedString::from(channel_share_secret.as_str()),
@@ -900,14 +919,6 @@ fn build_app_shortcuts(chat_unread: i32, pinned_ids: &[String]) -> Vec<AppShortc
             accent: rgb_to_color(0xF97316),
             badge: 0,
             pinned: is_pinned("advertise"),
-        },
-        AppShortcut {
-            id: "signal".into(),
-            label: "Signal".into(),
-            glyph: "▂".into(),
-            accent: rgb_to_color(0x22C55E),
-            badge: 0,
-            pinned: is_pinned("signal"),
         },
         AppShortcut {
             id: "discover".into(),
@@ -1680,20 +1691,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let ui_weak = ui.as_weak();
         let state = state.clone();
         let contacts_model = contacts_model.clone();
-        ui.on_save_shared_contact(move |_msg_id, name| {
+        ui.on_save_shared_contact(move |_msg_id, name, key| {
             let mut st = state.borrow_mut();
             let name_str = name.to_string();
+            let key_str = key.to_string();
+            let display_name = if !name_str.trim().is_empty() {
+                name_str.trim().to_string()
+            } else if !key_str.trim().is_empty() {
+                key_contact_label(key_str.trim())
+            } else {
+                return;
+            };
             if !st
                 .contacts
                 .iter()
-                .any(|c| c.name.eq_ignore_ascii_case(&name_str))
+                .any(|c| c.name.eq_ignore_ascii_case(&display_name))
             {
                 let next_id = 900 + st.contacts.len() as u32;
                 st.contacts.insert(
                     0,
                     Contact {
                         node_id: next_id,
-                        name: name_str,
+                        name: display_name,
                         kind: NodeKind::Repeater,
                         favorite: false,
                         saved: true,
@@ -3241,25 +3260,8 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
         });
     }
 
-    // Signal & Traffic app: Probe Now handler
-    {
-        let ui_weak = ui.as_weak();
-        let trigger_toast = trigger_toast.clone();
-        ui.on_probe_signal_now(move || {
-            if let Some(ui) = ui_weak.upgrade() {
-                let sf = ui.get_traffic_sent_flood() + 1;
-                let rf = ui.get_traffic_recv_flood() + 2;
-                let rssi = ui.get_rssi_dbm();
-                let heard = ui.get_nodes_heard();
-                ui.set_traffic_sent_flood(sf);
-                ui.set_traffic_recv_flood(rf);
-                let bars = if rssi >= -85 { 5 } else if rssi >= -95 { 4 } else if rssi >= -105 { 3 } else if rssi >= -115 { 2 } else { 1 };
-                ui.set_signal_bars(bars);
-                let msg = format!("Heard {heard} nodes • RSSI {rssi} dBm ({bars}/5 bars)");
-                trigger_toast("📡 Signal Probe Complete", &msg, "success");
-            }
-        });
-    }
+    // Signal & Traffic is a standalone `.mapp` bundle (`market/apps/SIGNAL.MAP`);
+    // the simulator has no `.mapp` runtime, so it has no Signal screen.
 
     // Channel / DM Settings overlay actions
     {

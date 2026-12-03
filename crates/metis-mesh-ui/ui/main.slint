@@ -14,7 +14,6 @@ import { SdFilesView } from "sd_files_view.slint";
 import { MarketView } from "market_view.slint";
 import { AdvertiseView } from "advertise_view.slint";
 import { MentionsView } from "mentions_view.slint";
-import { SignalView } from "signal_view.slint";
 import { DiscoverView } from "discover_view.slint";
 import { TerminalView } from "terminal_view.slint";
 import { AdminView } from "admin_view.slint";
@@ -47,6 +46,9 @@ export component MetisMeshWindow inherits Window {
     in-out property <bool> pin-lock-enabled: false;
     in-out property <string> unlock-pin-hash: "";
     out property <bool> pin-required: root.pin-lock-enabled && root.unlock-pin-hash != "";
+    // PIN entry stage: true while the Enter-PIN overlay is open (it opens on
+    // the unlock gesture, never on the idle lock screen).
+    in property <bool> pin-entry-active: false;
     in property <string> pin-dots: "";
     in property <string> pin-message: "";
     in-out property <bool> shade-open: false;
@@ -257,6 +259,8 @@ export component MetisMeshWindow inherits Window {
     callback pin-char(string);
     callback pin-backspace();
     callback pin-submit();
+    callback pin-unlock-request();
+    callback pin-cancel();
     callback set-unlock-pin(string);
     callback toggle-pin-app(string);
     callback cycle-kb-light();
@@ -270,7 +274,7 @@ export component MetisMeshWindow inherits Window {
     callback message-action(int, string);
     callback conv-action(int, string);
     callback load-heard-log(int);
-    callback save-shared-contact(int, string);
+    callback save-shared-contact(int, string, string);
     callback open-gps-pin(float, float, string);
     callback filter-contacts(int, int, string);
     callback contacts-prev-page();
@@ -357,15 +361,12 @@ export component MetisMeshWindow inherits Window {
     callback delete-mention(int);
     callback clear-mentions(int);
 
-    // Signal & Traffic app state & callback (session counters; zero until real traffic)
+    // Signal state: bars feed the top-bar glyph; auto-discover / poll-interval
+    // remain as the Settings transport for the Signal & Traffic `.mapp`
+    // (its screen lives in the Market runtime, counters stay in firmware).
     in property <int> signal-bars: 0;
-    in property <int> traffic-sent-flood: 0;
-    in property <int> traffic-sent-direct: 0;
-    in property <int> traffic-recv-flood: 0;
-    in property <int> traffic-recv-direct: 0;
     in-out property <bool> signal-auto-discover: false;
     in-out property <string> signal-poll-interval: "5 min";
-    callback probe-signal-now();
 
     // Discover app state & callback
     in property <[DiscoveredNode]> discovered-nodes;
@@ -559,11 +560,14 @@ export component MetisMeshWindow inherits Window {
                 root.passphrase-char(ev.text);
                 return accept;
             }
-            // PIN entry owns the keyboard while the device is PIN-locked.
-            if (root.locked && root.pin-required) {
+            // The Enter-PIN overlay owns the keyboard once the unlock gesture
+            // has opened it. Before that (idle lock screen), Return still
+            // drives the trackball hold below and typing is inert.
+            if (root.locked && root.pin-required && root.pin-entry-active) {
+                if (ev.text == Key.Escape) { root.pin-cancel(); return accept; }
                 if (ev.text == Key.Backspace) { root.pin-backspace(); return accept; }
                 if (ev.text == Key.Return) { root.pin-submit(); return accept; }
-                if (ev.text != "" && ev.text != Key.Escape && ev.text != Key.Tab) { root.pin-char(ev.text); }
+                if (ev.text != "" && ev.text != Key.Tab) { root.pin-char(ev.text); }
                 return accept;
             }
             if (root.locked && (ev.text == Key.Return || ev.text == " ")) {
@@ -775,7 +779,7 @@ export component MetisMeshWindow inherits Window {
                     root.active-app = "settings";
                 }
                 load-heard-log(msg-id) => { root.load-heard-log(msg-id); }
-                save-shared-contact(msg-id, name) => { root.save-shared-contact(msg-id, name); }
+                save-shared-contact(msg-id, name, key) => { root.save-shared-contact(msg-id, name, key); }
                 open-gps-pin(lat, lon, label) => { root.open-gps-pin(lat, lon, label); }
                 back-home => { root.active-app = "home"; }
             }
@@ -1039,24 +1043,6 @@ export component MetisMeshWindow inherits Window {
                 clear-mentions(days) => { root.clear-mentions(days); }
             }
 
-            // Signal & Traffic app
-            if root.active-app == "signal" : SignalView {
-                x: 0px;
-                y: Theme.top-bar-h;
-                snr-str: root.snr-str;
-                signal-bars: root.signal-bars;
-                rssi-dbm: root.rssi-dbm;
-                heard-count: root.nodes-heard;
-                sent-flood: root.traffic-sent-flood;
-                sent-direct: root.traffic-sent-direct;
-                recv-flood: root.traffic-recv-flood;
-                recv-direct: root.traffic-recv-direct;
-                auto-discover <=> root.signal-auto-discover;
-                poll-interval <=> root.signal-poll-interval;
-                back-home => { root.active-app = "home"; }
-                probe-now => { root.probe-signal-now(); }
-            }
-
             // Discover app (continuous nearby Direct / 1-hop node scan)
             if root.active-app == "discover" : DiscoverView {
                 x: 0px;
@@ -1174,7 +1160,7 @@ export component MetisMeshWindow inherits Window {
             }
 
             // Secondary tool screen placeholder
-            if root.active-app != "home" && root.active-app != "chat" && root.active-app != "contacts" && root.active-app != "map" && root.active-app != "settings" && root.active-app != "files" && root.active-app != "market" && root.active-app != "advertise" && root.active-app != "mentions" && root.active-app != "signal" && root.active-app != "discover" && root.active-app != "admin" && root.active-app != "spectrum" && root.active-app != "terminal" && root.active-app != "airtime" && root.active-app != "gps" : Rectangle {
+            if root.active-app != "home" && root.active-app != "chat" && root.active-app != "contacts" && root.active-app != "map" && root.active-app != "settings" && root.active-app != "files" && root.active-app != "market" && root.active-app != "advertise" && root.active-app != "mentions" && root.active-app != "discover" && root.active-app != "admin" && root.active-app != "spectrum" && root.active-app != "terminal" && root.active-app != "airtime" && root.active-app != "gps" : Rectangle {
                 x: 0px;
                 y: Theme.top-bar-h;
                 width: 320px;
@@ -1230,7 +1216,7 @@ export component MetisMeshWindow inherits Window {
                 active-app: root.active-app;
                 select-app(id) => {
                     root.drawer-open = false;
-                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "signal" || id == "discover" || id == "admin" || id == "terminal" || id == "airtime") {
+                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "discover" || id == "admin" || id == "terminal" || id == "airtime") {
                         root.active-app = id;
                     } else {
                         // Launched straight from the launcher: Back returns Home, not the Market list.
@@ -1250,7 +1236,7 @@ export component MetisMeshWindow inherits Window {
                 pinned-count: root.pinned-count;
                 select-app(id) => {
                     root.drawer-open = false;
-                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "signal" || id == "discover" || id == "admin" || id == "terminal" || id == "airtime") {
+                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "discover" || id == "admin" || id == "terminal" || id == "airtime") {
                         root.active-app = id;
                     } else {
                         // Launched straight from the launcher: Back returns Home, not the Market list.
@@ -1469,11 +1455,17 @@ export component MetisMeshWindow inherits Window {
             unlock-secs-left: root.unlock-secs-left;
             unlock-progress: root.unlock-progress;
             pin-required: root.pin-required;
+            pin-entry-active: root.pin-entry-active;
             pin-dots: root.pin-dots;
             pin-message: root.pin-message;
+            pin-cancel => { root.pin-cancel(); }
             unlock => {
                 root.unlock-holding = false;
-                root.locked = false;
+                if (root.pin-required) {
+                    root.pin-unlock-request();
+                } else {
+                    root.locked = false;
+                }
             }
         }
 

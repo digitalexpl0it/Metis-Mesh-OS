@@ -41,6 +41,9 @@ export struct MessageItem {
     mention-before-body: bool,
     channel-tag: string,
     contact-share: string,
+    // Node public key (64 hex) when the share carried a real key
+    // (`meshcore://contact/<key>`, bare key, or `<key>`); "" for name-only.
+    contact-share-key: string,
     contact-saved: bool,
     // Channel invite extracted from a `meshcore://channel/...` link in the body:
     // name ("" = no invite), hex PSK ("" = hashtag invite), and whether the local

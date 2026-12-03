@@ -25,6 +25,7 @@ const BUILTIN_APPS: &[(&str, &[u8])] = &[
     ("GPS.MAP", include_bytes!("../assets/packs/APPS/GPS.MAP")),
     ("SPECTRUM.MAP", include_bytes!("../assets/packs/APPS/SPECTRUM.MAP")),
     ("XFER.MAP", include_bytes!("../assets/packs/APPS/XFER.MAP")),
+    ("SIGNAL.MAP", include_bytes!("../assets/packs/APPS/SIGNAL.MAP")),
 ];
 
 /// Migrated system apps added in seed v2 (seeded once on upgrade from v1 without re-adding v1 apps).
@@ -37,6 +38,12 @@ const V2_MIGRATED_APPS: &[(&str, &[u8])] = &[
 /// Transfer screen; the BLE engine stays in firmware, the screen is this app).
 const V3_MIGRATED_APPS: &[(&str, &[u8])] = &[
     ("XFER.MAP", include_bytes!("../assets/packs/APPS/XFER.MAP")),
+];
+
+/// Migrated system apps added in seed v5: Signal & Traffic (was the built-in
+/// Signal screen; the counters and probe engine stay in firmware).
+const V4_MIGRATED_APPS: &[(&str, &[u8])] = &[
+    ("SIGNAL.MAP", include_bytes!("../assets/packs/APPS/SIGNAL.MAP")),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,7 +81,7 @@ pub struct SideloadApp {
 /// is preserved across reboots and firmware updates.
 pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
     let marker = fs.read(SEEDED_MARKER).ok().flatten();
-    if marker.as_deref() == Some(b"v4") {
+    if marker.as_deref() == Some(b"v5") {
         return 0;
     }
     // Cumulative seeding: devices only receive the migrations they missed, so
@@ -84,8 +91,13 @@ pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
         Some(b"v1") | Some(b"v2") => {
             to_seed.extend_from_slice(V2_MIGRATED_APPS);
             to_seed.extend_from_slice(V3_MIGRATED_APPS);
+            to_seed.extend_from_slice(V4_MIGRATED_APPS);
         }
-        Some(b"v3") => to_seed.extend_from_slice(V3_MIGRATED_APPS),
+        Some(b"v3") => {
+            to_seed.extend_from_slice(V3_MIGRATED_APPS);
+            to_seed.extend_from_slice(V4_MIGRATED_APPS);
+        }
+        Some(b"v4") => to_seed.extend_from_slice(V4_MIGRATED_APPS),
         _ => to_seed.extend_from_slice(BUILTIN_APPS),
     }
     let mut written = 0usize;
@@ -103,7 +115,7 @@ pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
             Err(e) => println!("apps: could not seed /flash/{path} ({e:?})"),
         }
     }
-    let _ = fs.write(SEEDED_MARKER, b"v4");
+    let _ = fs.write(SEEDED_MARKER, b"v5");
     written
 }
 
@@ -493,7 +505,7 @@ impl MarketRuntime {
 }
 
 const BUILTIN_APP_IDS: &[&str] = &[
-    "chat", "contacts", "map", "mentions", "advertise", "signal", "discover",
+    "chat", "contacts", "map", "mentions", "advertise", "discover",
     "terminal", "admin", "airtime", "files", "market", "settings",
 ];
 
@@ -592,6 +604,20 @@ pub struct HostTelemetry {
     pub xfer_decide: Option<bool>,
     pub xfer_enable_bt: bool,
     pub xfer_mode_send: Option<bool>,
+    // Signal & Traffic snapshot (session counters + Settings-backed probe config).
+    pub sig_bars: i32,
+    pub sig_snr_str: String,
+    pub sig_heard: i32,
+    pub sig_sent_flood: i32,
+    pub sig_sent_direct: i32,
+    pub sig_recv_flood: i32,
+    pub sig_recv_direct: i32,
+    pub sig_auto_discover: bool,
+    pub sig_poll_mins: i32,
+    // Signal & Traffic intents raised by the app (drained by the main loop).
+    pub sig_probe: bool,
+    pub sig_set_auto: Option<bool>,
+    pub sig_set_poll: Option<i32>,
 }
 
 impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
@@ -646,6 +672,18 @@ impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
     fn on_xfer_decide(&mut self, accept: bool) { self.xfer_decide = Some(accept); }
     fn on_xfer_enable_bt(&mut self) { self.xfer_enable_bt = true; }
     fn on_xfer_set_mode(&mut self, send: bool) { self.xfer_mode_send = Some(send); }
+    fn sig_bars(&self) -> i32 { self.sig_bars }
+    fn sig_snr_str(&self) -> &str { &self.sig_snr_str }
+    fn sig_heard(&self) -> i32 { self.sig_heard }
+    fn sig_sent_flood(&self) -> i32 { self.sig_sent_flood }
+    fn sig_sent_direct(&self) -> i32 { self.sig_sent_direct }
+    fn sig_recv_flood(&self) -> i32 { self.sig_recv_flood }
+    fn sig_recv_direct(&self) -> i32 { self.sig_recv_direct }
+    fn sig_auto_discover(&self) -> bool { self.sig_auto_discover }
+    fn sig_poll_mins(&self) -> i32 { self.sig_poll_mins }
+    fn on_sig_probe(&mut self) { self.sig_probe = true; }
+    fn on_sig_set_auto(&mut self, on: bool) { self.sig_set_auto = Some(on); }
+    fn on_sig_set_poll(&mut self, mins: i32) { self.sig_set_poll = Some(mins); }
     fn on_play_chime(&mut self) {
         crate::audio::play(metis_mesh_core::audio::Cue::ChannelMessage);
     }

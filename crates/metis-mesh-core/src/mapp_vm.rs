@@ -105,6 +105,16 @@ pub trait HostContext {
     fn xfer_has_incoming(&self) -> bool { false }
     fn xfer_incoming_name(&self) -> &str { "" }
     fn xfer_incoming_detail(&self) -> &str { "" }
+    // Signal & Traffic (session RF counters + probe controls).
+    fn sig_bars(&self) -> i32 { 0 }
+    fn sig_snr_str(&self) -> &str { "--" }
+    fn sig_heard(&self) -> i32 { 0 }
+    fn sig_sent_flood(&self) -> i32 { 0 }
+    fn sig_sent_direct(&self) -> i32 { 0 }
+    fn sig_recv_flood(&self) -> i32 { 0 }
+    fn sig_recv_direct(&self) -> i32 { 0 }
+    fn sig_auto_discover(&self) -> bool { false }
+    fn sig_poll_mins(&self) -> i32 { 5 }
     /// Optional side-effect actions (permission-checked by the VM before calling).
     fn on_play_chime(&mut self) {}
     fn on_send_advert(&mut self) {}
@@ -113,6 +123,9 @@ pub trait HostContext {
     fn on_xfer_decide(&mut self, _accept: bool) {}
     fn on_xfer_enable_bt(&mut self) {}
     fn on_xfer_set_mode(&mut self, _send: bool) {}
+    fn on_sig_probe(&mut self) {}
+    fn on_sig_set_auto(&mut self, _on: bool) {}
+    fn on_sig_set_poll(&mut self, _mins: i32) {}
 }
 
 /// Host syscall IDs for `SysI32`, `SysStr`, and `SysAct`.
@@ -136,6 +149,15 @@ pub mod sys {
     pub const XFER_COUNTDOWN: u8 = 16;
     pub const XFER_BT_ON: u8 = 17;
     pub const XFER_HAS_INCOMING: u8 = 18;
+    // Signal & Traffic (host keeps the counters/probe engine; app is the screen).
+    pub const SIG_BARS: u8 = 19;
+    pub const SIG_HEARD: u8 = 20;
+    pub const SIG_SENT_FLOOD: u8 = 21;
+    pub const SIG_SENT_DIRECT: u8 = 22;
+    pub const SIG_RECV_FLOOD: u8 = 23;
+    pub const SIG_RECV_DIRECT: u8 = 24;
+    pub const SIG_AUTO_DISCOVER: u8 = 25;
+    pub const SIG_POLL_MINS: u8 = 26;
 
     // String queries (`SysStr`)
     pub const NODE_NAME: u8 = 1;
@@ -157,6 +179,7 @@ pub mod sys {
     // Indexed string queries, used with `SYS_STR_AT` (index popped from the stack).
     pub const XFER_PEER_NAME: u8 = 17;
     pub const XFER_PEER_DETAIL: u8 = 18;
+    pub const SIG_SNR_STR: u8 = 19;
 
     // Side-effect actions (`SysAct`)
     pub const PLAY_CHIME: u8 = 1;
@@ -167,6 +190,10 @@ pub mod sys {
     pub const XFER_SEND_TO: u8 = 5;
     pub const XFER_DECIDE: u8 = 6;
     pub const XFER_SET_MODE: u8 = 7;
+    pub const SIG_PROBE: u8 = 8;
+    // Parameterised (continued): auto-discover on/off, poll interval minutes.
+    pub const SIG_SET_AUTO: u8 = 9;
+    pub const SIG_SET_POLL: u8 = 10;
 }
 
 /// Bytecode opcodes for `RuntimeKind::MetisBytecodeV1`.
@@ -402,6 +429,38 @@ pub fn run_tick(
                         require_perm(state.permissions, perm::BLE)?;
                         i32::from(host.xfer_has_incoming())
                     }
+                    sys::SIG_BARS => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        host.sig_bars()
+                    }
+                    sys::SIG_HEARD => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        host.sig_heard()
+                    }
+                    sys::SIG_SENT_FLOOD => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        host.sig_sent_flood()
+                    }
+                    sys::SIG_SENT_DIRECT => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        host.sig_sent_direct()
+                    }
+                    sys::SIG_RECV_FLOOD => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        host.sig_recv_flood()
+                    }
+                    sys::SIG_RECV_DIRECT => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        host.sig_recv_direct()
+                    }
+                    sys::SIG_AUTO_DISCOVER => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        i32::from(host.sig_auto_discover())
+                    }
+                    sys::SIG_POLL_MINS => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        host.sig_poll_mins()
+                    }
                     _ => 0,
                 };
                 push(&mut stack, v)?;
@@ -464,6 +523,10 @@ pub fn run_tick(
                         require_perm(state.permissions, perm::BLE)?;
                         String::from(host.xfer_incoming_detail())
                     }
+                    sys::SIG_SNR_STR => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        String::from(host.sig_snr_str())
+                    }
                     _ => String::new(),
                 };
                 let idx = push_string(&mut strings, s)?;
@@ -487,6 +550,10 @@ pub fn run_tick(
                     sys::XFER_ENABLE_BT => {
                         require_perm(state.permissions, perm::BLE)?;
                         host.on_xfer_enable_bt();
+                    }
+                    sys::SIG_PROBE => {
+                        require_perm(state.permissions, perm::RADIO_TX)?;
+                        host.on_sig_probe();
                     }
                     _ => {}
                 }
@@ -518,6 +585,14 @@ pub fn run_tick(
                     sys::XFER_SET_MODE => {
                         require_perm(state.permissions, perm::BLE)?;
                         host.on_xfer_set_mode(arg != 0);
+                    }
+                    sys::SIG_SET_AUTO => {
+                        require_perm(state.permissions, perm::RADIO_TX)?;
+                        host.on_sig_set_auto(arg != 0);
+                    }
+                    sys::SIG_SET_POLL => {
+                        require_perm(state.permissions, perm::RADIO_TX)?;
+                        host.on_sig_set_poll(arg);
                     }
                     _ => {}
                 }
@@ -834,6 +909,10 @@ mod tests {
         decided: Option<bool>,
         mode_send: Option<bool>,
         scanned: bool,
+        probed: bool,
+        auto: bool,
+        set_auto: Option<bool>,
+        set_poll: Option<i32>,
     }
 
     fn mock_host() -> MockHost {
@@ -844,6 +923,10 @@ mod tests {
             decided: None,
             mode_send: None,
             scanned: false,
+            probed: false,
+            auto: false,
+            set_auto: None,
+            set_poll: None,
         }
     }
 
@@ -877,6 +960,18 @@ mod tests {
         fn on_xfer_send_to(&mut self, idx: i32) { self.sent_to = Some(idx); }
         fn on_xfer_decide(&mut self, accept: bool) { self.decided = Some(accept); }
         fn on_xfer_set_mode(&mut self, send: bool) { self.mode_send = Some(send); }
+        fn sig_bars(&self) -> i32 { 4 }
+        fn sig_snr_str(&self) -> &str { "+7.5 dB" }
+        fn sig_heard(&self) -> i32 { 23 }
+        fn sig_sent_flood(&self) -> i32 { 11 }
+        fn sig_sent_direct(&self) -> i32 { 3 }
+        fn sig_recv_flood(&self) -> i32 { 17 }
+        fn sig_recv_direct(&self) -> i32 { 5 }
+        fn sig_auto_discover(&self) -> bool { self.auto }
+        fn sig_poll_mins(&self) -> i32 { 15 }
+        fn on_sig_probe(&mut self) { self.probed = true; }
+        fn on_sig_set_auto(&mut self, on: bool) { self.set_auto = Some(on); self.auto = on; }
+        fn on_sig_set_poll(&mut self, mins: i32) { self.set_poll = Some(mins); }
     }
 
     #[test]
@@ -1016,6 +1111,78 @@ mod tests {
         // Without the BLE permission every XFER syscall is denied.
         let mut host = mock_host();
         let mut denied = VmState::new(perm::NONE);
+        assert_eq!(
+            run_tick(&payload, &mut denied, 0, &mut host),
+            Err(VmError::PermissionDenied)
+        );
+    }
+
+    #[test]
+    fn signal_syscalls_render_counters_and_forward_actions() {
+        let mut b = ProgramBuilder::new();
+        // Event 1 => probe; event 2 => flip auto-discover; event 12 => poll 15 min.
+        b.load_event();
+        b.push_i32(1);
+        b.eq();
+        let skip = b.jump_if_zero_placeholder();
+        b.sys_act(sys::SIG_PROBE);
+        b.patch_jump(skip);
+        b.load_event();
+        b.push_i32(2);
+        b.eq();
+        let skip = b.jump_if_zero_placeholder();
+        b.push_i32(1);
+        b.sys_i32(sys::SIG_AUTO_DISCOVER);
+        b.sub();
+        b.sys_act_at(sys::SIG_SET_AUTO);
+        b.patch_jump(skip);
+        b.load_event();
+        b.push_i32(12);
+        b.eq();
+        let skip = b.jump_if_zero_placeholder();
+        b.push_i32(15);
+        b.sys_act_at(sys::SIG_SET_POLL);
+        b.patch_jump(skip);
+
+        b.emit_section("SIGNAL");
+        b.push_str("SNR");
+        b.sys_str(sys::SIG_SNR_STR);
+        b.push_str("Bars");
+        b.sys_i32(sys::SIG_BARS);
+        b.fmt_int("", " / 5");
+        b.emit_kpi();
+        b.push_str("Sent Flood");
+        b.sys_i32(sys::SIG_SENT_FLOOD);
+        b.fmt_int("", "");
+        b.push_str("Recv Direct");
+        b.sys_i32(sys::SIG_RECV_DIRECT);
+        b.fmt_int("", "");
+        b.emit_kpi();
+        b.sys_i32(sys::SIG_AUTO_DISCOVER);
+        b.emit_toggle(2, "Auto-Discover", "Ping nearby repeaters");
+        b.halt();
+        let payload = b.finish();
+
+        let mut host = mock_host();
+        let mut state = VmState::new(perm::RADIO_RX | perm::RADIO_TX);
+        let w = run_tick(&payload, &mut state, 0, &mut host).unwrap();
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::KpiRow { label1, val1, label2, val2 }
+            if label1 == "SNR" && val1 == "+7.5 dB" && label2 == "Bars" && val2 == "4 / 5")));
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::ToggleRow { action_id: 2, checked: false, .. })));
+
+        // Probe + toggle-flip + poll interval reach the host.
+        run_tick(&payload, &mut state, 1, &mut host).unwrap();
+        assert!(host.probed);
+        run_tick(&payload, &mut state, 2, &mut host).unwrap();
+        assert_eq!(host.set_auto, Some(true));
+        run_tick(&payload, &mut state, 12, &mut host).unwrap();
+        assert_eq!(host.set_poll, Some(15));
+
+        // Without RADIO_RX the metric queries are denied.
+        let mut host = mock_host();
+        let mut denied = VmState::new(perm::RADIO_TX);
         assert_eq!(
             run_tick(&payload, &mut denied, 0, &mut host),
             Err(VmError::PermissionDenied)

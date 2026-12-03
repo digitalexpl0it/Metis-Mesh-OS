@@ -3,11 +3,12 @@
 //! Holding Enter (the trackball click) on the lock screen for [`UNLOCK_HOLD_MS`]
 //! unlocks the device (swipe-up is the touch equivalent, handled in Slint). When
 //! a PIN is configured in Settings (`pin_lock_enabled` + a stored PIN hash, fed in
-//! via [`UnlockController::set_pin_lock`]), the hold/swipe paths are disabled and
-//! the Q10 keyboard drives PIN entry instead: the root key scope forwards
-//! passcode keystrokes (letters, numbers, symbols)
-//! through `pin-char` / `pin-backspace` / `pin-submit`, and this controller owns
-//! the buffer, the dot feedback, verification, and a failure lockout.
+//! via [`UnlockController::set_pin_lock`]), those same gestures open the
+//! Enter-PIN overlay instead of unlocking: the idle lock screen never shows PIN
+//! UI, and only once the entry stage is open does the Q10 keyboard drive
+//! `pin-char` / `pin-backspace` / `pin-submit` (Esc or the overlay's Cancel
+//! button backs out to the idle lock screen). This controller owns the entry
+//! stage, the buffer, the dot feedback, verification, and a failure lockout.
 //!
 //! The logic is shared by the firmware frame loop and the desktop simulator,
 //! driven by a per-frame clock ([`UnlockController::tick`]).
@@ -38,6 +39,8 @@ struct Inner {
     // PIN state (fed from Settings by the host).
     pin_enabled: bool,
     pin_hash: String,
+    /// True while the Enter-PIN overlay (stage 2) is open.
+    pin_entry_active: bool,
     pin_buffer: String,
     pin_fails: u32,
     pin_lockout_until_ms: u64,
@@ -62,12 +65,33 @@ fn dots_string(len: usize) -> String {
     s
 }
 
+/// Opens or closes the PIN-entry stage, always with a fresh buffer. Opening
+/// happens on the unlock gesture; closing on Cancel / Esc / unlock / reset.
+fn set_pin_entry(inner: &Rc<RefCell<Inner>>, ui: &MetisMeshWindow, active: bool) {
+    {
+        let mut state = inner.borrow_mut();
+        state.pin_entry_active = active;
+        state.pin_buffer.clear();
+    }
+    if active {
+        ui.set_unlock_holding(false);
+        ui.set_unlock_progress(0.0);
+    }
+    ui.set_pin_dots(SharedString::new());
+    ui.set_pin_message(SharedString::new());
+    ui.set_pin_entry_active(active);
+}
+
 /// Verifies the buffered PIN against the stored hash. On success the device
 /// unlocks; on failure the buffer clears and the failure counter/lockout advance.
 fn verify_pin(inner: &Rc<RefCell<Inner>>, ui: &MetisMeshWindow) {
     let success = {
         let mut state = inner.borrow_mut();
-        if !ui.get_locked() || !state.pin_required() || state.lockout_remaining_ms() > 0 {
+        if !ui.get_locked()
+            || !state.pin_required()
+            || !state.pin_entry_active
+            || state.lockout_remaining_ms() > 0
+        {
             return;
         }
         let ok = state.pin_buffer.len() >= PIN_MIN_LEN
@@ -77,6 +101,7 @@ fn verify_pin(inner: &Rc<RefCell<Inner>>, ui: &MetisMeshWindow) {
             state.pin_fails = 0;
             state.pin_lockout_until_ms = 0;
             state.last_lockout_secs = 0;
+            state.pin_entry_active = false;
         } else {
             state.pin_fails += 1;
             if state.pin_fails >= PIN_MAX_FAILS {
@@ -88,7 +113,7 @@ fn verify_pin(inner: &Rc<RefCell<Inner>>, ui: &MetisMeshWindow) {
 
     ui.set_pin_dots(SharedString::new());
     if success {
-        ui.set_pin_message(SharedString::new());
+        set_pin_entry(inner, ui, false);
         ui.set_locked(false);
     } else if inner.borrow().lockout_remaining_ms() > 0 {
         ui.set_pin_message(SharedString::from("Too many tries — wait"));
@@ -143,6 +168,7 @@ impl UnlockController {
                 let (dots, full) = {
                     let mut state = inner.borrow_mut();
                     if !state.pin_required()
+                        || !state.pin_entry_active
                         || state.lockout_remaining_ms() > 0
                         || state.pin_buffer.len() >= PIN_MAX_LEN
                     {
@@ -171,6 +197,9 @@ impl UnlockController {
                 }
                 let dots = {
                     let mut state = inner.borrow_mut();
+                    if !state.pin_entry_active {
+                        return;
+                    }
                     state.pin_buffer.pop();
                     dots_string(state.pin_buffer.len())
                 };
@@ -188,6 +217,29 @@ impl UnlockController {
             });
         }
 
+        // Swipe-up on a PIN device asks for the entry stage, not an unlock.
+        {
+            let inner = inner.clone();
+            let ui_weak = ui.as_weak();
+            ui.on_pin_unlock_request(move || {
+                let Some(ui) = ui_weak.upgrade() else { return };
+                if ui.get_locked() && inner.borrow().pin_required() {
+                    set_pin_entry(&inner, &ui, true);
+                }
+            });
+        }
+
+        // Cancel button / Esc leaves the entry stage, still locked.
+        {
+            let inner = inner.clone();
+            let ui_weak = ui.as_weak();
+            ui.on_pin_cancel(move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    set_pin_entry(&inner, &ui, false);
+                }
+            });
+        }
+
         Self { inner }
     }
 
@@ -200,6 +252,7 @@ impl UnlockController {
         if state.pin_hash != pin_hash_hex {
             state.pin_hash = pin_hash_hex.into();
             state.pin_buffer.clear();
+            state.pin_entry_active = false;
             state.pin_fails = 0;
             state.pin_lockout_until_ms = 0;
             state.last_lockout_secs = 0;
@@ -213,9 +266,10 @@ impl UnlockController {
             let mut state = self.inner.borrow_mut();
             state.now_ms = now_ms;
 
-            // A hold only means something while the device is locked, and it
-            // never unlocks while a PIN is required.
-            if !ui.get_locked() || state.pin_required() {
+            // A hold only means something while locked and not already typing
+            // the PIN (Enter means Submit in the entry stage, not "hold").
+            // With a PIN configured the completed hold opens PIN entry below.
+            if !ui.get_locked() || state.pin_entry_active {
                 state.hold_started_ms = None;
             }
 
@@ -241,7 +295,12 @@ impl UnlockController {
         if unlock {
             ui.set_unlock_holding(false);
             ui.set_unlock_progress(0.0);
-            ui.set_locked(false);
+            if self.inner.borrow().pin_required() {
+                // PIN devices ask for the passcode instead of unlocking.
+                set_pin_entry(&self.inner, ui, true);
+            } else {
+                ui.set_locked(false);
+            }
         } else {
             if ui.get_unlock_holding() != holding {
                 ui.set_unlock_holding(holding);
@@ -249,6 +308,15 @@ impl UnlockController {
             if !holding && ui.get_unlock_progress() != 0.0 {
                 ui.set_unlock_progress(0.0);
             }
+        }
+
+        // The entry stage only exists while locked with a PIN required:
+        // re-locking, unlocking, or a Settings change all close it so the
+        // next lock always starts from the idle screen.
+        if self.inner.borrow().pin_entry_active
+            && (!ui.get_locked() || !self.inner.borrow().pin_required())
+        {
+            set_pin_entry(&self.inner, ui, false);
         }
 
         // PIN lockout countdown (only while locked; the message updates once per

@@ -1938,7 +1938,6 @@ fn tx_packet<const N: usize>(k: &mut Link<N>, pkt: &Packet) -> Result<(), &'stat
     k.airtime.note_tx(r.config().estimate_airtime_ms(wire.len()));
     k.dedup.check_and_insert(pkt.dedup_hash());
     *k.tx_flood_total += 1;
-    k.ui.set_traffic_sent_flood(*k.tx_flood_total);
     println!("admin: TX {:?} ({} B)", pkt.payload_type, wire.len());
     Ok(())
 }

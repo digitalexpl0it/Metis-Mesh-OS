@@ -1033,8 +1033,9 @@ async fn main(spawner: Spawner) {
     let blocked_senders: Rc<RefCell<alloc::vec::Vec<alloc::string::String>>> =
         Rc::new(RefCell::new(alloc::vec::Vec::new()));
     let pending_clear_history: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-    let pending_save_shared: Rc<RefCell<Option<(i32, alloc::string::String)>>> =
-        Rc::new(RefCell::new(None));
+    let pending_save_shared: Rc<
+        RefCell<Option<(i32, alloc::string::String, alloc::string::String)>>,
+    > = Rc::new(RefCell::new(None));
 
     // Seed #Public conversation so it is immediately ready to open and chat in.
     let rgb_color = |rgb: u32| -> Color {
@@ -1528,11 +1529,15 @@ async fn main(spawner: Spawner) {
     // Inline shared contact chip (`[ + Add <Name> ]`).
     {
         let pending_save_shared = pending_save_shared.clone();
-        ui.on_save_shared_contact(move |msg_id, name| {
-            let trimmed = name.trim();
-            if !trimmed.is_empty() {
-                *pending_save_shared.borrow_mut() =
-                    Some((msg_id, alloc::string::String::from(trimmed)));
+        ui.on_save_shared_contact(move |msg_id, name, key| {
+            let name = name.trim();
+            let key = key.trim();
+            if !name.is_empty() || !key.is_empty() {
+                *pending_save_shared.borrow_mut() = Some((
+                    msg_id,
+                    alloc::string::String::from(name),
+                    alloc::string::String::from(key),
+                ));
             }
         });
     }
@@ -1740,15 +1745,10 @@ async fn main(spawner: Spawner) {
         });
     }
 
-    // Signal & Traffic app: Probe Now intent (auto-probe uses Settings-backed
-    // signal-auto-discover / signal-poll-interval root properties directly).
+    // Signal & Traffic probe intent, raised by the `SIGNAL.MAP` app through
+    // HostTelemetry (auto-probe uses the Settings-backed signal-auto-discover
+    // / signal-poll-interval root properties directly).
     let pending_signal_probe: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-    {
-        let pending_signal_probe = pending_signal_probe.clone();
-        ui.on_probe_signal_now(move || {
-            pending_signal_probe.set(true);
-        });
-    }
 
     // Restore persisted contacts/nodes from internal flash at boot.
     {
@@ -2689,6 +2689,23 @@ async fn main(spawner: Spawner) {
                 xfer_decide: None,
                 xfer_enable_bt: false,
                 xfer_mode_send: None,
+                sig_bars: ui.get_signal_bars(),
+                sig_snr_str: alloc::string::String::from(ui.get_snr_str().as_str()),
+                sig_heard: heard_nodes.len() as i32,
+                sig_sent_flood: tx_flood_total,
+                sig_sent_direct: tx_direct_total,
+                sig_recv_flood: rx_flood_total,
+                sig_recv_direct: rx_direct_total,
+                sig_auto_discover: ui.get_signal_auto_discover(),
+                sig_poll_mins: match ui.get_signal_poll_interval().as_str() {
+                    "1 min" => 1,
+                    "15 min" => 15,
+                    "30 min" => 30,
+                    _ => 5,
+                },
+                sig_probe: false,
+                sig_set_auto: None,
+                sig_set_poll: None,
             };
             let (rescanned, want_advert) =
                 apps::handle_action(&mut market_rt, action, &ui, &mut flash_fs, sd.as_mut(), &mut host);
@@ -2707,6 +2724,23 @@ async fn main(spawner: Spawner) {
             }
             if let Some(send) = host.xfer_mode_send {
                 transfer_events.mode.set(Some(send));
+            }
+            // Drain Signal & Traffic intents raised by the running `.mapp`
+            // (written back through the Settings bridge props, so the normal
+            // debounced settings save persists them).
+            if host.sig_probe {
+                pending_signal_probe.set(true);
+            }
+            if let Some(on) = host.sig_set_auto {
+                ui.set_signal_auto_discover(on);
+            }
+            if let Some(mins) = host.sig_set_poll {
+                ui.set_signal_poll_interval(SharedString::from(match mins {
+                    1 => "1 min",
+                    15 => "15 min",
+                    30 => "30 min",
+                    _ => "5 min",
+                }));
             }
             if rescanned {
                 apps::sync_drawer_apps(&ui, &launcher_apps, &market_rt.installed);
@@ -3062,7 +3096,6 @@ async fn main(spawner: Spawner) {
                             airtime.note_tx(r.config().estimate_airtime_ms(wire.len()));
                             dedup.check_and_insert(tx_hash);
                             tx_flood_total += 1;
-                            ui.set_traffic_sent_flood(tx_flood_total);
                             println!(
                                 "Metis Mesh OS: LoRa TX #Public ({} B, ~{} ms): {}",
                                 wire.len(),
@@ -3129,12 +3162,27 @@ async fn main(spawner: Spawner) {
             show_toast(&ui, "info", "History Cleared", "#Public messages erased");
         }
 
-        // Inline shared contact chip save (`[ + Add <Name> ]`).
-        if let Some((msg_id, name)) = pending_save_shared.borrow_mut().take() {
-            let pk = parse_or_derive_pubkey("", &name);
+        // Inline shared contact chip save (`[ + Add <Name> ]` / `[ + Add Contact ]`).
+        if let Some((msg_id, name, key)) = pending_save_shared.borrow_mut().take() {
+            // A shared real key identifies the node; only name-only shares fall
+            // back to a name-derived key (which may never match the real node).
+            let pk = parse_or_derive_pubkey(&key, &name);
+            // Key-only shares get a key-derived label until the node's real
+            // name is heard over the air and merged in.
+            let display_name = if name.is_empty() {
+                let short: alloc::string::String = key.chars().take(8).collect();
+                if short.is_empty() {
+                    alloc::string::String::from("Shared Contact")
+                } else {
+                    format!("Contact {short}")
+                }
+            } else {
+                name.clone()
+            };
+            let already_saved = heard_contacts.iter().any(|(c, _, _)| c.public_key == pk);
             let stored = StoredContact {
                 public_key: pk,
-                name: name.clone(),
+                name: display_name.clone(),
                 role: 0,
                 favorite: false,
                 saved: true,
@@ -3147,7 +3195,8 @@ async fn main(spawner: Spawner) {
                 location_e6: None,
             };
             let item = stored_contact_to_item(&stored);
-            if !heard_contacts.iter().any(|(c, _, _)| c.public_key == pk) && heard_contacts.len() < 128 {
+            let inserted = !already_saved && heard_contacts.len() < 128;
+            if inserted {
                 heard_contacts.push((stored.clone(), item, Some(Instant::now())));
                 if heard_nodes.len() < 128 {
                     heard_nodes.push((pk, NodeRole::Chat));
@@ -3177,7 +3226,13 @@ async fn main(spawner: Spawner) {
                     ui.set_messages(ModelRc::new(VecModel::from(msgs.clone())));
                 }
             }
-            show_toast(&ui, "success", "Contact Saved", &name);
+            if already_saved {
+                show_toast(&ui, "info", "Contact", "Already in Contacts");
+            } else if inserted {
+                show_toast(&ui, "success", "Contact Saved", &display_name);
+            } else {
+                show_toast(&ui, "info", "Contact", "Contacts list is full");
+            }
         }
 
         // Persistent contact deletion (tombstone written to internal flash + optional SD).
@@ -3467,10 +3522,8 @@ async fn main(spawner: Spawner) {
                         dedup.check_and_insert(pkt.dedup_hash());
                         if is_flood {
                             tx_flood_total += 1;
-                            ui.set_traffic_sent_flood(tx_flood_total);
                         } else {
                             tx_direct_total += 1;
-                            ui.set_traffic_sent_direct(tx_direct_total);
                         }
                         let air_ms = r.config().estimate_airtime_ms(wire.len());
                         airtime.note_tx(air_ms);
@@ -3546,10 +3599,8 @@ async fn main(spawner: Spawner) {
                             let is_dup = dedup.check_and_insert(pkt.dedup_hash());
                             if matches!(pkt.route, RouteType::Flood | RouteType::TransportFlood) {
                                 rx_flood_total += 1;
-                                ui.set_traffic_recv_flood(rx_flood_total);
                             } else {
                                 rx_direct_total += 1;
-                                ui.set_traffic_recv_direct(rx_direct_total);
                             }
                             println!(
                                 "Metis Mesh OS: LoRa RX {:?}/{:?} {} B (RSSI {} dBm, SNR {}{}.{} dB, hops={}, dup={})",
@@ -4562,7 +4613,6 @@ fn populate_app_shortcuts(
         AppShortcut { id: "map".into(), label: "Map".into(), glyph: "◎".into(), accent: rgb(0xFBBF24), badge: 0, pinned: is_pinned("map") },
         AppShortcut { id: "mentions".into(), label: "Mentions".into(), glyph: "@".into(), accent: rgb(0xF59E0B), badge: 0, pinned: is_pinned("mentions") },
         AppShortcut { id: "advertise".into(), label: "Advertise".into(), glyph: "▲".into(), accent: rgb(0xF97316), badge: 0, pinned: is_pinned("advertise") },
-        AppShortcut { id: "signal".into(), label: "Signal".into(), glyph: "▂".into(), accent: rgb(0x22C55E), badge: 0, pinned: is_pinned("signal") },
         AppShortcut { id: "discover".into(), label: "Discover".into(), glyph: "◉".into(), accent: rgb(0x2DD4BF), badge: 0, pinned: is_pinned("discover") },
         AppShortcut { id: "terminal".into(), label: "Terminal".into(), glyph: ">".into(), accent: rgb(0x38BDF8), badge: 0, pinned: is_pinned("terminal") },
         AppShortcut { id: "admin".into(), label: "Admin".into(), glyph: "#".into(), accent: rgb(0xFACC15), badge: 0, pinned: is_pinned("admin") },
@@ -5000,6 +5050,39 @@ fn sync_public_messages_to_ui(
             }
         }
     }
+    // Same fresh stamp for contact chips: key shares match a saved contact by
+    // node-id (first 4 key bytes, see `StoredContact::node_id`), name-only
+    // shares by name. Only ever sets `true` — the contacts model may be
+    // filtered, and the save handler re-stamps the tapped message itself.
+    if window
+        .iter()
+        .any(|m| !m.contact_share.is_empty() || !m.contact_share_key.is_empty())
+    {
+        use slint::Model;
+        let model = ui.get_contacts();
+        let mut node_ids = alloc::vec::Vec::with_capacity(model.row_count());
+        let mut names = alloc::vec::Vec::with_capacity(model.row_count());
+        for i in 0..model.row_count() {
+            if let Some(c) = model.row_data(i) {
+                node_ids.push(c.node_id);
+                names.push(alloc::string::String::from(c.name.as_str()));
+            }
+        }
+        for item in window.iter_mut() {
+            if item.contact_saved {
+                continue;
+            }
+            if !item.contact_share_key.is_empty() {
+                let pk = parse_or_derive_pubkey(item.contact_share_key.as_str(), "");
+                item.contact_saved =
+                    node_ids.contains(&i32::from_le_bytes([pk[0], pk[1], pk[2], pk[3]]));
+            } else if !item.contact_share.is_empty() {
+                item.contact_saved = names
+                    .iter()
+                    .any(|n| n.eq_ignore_ascii_case(item.contact_share.as_str()));
+            }
+        }
+    }
     ui.set_messages(ModelRc::new(VecModel::from(window)));
 }
 
@@ -5270,6 +5353,7 @@ fn stored_message_to_item(
         }
     };
     let contact_share = parsed.shared_contact_name.unwrap_or_default();
+    let contact_share_key = parsed.shared_contact_pubkey.unwrap_or_default();
     let channel_share = parsed.shared_channel_name.unwrap_or_default();
     let channel_share_secret = parsed.shared_channel_secret.unwrap_or_default();
     // `channel_joined` is stamped fresh at display time by
@@ -5318,6 +5402,9 @@ fn stored_message_to_item(
         mention_before_body,
         channel_tag: SharedString::from(m.channel_tag.as_str()),
         contact_share: SharedString::from(contact_share.as_str()),
+        contact_share_key: SharedString::from(contact_share_key.as_str()),
+        // `contact_saved` is stamped fresh at display time by
+        // `sync_public_messages_to_ui` (the contacts model is the truth).
         contact_saved: false,
         channel_share: SharedString::from(channel_share.as_str()),
         channel_share_secret: SharedString::from(channel_share_secret.as_str()),
@@ -7568,7 +7655,6 @@ fn send_discover_req<const N: usize>(
             Ok(()) => {
                 dedup.check_and_insert(pkt.dedup_hash());
                 *tx_direct_total += 1;
-                ui.set_traffic_sent_direct(*tx_direct_total);
                 airtime.note_tx(r.config().estimate_airtime_ms(wire.len()));
                 println!(
                     "Metis Mesh OS: TX NODE_DISCOVER_REQ tag=0x{:08x} filter=0x{:02x} ({} B)",

@@ -51,6 +51,16 @@
       "icon": "advertise",
       "file": "apps/PINGTOOL.MAP",
       "size": 378
+    },
+    {
+      "id": "signal",
+      "name": "Signal & Traffic",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "Live SNR/RSSI, flood/direct traffic counters, and repeater probing.",
+      "icon": "signal",
+      "file": "apps/SIGNAL.MAP",
+      "size": 834
     }
   ]
 }
