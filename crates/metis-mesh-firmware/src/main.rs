@@ -1284,8 +1284,8 @@ async fn main(spawner: Spawner) {
                 show_toast(&ui, "info", "Unlock PIN", "PIN cleared.");
                 return;
             }
-            if !(4..=6).contains(&pin.len()) || !pin.bytes().all(|b| b.is_ascii_digit()) {
-                show_toast(&ui, "error", "Invalid PIN", "PIN must be 4-6 digits.");
+            if !metis_mesh_core::settings::is_valid_unlock_pin(pin) {
+                show_toast(&ui, "error", "Invalid PIN", "PIN must be 4–8 characters (letters, numbers or symbols).");
                 ui.set_pin_lock_enabled(false);
                 return;
             }

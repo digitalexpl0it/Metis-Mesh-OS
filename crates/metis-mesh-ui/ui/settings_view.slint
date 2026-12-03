@@ -1043,7 +1043,7 @@ export component SettingsView inherits Rectangle {
 
                     PillToggleCard {
                         title: "Require Unlock PIN";
-                        subtitle: root.pin-configured ? "PIN configured (••••)" : "No PIN configured (4–6 digits)";
+                        subtitle: root.pin-configured ? "PIN configured (••••)" : "No PIN configured (4–8 characters)";
                         checked: root.pin-lock-enabled;
                         toggled => {
                             if (!root.pin-lock-enabled && !root.pin-configured) {
@@ -1794,7 +1794,7 @@ export component SettingsView inherits Rectangle {
         card-height: 180px;
         closed => { root.pin-setup-open = false; }
 
-        Text { text: "New PIN (4–6 digits)"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; font-weight: 600; }
+        Text { text: "New PIN (4–8 letters, numbers or symbols)"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; font-weight: 600; }
         Rectangle {
             height: 24px; border-radius: 5px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
             TextInput { x: 6px; y: 2px; width: parent.width - 12px; height: parent.height - 4px; text <=> root.pin-entry-1; input-type: InputType.password; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
@@ -1819,6 +1819,7 @@ export component SettingsView inherits Rectangle {
                 TouchArea {
                     clicked => {
                         if (root.pin-entry-1 == "") { root.pin-error = "Please enter a PIN."; }
+                        else if (root.pin-entry-1.character-count < 4 || root.pin-entry-1.character-count > 8) { root.pin-error = "PIN must be 4–8 characters."; }
                         else if (root.pin-entry-1 != root.pin-entry-2) { root.pin-error = "PINs do not match."; }
                         else {
                             root.set-unlock-pin(root.pin-entry-1);

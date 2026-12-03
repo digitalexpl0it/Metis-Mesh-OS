@@ -1552,11 +1552,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 );
                 return;
             }
-            if !(4..=6).contains(&pin.len()) || !pin.bytes().all(|b| b.is_ascii_digit()) {
+            if !metis_mesh_core::settings::is_valid_unlock_pin(pin) {
                 ui.set_pin_lock_enabled(false);
                 ui.invoke_show_toast(
                     SharedString::from("Invalid PIN"),
-                    SharedString::from("PIN must be 4-6 digits"),
+                    SharedString::from("PIN must be 4–8 characters (letters, numbers or symbols)"),
                     SharedString::from("error"),
                 );
                 return;

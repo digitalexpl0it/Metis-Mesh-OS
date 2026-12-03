@@ -4,7 +4,8 @@
 //! unlocks the device (swipe-up is the touch equivalent, handled in Slint). When
 //! a PIN is configured in Settings (`pin_lock_enabled` + a stored PIN hash, fed in
 //! via [`UnlockController::set_pin_lock`]), the hold/swipe paths are disabled and
-//! the Q10 keyboard drives PIN entry instead: the root key scope forwards digits
+//! the Q10 keyboard drives PIN entry instead: the root key scope forwards
+//! passcode keystrokes (letters, numbers, symbols)
 //! through `pin-char` / `pin-backspace` / `pin-submit`, and this controller owns
 //! the buffer, the dot feedback, verification, and a failure lockout.
 //!
@@ -22,9 +23,9 @@ use crate::MetisMeshWindow;
 /// How long Enter must be held on the lock screen to unlock.
 pub const UNLOCK_HOLD_MS: u64 = 3_000;
 
-/// Unlock PIN length bounds (digits), matching the Settings setup UI.
-const PIN_MIN_LEN: usize = 4;
-const PIN_MAX_LEN: usize = 6;
+/// Unlock passcode length bounds, shared with Settings setup via core.
+const PIN_MIN_LEN: usize = metis_mesh_core::settings::UNLOCK_PIN_MIN_LEN;
+const PIN_MAX_LEN: usize = metis_mesh_core::settings::UNLOCK_PIN_MAX_LEN;
 /// Wrong entries tolerated before the lockout starts.
 const PIN_MAX_FAILS: u32 = 5;
 /// How long PIN entry is refused after too many wrong tries.
@@ -133,7 +134,10 @@ impl UnlockController {
                 }
                 let mut chs = text.chars();
                 let Some(ch) = chs.next() else { return };
-                if chs.next().is_some() || !ch.is_ascii_digit() {
+                // Passcodes allow letters, numbers and symbols (an inner space
+                // too); anything else (arrows, function keys, control chars) is
+                // not passcode material and is ignored.
+                if chs.next().is_some() || !(ch.is_ascii_graphic() || ch == ' ') {
                     return;
                 }
                 let (dots, full) = {

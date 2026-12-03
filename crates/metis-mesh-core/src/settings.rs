@@ -135,10 +135,27 @@ pub struct Settings {
     pub unlock_pin_hash: String,
 }
 
+/// Unlock passcode length bounds (characters), shared by Settings setup and
+/// lock-screen entry so they can never drift apart.
+pub const UNLOCK_PIN_MIN_LEN: usize = 4;
+pub const UNLOCK_PIN_MAX_LEN: usize = 8;
+
+/// A valid unlock passcode is [`UNLOCK_PIN_MIN_LEN`]..=[`UNLOCK_PIN_MAX_LEN`]
+/// printable characters — letters, numbers and symbols (inner spaces allowed,
+/// but not all-whitespace). It is a passcode, not a numeric-only PIN: on the
+/// Q10 keyboard the top row produces letters unless ALT is held, so restricting
+/// entry to digits would lock users out of codes they can actually type.
+pub fn is_valid_unlock_pin(pin: &str) -> bool {
+    let len = pin.chars().count();
+    (UNLOCK_PIN_MIN_LEN..=UNLOCK_PIN_MAX_LEN).contains(&len)
+        && pin.chars().all(|c| c.is_ascii_graphic() || c == ' ')
+        && !pin.trim().is_empty()
+}
+
 /// Hashes an unlock PIN for storage/comparison: hex SHA-256 over a domain-separated
-/// encoding of the PIN. The plaintext PIN is never stored anywhere. (A 4–6 digit PIN
-/// is inherently low-entropy — the hash keeps it from being read straight out of a
-/// flash dump; it does not make it brute-force-proof.)
+/// encoding of the PIN. The plaintext PIN is never stored anywhere. (A short
+/// passcode is inherently low-entropy — the hash keeps it from being read straight
+/// out of a flash dump; it does not make it brute-force-proof.)
 pub fn unlock_pin_hash(pin: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
@@ -754,6 +771,19 @@ mod tests {
     fn round_trip_preserves_every_field() {
         let s = non_default();
         assert_eq!(Settings::decode(&s.encode()), Ok(s));
+    }
+
+    #[test]
+    fn unlock_pin_accepts_letters_symbols_and_numbers_within_bounds() {
+        assert!(is_valid_unlock_pin("1234"));
+        assert!(is_valid_unlock_pin("aB3!xY9z"));
+        assert!(is_valid_unlock_pin("p@ss w0r"));
+        assert!(!is_valid_unlock_pin("aB3")); // too short
+        assert!(!is_valid_unlock_pin("aB3!xY9zQ")); // too long
+        assert!(!is_valid_unlock_pin("")); // empty clears, never valid
+        assert!(!is_valid_unlock_pin("    ")); // whitespace-only
+        assert!(!is_valid_unlock_pin("ab\tcd")); // control characters
+        assert!(!is_valid_unlock_pin("pässw0rd")); // non-ASCII (Q10 emits ASCII)
     }
 
     #[test]
