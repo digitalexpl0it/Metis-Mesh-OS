@@ -251,30 +251,6 @@ export component ChatView inherits Rectangle {
         padding-bottom: 6px;
         spacing: 6px;
 
-        // Share-pick banner (visible only while choosing a channel to invite to)
-        Rectangle {
-            visible: root.share-pick-mode;
-            height: 20px;
-            border-radius: 6px;
-            background: Theme.accent-soft;
-            border-width: 1px;
-            border-color: Theme.accent;
-            TouchArea {
-                clicked => {
-                    root.share-pick-mode = false;
-                    root.open-conversation(root.share-pick-return-id);
-                }
-            }
-            Text {
-                text: "Tap a channel to insert its invite · tap here to cancel";
-                color: Theme.text-primary;
-                font-size: 10px * Theme.font-scale;
-                font-weight: 600;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-        }
-
         // Top Segmented Bar: Back + Add (+) + Channels | DMs pills
         HorizontalLayout {
             height: 26px;
@@ -286,7 +262,18 @@ export component ChatView inherits Rectangle {
                 background: Theme.card-bg;
                 border-width: 1px;
                 border-color: Theme.card-border;
-                TouchArea { clicked => { root.back-home(); } }
+                TouchArea {
+                    clicked => {
+                        // In share-pick mode the back button cancels the pick and
+                        // returns to the thread instead of going home.
+                        if (root.share-pick-mode) {
+                            root.share-pick-mode = false;
+                            root.open-conversation(root.share-pick-return-id);
+                        } else {
+                            root.back-home();
+                        }
+                    }
+                }
                 Text {
                     text: "◀";
                     color: Theme.text-secondary;
@@ -396,6 +383,14 @@ export component ChatView inherits Rectangle {
                 }
             }
 
+            // Snap back to the top when share-pick mode starts, so the member
+            // channels always list from the beginning, not from a stale scroll offset.
+            pick-top-timer := Timer {
+                interval: 30ms;
+                running: root.share-pick-mode && list-flick.content-y != 0px;
+                triggered => { list-flick.content-y = 0px; }
+            }
+
             list-flick := Flickable {
                 width: parent.width;
                 height: parent.height;
@@ -409,11 +404,9 @@ export component ChatView inherits Rectangle {
                 for conv[idx] in (root.active-tab == 0 ? root.channels : root.dms) : ConversationRow {
                     y: idx * 57px;
                     width: parent.width;
-                    // Windowed rows, plus: in share-pick mode the channel you came
-                    // from is hidden (inviting a channel into itself is pointless).
+                    // Windowed rows: only the ones near the viewport are laid out.
                     visible: (idx + 1) * 57px > -list-flick.content-y - 57px
-                        && idx * 57px < -list-flick.content-y + list-flick.height + 57px
-                        && !(root.share-pick-mode && conv.id == root.share-pick-return-id);
+                        && idx * 57px < -list-flick.content-y + list-flick.height + 57px;
                     item: conv;
                     delete-open: root.delete-armed-id == conv.id;
                     open-thread(id) => {
@@ -448,7 +441,9 @@ export component ChatView inherits Rectangle {
                     y: (root.active-tab == 0 ? root.channels.length : root.dms.length) * 57px + 6px;
                     width: parent.width;
                     visible: (root.active-tab == 0 ? root.channels.length : root.dms.length) * 57px < -list-flick.content-y + list-flick.height + 57px;
-                    text: "Hold & swipe left on a row to delete • Swipe tab bar for Channels / DMs";
+                    text: root.share-pick-mode
+                        ? "Tap a channel to insert its invite link · ◀ returns to your chat"
+                        : "Hold & swipe left on a row to delete • Swipe tab bar for Channels / DMs";
                     color: Theme.text-muted;
                     font-size: 10.5px * Theme.font-scale;
                     horizontal-alignment: center;
@@ -880,7 +875,8 @@ export component ChatView inherits Rectangle {
                                         }
                                     }
 
-                                    if msg.channel-share != "" : Rectangle {
+                                    Rectangle {
+                                        visible: msg.channel-share != "";
                                         height: 16px;
                                         border-radius: 5px;
                                         background: msg.channel-joined ? #14532d : #172554;
@@ -894,13 +890,14 @@ export component ChatView inherits Rectangle {
                                                 root.join-channel(msg.channel-share, msg.channel-share-secret != "", msg.channel-share-secret);
                                             }
                                         }
-                                        width: ch-chip-lbl.preferred-width + 12px;
-                                        ch-chip-lbl := Text {
+                                        width: 118px;
+                                        Text {
                                             width: parent.width;
                                             text: msg.channel-joined ? ("✓ Joined " + msg.channel-share) : ("+ Join " + msg.channel-share);
                                             color: Theme.text-primary;
                                             font-size: 10.5px * Theme.font-scale;
                                             font-weight: 700;
+                                            overflow: elide;
                                             horizontal-alignment: center;
                                             vertical-alignment: center;
                                         }

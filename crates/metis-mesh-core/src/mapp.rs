@@ -68,6 +68,8 @@ pub mod perm {
     pub const STORAGE: u32 = 1 << 4;
     pub const AUDIO: u32 = 1 << 5;
     pub const NETWORK: u32 = 1 << 6;
+    /// Bluetooth LE contact exchange (nearby card swap via the host engine).
+    pub const BLE: u32 = 1 << 7;
 }
 
 /// Metadata parsed from a `.mapp` bundle without executing its payload.

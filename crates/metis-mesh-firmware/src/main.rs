@@ -983,6 +983,7 @@ async fn main(spawner: Spawner) {
         messages: alloc::vec::Vec<MessageItem>,
         unread: i32,
     }
+
     let public_secret = ChannelSecret::public();
     const DEFAULT_VISIBLE_MESSAGES: usize = 24;
     let public_messages: Rc<RefCell<alloc::vec::Vec<MessageItem>>> =
@@ -1217,33 +1218,12 @@ async fn main(spawner: Spawner) {
                 ui.invoke_open_conversation(0);
                 return;
             }
-            // Flip stored invite chips for this channel to "Joined" in every thread
-            // (covers joins from a bubble chip and from the Join/Create overlay alike).
-            let mark_invites_joined = |name: &str,
-                                       public_messages: &Rc<RefCell<alloc::vec::Vec<MessageItem>>>,
-                                       extra_channels: &Rc<RefCell<alloc::vec::Vec<ExtraChannel>>>| {
-                let key = channel_name_key(name);
-                let mut stamp = |msgs: &mut alloc::vec::Vec<MessageItem>| {
-                    for item in msgs.iter_mut() {
-                        if !item.channel_share.is_empty()
-                            && channel_name_key(item.channel_share.as_str()) == key
-                        {
-                            item.channel_joined = true;
-                        }
-                    }
-                };
-                stamp(&mut public_messages.borrow_mut());
-                for ch in extra_channels.borrow_mut().iter_mut() {
-                    stamp(&mut ch.messages);
-                }
-            };
             if let Some(existing_id) = extra_channels
                 .borrow()
                 .iter()
                 .find(|c| c.name.eq_ignore_ascii_case(&name))
                 .map(|c| c.id)
             {
-                mark_invites_joined(&name, &public_messages, &extra_channels);
                 show_toast(&ui, "info", "Channel", &format!("Already in {name}"));
                 ui.invoke_open_conversation(existing_id);
                 return;
@@ -1272,7 +1252,6 @@ async fn main(spawner: Spawner) {
                 messages: alloc::vec::Vec::new(),
                 unread: 0,
             });
-            mark_invites_joined(&name, &public_messages, &extra_channels);
             channels_dirty.set(true);
             let msgs = public_messages.borrow();
             let preview = msgs
@@ -1291,6 +1270,29 @@ async fn main(spawner: Spawner) {
                 &name,
             );
             ui.invoke_open_conversation(id);
+        });
+    }
+    // Unlock PIN setup/clear from Settings: the plaintext arrives once, is hashed
+    // immediately, and only the hash is kept (bridged prop -> persisted Settings).
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_set_unlock_pin(move |pin| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let pin = pin.trim();
+            if pin.is_empty() {
+                ui.set_unlock_pin_hash(SharedString::new());
+                show_toast(&ui, "info", "Unlock PIN", "PIN cleared.");
+                return;
+            }
+            if !(4..=6).contains(&pin.len()) || !pin.bytes().all(|b| b.is_ascii_digit()) {
+                show_toast(&ui, "error", "Invalid PIN", "PIN must be 4-6 digits.");
+                ui.set_pin_lock_enabled(false);
+                return;
+            }
+            ui.set_unlock_pin_hash(SharedString::from(
+                metis_mesh_core::settings::unlock_pin_hash(pin).as_str(),
+            ));
+            show_toast(&ui, "success", "Unlock PIN", "PIN saved — required to unlock.");
         });
     }
     {
@@ -1626,13 +1628,6 @@ async fn main(spawner: Spawner) {
             alloc::string::String,
         )> = None;
         {
-            let joined_titles = joined_channel_titles(
-                &extra_channels
-                    .borrow()
-                    .iter()
-                    .map(|c| c.name.clone())
-                    .collect::<alloc::vec::Vec<_>>(),
-            );
             let mut msgs = public_messages.borrow_mut();
             for m in &restored {
                 if m.id > max_id {
@@ -1643,7 +1638,7 @@ async fn main(spawner: Spawner) {
                 }
                 if m.conversation_id == 0 {
                     let local_name = ui.get_node_name();
-                    let mut item = stored_message_to_item(m, &emoji_registry.borrow(), local_name.as_str(), &joined_titles);
+                    let mut item = stored_message_to_item(m, &emoji_registry.borrow(), local_name.as_str());
                     let display_t = if m.timestamp_s >= 1_700_000_000 {
                         let t = format_time_hm(m.timestamp_s, boot_tz, boot_24h);
                         item.timestamp = SharedString::from(t.as_str());
@@ -1879,20 +1874,12 @@ async fn main(spawner: Spawner) {
         "Targets: this T-Deck or a claimed device. Type 'help'.",
     );
 
-    // Transfer (BLE contact exchange): Slint callbacks only raise intent flags;
-    // the main loop's `pump_transfer` owns BLE commands, timeouts and saves.
+    // Contact Exchange (BLE card swap): the screen is the seeded `XFER.MAP`
+    // app; its taps arrive as host intents drained into `transfer_events`
+    // (see the `.mapp` host block), and the main loop's `pump_transfer` owns
+    // BLE commands, timeouts and saves.
     let transfer_events: Rc<TransferEvents> = Rc::new(TransferEvents::default());
     let mut transfer_state = TransferState::default();
-    {
-        let e = transfer_events.clone();
-        ui.on_transfer_scan(move || e.scan.set(true));
-        let e = transfer_events.clone();
-        ui.on_transfer_send_to(move |i| e.send_to.set(Some(i)));
-        let e = transfer_events.clone();
-        ui.on_transfer_decide(move |ok| e.decide.set(Some(ok)));
-        let e = transfer_events.clone();
-        ui.on_transfer_enable_bt(move || e.enable_bt.set(true));
-    }
 
     // Persistent contact management callbacks (Delete / Add).
     let pending_delete_contact: Rc<Cell<Option<i32>>> = Rc::new(Cell::new(None));
@@ -2676,9 +2663,51 @@ async fn main(spawner: Spawner) {
                 gps_heading_str,
                 gps_sky_summary,
                 requested_advert: false,
+                xfer_status: transfer_state.status.clone(),
+                xfer_peers: transfer_state
+                    .peers
+                    .iter()
+                    .take(6)
+                    .map(|p| {
+                        (
+                            if p.name.trim().is_empty() {
+                                alloc::string::String::from("Metis T-Deck")
+                            } else {
+                                p.name.clone()
+                            },
+                            format!("{} dBm", p.rssi),
+                        )
+                    })
+                    .collect(),
+                xfer_countdown: transfer_state.countdown,
+                xfer_bt_on: ui.get_bt_on(),
+                xfer_has_incoming: transfer_state.pending.is_some(),
+                xfer_incoming_name: transfer_state.incoming_name.clone(),
+                xfer_incoming_detail: transfer_state.incoming_detail.clone(),
+                xfer_scan: false,
+                xfer_send_to: None,
+                xfer_decide: None,
+                xfer_enable_bt: false,
+                xfer_mode_send: None,
             };
             let (rescanned, want_advert) =
                 apps::handle_action(&mut market_rt, action, &ui, &mut flash_fs, sd.as_mut(), &mut host);
+            // Drain Contact Exchange intents raised by the running `.mapp`.
+            if host.xfer_scan {
+                transfer_events.scan.set(true);
+            }
+            if let Some(idx) = host.xfer_send_to {
+                transfer_events.send_to.set(Some(idx));
+            }
+            if let Some(ok) = host.xfer_decide {
+                transfer_events.decide.set(Some(ok));
+            }
+            if host.xfer_enable_bt {
+                transfer_events.enable_bt.set(true);
+            }
+            if let Some(send) = host.xfer_mode_send {
+                transfer_events.mode.set(Some(send));
+            }
             if rescanned {
                 apps::sync_drawer_apps(&ui, &launcher_apps, &market_rt.installed);
                 publish_flash_usage(&ui, &mut flash_fs);
@@ -2995,14 +3024,7 @@ async fn main(spawner: Spawner) {
                 channel_tag: tx_channel_tag,
                 time_label: time_label.clone(),
             };
-            let joined_titles = joined_channel_titles(
-                &extra_channels
-                    .borrow()
-                    .iter()
-                    .map(|c| c.name.clone())
-                    .collect::<alloc::vec::Vec<_>>(),
-            );
-            let mut item = stored_message_to_item(&stored, &emoji_registry.borrow(), ui.get_node_name().as_str(), &joined_titles);
+            let mut item = stored_message_to_item(&stored, &emoji_registry.borrow(), ui.get_node_name().as_str());
             item.status = SharedString::from("sending");
             if active_conv_id == 0 {
                 let mut msgs = public_messages.borrow_mut();
@@ -3975,14 +3997,7 @@ async fn main(spawner: Spawner) {
                                                     .append_message(service, &stored);
                                             }
                                         }
-                                        let joined_titles = joined_channel_titles(
-                                            &extra_channels
-                                                .borrow()
-                                                .iter()
-                                                .map(|c| c.name.clone())
-                                                .collect::<alloc::vec::Vec<_>>(),
-                                        );
-                                        let item = stored_message_to_item(&stored, &emoji_registry.borrow(), ui.get_node_name().as_str(), &joined_titles);
+                                                                    let item = stored_message_to_item(&stored, &emoji_registry.borrow(), ui.get_node_name().as_str());
                                         let actively_viewing = !ui.get_locked()
                                             && ui.get_active_app().as_str() == "chat"
                                             && ui.get_open_conversation_id() == 0;
@@ -4035,13 +4050,6 @@ async fn main(spawner: Spawner) {
                                         let mut matched = false;
                                         if let Some(&hdr_hash) = pkt.payload.first() {
                                             let mut chs = extra_channels.borrow_mut();
-                                            // Snapshot member titles before the mutable loop so
-                                            // invite chips can stamp their joined state.
-                                            let joined_titles = joined_channel_titles(
-                                                &chs.iter()
-                                                    .map(|c| c.name.clone())
-                                                    .collect::<alloc::vec::Vec<_>>(),
-                                            );
                                             for ch in chs.iter_mut() {
                                                 if ch.secret.channel_hash() != hdr_hash {
                                                     continue;
@@ -4071,7 +4079,7 @@ async fn main(spawner: Spawner) {
                                                         channel_tag: ch.name.clone(),
                                                         time_label,
                                                     };
-                                                    let item = stored_message_to_item(&stored, &emoji_registry.borrow(), ui.get_node_name().as_str(), &joined_titles);
+                                                    let item = stored_message_to_item(&stored, &emoji_registry.borrow(), ui.get_node_name().as_str());
                                                     if ch.messages.len() >= 64 {
                                                         ch.messages.remove(0);
                                                     }
@@ -4252,6 +4260,9 @@ async fn main(spawner: Spawner) {
         // Synthetic focus taps go through dispatch here, outside any Slint callback.
         focus.flush_pointer(ui.window());
         let now_ms = Instant::now().as_millis();
+        // Keep the unlock controller in sync with the bridged PIN settings props
+        // (covers boot apply, Settings toggles, and PIN setup/clear alike).
+        unlock.set_pin_lock(ui.get_pin_lock_enabled(), ui.get_unlock_pin_hash().as_str());
         unlock.tick(&ui, now_ms);
         focus.tick(&ui, now_ms);
 
@@ -4556,7 +4567,6 @@ fn populate_app_shortcuts(
         AppShortcut { id: "terminal".into(), label: "Terminal".into(), glyph: ">".into(), accent: rgb(0x38BDF8), badge: 0, pinned: is_pinned("terminal") },
         AppShortcut { id: "admin".into(), label: "Admin".into(), glyph: "#".into(), accent: rgb(0xFACC15), badge: 0, pinned: is_pinned("admin") },
         AppShortcut { id: "airtime".into(), label: "Airtime".into(), glyph: "◷".into(), accent: rgb(0x818CF8), badge: 0, pinned: is_pinned("airtime") },
-        AppShortcut { id: "transfer".into(), label: "Contact Exchange".into(), glyph: "⇅".into(), accent: rgb(0x38BDF8), badge: 0, pinned: is_pinned("transfer") },
         AppShortcut { id: "files".into(), label: "SD Files".into(), glyph: "▤".into(), accent: rgb(0xFBBF24), badge: 0, pinned: is_pinned("files") },
         AppShortcut { id: "market".into(), label: "Market".into(), glyph: "⊞".into(), accent: rgb(0x38BDF8), badge: 0, pinned: is_pinned("market") },
         AppShortcut { id: "settings".into(), label: "Settings".into(), glyph: "⚙".into(), accent: rgb(0x94A3B8), badge: 0, pinned: is_pinned("settings") },
@@ -4971,7 +4981,26 @@ fn sync_public_messages_to_ui(
     let total = msgs.len();
     let start = total.saturating_sub(visible_limit);
     ui.set_has_older_messages(start > 0);
-    ui.set_messages(ModelRc::new(VecModel::from(msgs[start..].to_vec())));
+    let mut window = msgs[start..].to_vec();
+    // Stamp invite-chip membership fresh at display time: the channels model is
+    // the source of truth, so chips can never go stale as the user joins channels.
+    if window.iter().any(|m| !m.channel_share.is_empty()) {
+        use slint::Model;
+        let model = ui.get_channels();
+        let mut keys = alloc::vec::Vec::with_capacity(model.row_count());
+        for i in 0..model.row_count() {
+            if let Some(item) = model.row_data(i) {
+                keys.push(channel_name_key(item.title.as_str()));
+            }
+        }
+        for item in window.iter_mut() {
+            if !item.channel_share.is_empty() {
+                item.channel_joined =
+                    keys.contains(&channel_name_key(item.channel_share.as_str()));
+            }
+        }
+    }
+    ui.set_messages(ModelRc::new(VecModel::from(window)));
 }
 
 fn apply_clock_to_ui(ui: &MetisMeshWindow, now_unix: u32) {
@@ -5207,7 +5236,6 @@ fn stored_message_to_item(
     m: &StoredMessage,
     emojis: &EmojiRegistry,
     local_node_name: &str,
-    joined_keys: &[u64],
 ) -> MessageItem {
     let parsed = metis_mesh_core::parser::parse_message(&m.body, local_node_name);
     let (body_without_mention, mention_before_body) = if let Some(ref pill) = parsed.mention_pill {
@@ -5244,8 +5272,8 @@ fn stored_message_to_item(
     let contact_share = parsed.shared_contact_name.unwrap_or_default();
     let channel_share = parsed.shared_channel_name.unwrap_or_default();
     let channel_share_secret = parsed.shared_channel_secret.unwrap_or_default();
-    let channel_joined = !channel_share.is_empty()
-        && joined_keys.contains(&channel_name_key(&channel_share));
+    // `channel_joined` is stamped fresh at display time by
+    // `sync_public_messages_to_ui` (membership lives in the channels model).
     let (gps_label, gps_lat, gps_lon) = match parsed.gps_coords {
         Some((lat, lon)) => (
             format!("{:.4}, {:.4}", lat, lon),
@@ -5293,7 +5321,7 @@ fn stored_message_to_item(
         contact_saved: false,
         channel_share: SharedString::from(channel_share.as_str()),
         channel_share_secret: SharedString::from(channel_share_secret.as_str()),
-        channel_joined,
+        channel_joined: false,
         gps_label: SharedString::from(gps_label.as_str()),
         gps_lat,
         gps_lon,
@@ -5989,6 +6017,8 @@ struct TransferEvents {
     send_to: Cell<Option<i32>>,
     decide: Cell<Option<bool>>,
     enable_bt: Cell<bool>,
+    /// Mode switch from the app: Some(true) = Send, Some(false) = Receive.
+    mode: Cell<Option<bool>>,
 }
 
 /// Firmware-side Contact Exchange screen state, owned by the main loop.
@@ -6016,6 +6046,12 @@ struct TransferState {
     /// We queued our card back to a device whose card we just saved; the
     /// next send result belongs to that return leg.
     return_in_flight: bool,
+    /// Presentation snapshot read by the `.mapp` host each tick (the engine
+    /// owns these; nothing is pushed to Slint properties any more).
+    status: alloc::string::String,
+    countdown: i32,
+    incoming_name: alloc::string::String,
+    incoming_detail: alloc::string::String,
 }
 
 /// Terminal screen intent flags (Slint callbacks only set these; the main
@@ -6216,31 +6252,23 @@ while let Ok(ev) = wireless::WIRELESS_EVENTS.try_receive() {
         }
         wireless::WirelessEvent::XferPeers(peers) => {
             transfer_state.peers = peers;
-            let rows: alloc::vec::Vec<metis_mesh_ui::XferPeer> = transfer_state
-                .peers
-                .iter()
-                .map(|p| metis_mesh_ui::XferPeer {
-                    name: SharedString::from(p.name.as_str()),
-                    rssi: i32::from(p.rssi),
-                })
-                .collect();
-            let count = rows.len();
-            ui.set_transfer_peers(ModelRc::new(VecModel::from(rows)));
-            if ui.get_active_app().as_str() == "transfer" {
-                ui.set_transfer_status(SharedString::from(if count == 0 {
-                    "No devices found — open Receive on the other device"
-                } else {
-                    "Nearby devices — tap Exchange to swap cards"
-                }));
+            if ui.get_market_active_app_id().as_str() == "contact_exchange" {
+                transfer_state.status = alloc::string::String::from(
+                    if transfer_state.peers.is_empty() {
+                        "No devices found — open Receive on the other device"
+                    } else {
+                        "Nearby devices — tap Exchange to swap cards"
+                    },
+                );
             }
         }
         wireless::WirelessEvent::XferIncoming(bytes, from_addr, from_random) => {
+            let xfer_open = ui.get_market_active_app_id().as_str() == "contact_exchange";
             match metis_mesh_core::transfer::decode_contact_envelope(&bytes) {
                 // Return leg of an exchange we started: we already chose
                 // this device, so save its card without a second prompt.
                 Some(contact)
-                    if ui.get_active_app().as_str() == "transfer"
-                        && transfer_state.expect_return.is_some() =>
+                    if xfer_open && transfer_state.expect_return.is_some() =>
                 {
                     let name = if contact.name.trim().is_empty() {
                         alloc::string::String::from("contact")
@@ -6264,10 +6292,8 @@ while let Ok(ev) = wireless::WIRELESS_EVENTS.try_receive() {
                     transfer_state.expect_return = None;
                     transfer_state.return_listening = false;
                     wireless::send_cmd(wireless::WirelessCmd::XferReceiveStop);
-                    ui.set_transfer_status(SharedString::from(
-                        format!("Exchange complete — {name} saved. You can DM them now.")
-                            .as_str(),
-                    ));
+                    transfer_state.status =
+                        format!("Exchange complete — {name} saved. You can DM them now.");
                     show_toast(
                         &ui,
                         "success",
@@ -6276,8 +6302,7 @@ while let Ok(ev) = wireless::WIRELESS_EVENTS.try_receive() {
                     );
                 }
                 Some(contact)
-                    if ui.get_active_app().as_str() == "transfer"
-                        && transfer_state.pending.is_none() =>
+                    if xfer_open && transfer_state.pending.is_none() =>
                 {
                     let role = match contact.role {
                         1 => "Repeater",
@@ -6291,16 +6316,15 @@ while let Ok(ev) = wireless::WIRELESS_EVENTS.try_receive() {
                     if contact.location_e6.is_some() {
                         detail.push_str(" · position included");
                     }
-                    ui.set_transfer_incoming_name(SharedString::from(
+                    transfer_state.incoming_name =
                         if contact.name.trim().is_empty() {
-                            "Unknown contact"
+                            alloc::string::String::from("Unknown contact")
                         } else {
-                            contact.name.as_str()
-                        },
-                    ));
-                    ui.set_transfer_incoming_detail(SharedString::from(detail.as_str()));
-                    ui.set_transfer_incoming_open(true);
-                    ui.set_transfer_status(SharedString::from("Incoming contact…"));
+                            contact.name.clone()
+                        };
+                    transfer_state.incoming_detail = detail;
+                    transfer_state.status =
+                        alloc::string::String::from("Incoming contact…");
                     transfer_state.pending =
                         Some((contact, Instant::now(), from_addr, from_random));
                 }
@@ -6330,7 +6354,7 @@ while let Ok(ev) = wireless::WIRELESS_EVENTS.try_receive() {
                 } else {
                     "Saved their card, but sending yours back failed"
                 };
-                ui.set_transfer_status(SharedString::from(text));
+                transfer_state.status = alloc::string::String::from(text);
                 show_toast(
                     &ui,
                     if ok { "success" } else { "warn" },
@@ -6350,19 +6374,17 @@ while let Ok(ev) = wireless::WIRELESS_EVENTS.try_receive() {
                     Some(Instant::now() + Duration::from_secs(25));
                 transfer_state.return_listening = true;
                 wireless::send_cmd(wireless::WirelessCmd::XferReceiveStart);
-                ui.set_transfer_status(SharedString::from(
-                    format!("{peer_name} saved your card — waiting for theirs…")
-                        .as_str(),
-                ));
+                transfer_state.status =
+                    format!("{peer_name} saved your card — waiting for theirs…");
                 show_toast(&ui, "success", "Contact Exchange", &msg);
             } else {
                 transfer_state.last_sent = None;
-                ui.set_transfer_status(SharedString::from(msg.as_str()));
+                transfer_state.status = msg.clone();
                 show_toast(&ui, "warn", "Contact Exchange", &msg);
             }
         }
         wireless::WirelessEvent::XferState(msg) => {
-            ui.set_transfer_status(SharedString::from(msg.as_str()));
+            transfer_state.status = msg;
         }
     }
 }
@@ -6717,13 +6739,14 @@ fn pump_transfer(
     contacts_search: &str,
     contacts_page: &mut usize,
 ) {
-    if ui.get_active_app().as_str() != "transfer" {
+    // The Contact Exchange screen is the seeded `XFER.MAP` app in the Market
+    // player; the exchange only lives while that app is on screen.
+    if ui.get_market_active_app_id().as_str() != "contact_exchange" {
         if state.recv_advertising || state.return_listening {
             wireless::send_cmd(wireless::WirelessCmd::XferReceiveStop);
         }
         if state.pending.take().is_some() {
             wireless::send_cmd(wireless::WirelessCmd::XferDecision(false));
-            ui.set_transfer_incoming_open(false);
         }
         state.ble_started = false;
         state.recv_advertising = false;
@@ -6732,9 +6755,16 @@ fn pump_transfer(
         state.last_sent = None;
         state.open_since = None;
         state.timed_out = false;
+        // The app restarts in Receive (fresh VM registers), so the engine does too.
+        state.mode_recv = true;
         return;
     }
-    let recv = ui.get_transfer_mode().as_str() != "send";
+    // Mode flips from the app restart the new mode's BLE work below.
+    if let Some(send) = ev.mode.take() {
+        state.mode_recv = !send;
+        state.ble_started = false;
+    }
+    let recv = state.mode_recv;
     let bt_on = ui.get_bt_on();
     // Screen (re)entry or Receive/Send switch: (re)start this mode's BLE work.
     if !state.ble_started || state.mode_recv != recv {
@@ -6752,22 +6782,22 @@ fn pump_transfer(
             if bt_on {
                 wireless::send_cmd(wireless::WirelessCmd::XferReceiveStart);
                 state.recv_advertising = true;
-                ui.set_transfer_status(SharedString::from("Advertising — waiting for a contact card"));
+                state.status = alloc::string::String::from("Advertising — waiting for a contact card");
             } else {
-                ui.set_transfer_status(SharedString::from("Bluetooth is off"));
+                state.status = alloc::string::String::from("Bluetooth is off");
             }
         } else if bt_on {
             wireless::send_cmd(wireless::WirelessCmd::XferScanReceivers);
-            ui.set_transfer_status(SharedString::from("Scanning for nearby devices…"));
+            state.status = alloc::string::String::from("Scanning for nearby devices…");
         } else {
-            ui.set_transfer_status(SharedString::from("Bluetooth is off"));
+            state.status = alloc::string::String::from("Bluetooth is off");
         }
     }
     // Bluetooth switched on while sitting on the Receive screen.
     if recv && bt_on && !state.recv_advertising && !state.timed_out {
         wireless::send_cmd(wireless::WirelessCmd::XferReceiveStart);
         state.recv_advertising = true;
-        ui.set_transfer_status(SharedString::from("Advertising — waiting for a contact card"));
+        state.status = alloc::string::String::from("Advertising — waiting for a contact card");
     }
     if !bt_on {
         state.recv_advertising = false;
@@ -6775,11 +6805,11 @@ fn pump_transfer(
     // 60 s screen timeout: stop advertising and require a flip/re-entry.
     if let Some(since) = state.open_since {
         let elapsed = since.elapsed().as_secs();
-        ui.set_transfer_countdown(if state.timed_out {
+        state.countdown = if state.timed_out {
             0
         } else {
             (60i64 - elapsed as i64).max(0) as i32
-        });
+        };
         if elapsed >= 60 && !state.timed_out {
             state.timed_out = true;
             if state.recv_advertising || state.return_listening {
@@ -6788,7 +6818,7 @@ fn pump_transfer(
                 state.return_listening = false;
             }
             state.expect_return = None;
-            ui.set_transfer_status(SharedString::from("Timed out — flip Receive/Send to restart"));
+            state.status = alloc::string::String::from("Timed out — flip Receive/Send to restart");
         }
     }
     // Return-card wait expired: our card landed, theirs never arrived.
@@ -6799,22 +6829,22 @@ fn pump_transfer(
                 wireless::send_cmd(wireless::WirelessCmd::XferReceiveStop);
                 state.return_listening = false;
             }
-            ui.set_transfer_status(SharedString::from(
+            state.status = alloc::string::String::from(
                 "They saved your card, but theirs didn't arrive — try Exchange again",
-            ));
+            );
         }
     }
     if ev.enable_bt.take() {
         // The existing settings-diff watcher sends SetBtEnabled (node name).
         ui.set_bt_on(true);
-        ui.set_transfer_status(SharedString::from("Starting Bluetooth…"));
+        state.status = alloc::string::String::from("Starting Bluetooth…");
     }
     if ev.scan.take() {
         if !bt_on {
             show_toast(ui, "warn", "Contact Exchange", "Turn Bluetooth on first");
         } else if !state.timed_out {
             wireless::send_cmd(wireless::WirelessCmd::XferScanReceivers);
-            ui.set_transfer_status(SharedString::from("Scanning for nearby devices…"));
+            state.status = alloc::string::String::from("Scanning for nearby devices…");
         }
     }
     if let Some(idx) = ev.send_to.take() {
@@ -6836,14 +6866,11 @@ fn pump_transfer(
                 random,
                 payload,
             });
-            ui.set_transfer_status(SharedString::from(
-                format!("Sending your card to {peer_name}…").as_str(),
-            ));
+            state.status = format!("Sending your card to {peer_name}…");
         }
     }
     if let Some(ok) = ev.decide.take() {
         if let Some((contact, _, from_addr, from_random)) = state.pending.take() {
-            ui.set_transfer_incoming_open(false);
             if ok {
                 let name = if contact.name.trim().is_empty() {
                     alloc::string::String::from("contact")
@@ -6875,11 +6902,11 @@ fn pump_transfer(
                     random: from_random,
                     payload,
                 });
-                ui.set_transfer_status(SharedString::from("Saved — sending your card back…"));
+                state.status = alloc::string::String::from("Saved — sending your card back…");
                 show_toast(ui, "success", "Contact Exchange", &format!("Saved {name}"));
             } else {
                 wireless::send_cmd(wireless::WirelessCmd::XferDecision(false));
-                ui.set_transfer_status(SharedString::from("Contact declined"));
+                state.status = alloc::string::String::from("Contact declined");
                 show_toast(ui, "info", "Contact Exchange", "Contact declined");
             }
         }
@@ -6889,9 +6916,8 @@ fn pump_transfer(
     if let Some((_, at, _, _)) = &state.pending {
         if at.elapsed() >= Duration::from_secs(30) {
             state.pending = None;
-            ui.set_transfer_incoming_open(false);
             wireless::send_cmd(wireless::WirelessCmd::XferDecision(false));
-            ui.set_transfer_status(SharedString::from("Missed a contact (no answer in 30 s)"));
+            state.status = alloc::string::String::from("Missed a contact (no answer in 30 s)");
         }
     }
 }

@@ -24,12 +24,19 @@ const BUILTIN_APPS: &[(&str, &[u8])] = &[
     ("PINGTOOL.MAP", include_bytes!("../assets/packs/APPS/PINGTOOL.MAP")),
     ("GPS.MAP", include_bytes!("../assets/packs/APPS/GPS.MAP")),
     ("SPECTRUM.MAP", include_bytes!("../assets/packs/APPS/SPECTRUM.MAP")),
+    ("XFER.MAP", include_bytes!("../assets/packs/APPS/XFER.MAP")),
 ];
 
 /// Migrated system apps added in seed v2 (seeded once on upgrade from v1 without re-adding v1 apps).
 const V2_MIGRATED_APPS: &[(&str, &[u8])] = &[
     ("GPS.MAP", include_bytes!("../assets/packs/APPS/GPS.MAP")),
     ("SPECTRUM.MAP", include_bytes!("../assets/packs/APPS/SPECTRUM.MAP")),
+];
+
+/// Migrated system apps added in seed v4: Contact Exchange (was the built-in
+/// Transfer screen; the BLE engine stays in firmware, the screen is this app).
+const V3_MIGRATED_APPS: &[(&str, &[u8])] = &[
+    ("XFER.MAP", include_bytes!("../assets/packs/APPS/XFER.MAP")),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,17 +74,23 @@ pub struct SideloadApp {
 /// is preserved across reboots and firmware updates.
 pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
     let marker = fs.read(SEEDED_MARKER).ok().flatten();
-    if marker.as_deref() == Some(b"v3") {
+    if marker.as_deref() == Some(b"v4") {
         return 0;
     }
-    let to_seed = if marker.as_deref() == Some(b"v1") || marker.as_deref() == Some(b"v2") {
-        V2_MIGRATED_APPS
-    } else {
-        BUILTIN_APPS
-    };
+    // Cumulative seeding: devices only receive the migrations they missed, so
+    // apps a user deleted on purpose are never resurrected.
+    let mut to_seed: Vec<(&str, &[u8])> = Vec::new();
+    match marker.as_deref() {
+        Some(b"v1") | Some(b"v2") => {
+            to_seed.extend_from_slice(V2_MIGRATED_APPS);
+            to_seed.extend_from_slice(V3_MIGRATED_APPS);
+        }
+        Some(b"v3") => to_seed.extend_from_slice(V3_MIGRATED_APPS),
+        _ => to_seed.extend_from_slice(BUILTIN_APPS),
+    }
     let mut written = 0usize;
     let _ = fs.mkdir(APPS_DIR);
-    for &(file, bytes) in to_seed {
+    for &(file, bytes) in &to_seed {
         let path = format!("{APPS_DIR}/{file}");
         if fs.read(&path).ok().flatten().as_deref() == Some(bytes) {
             continue;
@@ -90,7 +103,7 @@ pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
             Err(e) => println!("apps: could not seed /flash/{path} ({e:?})"),
         }
     }
-    let _ = fs.write(SEEDED_MARKER, b"v3");
+    let _ = fs.write(SEEDED_MARKER, b"v4");
     written
 }
 
@@ -481,7 +494,7 @@ impl MarketRuntime {
 
 const BUILTIN_APP_IDS: &[&str] = &[
     "chat", "contacts", "map", "mentions", "advertise", "signal", "discover",
-    "terminal", "admin", "airtime", "transfer", "files", "market", "settings",
+    "terminal", "admin", "airtime", "files", "market", "settings",
 ];
 
 /// Merges installed `.mapp` apps into the App Drawer (and preserves Dock pins).
@@ -564,6 +577,21 @@ pub struct HostTelemetry {
     pub gps_heading_str: String,
     pub gps_sky_summary: String,
     pub requested_advert: bool,
+    // Contact Exchange snapshot (filled from the transfer engine each tick).
+    pub xfer_status: String,
+    /// (display name, detail e.g. "-62 dBm") per nearby receiver, capped by the caller.
+    pub xfer_peers: Vec<(String, String)>,
+    pub xfer_countdown: i32,
+    pub xfer_bt_on: bool,
+    pub xfer_has_incoming: bool,
+    pub xfer_incoming_name: String,
+    pub xfer_incoming_detail: String,
+    // Contact Exchange intents raised by the app (drained by the main loop).
+    pub xfer_scan: bool,
+    pub xfer_send_to: Option<i32>,
+    pub xfer_decide: Option<bool>,
+    pub xfer_enable_bt: bool,
+    pub xfer_mode_send: Option<bool>,
 }
 
 impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
@@ -594,6 +622,30 @@ impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
     fn gps_speed_str(&self) -> &str { &self.gps_speed_str }
     fn gps_heading_str(&self) -> &str { &self.gps_heading_str }
     fn gps_sky_summary(&self) -> &str { &self.gps_sky_summary }
+    fn xfer_status(&self) -> &str { &self.xfer_status }
+    fn xfer_peer_count(&self) -> i32 { self.xfer_peers.len() as i32 }
+    fn xfer_peer_name(&self, idx: i32) -> &str {
+        usize::try_from(idx)
+            .ok()
+            .and_then(|i| self.xfer_peers.get(i))
+            .map_or("", |(name, _)| name.as_str())
+    }
+    fn xfer_peer_detail(&self, idx: i32) -> &str {
+        usize::try_from(idx)
+            .ok()
+            .and_then(|i| self.xfer_peers.get(i))
+            .map_or("", |(_, detail)| detail.as_str())
+    }
+    fn xfer_countdown(&self) -> i32 { self.xfer_countdown }
+    fn xfer_bt_on(&self) -> bool { self.xfer_bt_on }
+    fn xfer_has_incoming(&self) -> bool { self.xfer_has_incoming }
+    fn xfer_incoming_name(&self) -> &str { &self.xfer_incoming_name }
+    fn xfer_incoming_detail(&self) -> &str { &self.xfer_incoming_detail }
+    fn on_xfer_scan(&mut self) { self.xfer_scan = true; }
+    fn on_xfer_send_to(&mut self, idx: i32) { self.xfer_send_to = Some(idx); }
+    fn on_xfer_decide(&mut self, accept: bool) { self.xfer_decide = Some(accept); }
+    fn on_xfer_enable_bt(&mut self) { self.xfer_enable_bt = true; }
+    fn on_xfer_set_mode(&mut self, send: bool) { self.xfer_mode_send = Some(send); }
     fn on_play_chime(&mut self) {
         crate::audio::play(metis_mesh_core::audio::Cue::ChannelMessage);
     }

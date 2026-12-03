@@ -149,6 +149,12 @@ export component LockScreen inherits Rectangle {
     in property <int> unlock-secs-left: 3;
     in property <float> unlock-progress: 0.0; // 0.0 .. 1.0
 
+    // PIN unlock (Settings → Display & Lock): while required, swipe/hold unlock
+    // is replaced by keyboard PIN entry; the host feeds back dots + messages.
+    in property <bool> pin-required: false;
+    in property <string> pin-dots: "";
+    in property <string> pin-message: "";
+
     callback unlock();
 
     width: 320px;
@@ -163,7 +169,7 @@ export component LockScreen inherits Rectangle {
             if (ev.kind == PointerEventKind.down) {
                 self.press-y = self.mouse-y;
             } else if (ev.kind == PointerEventKind.up) {
-                if (self.press-y - self.mouse-y > 24px) {
+                if (self.press-y - self.mouse-y > 24px && !root.pin-required) {
                     root.unlock();
                 }
             }
@@ -283,8 +289,9 @@ export component LockScreen inherits Rectangle {
         vertical-alignment: center;
     }
 
-    // Latest Incoming RX Toast Card (Channel or DM + unread count; hidden when none unread)
-    if root.latest-rx-source != "" && root.latest-rx-count > 0 : Rectangle {
+    // Latest Incoming RX Toast Card (Channel or DM + unread count; hidden when none
+    // unread, and always hidden while PIN-locked so previews stay private)
+    if root.latest-rx-source != "" && root.latest-rx-count > 0 && !root.pin-required : Rectangle {
         x: 62px;
         y: 94px;
         width: 244px;
@@ -473,9 +480,40 @@ export component LockScreen inherits Rectangle {
         x: 56px;
         y: 220px;
         width: 256px;
-        text: "▲ Swipe up or hold trackball 3s to unlock";
+        text: root.pin-required ? "Type your PIN on the keyboard to unlock" : "▲ Swipe up or hold trackball 3s to unlock";
         text-color: Theme.text-secondary;
         font-size: 12px * Theme.font-scale;
+    }
+
+    // PIN entry prompt (keyboard digits; entered length + errors fed back by host)
+    VerticalLayout {
+        visible: root.pin-required;
+        x: 48px;
+        y: 150px;
+        width: 272px;
+        spacing: 5px;
+
+        Text {
+            text: "ENTER PIN";
+            color: Theme.text-secondary;
+            font-size: 11px * Theme.font-scale;
+            font-weight: 700;
+            letter-spacing: 1.2px;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.pin-dots == "" ? "○ ○ ○ ○" : root.pin-dots;
+            color: root.pin-dots == "" ? Theme.text-muted : Theme.text-primary;
+            font-size: 19px;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.pin-message;
+            color: Theme.warn-amber;
+            font-size: 10.5px * Theme.font-scale;
+            font-weight: 600;
+            horizontal-alignment: center;
+        }
     }
 
     // 3-Second Hold-to-Unlock Countdown Overlay

@@ -2,7 +2,7 @@ mod backup_file;
 mod settings_file;
 mod tiles;
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -22,9 +22,9 @@ use metis_mesh_ui::passphrase::{
 };
 use metis_mesh_ui::settings_bridge::{apply_settings, read_settings};
 use metis_mesh_ui::{
-    AdminAclEntry, AdminClaimedNode, AdminNeighbor, AdminRegion, AppShortcut, BleDeviceItem, ContactItem,
+    AdminAclEntry, AdminClaimedNode, AdminNeighbor, AdminRegion, AppShortcut, ContactItem,
     ConversationItem, DiscoveredNode, MapPin, MentionItem, MessageItem, MetisMeshWindow, RxHeardEntry,
-    SdEntry, SparkBar, WifiNetworkItem, XferPeer,
+    SdEntry, SparkBar,
 };
 use std::collections::HashMap;
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
@@ -568,15 +568,6 @@ fn contact_claimed(st: &SimState, node_id: i32) -> bool {
     st.claimed_passwords.contains_key(&node_id)
 }
 
-/// Simulated Transfer receivers shown on the Send screen.
-fn sim_xfer_peers() -> ModelRc<XferPeer> {
-    ModelRc::new(VecModel::from(vec![
-        XferPeer { name: SharedString::from("T-Deck-Bravo"), rssi: -52 },
-        XferPeer { name: SharedString::from("Cabin-TDeck"), rssi: -68 },
-    ]))
-}
-
-
 fn sync_admin_claimed(ui: &MetisMeshWindow, st: &SimState) {
     let rows: Vec<AdminClaimedNode> = st
         .contacts
@@ -967,14 +958,6 @@ fn build_app_shortcuts(chat_unread: i32, pinned_ids: &[String]) -> Vec<AppShortc
             pinned: is_pinned("gps"),
         },
         AppShortcut {
-            id: "transfer".into(),
-            label: "Contact Exchange".into(),
-            glyph: "⇅".into(),
-            accent: rgb_to_color(0x38BDF8),
-            badge: 0,
-            pinned: is_pinned("transfer"),
-        },
-        AppShortcut {
             id: "files".into(),
             label: "SD Files".into(),
             glyph: "▤".into(),
@@ -1286,6 +1269,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(ui) = ui_weak.upgrade() {
                 let now_ms = started.elapsed().as_millis() as u64;
                 focus.flush_pointer(ui.window());
+                // Keep the unlock controller in sync with the bridged PIN props.
+                unlock.set_pin_lock(ui.get_pin_lock_enabled(), ui.get_unlock_pin_hash().as_str());
                 unlock.tick(&ui, now_ms);
                 focus.tick(&ui, now_ms);
             }
@@ -1548,6 +1533,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 sync_conversations(&ui, &st);
                 sync_open_thread(&ui, &st);
             }
+        });
+    }
+
+    // Unlock PIN setup/clear from Settings (mirrors the firmware handler): the
+    // plaintext is hashed immediately; only the hash is kept in the bridged prop.
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_set_unlock_pin(move |pin| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let pin = pin.trim();
+            if pin.is_empty() {
+                ui.set_unlock_pin_hash(SharedString::new());
+                ui.invoke_show_toast(
+                    SharedString::from("Unlock PIN"),
+                    SharedString::from("PIN cleared"),
+                    SharedString::from("info"),
+                );
+                return;
+            }
+            if !(4..=6).contains(&pin.len()) || !pin.bytes().all(|b| b.is_ascii_digit()) {
+                ui.set_pin_lock_enabled(false);
+                ui.invoke_show_toast(
+                    SharedString::from("Invalid PIN"),
+                    SharedString::from("PIN must be 4-6 digits"),
+                    SharedString::from("error"),
+                );
+                return;
+            }
+            ui.set_unlock_pin_hash(SharedString::from(
+                metis_mesh_core::settings::unlock_pin_hash(pin).as_str(),
+            ));
+            ui.invoke_show_toast(
+                SharedString::from("Unlock PIN"),
+                SharedString::from("PIN saved — required to unlock"),
+                SharedString::from("success"),
+            );
         });
     }
 
@@ -2366,355 +2387,7 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
 
     // GPS & Compass is now a standalone `.mapp` bundle (`market/apps/GPS.MAP`).
 
-    // Transfer app: BLE contact exchange. Simulated peers/incoming contact,
-    // but accepting the incoming contact really adds it to the contacts list.
-    let xfer_screen: Rc<RefCell<(String, String)>> =
-        Rc::new(RefCell::new((String::new(), String::new())));
-    let xfer_open_since: Rc<RefCell<Option<Instant>>> = Rc::new(RefCell::new(None));
-    let xfer_incoming_due: Rc<RefCell<Option<Instant>>> = Rc::new(RefCell::new(None));
-    let xfer_send_due: Rc<RefCell<Option<(Instant, String)>>> = Rc::new(RefCell::new(None));
-    let xfer_timed_out: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-
-    {
-        let ui_weak = ui.as_weak();
-        ui.on_transfer_scan(move || {
-            if let Some(ui) = ui_weak.upgrade() {
-                if !ui.get_bt_on() {
-                    ui.invoke_show_toast(
-                        SharedString::from("Contact Exchange"),
-                        SharedString::from("Turn Bluetooth on first"),
-                        SharedString::from("warning"),
-                    );
-                } else {
-                    ui.set_transfer_peers(sim_xfer_peers());
-                    ui.set_transfer_status(SharedString::from(
-                        "Nearby devices — tap Exchange to swap cards",
-                    ));
-                }
-            }
-        });
-    }
-    {
-        let ui_weak = ui.as_weak();
-        ui.on_transfer_enable_bt(move || {
-            if let Some(ui) = ui_weak.upgrade() {
-                ui.set_bt_on(true);
-                let mode = ui.get_transfer_mode().to_string();
-                ui.set_transfer_status(SharedString::from(if mode == "send" {
-                    "Bluetooth on — tap Scan for receivers"
-                } else {
-                    "Bluetooth on — advertising (simulated)"
-                }));
-            }
-        });
-    }
-    {
-        let ui_weak = ui.as_weak();
-        ui.on_wifi_scan(move || {
-            if let Some(ui) = ui_weak.upgrade() {
-                let demo_aps = vec![
-                    WifiNetworkItem { ssid: "MeshHome-2.4G".into(), rssi: "-54 dBm".into(), secured: true },
-                    WifiNetworkItem { ssid: "Phone-Hotspot".into(), rssi: "-61 dBm".into(), secured: true },
-                    WifiNetworkItem { ssid: "TrailCamp-AP".into(), rssi: "-68 dBm".into(), secured: false },
-                ];
-                ui.set_wifi_networks(ModelRc::new(VecModel::from(demo_aps)));
-                ui.set_wifi_scanning(false);
-            }
-        });
-    }
-    {
-        let ui_weak = ui.as_weak();
-        ui.on_wifi_connect(move |ssid, pass| {
-            if let Some(ui) = ui_weak.upgrade() {
-                ui.set_wifi_saved_passphrase(pass);
-                ui.set_wifi_status(SharedString::from(format!("Connected: {ssid}")));
-                ui.invoke_show_toast(
-                    SharedString::from("Wi-Fi Connected"),
-                    ssid,
-                    SharedString::from("success"),
-                );
-            }
-        });
-    }
-    {
-        let ui_weak = ui.as_weak();
-        ui.on_wifi_disconnect(move || {
-            if let Some(ui) = ui_weak.upgrade() {
-                ui.set_wifi_ssid(SharedString::from(""));
-                ui.set_wifi_saved_passphrase(SharedString::from(""));
-                ui.set_wifi_status(SharedString::from("Disconnected"));
-            }
-        });
-    }
-    {
-        let ui_weak = ui.as_weak();
-        ui.on_bt_scan(move || {
-            if let Some(ui) = ui_weak.upgrade() {
-                let demo_ble = vec![
-                    BleDeviceItem { name: "iPhone-16 (MeshCore)".into(), addr: "AA:BB:CC:11:22:33".into(), rssi: "-49 dBm".into(), companion: true },
-                    BleDeviceItem { name: "Pixel-9 (Companion)".into(), addr: "DD:EE:FF:44:55:66".into(), rssi: "-58 dBm".into(), companion: true },
-                ];
-                ui.set_bt_devices(ModelRc::new(VecModel::from(demo_ble)));
-                ui.set_bt_scanning(false);
-            }
-        });
-    }
-    {
-        let ui_weak = ui.as_weak();
-        ui.set_installed_theme_packs(ModelRc::new(VecModel::from(vec![
-            SharedString::from("Solar Amber"),
-        ])));
-        ui.on_cycle_theme_pack(move || {
-            if let Some(ui) = ui_weak.upgrade() {
-                if ui.get_theme_pack().is_empty() {
-                    let demo = metis_mesh_core::theme_pack::ThemePack {
-                        name: String::from("Solar Amber"),
-                        author: String::from("Metis"),
-                        light_mode: Some(false),
-                        card_gradient: Some(true),
-                        bg_mode: Some(String::from("Gradient")),
-                        bg_grad_start: Some(0xFF2B1B0E),
-                        bg_grad_end: Some(0xFF0C0804),
-                        card_tint: Some(0xCC24160A),
-                        accent: Some(0xFFF59E0B),
-                        accent_soft: Some(0x33D97706),
-                        ..Default::default()
-                    };
-                    ui.set_theme_pack(SharedString::from("Solar Amber"));
-                    metis_mesh_ui::pack_bridge::apply_theme_pack(&ui, Some(&demo));
-                } else {
-                    ui.set_theme_pack(SharedString::from(""));
-                    metis_mesh_ui::pack_bridge::apply_theme_pack(&ui, None);
-                }
-            }
-        });
-    }
-    {
-        let ui_weak = ui.as_weak();
-        ui.on_bt_forget(move || {
-            if let Some(ui) = ui_weak.upgrade() {
-                ui.set_bt_bond_count(0);
-                ui.invoke_show_toast(
-                    SharedString::from("Bluetooth LE"),
-                    SharedString::from("Bonded phones cleared"),
-                    SharedString::from("info"),
-                );
-            }
-        });
-    }
-    {
-        let ui_weak = ui.as_weak();
-        ui.on_bt_pair(move |name, _pin| {
-            if let Some(ui) = ui_weak.upgrade() {
-                ui.set_bt_status(SharedString::from(format!("Paired: {name}")));
-                ui.invoke_show_toast(
-                    SharedString::from("Bluetooth LE"),
-                    SharedString::from(format!("Selected {name}")),
-                    SharedString::from("info"),
-                );
-            }
-        });
-    }
-    {
-        let ui_weak = ui.as_weak();
-        let xfer_send_due = xfer_send_due.clone();
-        ui.on_transfer_send_to(move |idx| {
-            if let Some(ui) = ui_weak.upgrade() {
-                if !ui.get_bt_on() {
-                    ui.invoke_show_toast(
-                        SharedString::from("Contact Exchange"),
-                        SharedString::from("Turn Bluetooth on first"),
-                        SharedString::from("warning"),
-                    );
-                    return;
-                }
-                let peer_name = if idx == 1 { "Cabin-TDeck" } else { "T-Deck-Bravo" };
-                ui.set_transfer_status(SharedString::from(format!(
-                    "Sending your card to {peer_name}…"
-                )));
-                *xfer_send_due.borrow_mut() =
-                    Some((Instant::now() + Duration::from_millis(1400), peer_name.to_string()));
-            }
-        });
-    }
-    {
-        let ui_weak = ui.as_weak();
-        let state = state.clone();
-        let contacts_model = contacts_model.clone();
-        ui.on_transfer_decide(move |ok| {
-            if let Some(ui) = ui_weak.upgrade() {
-                ui.set_transfer_incoming_open(false);
-                if ok {
-                    {
-                        let mut st = state.borrow_mut();
-                        if !st.contacts.iter().any(|c| c.name == "Summit-TDeck-7") {
-                            let next_id =
-                                st.contacts.iter().map(|c| c.node_id).max().unwrap_or(500) + 1;
-                            st.contacts.insert(
-                                0,
-                                Contact {
-                                    node_id: next_id,
-                                    name: "Summit-TDeck-7".to_string(),
-                                    kind: NodeKind::Companion,
-                                    favorite: false,
-                                    saved: true,
-                                    rssi_dbm: -57,
-                                    snr_db: 8.5,
-                                    hops: 0,
-                                    last_heard: "Just now".to_string(),
-                                    lat: Some(47.6062),
-                                    lon: Some(-122.3321),
-                                },
-                            );
-                        }
-                    }
-                    sync_contacts(&ui, &contacts_model, &state.borrow());
-                    ui.set_transfer_status(SharedString::from(
-                        "Exchange complete — Summit-TDeck-7 saved, your card sent back",
-                    ));
-                    ui.invoke_show_toast(
-                        SharedString::from("Contact Exchange"),
-                        SharedString::from("Saved Summit-TDeck-7"),
-                        SharedString::from("success"),
-                    );
-                } else {
-                    ui.set_transfer_status(SharedString::from("Contact declined"));
-                    ui.invoke_show_toast(
-                        SharedString::from("Contact Exchange"),
-                        SharedString::from("Contact declined"),
-                        SharedString::from("info"),
-                    );
-                }
-            }
-        });
-    }
-    // Simulated Transfer session pump: screen/mode entry, 60 s countdown,
-    // the fake incoming contact, and the delayed send result.
-    let xfer_timer = Timer::default();
-    {
-        let ui_weak = ui.as_weak();
-        let state = state.clone();
-        let contacts_model = contacts_model.clone();
-        let xfer_screen = xfer_screen.clone();
-        let xfer_open_since = xfer_open_since.clone();
-        let xfer_incoming_due = xfer_incoming_due.clone();
-        let xfer_send_due = xfer_send_due.clone();
-        let xfer_timed_out = xfer_timed_out.clone();
-        xfer_timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
-            let Some(ui) = ui_weak.upgrade() else { return };
-            let app = ui.get_active_app().to_string();
-            if app != "transfer" {
-                if xfer_open_since.borrow().is_some() {
-                    *xfer_open_since.borrow_mut() = None;
-                    *xfer_incoming_due.borrow_mut() = None;
-                    *xfer_send_due.borrow_mut() = None;
-                    xfer_screen.borrow_mut().0.clear();
-                }
-                return;
-            }
-            let mode = ui.get_transfer_mode().to_string();
-            let entered = {
-                let mut scr = xfer_screen.borrow_mut();
-                let changed = scr.0 != app || scr.1 != mode;
-                if changed {
-                    *scr = (app.clone(), mode.clone());
-                }
-                changed
-            };
-            if entered {
-                *xfer_open_since.borrow_mut() = Some(Instant::now());
-                xfer_timed_out.set(false);
-                if mode == "send" {
-                    if ui.get_bt_on() {
-                        ui.set_transfer_peers(sim_xfer_peers());
-                        ui.set_transfer_status(SharedString::from(
-                            "Nearby devices — tap Exchange to swap cards",
-                        ));
-                    } else {
-                        ui.set_transfer_status(SharedString::from("Bluetooth is off"));
-                    }
-                    *xfer_incoming_due.borrow_mut() = None;
-                } else if ui.get_bt_on() {
-                    ui.set_transfer_status(SharedString::from(format!(
-                        "Advertising as {} — waiting for a contact card",
-                        ui.get_node_name()
-                    )));
-                    *xfer_incoming_due.borrow_mut() =
-                        Some(Instant::now() + Duration::from_secs(4));
-                } else {
-                    ui.set_transfer_status(SharedString::from("Bluetooth is off"));
-                    *xfer_incoming_due.borrow_mut() = None;
-                }
-            }
-            if let Some(since) = *xfer_open_since.borrow() {
-                let elapsed = since.elapsed().as_secs();
-                if elapsed >= 60 {
-                    if !xfer_timed_out.get() {
-                        xfer_timed_out.set(true);
-                        ui.set_transfer_countdown(0);
-                        ui.set_transfer_status(SharedString::from(
-                            "Timed out — flip Receive/Send to restart",
-                        ));
-                    }
-                } else {
-                    ui.set_transfer_countdown((60 - elapsed) as i32);
-                }
-            }
-            if let Some(due) = *xfer_incoming_due.borrow() {
-                if Instant::now() >= due
-                    && !xfer_timed_out.get()
-                    && !ui.get_transfer_incoming_open()
-                {
-                    *xfer_incoming_due.borrow_mut() = None;
-                    ui.set_transfer_incoming_name(SharedString::from("Summit-TDeck-7"));
-                    ui.set_transfer_incoming_detail(SharedString::from(
-                        "Companion · key 9F3A… · position included",
-                    ));
-                    ui.set_transfer_incoming_open(true);
-                    ui.set_transfer_status(SharedString::from("Incoming contact…"));
-                }
-            }
-            if let Some((due, peer)) = xfer_send_due.borrow().clone() {
-                if Instant::now() >= due {
-                    *xfer_send_due.borrow_mut() = None;
-                    // Mutual exchange: the peer saved our card and sent theirs
-                    // back, so it lands in Contacts too (DM-ready both ways).
-                    {
-                        let mut st = state.borrow_mut();
-                        if !st.contacts.iter().any(|c| c.name == peer) {
-                            let next_id =
-                                st.contacts.iter().map(|c| c.node_id).max().unwrap_or(500) + 1;
-                            st.contacts.insert(
-                                0,
-                                Contact {
-                                    node_id: next_id,
-                                    name: peer.clone(),
-                                    kind: NodeKind::Companion,
-                                    favorite: false,
-                                    saved: true,
-                                    rssi_dbm: -55,
-                                    snr_db: 8.0,
-                                    hops: 0,
-                                    last_heard: "Just now".to_string(),
-                                    lat: None,
-                                    lon: None,
-                                },
-                            );
-                        }
-                    }
-                    sync_contacts(&ui, &contacts_model, &state.borrow());
-                    ui.set_transfer_status(SharedString::from(format!(
-                        "Exchange complete — {peer} saved your card and sent theirs"
-                    )));
-                    ui.invoke_show_toast(
-                        SharedString::from("Contact Exchange"),
-                        SharedString::from(format!("{peer} is in your Contacts")),
-                        SharedString::from("success"),
-                    );
-                }
-            }
-        });
-    }
+    // Contact Exchange is now a standalone `.mapp` bundle (`market/apps/XFER.MAP`).
 
     // Terminal app: Local Companion CLI & Remote Repeater Admin
     let term_lines: Rc<RefCell<Vec<SharedString>>> = Rc::new(RefCell::new(vec![

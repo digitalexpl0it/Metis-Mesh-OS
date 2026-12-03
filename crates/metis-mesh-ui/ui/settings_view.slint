@@ -83,7 +83,10 @@ export component SettingsView inherits Rectangle {
     in-out property <bool> lock-trackball-3s: true;
     in-out property <bool> lock-when-screen-off: true;
     in-out property <bool> pin-lock-enabled: false;
-    in-out property <string> unlock-pin: "";
+    // Whether an unlock PIN exists (host owns the hash; the plaintext PIN is
+    // handed over once via `set-unlock-pin` and never stored in the UI).
+    in property <bool> pin-configured: false;
+    callback set-unlock-pin(string);
     property <bool> pin-setup-open: false;
     property <string> pin-entry-1: "";
     property <string> pin-entry-2: "";
@@ -1040,10 +1043,10 @@ export component SettingsView inherits Rectangle {
 
                     PillToggleCard {
                         title: "Require Unlock PIN";
-                        subtitle: root.unlock-pin == "" ? "No PIN configured (4–6 digits)" : "PIN configured (••••)";
+                        subtitle: root.pin-configured ? "PIN configured (••••)" : "No PIN configured (4–6 digits)";
                         checked: root.pin-lock-enabled;
                         toggled => {
-                            if (!root.pin-lock-enabled && root.unlock-pin == "") {
+                            if (!root.pin-lock-enabled && !root.pin-configured) {
                                 root.pin-entry-1 = "";
                                 root.pin-entry-2 = "";
                                 root.pin-error = "";
@@ -1055,7 +1058,7 @@ export component SettingsView inherits Rectangle {
                     }
 
                     SettingActionRow {
-                        title: root.unlock-pin == "" ? "Setup Unlock PIN" : "Change / Clear Unlock PIN";
+                        title: root.pin-configured ? "Change / Clear Unlock PIN" : "Setup Unlock PIN";
                         value: "Configure ›";
                         clicked => {
                             root.pin-entry-1 = "";
@@ -1806,9 +1809,9 @@ export component SettingsView inherits Rectangle {
         if root.pin-error != "" : Text { text: root.pin-error; color: Theme.unread-red; font-size: 10px * Theme.font-scale; font-weight: 700; }
         HorizontalLayout {
             height: 24px; spacing: 6px;
-            if root.unlock-pin != "" : Rectangle {
+            if root.pin-configured : Rectangle {
                 width: 68px; border-radius: 6px; background: #2d141b; border-width: 1px; border-color: Theme.danger-red;
-                TouchArea { clicked => { root.unlock-pin = ""; root.pin-lock-enabled = false; root.pin-setup-open = false; } }
+                TouchArea { clicked => { root.set-unlock-pin(""); root.pin-lock-enabled = false; root.pin-setup-open = false; } }
                 Text { text: "Clear PIN"; color: Theme.unread-red; font-size: 10px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
             }
             Rectangle {
@@ -1818,7 +1821,7 @@ export component SettingsView inherits Rectangle {
                         if (root.pin-entry-1 == "") { root.pin-error = "Please enter a PIN."; }
                         else if (root.pin-entry-1 != root.pin-entry-2) { root.pin-error = "PINs do not match."; }
                         else {
-                            root.unlock-pin = root.pin-entry-1;
+                            root.set-unlock-pin(root.pin-entry-1);
                             root.pin-lock-enabled = true;
                             root.pin-error = "";
                             root.pin-setup-open = false;

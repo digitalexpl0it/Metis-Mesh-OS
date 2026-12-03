@@ -32,6 +32,7 @@ const MAX_SHORT_LABEL: usize = 24;
 const MAX_WIFI_SSID: usize = 32;
 const MAX_WIFI_PASSPHRASE: usize = 64;
 const MAX_BT_PIN: usize = 6;
+const MAX_PIN_HASH: usize = 64;
 const MAX_THEME_PACK: usize = 48;
 
 /// Brightness steps accepted by the AW9364 driver (`1..=16`).
@@ -127,6 +128,29 @@ pub struct Settings {
     pub map_night_mode: bool,
     /// Maps app: prefer OpenTopoMap tiles over OpenStreetMap.
     pub map_topo: bool,
+    /// Lock screen: require the unlock PIN to open the device.
+    pub pin_lock_enabled: bool,
+    /// Hex SHA-256 of the unlock PIN (empty = no PIN configured). The PIN itself is
+    /// never persisted; hash candidates with [`unlock_pin_hash`] and compare.
+    pub unlock_pin_hash: String,
+}
+
+/// Hashes an unlock PIN for storage/comparison: hex SHA-256 over a domain-separated
+/// encoding of the PIN. The plaintext PIN is never stored anywhere. (A 4–6 digit PIN
+/// is inherently low-entropy — the hash keeps it from being read straight out of a
+/// flash dump; it does not make it brute-force-proof.)
+pub fn unlock_pin_hash(pin: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(b"metismesh-unlock-pin:");
+    h.update(pin.as_bytes());
+    let digest = h.finalize();
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push(char::from_digit(u32::from(byte >> 4), 16).unwrap_or('0'));
+        out.push(char::from_digit(u32::from(byte & 0x0F), 16).unwrap_or('0'));
+    }
+    out
 }
 
 /// Returns `true` if `csv` (comma-separated decimal IDs) contains `id`.
@@ -231,6 +255,8 @@ impl Default for Settings {
             signal_poll_mins: 5,
             map_night_mode: true,
             map_topo: false,
+            pin_lock_enabled: false,
+            unlock_pin_hash: String::new(),
         }
     }
 }
@@ -371,6 +397,8 @@ mod tag {
     pub const SIGNAL_POLL_MINS: u8 = 65;
     pub const MAP_NIGHT_MODE: u8 = 66;
     pub const MAP_TOPO: u8 = 67;
+    pub const PIN_LOCK_ENABLED: u8 = 68;
+    pub const UNLOCK_PIN_HASH: u8 = 69;
 }
 
 impl Settings {
@@ -447,6 +475,8 @@ impl Settings {
         put_u8(&mut out, tag::SIGNAL_POLL_MINS, self.signal_poll_mins);
         put_bool(&mut out, tag::MAP_NIGHT_MODE, self.map_night_mode);
         put_bool(&mut out, tag::MAP_TOPO, self.map_topo);
+        put_bool(&mut out, tag::PIN_LOCK_ENABLED, self.pin_lock_enabled);
+        put_str(&mut out, tag::UNLOCK_PIN_HASH, &self.unlock_pin_hash, MAX_PIN_HASH);
 
         let crc = crc32(&out);
         out.extend_from_slice(&crc.to_le_bytes());
@@ -593,6 +623,8 @@ impl Settings {
             tag::THEME_PACK => set_str(&mut self.theme_pack, v, MAX_THEME_PACK),
             tag::MAP_NIGHT_MODE => set_bool(&mut self.map_night_mode, v),
             tag::MAP_TOPO => set_bool(&mut self.map_topo, v),
+            tag::PIN_LOCK_ENABLED => set_bool(&mut self.pin_lock_enabled, v),
+            tag::UNLOCK_PIN_HASH => set_str(&mut self.unlock_pin_hash, v, MAX_PIN_HASH),
             tag::SIGNAL_AUTO_DISCOVER => set_bool(&mut self.signal_auto_discover, v),
             tag::SIGNAL_POLL_MINS => {
                 if let Some(b) = one_byte(v) {
@@ -712,6 +744,8 @@ mod tests {
             signal_poll_mins: 15,
             map_night_mode: false,
             map_topo: true,
+            pin_lock_enabled: true,
+            unlock_pin_hash: unlock_pin_hash("246810"),
             ..Settings::default()
         }
     }
@@ -720,6 +754,16 @@ mod tests {
     fn round_trip_preserves_every_field() {
         let s = non_default();
         assert_eq!(Settings::decode(&s.encode()), Ok(s));
+    }
+
+    #[test]
+    fn unlock_pin_hash_is_deterministic_hex_and_pin_sensitive() {
+        let h = unlock_pin_hash("123456");
+        assert_eq!(h.len(), 64);
+        assert!(h.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(h, unlock_pin_hash("123456"));
+        assert_ne!(h, unlock_pin_hash("123457"));
+        assert_ne!(h, unlock_pin_hash(""));
     }
 
     #[test]

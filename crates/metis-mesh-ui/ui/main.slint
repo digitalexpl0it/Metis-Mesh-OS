@@ -1,7 +1,7 @@
 // import "../assets/fonts/NotoEmoji-Subset.ttf";
 import { Theme } from "theme.slint";
 import { I18n } from "i18n.slint";
-import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, EmojiPickerEntry, ComposerRun, PktGraphPoint, WifiNetworkItem, BleDeviceItem, MarketAppItem, HostWidgetItem, SatDot, AdminClaimedNode, AdminNeighbor, AdminAclEntry, AdminRegion, XferPeer, MapPin } from "types.slint";
+import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, EmojiPickerEntry, ComposerRun, PktGraphPoint, WifiNetworkItem, BleDeviceItem, MarketAppItem, HostWidgetItem, SatDot, AdminClaimedNode, AdminNeighbor, AdminAclEntry, AdminRegion, MapPin } from "types.slint";
 import { LockScreen } from "lock_screen.slint";
 import { TopActionBar, QuickSettingsShade } from "top_bar.slint";
 import { HomeKpiView } from "home_kpi.slint";
@@ -20,7 +20,6 @@ import { TerminalView } from "terminal_view.slint";
 import { AdminView } from "admin_view.slint";
 import { DeviceInfoOverlay } from "device_info_overlay.slint";
 import { AirtimeView } from "airtime_view.slint";
-import { TransferView } from "transfer_view.slint";
 import { BootScreen } from "boot_screen.slint";
 import { ToastOverlay } from "components.slint";
 import { FocusRegistry, FocusTarget } from "focus_target.slint";
@@ -42,6 +41,14 @@ export component MetisMeshWindow inherits Window {
     in-out property <bool> unlock-holding: false;
     in-out property <int> unlock-secs-left: 3;
     in-out property <float> unlock-progress: 0.0;
+    // Lock-screen PIN (Settings → Display & Lock). The hash lives here so the
+    // settings bridge can persist it; the plaintext PIN is never stored — the
+    // setup modal hands it to the host via `set-unlock-pin` exactly once.
+    in-out property <bool> pin-lock-enabled: false;
+    in-out property <string> unlock-pin-hash: "";
+    out property <bool> pin-required: root.pin-lock-enabled && root.unlock-pin-hash != "";
+    in property <string> pin-dots: "";
+    in property <string> pin-message: "";
     in-out property <bool> shade-open: false;
     in-out property <bool> drawer-open: false;
     in-out property <bool> emoji-picker-open: false;
@@ -245,6 +252,12 @@ export component MetisMeshWindow inherits Window {
     // Callbacks wired to Rust core
     callback trackball-hold-start();
     callback trackball-hold-end();
+    // Lock-screen PIN entry (handled by the shared UnlockController) and the
+    // one-shot PIN setup hand-off from Settings (plaintext, hashed by the host).
+    callback pin-char(string);
+    callback pin-backspace();
+    callback pin-submit();
+    callback set-unlock-pin(string);
     callback toggle-pin-app(string);
     callback cycle-kb-light();
     callback brightness-changed(int);
@@ -497,18 +510,7 @@ export component MetisMeshWindow inherits Window {
     in property <image> air-graph-img;
 
     // GPS & Compass app live state
-    // Contact Exchange app (BLE card swap between MetisMesh devices)
-    in-out property <string> transfer-mode: "recv"; // "recv" | "send"
-    in property <string> transfer-status: "";
-    in property <int> transfer-countdown: 0;
-    in property <[XferPeer]> transfer-peers;
-    in property <string> transfer-incoming-name: "";
-    in property <string> transfer-incoming-detail: "";
-    in property <bool> transfer-incoming-open: false;
-    callback transfer-scan();
-    callback transfer-send-to(int);
-    callback transfer-decide(bool);
-    callback transfer-enable-bt();
+    // (Contact Exchange is the seeded XFER.MAP app — no built-in screen state.)
 
     // OS-wide Toast popup framework
     in-out property <bool> toast-visible: false;
@@ -555,6 +557,13 @@ export component MetisMeshWindow inherits Window {
                 if (ev.text == Key.Return) { root.passphrase-submit(); return accept; }
                 if (ev.text == Key.Backspace) { root.passphrase-backspace(); return accept; }
                 root.passphrase-char(ev.text);
+                return accept;
+            }
+            // PIN entry owns the keyboard while the device is PIN-locked.
+            if (root.locked && root.pin-required) {
+                if (ev.text == Key.Backspace) { root.pin-backspace(); return accept; }
+                if (ev.text == Key.Return) { root.pin-submit(); return accept; }
+                if (ev.text != "" && ev.text != Key.Escape && ev.text != Key.Tab) { root.pin-char(ev.text); }
                 return accept;
             }
             if (root.locked && (ev.text == Key.Return || ev.text == " ")) {
@@ -878,6 +887,9 @@ export component MetisMeshWindow inherits Window {
                 favorites-count: root.favorites-count;
                 screen-timeout-idx <=> root.screen-timeout-idx;
                 lock-when-screen-off <=> root.lock-when-screen-off;
+                pin-lock-enabled <=> root.pin-lock-enabled;
+                pin-configured: root.unlock-pin-hash != "";
+                set-unlock-pin(pin) => { root.set-unlock-pin(pin); }
                 kb-light-label: root.kb-light-label;
                 battery-saver <=> root.battery-saver;
                 battery-raw-pct: root.battery-raw-pct;
@@ -1161,27 +1173,8 @@ export component MetisMeshWindow inherits Window {
                 back-home => { root.active-app = "home"; }
             }
 
-            // Contact Exchange app (BLE card swap)
-            if root.active-app == "transfer" : TransferView {
-                x: 0px;
-                y: Theme.top-bar-h;
-                mode <=> root.transfer-mode;
-                status: root.transfer-status;
-                countdown: root.transfer-countdown;
-                bt-on: root.bt-on;
-                peers: root.transfer-peers;
-                incoming-name: root.transfer-incoming-name;
-                incoming-detail: root.transfer-incoming-detail;
-                incoming-open: root.transfer-incoming-open;
-                back-home => { root.active-app = "home"; }
-                scan => { root.transfer-scan(); }
-                send-to(i) => { root.transfer-send-to(i); }
-                decide(ok) => { root.transfer-decide(ok); }
-                enable-bt => { root.transfer-enable-bt(); }
-            }
-
             // Secondary tool screen placeholder
-            if root.active-app != "home" && root.active-app != "chat" && root.active-app != "contacts" && root.active-app != "map" && root.active-app != "settings" && root.active-app != "files" && root.active-app != "market" && root.active-app != "advertise" && root.active-app != "mentions" && root.active-app != "signal" && root.active-app != "discover" && root.active-app != "admin" && root.active-app != "spectrum" && root.active-app != "terminal" && root.active-app != "airtime" && root.active-app != "gps" && root.active-app != "transfer" : Rectangle {
+            if root.active-app != "home" && root.active-app != "chat" && root.active-app != "contacts" && root.active-app != "map" && root.active-app != "settings" && root.active-app != "files" && root.active-app != "market" && root.active-app != "advertise" && root.active-app != "mentions" && root.active-app != "signal" && root.active-app != "discover" && root.active-app != "admin" && root.active-app != "spectrum" && root.active-app != "terminal" && root.active-app != "airtime" && root.active-app != "gps" : Rectangle {
                 x: 0px;
                 y: Theme.top-bar-h;
                 width: 320px;
@@ -1237,7 +1230,7 @@ export component MetisMeshWindow inherits Window {
                 active-app: root.active-app;
                 select-app(id) => {
                     root.drawer-open = false;
-                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "signal" || id == "discover" || id == "admin" || id == "terminal" || id == "airtime" || id == "transfer") {
+                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "signal" || id == "discover" || id == "admin" || id == "terminal" || id == "airtime") {
                         root.active-app = id;
                     } else {
                         // Launched straight from the launcher: Back returns Home, not the Market list.
@@ -1257,7 +1250,7 @@ export component MetisMeshWindow inherits Window {
                 pinned-count: root.pinned-count;
                 select-app(id) => {
                     root.drawer-open = false;
-                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "signal" || id == "discover" || id == "admin" || id == "terminal" || id == "airtime" || id == "transfer") {
+                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "signal" || id == "discover" || id == "admin" || id == "terminal" || id == "airtime") {
                         root.active-app = id;
                     } else {
                         // Launched straight from the launcher: Back returns Home, not the Market list.
@@ -1475,6 +1468,9 @@ export component MetisMeshWindow inherits Window {
             unlock-holding: root.unlock-holding;
             unlock-secs-left: root.unlock-secs-left;
             unlock-progress: root.unlock-progress;
+            pin-required: root.pin-required;
+            pin-dots: root.pin-dots;
+            pin-message: root.pin-message;
             unlock => {
                 root.unlock-holding = false;
                 root.locked = false;

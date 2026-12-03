@@ -97,6 +97,8 @@ pub fn read_settings(ui: &MetisMeshWindow, kb_backlight: KeyboardBacklightMode) 
         signal_poll_mins: poll_label_to_mins(ui.get_signal_poll_interval().as_str()),
         map_night_mode: ui.get_map_night_mode(),
         map_topo: ui.get_map_topo(),
+        pin_lock_enabled: ui.get_pin_lock_enabled(),
+        unlock_pin_hash: ui.get_unlock_pin_hash().to_string(),
     }
 }
 
@@ -195,4 +197,6 @@ pub fn apply_settings(ui: &MetisMeshWindow, s: &Settings) {
     ui.set_signal_poll_interval(SharedString::from(poll_mins_to_label(s.signal_poll_mins)));
     ui.set_map_night_mode(s.map_night_mode);
     ui.set_map_topo(s.map_topo);
+    ui.set_pin_lock_enabled(s.pin_lock_enabled);
+    ui.set_unlock_pin_hash(SharedString::from(s.unlock_pin_hash.as_str()));
 }

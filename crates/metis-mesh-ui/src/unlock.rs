@@ -1,36 +1,109 @@
-//! Trackball hold-to-unlock.
+//! Lock-screen unlock paths: trackball hold-to-unlock and optional PIN unlock.
 //!
 //! Holding Enter (the trackball click) on the lock screen for [`UNLOCK_HOLD_MS`]
-//! unlocks the device. This is the only unlock path on hardware until the GT911
-//! touch driver is in place (swipe-up is touch-only). The logic is shared by the
-//! firmware frame loop and the desktop simulator, driven by a per-frame clock.
+//! unlocks the device (swipe-up is the touch equivalent, handled in Slint). When
+//! a PIN is configured in Settings (`pin_lock_enabled` + a stored PIN hash, fed in
+//! via [`UnlockController::set_pin_lock`]), the hold/swipe paths are disabled and
+//! the Q10 keyboard drives PIN entry instead: the root key scope forwards digits
+//! through `pin-char` / `pin-backspace` / `pin-submit`, and this controller owns
+//! the buffer, the dot feedback, verification, and a failure lockout.
 //!
-//! Slint drives the hold through `trackball-hold-start` / `trackball-hold-end`
-//! (sent by the root key scope while locked). [`UnlockController::tick`] advances the
-//! countdown and unlocks when it completes.
+//! The logic is shared by the firmware frame loop and the desktop simulator,
+//! driven by a per-frame clock ([`UnlockController::tick`]).
 
 use alloc::rc::Rc;
+use alloc::string::String;
 use core::cell::RefCell;
+
+use slint::{ComponentHandle, SharedString};
 
 use crate::MetisMeshWindow;
 
 /// How long Enter must be held on the lock screen to unlock.
 pub const UNLOCK_HOLD_MS: u64 = 3_000;
 
+/// Unlock PIN length bounds (digits), matching the Settings setup UI.
+const PIN_MIN_LEN: usize = 4;
+const PIN_MAX_LEN: usize = 6;
+/// Wrong entries tolerated before the lockout starts.
+const PIN_MAX_FAILS: u32 = 5;
+/// How long PIN entry is refused after too many wrong tries.
+const PIN_LOCKOUT_MS: u64 = 30_000;
+
 #[derive(Default)]
 struct Inner {
     now_ms: u64,
     hold_started_ms: Option<u64>,
+    // PIN state (fed from Settings by the host).
+    pin_enabled: bool,
+    pin_hash: String,
+    pin_buffer: String,
+    pin_fails: u32,
+    pin_lockout_until_ms: u64,
+    last_lockout_secs: i32,
 }
 
-/// Connects the lock-screen hold gesture to the `MetisMeshWindow` properties.
+impl Inner {
+    fn pin_required(&self) -> bool {
+        self.pin_enabled && !self.pin_hash.is_empty()
+    }
+
+    fn lockout_remaining_ms(&self) -> u64 {
+        self.pin_lockout_until_ms.saturating_sub(self.now_ms)
+    }
+}
+
+fn dots_string(len: usize) -> String {
+    let mut s = String::with_capacity(len * 3);
+    for _ in 0..len {
+        s.push('\u{25CF}');
+    }
+    s
+}
+
+/// Verifies the buffered PIN against the stored hash. On success the device
+/// unlocks; on failure the buffer clears and the failure counter/lockout advance.
+fn verify_pin(inner: &Rc<RefCell<Inner>>, ui: &MetisMeshWindow) {
+    let success = {
+        let mut state = inner.borrow_mut();
+        if !ui.get_locked() || !state.pin_required() || state.lockout_remaining_ms() > 0 {
+            return;
+        }
+        let ok = state.pin_buffer.len() >= PIN_MIN_LEN
+            && metis_mesh_core::settings::unlock_pin_hash(&state.pin_buffer) == state.pin_hash;
+        state.pin_buffer.clear();
+        if ok {
+            state.pin_fails = 0;
+            state.pin_lockout_until_ms = 0;
+            state.last_lockout_secs = 0;
+        } else {
+            state.pin_fails += 1;
+            if state.pin_fails >= PIN_MAX_FAILS {
+                state.pin_lockout_until_ms = state.now_ms + PIN_LOCKOUT_MS;
+            }
+        }
+        ok
+    };
+
+    ui.set_pin_dots(SharedString::new());
+    if success {
+        ui.set_pin_message(SharedString::new());
+        ui.set_locked(false);
+    } else if inner.borrow().lockout_remaining_ms() > 0 {
+        ui.set_pin_message(SharedString::from("Too many tries — wait"));
+    } else {
+        ui.set_pin_message(SharedString::from("Wrong PIN"));
+    }
+}
+
+/// Connects the lock-screen unlock gestures to the `MetisMeshWindow` properties.
 #[derive(Clone)]
 pub struct UnlockController {
     inner: Rc<RefCell<Inner>>,
 }
 
 impl UnlockController {
-    /// Wires the hold callbacks. Call once after creating the window.
+    /// Wires the hold/PIN callbacks. Call once after creating the window.
     pub fn attach(ui: &MetisMeshWindow) -> Self {
         let inner = Rc::new(RefCell::new(Inner::default()));
 
@@ -50,17 +123,95 @@ impl UnlockController {
             });
         }
 
+        {
+            let inner = inner.clone();
+            let ui_weak = ui.as_weak();
+            ui.on_pin_char(move |text| {
+                let Some(ui) = ui_weak.upgrade() else { return };
+                if !ui.get_locked() {
+                    return;
+                }
+                let mut chs = text.chars();
+                let Some(ch) = chs.next() else { return };
+                if chs.next().is_some() || !ch.is_ascii_digit() {
+                    return;
+                }
+                let (dots, full) = {
+                    let mut state = inner.borrow_mut();
+                    if !state.pin_required()
+                        || state.lockout_remaining_ms() > 0
+                        || state.pin_buffer.len() >= PIN_MAX_LEN
+                    {
+                        return;
+                    }
+                    state.pin_buffer.push(ch);
+                    (
+                        dots_string(state.pin_buffer.len()),
+                        state.pin_buffer.len() >= PIN_MAX_LEN,
+                    )
+                };
+                ui.set_pin_dots(SharedString::from(dots.as_str()));
+                if full {
+                    verify_pin(&inner, &ui);
+                }
+            });
+        }
+
+        {
+            let inner = inner.clone();
+            let ui_weak = ui.as_weak();
+            ui.on_pin_backspace(move || {
+                let Some(ui) = ui_weak.upgrade() else { return };
+                if !ui.get_locked() {
+                    return;
+                }
+                let dots = {
+                    let mut state = inner.borrow_mut();
+                    state.pin_buffer.pop();
+                    dots_string(state.pin_buffer.len())
+                };
+                ui.set_pin_dots(SharedString::from(dots.as_str()));
+            });
+        }
+
+        {
+            let inner = inner.clone();
+            let ui_weak = ui.as_weak();
+            ui.on_pin_submit(move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    verify_pin(&inner, &ui);
+                }
+            });
+        }
+
         Self { inner }
     }
 
-    /// Advances the hold countdown. Call once per frame, outside Slint callbacks.
+    /// Feeds the PIN configuration from Settings. Call on boot and whenever
+    /// settings are (re)applied. An empty hash disables PIN unlock even when
+    /// `enabled` is set (no PIN configured yet).
+    pub fn set_pin_lock(&self, enabled: bool, pin_hash_hex: &str) {
+        let mut state = self.inner.borrow_mut();
+        state.pin_enabled = enabled;
+        if state.pin_hash != pin_hash_hex {
+            state.pin_hash = pin_hash_hex.into();
+            state.pin_buffer.clear();
+            state.pin_fails = 0;
+            state.pin_lockout_until_ms = 0;
+            state.last_lockout_secs = 0;
+        }
+    }
+
+    /// Advances the hold countdown and the PIN lockout timer. Call once per
+    /// frame, outside Slint callbacks.
     pub fn tick(&self, ui: &MetisMeshWindow, now_ms: u64) {
         let (holding, unlock) = {
             let mut state = self.inner.borrow_mut();
             state.now_ms = now_ms;
 
-            // A hold only means something while the device is locked.
-            if !ui.get_locked() {
+            // A hold only means something while the device is locked, and it
+            // never unlocks while a PIN is required.
+            if !ui.get_locked() || state.pin_required() {
                 state.hold_started_ms = None;
             }
 
@@ -93,6 +244,31 @@ impl UnlockController {
             }
             if !holding && ui.get_unlock_progress() != 0.0 {
                 ui.set_unlock_progress(0.0);
+            }
+        }
+
+        // PIN lockout countdown (only while locked; the message updates once per
+        // second, not per frame).
+        if ui.get_locked() {
+            let mut state = self.inner.borrow_mut();
+            if state.pin_required() {
+                let remaining = state.lockout_remaining_ms();
+                if remaining > 0 {
+                    let secs = remaining.div_ceil(1_000) as i32;
+                    if secs != state.last_lockout_secs {
+                        state.last_lockout_secs = secs;
+                        drop(state);
+                        ui.set_pin_message(SharedString::from(
+                            alloc::format!("Try again in {secs}s").as_str(),
+                        ));
+                    }
+                } else if state.pin_fails >= PIN_MAX_FAILS {
+                    // Lockout just expired: allow fresh tries.
+                    state.pin_fails = 0;
+                    state.last_lockout_secs = 0;
+                    drop(state);
+                    ui.set_pin_message(SharedString::new());
+                }
             }
         }
     }

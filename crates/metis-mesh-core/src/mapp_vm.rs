@@ -95,9 +95,24 @@ pub trait HostContext {
     fn lora_busy_pct(&self) -> i32 { 0 }
     fn lora_peak_dbm(&self) -> i32 { -116 }
     fn lora_spectrum_path(&self) -> &str { "" }
+    // BLE contact exchange (host owns the radio engine; the app is its UI).
+    fn xfer_status(&self) -> &str { "" }
+    fn xfer_peer_count(&self) -> i32 { 0 }
+    fn xfer_peer_name(&self, _idx: i32) -> &str { "" }
+    fn xfer_peer_detail(&self, _idx: i32) -> &str { "" }
+    fn xfer_countdown(&self) -> i32 { 0 }
+    fn xfer_bt_on(&self) -> bool { true }
+    fn xfer_has_incoming(&self) -> bool { false }
+    fn xfer_incoming_name(&self) -> &str { "" }
+    fn xfer_incoming_detail(&self) -> &str { "" }
     /// Optional side-effect actions (permission-checked by the VM before calling).
     fn on_play_chime(&mut self) {}
     fn on_send_advert(&mut self) {}
+    fn on_xfer_scan(&mut self) {}
+    fn on_xfer_send_to(&mut self, _idx: i32) {}
+    fn on_xfer_decide(&mut self, _accept: bool) {}
+    fn on_xfer_enable_bt(&mut self) {}
+    fn on_xfer_set_mode(&mut self, _send: bool) {}
 }
 
 /// Host syscall IDs for `SysI32`, `SysStr`, and `SysAct`.
@@ -117,6 +132,10 @@ pub mod sys {
     pub const LORA_NOISE_FLOOR_DBM: u8 = 12;
     pub const LORA_BUSY_PCT: u8 = 13;
     pub const LORA_PEAK_DBM: u8 = 14;
+    pub const XFER_PEER_COUNT: u8 = 15;
+    pub const XFER_COUNTDOWN: u8 = 16;
+    pub const XFER_BT_ON: u8 = 17;
+    pub const XFER_HAS_INCOMING: u8 = 18;
 
     // String queries (`SysStr`)
     pub const NODE_NAME: u8 = 1;
@@ -132,10 +151,22 @@ pub mod sys {
     pub const GPS_HEADING_STR: u8 = 11;
     pub const GPS_SKY_SUMMARY: u8 = 12;
     pub const LORA_SPECTRUM_PATH: u8 = 13;
+    pub const XFER_STATUS: u8 = 14;
+    pub const XFER_INCOMING_NAME: u8 = 15;
+    pub const XFER_INCOMING_DETAIL: u8 = 16;
+    // Indexed string queries, used with `SYS_STR_AT` (index popped from the stack).
+    pub const XFER_PEER_NAME: u8 = 17;
+    pub const XFER_PEER_DETAIL: u8 = 18;
 
     // Side-effect actions (`SysAct`)
     pub const PLAY_CHIME: u8 = 1;
     pub const SEND_ADVERT: u8 = 2;
+    pub const XFER_SCAN: u8 = 3;
+    pub const XFER_ENABLE_BT: u8 = 4;
+    // Parameterised actions, used with `SYS_ACT_AT` (argument popped from the stack).
+    pub const XFER_SEND_TO: u8 = 5;
+    pub const XFER_DECIDE: u8 = 6;
+    pub const XFER_SET_MODE: u8 = 7;
 }
 
 /// Bytecode opcodes for `RuntimeKind::MetisBytecodeV1`.
@@ -165,6 +196,8 @@ pub mod op {
     pub const SYS_STR: u8 = 0x31; // u8 sys id -> pushes string handle (i32)
     pub const SYS_ACT: u8 = 0x32; // u8 sys id -> executes action if permitted
     pub const FMT_INT: u8 = 0x33; // u16 prefix_str, u16 suffix_str; pops i32 -> pushes str handle
+    pub const SYS_STR_AT: u8 = 0x34; // u8 sys id; pops i32 index -> pushes str handle
+    pub const SYS_ACT_AT: u8 = 0x35; // u8 sys id; pops i32 argument -> executes action
 
     pub const EMIT_SECTION: u8 = 0x40; // u16 str
     pub const EMIT_KPI: u8 = 0x41; // pops v2, l2, v1, l1 (str handles)
@@ -174,6 +207,7 @@ pub mod op {
     pub const EMIT_BADGE: u8 = 0x45; // pops good i32, val str, label str
     pub const EMIT_SKYPLOT: u8 = 0x46; // pops has_fix i32, lon str, lat str, summary str, fix_label str
     pub const EMIT_LINE_GRAPH: u8 = 0x47; // pops min_label str, max_label str, svg_path str, title str
+    pub const EMIT_BUTTON_DYN: u8 = 0x48; // u8 accent; pops action_id i32, subtitle str, label str
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -352,6 +386,22 @@ pub fn run_tick(
                         require_perm(state.permissions, perm::RADIO_RX)?;
                         host.lora_peak_dbm()
                     }
+                    sys::XFER_PEER_COUNT => {
+                        require_perm(state.permissions, perm::BLE)?;
+                        host.xfer_peer_count()
+                    }
+                    sys::XFER_COUNTDOWN => {
+                        require_perm(state.permissions, perm::BLE)?;
+                        host.xfer_countdown()
+                    }
+                    sys::XFER_BT_ON => {
+                        require_perm(state.permissions, perm::BLE)?;
+                        i32::from(host.xfer_bt_on())
+                    }
+                    sys::XFER_HAS_INCOMING => {
+                        require_perm(state.permissions, perm::BLE)?;
+                        i32::from(host.xfer_has_incoming())
+                    }
                     _ => 0,
                 };
                 push(&mut stack, v)?;
@@ -402,6 +452,18 @@ pub fn run_tick(
                         require_perm(state.permissions, perm::RADIO_RX)?;
                         String::from(host.lora_spectrum_path())
                     }
+                    sys::XFER_STATUS => {
+                        require_perm(state.permissions, perm::BLE)?;
+                        String::from(host.xfer_status())
+                    }
+                    sys::XFER_INCOMING_NAME => {
+                        require_perm(state.permissions, perm::BLE)?;
+                        String::from(host.xfer_incoming_name())
+                    }
+                    sys::XFER_INCOMING_DETAIL => {
+                        require_perm(state.permissions, perm::BLE)?;
+                        String::from(host.xfer_incoming_detail())
+                    }
                     _ => String::new(),
                 };
                 let idx = push_string(&mut strings, s)?;
@@ -417,6 +479,45 @@ pub fn run_tick(
                     sys::SEND_ADVERT => {
                         require_perm(state.permissions, perm::RADIO_TX)?;
                         host.on_send_advert();
+                    }
+                    sys::XFER_SCAN => {
+                        require_perm(state.permissions, perm::BLE)?;
+                        host.on_xfer_scan();
+                    }
+                    sys::XFER_ENABLE_BT => {
+                        require_perm(state.permissions, perm::BLE)?;
+                        host.on_xfer_enable_bt();
+                    }
+                    _ => {}
+                }
+            }
+            op::SYS_STR_AT => {
+                let id = read_u8(code, &mut pc)?;
+                let idx = pop(&mut stack)?;
+                require_perm(state.permissions, perm::BLE)?;
+                let s = match id {
+                    sys::XFER_PEER_NAME => String::from(host.xfer_peer_name(idx)),
+                    sys::XFER_PEER_DETAIL => String::from(host.xfer_peer_detail(idx)),
+                    _ => String::new(),
+                };
+                let handle = push_string(&mut strings, s)?;
+                push(&mut stack, handle)?;
+            }
+            op::SYS_ACT_AT => {
+                let id = read_u8(code, &mut pc)?;
+                let arg = pop(&mut stack)?;
+                match id {
+                    sys::XFER_SEND_TO => {
+                        require_perm(state.permissions, perm::BLE)?;
+                        host.on_xfer_send_to(arg);
+                    }
+                    sys::XFER_DECIDE => {
+                        require_perm(state.permissions, perm::BLE)?;
+                        host.on_xfer_decide(arg != 0);
+                    }
+                    sys::XFER_SET_MODE => {
+                        require_perm(state.permissions, perm::BLE)?;
+                        host.on_xfer_set_mode(arg != 0);
                     }
                     _ => {}
                 }
@@ -488,6 +589,16 @@ pub fn run_tick(
                 push_widget(
                     &mut widgets,
                     HostWidget::LineGraph { title, svg_path, max_label, min_label },
+                )?;
+            }
+            op::EMIT_BUTTON_DYN => {
+                let accent = read_u8(code, &mut pc)? != 0;
+                let action_id = pop(&mut stack)?;
+                let subtitle = get_string(&strings, pop(&mut stack)?)?;
+                let label = get_string(&strings, pop(&mut stack)?)?;
+                push_widget(
+                    &mut widgets,
+                    HostWidget::ActionButton { action_id, label, subtitle, accent },
                 )?;
             }
             other => return Err(VmError::UnknownOpcode(other)),
@@ -613,12 +724,31 @@ impl ProgramBuilder {
     }
 
     pub fn add(&mut self) { self.code.push(op::ADD); }
+    pub fn sub(&mut self) { self.code.push(op::SUB); }
     pub fn eq(&mut self) { self.code.push(op::EQ); }
+    pub fn lt(&mut self) { self.code.push(op::LT); }
     pub fn not(&mut self) { self.code.push(op::NOT); }
+    pub fn pop(&mut self) { self.code.push(op::POP); }
+    pub fn dup(&mut self) { self.code.push(op::DUP); }
     pub fn load_event(&mut self) { self.code.push(op::LOAD_EVENT); }
     pub fn sys_i32(&mut self, id: u8) { self.code.extend_from_slice(&[op::SYS_I32, id]); }
     pub fn sys_str(&mut self, id: u8) { self.code.extend_from_slice(&[op::SYS_STR, id]); }
     pub fn sys_act(&mut self, id: u8) { self.code.extend_from_slice(&[op::SYS_ACT, id]); }
+    pub fn sys_str_at(&mut self, id: u8) { self.code.extend_from_slice(&[op::SYS_STR_AT, id]); }
+    pub fn sys_act_at(&mut self, id: u8) { self.code.extend_from_slice(&[op::SYS_ACT_AT, id]); }
+
+    pub fn jump_placeholder(&mut self) -> usize {
+        self.code.push(op::JUMP);
+        let patch_at = self.code.len();
+        self.code.extend_from_slice(&0u16.to_le_bytes());
+        patch_at
+    }
+
+    /// Unconditional jump to an absolute code offset (e.g. a loop head from `pc()`).
+    pub fn jump_to(&mut self, target: u16) {
+        self.code.push(op::JUMP);
+        self.code.extend_from_slice(&target.to_le_bytes());
+    }
 
     pub fn fmt_int(&mut self, prefix: &str, suffix: &str) {
         let p = self.intern(prefix);
@@ -669,6 +799,13 @@ impl ProgramBuilder {
         self.code.extend_from_slice(&s.to_le_bytes());
     }
 
+    /// Emits an ActionButton whose label/subtitle/action_id are computed at
+    /// runtime: push label handle, subtitle handle, then action_id first.
+    pub fn emit_button_dyn(&mut self, accent: bool) {
+        self.code.push(op::EMIT_BUTTON_DYN);
+        self.code.push(u8::from(accent));
+    }
+
     pub fn emit_badge(&mut self) { self.code.push(op::EMIT_BADGE); }
     pub fn emit_skyplot(&mut self) { self.code.push(op::EMIT_SKYPLOT); }
     pub fn emit_line_graph(&mut self) { self.code.push(op::EMIT_LINE_GRAPH); }
@@ -693,6 +830,21 @@ mod tests {
     struct MockHost {
         chimes: u32,
         adverts: u32,
+        sent_to: Option<i32>,
+        decided: Option<bool>,
+        mode_send: Option<bool>,
+        scanned: bool,
+    }
+
+    fn mock_host() -> MockHost {
+        MockHost {
+            chimes: 0,
+            adverts: 0,
+            sent_to: None,
+            decided: None,
+            mode_send: None,
+            scanned: false,
+        }
     }
 
     impl HostContext for MockHost {
@@ -712,6 +864,19 @@ mod tests {
         fn gps_lon_e6(&self) -> i32 { -118_243_700 }
         fn on_play_chime(&mut self) { self.chimes += 1; }
         fn on_send_advert(&mut self) { self.adverts += 1; }
+        fn xfer_status(&self) -> &str { "Advertising — waiting for a contact card" }
+        fn xfer_peer_count(&self) -> i32 { 2 }
+        fn xfer_peer_name(&self, idx: i32) -> &str {
+            match idx { 0 => "Alpha", 1 => "Bravo", _ => "" }
+        }
+        fn xfer_peer_detail(&self, idx: i32) -> &str {
+            match idx { 0 => "-55 dBm", 1 => "-70 dBm", _ => "" }
+        }
+        fn xfer_countdown(&self) -> i32 { 42 }
+        fn on_xfer_scan(&mut self) { self.scanned = true; }
+        fn on_xfer_send_to(&mut self, idx: i32) { self.sent_to = Some(idx); }
+        fn on_xfer_decide(&mut self, accept: bool) { self.decided = Some(accept); }
+        fn on_xfer_set_mode(&mut self, send: bool) { self.mode_send = Some(send); }
     }
 
     #[test]
@@ -742,7 +907,7 @@ mod tests {
 
         let payload = b.finish();
         let mut state = VmState::new(perm::AUDIO);
-        let mut host = MockHost { chimes: 0, adverts: 0 };
+        let mut host = mock_host();
 
         let w0 = run_tick(&payload, &mut state, 0, &mut host).unwrap();
         assert_eq!(host.chimes, 0);
@@ -771,13 +936,100 @@ mod tests {
     }
 
     #[test]
+    fn xfer_syscalls_dynamic_peer_buttons_and_actions() {
+        let mut b = ProgramBuilder::new();
+        // Event 101 => send our card to peer (101 - 100) via the parameterised action.
+        b.load_event();
+        b.push_i32(101);
+        b.eq();
+        let skip_send = b.jump_if_zero_placeholder();
+        b.load_event();
+        b.push_i32(100);
+        b.sub();
+        b.sys_act_at(sys::XFER_SEND_TO);
+        b.patch_jump(skip_send);
+        // Event 2 => switch to Send mode.
+        b.load_event();
+        b.push_i32(2);
+        b.eq();
+        let skip_mode = b.jump_if_zero_placeholder();
+        b.push_i32(1);
+        b.sys_act_at(sys::XFER_SET_MODE);
+        b.patch_jump(skip_mode);
+
+        b.emit_section("CONTACT EXCHANGE");
+        // One dynamic button per peer: label, subtitle, action_id = 100 + idx.
+        b.push_i32(0);
+        b.sys_str_at(sys::XFER_PEER_NAME);
+        b.push_i32(0);
+        b.sys_str_at(sys::XFER_PEER_DETAIL);
+        b.push_i32(100);
+        b.emit_button_dyn(true);
+        b.push_i32(1);
+        b.sys_str_at(sys::XFER_PEER_NAME);
+        b.push_i32(1);
+        b.sys_str_at(sys::XFER_PEER_DETAIL);
+        b.push_i32(101);
+        b.emit_button_dyn(false);
+        b.push_str("Status");
+        b.sys_str(sys::XFER_STATUS);
+        b.emit_card();
+        b.halt();
+        let payload = b.finish();
+
+        let mut host = mock_host();
+        let mut state = VmState::new(perm::BLE);
+        let widgets = run_tick(&payload, &mut state, 101, &mut host).unwrap();
+        assert_eq!(host.sent_to, Some(1));
+        assert_eq!(
+            widgets[1],
+            HostWidget::ActionButton {
+                action_id: 100,
+                label: String::from("Alpha"),
+                subtitle: String::from("-55 dBm"),
+                accent: true,
+            }
+        );
+        assert_eq!(
+            widgets[2],
+            HostWidget::ActionButton {
+                action_id: 101,
+                label: String::from("Bravo"),
+                subtitle: String::from("-70 dBm"),
+                accent: false,
+            }
+        );
+        assert_eq!(
+            widgets[3],
+            HostWidget::InfoCard {
+                title: String::from("Status"),
+                body: String::from("Advertising — waiting for a contact card"),
+            }
+        );
+
+        // Mode action delivers its boolean argument.
+        let mut host = mock_host();
+        let mut state = VmState::new(perm::BLE);
+        run_tick(&payload, &mut state, 2, &mut host).unwrap();
+        assert_eq!(host.mode_send, Some(true));
+
+        // Without the BLE permission every XFER syscall is denied.
+        let mut host = mock_host();
+        let mut denied = VmState::new(perm::NONE);
+        assert_eq!(
+            run_tick(&payload, &mut denied, 0, &mut host),
+            Err(VmError::PermissionDenied)
+        );
+    }
+
+    #[test]
     fn enforces_permissions_and_step_budget() {
         // Permission check: GPS query without PERM_GPS fails.
         let mut b = ProgramBuilder::new();
         b.sys_i32(sys::GPS_SATS);
         b.halt();
         let mut state = VmState::new(perm::NONE);
-        let mut host = MockHost { chimes: 0, adverts: 0 };
+        let mut host = mock_host();
         assert_eq!(run_tick(&b.finish(), &mut state, 0, &mut host), Err(VmError::PermissionDenied));
 
         // Infinite loop traps cleanly on MAX_STEPS.
@@ -797,7 +1049,7 @@ mod tests {
         b.halt();
         let payload = b.finish();
 
-        let mut host = MockHost { chimes: 0, adverts: 0 };
+        let mut host = mock_host();
         let mut denied = VmState::new(perm::GPS);
         assert_eq!(run_tick(&payload, &mut denied, 0, &mut host), Err(VmError::PermissionDenied));
 

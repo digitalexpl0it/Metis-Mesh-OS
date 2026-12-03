@@ -923,7 +923,226 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
         .map_err(|e| format!("write {}: {e}", spec_path.display()))?;
     println!("wrote {} ({} bytes)", spec_path.display(), spec_bytes.len());
 
+    // 5. Contact Exchange (`XFER.MAP`) — BLE contact-card swap; the firmware keeps
+    // the radio engine and this app is its screen (Receive/Send, peers, incoming).
+    let xfer_manifest = MappManifest {
+        id: "contact_exchange".into(),
+        name: "Contact Exchange".into(),
+        version: "1.0.0".into(),
+        author: "Metis".into(),
+        description: "Swap contact cards with nearby MetisMesh devices over Bluetooth LE.".into(),
+        icon: "transfer".into(),
+        runtime: RuntimeKind::MetisBytecodeV1,
+        permissions: perm::BLE,
+        min_os_api: CURRENT_OS_API,
+        signed: signing_seed.is_some(),
+    };
+    let xfer_bytes = mapp::encode(&xfer_manifest, &contact_exchange_payload(), signing_seed.as_ref())
+        .map_err(|e| format!("encode contact_exchange: {e:?}"))?;
+    let xfer_path = apps_dir.join("XFER.MAP");
+    fs::write(&xfer_path, &xfer_bytes)
+        .map_err(|e| format!("write {}: {e}", xfer_path.display()))?;
+    println!("wrote {} ({} bytes)", xfer_path.display(), xfer_bytes.len());
+
     Ok(())
+}
+
+/// Bytecode for the Contact Exchange app. The host (firmware) owns the BLE
+/// exchange engine; this program only renders its state and forwards taps:
+/// action 1/2 = Receive/Send mode, 3 = Scan, 4 = Enable Bluetooth,
+/// 5/6 = Save/Decline an incoming card, 100+i = Exchange with peer `i`.
+/// Register 0 holds the mode (0 = Receive, 1 = Send), register 1 is the peer cursor.
+fn contact_exchange_payload() -> Vec<u8> {
+    use metis_mesh_core::mapp_vm::{sys, ProgramBuilder};
+
+    let mut x = ProgramBuilder::new();
+    let mut to_render: Vec<usize> = Vec::new();
+
+    // ---- Event dispatch -------------------------------------------------
+    // Event 1: Receive mode.
+    x.load_event();
+    x.push_i32(1);
+    x.eq();
+    let skip = x.jump_if_zero_placeholder();
+    x.push_i32(0);
+    x.store_reg(0);
+    x.push_i32(0);
+    x.sys_act_at(sys::XFER_SET_MODE);
+    to_render.push(x.jump_placeholder());
+    x.patch_jump(skip);
+
+    // Event 2: Send mode.
+    x.load_event();
+    x.push_i32(2);
+    x.eq();
+    let skip = x.jump_if_zero_placeholder();
+    x.push_i32(1);
+    x.store_reg(0);
+    x.push_i32(1);
+    x.sys_act_at(sys::XFER_SET_MODE);
+    to_render.push(x.jump_placeholder());
+    x.patch_jump(skip);
+
+    // Event 3: Scan for receivers.
+    x.load_event();
+    x.push_i32(3);
+    x.eq();
+    let skip = x.jump_if_zero_placeholder();
+    x.sys_act(sys::XFER_SCAN);
+    to_render.push(x.jump_placeholder());
+    x.patch_jump(skip);
+
+    // Event 4: Turn Bluetooth on.
+    x.load_event();
+    x.push_i32(4);
+    x.eq();
+    let skip = x.jump_if_zero_placeholder();
+    x.sys_act(sys::XFER_ENABLE_BT);
+    to_render.push(x.jump_placeholder());
+    x.patch_jump(skip);
+
+    // Event 5: Save the incoming card (and send ours back).
+    x.load_event();
+    x.push_i32(5);
+    x.eq();
+    let skip = x.jump_if_zero_placeholder();
+    x.push_i32(1);
+    x.sys_act_at(sys::XFER_DECIDE);
+    to_render.push(x.jump_placeholder());
+    x.patch_jump(skip);
+
+    // Event 6: Decline the incoming card.
+    x.load_event();
+    x.push_i32(6);
+    x.eq();
+    let skip = x.jump_if_zero_placeholder();
+    x.push_i32(0);
+    x.sys_act_at(sys::XFER_DECIDE);
+    to_render.push(x.jump_placeholder());
+    x.patch_jump(skip);
+
+    // Events 100+i: Exchange with peer i.
+    x.load_event();
+    x.push_i32(100);
+    x.lt();
+    let to_peer_send = x.jump_if_zero_placeholder();
+    to_render.push(x.jump_placeholder());
+    x.patch_jump(to_peer_send);
+    x.load_event();
+    x.push_i32(100);
+    x.sub();
+    x.sys_act_at(sys::XFER_SEND_TO);
+    to_render.push(x.jump_placeholder());
+
+    // ---- Render ----------------------------------------------------------
+    for patch in to_render {
+        x.patch_jump(patch);
+    }
+
+    x.emit_section("CONTACT EXCHANGE");
+
+    // Mode switch: the active mode's button is accented.
+    x.load_reg(0);
+    let recv_accent = x.jump_if_zero_placeholder();
+    x.emit_button(1, "⬇ Receive", "Advertise your card to nearby devices", false);
+    let after_recv = x.jump_placeholder();
+    x.patch_jump(recv_accent);
+    x.emit_button(1, "⬇ Receive", "Advertise your card to nearby devices", true);
+    x.patch_jump(after_recv);
+
+    x.load_reg(0);
+    x.push_i32(1);
+    x.eq();
+    let send_plain = x.jump_if_zero_placeholder();
+    x.emit_button(2, "⬆ Send", "Send your card to a nearby receiver", true);
+    let after_send = x.jump_placeholder();
+    x.patch_jump(send_plain);
+    x.emit_button(2, "⬆ Send", "Send your card to a nearby receiver", false);
+    x.patch_jump(after_send);
+
+    // Live engine status.
+    x.push_str("Status");
+    x.sys_str(sys::XFER_STATUS);
+    x.emit_card();
+
+    // Incoming card awaiting Save/Decline.
+    x.sys_i32(sys::XFER_HAS_INCOMING);
+    let no_incoming = x.jump_if_zero_placeholder();
+    x.emit_section("INCOMING CONTACT");
+    x.sys_str(sys::XFER_INCOMING_NAME);
+    x.sys_str(sys::XFER_INCOMING_DETAIL);
+    x.emit_card();
+    x.emit_button(5, "Save contact", "Adds them and sends your card back", true);
+    x.emit_button(6, "Decline", "Ignore this card", false);
+    x.patch_jump(no_incoming);
+
+    // Bluetooth off: explain and offer the toggle instead of the mode panels.
+    x.sys_i32(sys::XFER_BT_ON);
+    let bt_off = x.jump_if_zero_placeholder();
+    let to_panels = x.jump_placeholder();
+    x.patch_jump(bt_off);
+    x.push_str("Bluetooth is off");
+    x.push_str("Turn Bluetooth on to exchange contacts with another MetisMesh device.");
+    x.emit_card();
+    x.emit_button(4, "Turn on Bluetooth", "", true);
+    let to_end = x.jump_placeholder();
+
+    // Mode panels.
+    x.patch_jump(to_panels);
+    x.load_reg(0);
+    let to_recv = x.jump_if_zero_placeholder();
+
+    // Send panel: Scan + one Exchange button per nearby receiver.
+    x.emit_button(3, "Scan", "Find nearby receivers", true);
+    x.sys_i32(sys::XFER_PEER_COUNT);
+    let no_peers = x.jump_if_zero_placeholder();
+    x.push_i32(0);
+    x.store_reg(1);
+    let loop_top = x.pc();
+    x.load_reg(1);
+    x.sys_i32(sys::XFER_PEER_COUNT);
+    x.lt();
+    let peers_done = x.jump_if_zero_placeholder();
+    x.load_reg(1);
+    x.sys_str_at(sys::XFER_PEER_NAME);
+    x.load_reg(1);
+    x.sys_str_at(sys::XFER_PEER_DETAIL);
+    x.push_i32(100);
+    x.load_reg(1);
+    x.add();
+    x.emit_button_dyn(true);
+    x.load_reg(1);
+    x.push_i32(1);
+    x.add();
+    x.store_reg(1);
+    x.jump_to(loop_top);
+    x.patch_jump(peers_done);
+    let send_done = x.jump_placeholder();
+    x.patch_jump(no_peers);
+    x.push_str("No receivers yet");
+    x.push_str("Open Contact Exchange → Receive on the other device, then tap Scan.");
+    x.emit_card();
+    x.patch_jump(send_done);
+    let send_end = x.jump_placeholder();
+
+    // Receive panel: visibility countdown + how it works.
+    x.patch_jump(to_recv);
+    x.sys_i32(sys::XFER_COUNTDOWN);
+    let no_countdown = x.jump_if_zero_placeholder();
+    x.push_str("Visible for");
+    x.sys_i32(sys::XFER_COUNTDOWN);
+    x.fmt_int("", "s");
+    x.push_i32(1);
+    x.emit_badge();
+    x.patch_jump(no_countdown);
+    x.push_str("How receiving works");
+    x.push_str("Keep this screen open — this device stays visible for 60 seconds. A card only saves after you tap Save; then your card is sent back so you can DM each other.");
+    x.emit_card();
+
+    x.patch_jump(send_end);
+    x.patch_jump(to_end);
+    x.halt();
+    x.finish()
 }
 
 fn verify_app(args: &Args) -> Result<(), String> {
@@ -953,6 +1172,113 @@ fn verify_app(args: &Args) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use metis_mesh_core::mapp::{perm, MappManifest, RuntimeKind, CURRENT_OS_API};
+    use metis_mesh_core::mapp_vm::{run_tick, HostContext, HostWidget, VmState};
+
+    #[derive(Default)]
+    struct XferHost {
+        sent_to: Option<i32>,
+        mode_send: Option<bool>,
+        decided: Option<bool>,
+        scanned: bool,
+        incoming: bool,
+    }
+
+    impl HostContext for XferHost {
+        fn node_name(&self) -> &str { "Metis-01" }
+        fn public_key_short(&self) -> &str { "8F9188D1" }
+        fn battery_pct(&self) -> i32 { 87 }
+        fn battery_mv(&self) -> i32 { 4080 }
+        fn uptime_secs(&self) -> i32 { 320 }
+        fn lora_freq_mhz(&self) -> &str { "927.875 MHz" }
+        fn lora_rssi(&self) -> i32 { -62 }
+        fn lora_snr_x10(&self) -> i32 { 85 }
+        fn contacts_count(&self) -> i32 { 14 }
+        fn messages_count(&self) -> i32 { 42 }
+        fn gps_has_fix(&self) -> bool { false }
+        fn gps_sats(&self) -> i32 { 0 }
+        fn gps_lat_e6(&self) -> i32 { 0 }
+        fn gps_lon_e6(&self) -> i32 { 0 }
+        fn xfer_status(&self) -> &str { "Advertising — waiting for a contact card" }
+        fn xfer_peer_count(&self) -> i32 { 2 }
+        fn xfer_peer_name(&self, idx: i32) -> &str {
+            match idx { 0 => "Alpha", 1 => "Bravo", _ => "" }
+        }
+        fn xfer_peer_detail(&self, idx: i32) -> &str {
+            match idx { 0 => "-55 dBm", 1 => "-70 dBm", _ => "" }
+        }
+        fn xfer_countdown(&self) -> i32 { 42 }
+        fn xfer_has_incoming(&self) -> bool { self.incoming }
+        fn xfer_incoming_name(&self) -> &str { "Summit-TDeck-7" }
+        fn xfer_incoming_detail(&self) -> &str { "Companion · key 8F9188D1…" }
+        fn on_xfer_scan(&mut self) { self.scanned = true; }
+        fn on_xfer_send_to(&mut self, idx: i32) { self.sent_to = Some(idx); }
+        fn on_xfer_decide(&mut self, accept: bool) { self.decided = Some(accept); }
+        fn on_xfer_set_mode(&mut self, send: bool) { self.mode_send = Some(send); }
+    }
+
+    fn button(widgets: &[HostWidget], action_id: i32) -> Option<&HostWidget> {
+        widgets.iter().find(|w| matches!(w, HostWidget::ActionButton { action_id: id, .. } if *id == action_id))
+    }
+
+    fn button_label(widgets: &[HostWidget], action_id: i32) -> Option<&str> {
+        match button(widgets, action_id) {
+            Some(HostWidget::ActionButton { label, .. }) => Some(label.as_str()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn contact_exchange_program_renders_modes_peers_and_incoming() {
+        let payload = contact_exchange_payload();
+        let mut host = XferHost::default();
+        let mut state = VmState::new(perm::BLE);
+
+        // Receive mode (default): accented Receive, countdown badge, no peer buttons.
+        let w = run_tick(&payload, &mut state, 0, &mut host).unwrap();
+        assert!(matches!(button(&w, 1), Some(HostWidget::ActionButton { accent: true, .. })));
+        assert!(matches!(button(&w, 2), Some(HostWidget::ActionButton { accent: false, .. })));
+        assert!(w.iter().any(|x| matches!(x, HostWidget::StatusBadge { value, .. } if value == "42s")));
+        assert!(button(&w, 100).is_none());
+
+        // Switch to Send: host is told, peer Exchange buttons appear.
+        let w = run_tick(&payload, &mut state, 2, &mut host).unwrap();
+        assert_eq!(host.mode_send, Some(true));
+        assert_eq!(button_label(&w, 3), Some("Scan"));
+        assert_eq!(button_label(&w, 100), Some("Alpha"));
+        assert_eq!(button_label(&w, 101), Some("Bravo"));
+
+        // Tapping a peer forwards its index; tapping Scan fires the scan action.
+        run_tick(&payload, &mut state, 101, &mut host).unwrap();
+        assert_eq!(host.sent_to, Some(1));
+        run_tick(&payload, &mut state, 3, &mut host).unwrap();
+        assert!(host.scanned);
+
+        // Incoming card: Save/Decline show up, Save forwards accept.
+        host.incoming = true;
+        let w = run_tick(&payload, &mut state, 0, &mut host).unwrap();
+        assert!(button(&w, 5).is_some() && button(&w, 6).is_some());
+        run_tick(&payload, &mut state, 5, &mut host).unwrap();
+        assert_eq!(host.decided, Some(true));
+
+        // The bundle encodes/decodes with the BLE permission.
+        let manifest = MappManifest {
+            id: "contact_exchange".into(),
+            name: "Contact Exchange".into(),
+            version: "1.0.0".into(),
+            author: "Metis".into(),
+            description: "Swap contact cards over Bluetooth LE.".into(),
+            icon: "transfer".into(),
+            runtime: RuntimeKind::MetisBytecodeV1,
+            permissions: perm::BLE,
+            min_os_api: CURRENT_OS_API,
+            signed: false,
+        };
+        let raw = metis_mesh_core::mapp::encode(&manifest, &payload, None).unwrap();
+        let decoded = metis_mesh_core::mapp::decode(&raw).unwrap();
+        assert_eq!(decoded.manifest.permissions, perm::BLE);
+        assert_eq!(decoded.payload, payload);
+    }
 
     fn fake_image(len: usize) -> Vec<u8> {
         let mut image: Vec<u8> = (0..len).map(|i| (i * 31 % 251) as u8).collect();

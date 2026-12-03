@@ -23,6 +23,16 @@
       "size": 368
     },
     {
+      "id": "contact_exchange",
+      "name": "Contact Exchange",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "Swap contact cards with nearby MetisMesh devices over Bluetooth LE.",
+      "icon": "transfer",
+      "file": "apps/XFER.MAP",
+      "size": 1202
+    },
+    {
       "id": "node_diag",
       "name": "Node Diagnostics",
       "version": "1.0.0",
