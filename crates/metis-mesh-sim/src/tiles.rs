@@ -1,4 +1,3 @@
-use std::f64::consts::PI;
 use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -12,13 +11,8 @@ pub const MAP_H: u32 = 216;
 const TILE_SIZE: i32 = 256;
 
 /// Converts (lat, lon, zoom) to fractional Web Mercator tile coordinates.
-pub fn lat_lon_to_tile_f64(lat: f64, lon: f64, zoom: u32) -> (f64, f64) {
-    let n = (1u64 << zoom) as f64;
-    let x = (lon + 180.0) / 360.0 * n;
-    let lat_rad = lat.clamp(-85.0511, 85.0511).to_radians();
-    let y = (1.0 - (lat_rad.tan() + 1.0 / lat_rad.cos()).ln() / PI) / 2.0 * n;
-    (x, y)
-}
+/// Shared with the firmware Maps app via `metis-mesh-core`.
+pub use metis_mesh_core::map_tiles::lat_lon_to_tile_f64;
 
 fn cache_path(topo: bool, zoom: u32, x: i32, y: i32) -> PathBuf {
     let style = if topo { "topo" } else { "osm" };

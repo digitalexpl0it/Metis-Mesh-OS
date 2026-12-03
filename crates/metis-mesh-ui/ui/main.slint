@@ -1,7 +1,7 @@
 // import "../assets/fonts/NotoEmoji-Subset.ttf";
 import { Theme } from "theme.slint";
 import { I18n } from "i18n.slint";
-import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, EmojiPickerEntry, ComposerRun, PktGraphPoint, WifiNetworkItem, BleDeviceItem, MarketAppItem, HostWidgetItem, SatDot, AdminClaimedNode, AdminNeighbor, AdminAclEntry, AdminRegion, XferPeer } from "types.slint";
+import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, EmojiPickerEntry, ComposerRun, PktGraphPoint, WifiNetworkItem, BleDeviceItem, MarketAppItem, HostWidgetItem, SatDot, AdminClaimedNode, AdminNeighbor, AdminAclEntry, AdminRegion, XferPeer, MapPin } from "types.slint";
 import { LockScreen } from "lock_screen.slint";
 import { TopActionBar, QuickSettingsShade } from "top_bar.slint";
 import { HomeKpiView } from "home_kpi.slint";
@@ -204,11 +204,18 @@ export component MetisMeshWindow inherits Window {
     in-out property <bool> map-topo: false;
     in property <image> map-tile-image;
     in property <bool> map-has-tile-image: false;
-    in-out property <string> map-tile-status: "Offline RGB565 .pack • PSRAM LRU";
+    in-out property <string> map-tile-status: "No tiles loaded";
     in property <[string]> blocked-users;
     in property <int> favorites-count: 0;
-    in-out property <string> map-pin-label: "Roseville, CA";
-    in-out property <string> map-coords-label: "38.7521, -121.2880";
+    in-out property <string> map-pin-label: "";
+    in-out property <string> map-coords-label: "--";
+    // Maps availability gate: 0 ready, 1 no Wi-Fi connection, 2 no SD card,
+    // 3 no tiles on SD, 4 no map center (waiting for GPS). Firmware/sim own it.
+    in property <int> map-availability: 1;
+    in property <int> map-tiles-on-sd: 0;
+    in property <bool> map-downloading: false;
+    in property <string> map-download-detail: "";
+    in property <[MapPin]> map-pins;
 
     // Dock and drawer tiles come and go with the app lists: re-collect focus targets.
     changed apps => { FocusRegistry.refresh(); }
@@ -806,6 +813,15 @@ export component MetisMeshWindow inherits Window {
                 tile-status <=> root.map-tile-status;
                 pin-label: root.map-pin-label;
                 coords-label: root.map-coords-label;
+                availability: root.map-availability;
+                tiles-on-sd: root.map-tiles-on-sd;
+                downloading: root.map-downloading;
+                download-detail: root.map-download-detail;
+                pins: root.map-pins;
+                connect-wifi => {
+                    root.settings-active-page = "connections";
+                    root.active-app = "settings";
+                }
                 enable-wifi => { root.wifi-on = true; root.refresh-map-tiles(); }
                 download-tiles => { root.download-map-tiles(); }
                 refresh-tiles => { root.refresh-map-tiles(); }

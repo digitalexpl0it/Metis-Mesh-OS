@@ -205,6 +205,9 @@ export component TerminalView inherits Rectangle {
                 }
 
                 TextInput {
+                    // Terminal's whole job is typing commands: take keyboard
+                    // focus on open so the Q10 just types, no tap needed.
+                    init => { self.focus(); }
                     x: 7px; y: 0px; width: parent.width - 14px; height: parent.height;
                     text <=> root.cmd-input;
                     color: Theme.text-primary;

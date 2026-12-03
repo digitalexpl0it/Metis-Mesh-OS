@@ -23,6 +23,8 @@ pub mod lang_pack;
 pub mod lfs_volume;
 pub mod mapp;
 pub mod mapp_vm;
+pub mod map_tiles;
+pub mod png;
 pub mod claim_store;
 pub mod mesh_crypto;
 pub mod meshcore;

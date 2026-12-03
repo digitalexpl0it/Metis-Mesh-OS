@@ -2174,6 +2174,9 @@ export component ChatView inherits Rectangle {
                     HorizontalLayout {
                         padding-left: 8px; padding-right: 8px;
                         ch-name-input := TextInput {
+                            // Join/Create modal exists only while open: the
+                            // name field takes the keyboard immediately.
+                            init => { self.focus(); }
                             text <=> root.join-channel-name;
                             color: Theme.text-primary;
                             font-size: 11.5px * Theme.font-scale;

@@ -140,6 +140,15 @@ export struct PktGraphPoint {
     is-latest: bool,
 }
 
+/// One projected pin on the Map viewport (pixel position computed by firmware/sim).
+export struct MapPin {
+    name: string,
+    x: int,
+    y: int,
+    favorite: bool,
+    is-self: bool,
+}
+
 export struct SatDot {
     x-px: float,
     y-px: float,

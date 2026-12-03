@@ -118,6 +118,17 @@ pub async fn fetch_https(
     url: &str,
     max_bytes: usize,
 ) -> Result<Vec<u8>, String> {
+    fetch_https_with_ua(stack, url, max_bytes, "MetisMeshOS/0.1").await
+}
+
+/// HTTPS GET with a caller-provided User-Agent (tile servers require a
+/// descriptive one per their usage policy).
+pub async fn fetch_https_with_ua(
+    stack: Stack<'_>,
+    url: &str,
+    max_bytes: usize,
+    user_agent: &str,
+) -> Result<Vec<u8>, String> {
     let (host, port, path) = parse_https_url(url).map_err(String::from)?;
     println!("Metis Mesh OS: HTTPS GET https://{}:{}{}", host, port, path);
 
@@ -161,7 +172,7 @@ pub async fn fetch_https(
 
     // 4. Send HTTP/1.1 GET request
     let req = format!(
-        "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: MetisMeshOS/0.1\r\nAccept: */*\r\nConnection: close\r\n\r\n"
+        "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {user_agent}\r\nAccept: */*\r\nConnection: close\r\n\r\n"
     );
     with_timeout(Duration::from_secs(10), tls.write_all(req.as_bytes()))
         .await

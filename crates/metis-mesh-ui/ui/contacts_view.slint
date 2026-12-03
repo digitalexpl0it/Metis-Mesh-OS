@@ -610,6 +610,9 @@ export component ContactsView inherits Rectangle {
                     border-color: Theme.card-border;
 
                     TextInput {
+                        // Search overlay exists only while open: grab the
+                        // keyboard immediately so typing filters at once.
+                        init => { self.focus(); }
                         x: 7px;
                         y: 3px;
                         width: parent.width - 14px;
@@ -809,6 +812,8 @@ export component ContactsView inherits Rectangle {
                     height: 24px; border-radius: 6px; background: Theme.bg-mid;
                     border-width: 1px; border-color: Theme.card-border;
                     TextInput {
+                        // First field of the Add Contact overlay: focus on open.
+                        init => { self.focus(); }
                         x: 6px; y: 2px; width: parent.width - 12px; height: parent.height - 4px;
                         text <=> root.add-name; color: Theme.text-primary; font-size: 12px * Theme.font-scale; vertical-alignment: center;
                     }

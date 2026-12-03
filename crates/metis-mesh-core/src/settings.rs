@@ -123,6 +123,10 @@ pub struct Settings {
     pub signal_auto_discover: bool,
     /// Signal app auto-probe interval in minutes (1, 5, 15, or 30).
     pub signal_poll_mins: u8,
+    /// Maps app: invert tiles for night viewing.
+    pub map_night_mode: bool,
+    /// Maps app: prefer OpenTopoMap tiles over OpenStreetMap.
+    pub map_topo: bool,
 }
 
 /// Returns `true` if `csv` (comma-separated decimal IDs) contains `id`.
@@ -225,6 +229,8 @@ impl Default for Settings {
             theme_pack: String::new(),
             signal_auto_discover: false,
             signal_poll_mins: 5,
+            map_night_mode: true,
+            map_topo: false,
         }
     }
 }
@@ -363,6 +369,8 @@ mod tag {
     pub const THEME_PACK: u8 = 63;
     pub const SIGNAL_AUTO_DISCOVER: u8 = 64;
     pub const SIGNAL_POLL_MINS: u8 = 65;
+    pub const MAP_NIGHT_MODE: u8 = 66;
+    pub const MAP_TOPO: u8 = 67;
 }
 
 impl Settings {
@@ -437,6 +445,8 @@ impl Settings {
         put_str(&mut out, tag::THEME_PACK, &self.theme_pack, MAX_THEME_PACK);
         put_bool(&mut out, tag::SIGNAL_AUTO_DISCOVER, self.signal_auto_discover);
         put_u8(&mut out, tag::SIGNAL_POLL_MINS, self.signal_poll_mins);
+        put_bool(&mut out, tag::MAP_NIGHT_MODE, self.map_night_mode);
+        put_bool(&mut out, tag::MAP_TOPO, self.map_topo);
 
         let crc = crc32(&out);
         out.extend_from_slice(&crc.to_le_bytes());
@@ -581,6 +591,8 @@ impl Settings {
             tag::BT_COMPANION_BLE => set_bool(&mut self.bt_companion_ble, v),
             tag::BT_PIN => set_str(&mut self.bt_pin, v, MAX_BT_PIN),
             tag::THEME_PACK => set_str(&mut self.theme_pack, v, MAX_THEME_PACK),
+            tag::MAP_NIGHT_MODE => set_bool(&mut self.map_night_mode, v),
+            tag::MAP_TOPO => set_bool(&mut self.map_topo, v),
             tag::SIGNAL_AUTO_DISCOVER => set_bool(&mut self.signal_auto_discover, v),
             tag::SIGNAL_POLL_MINS => {
                 if let Some(b) = one_byte(v) {
@@ -698,6 +710,8 @@ mod tests {
             theme_pack: String::from("Solar Amber"),
             signal_auto_discover: true,
             signal_poll_mins: 15,
+            map_night_mode: false,
+            map_topo: true,
             ..Settings::default()
         }
     }

@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { ContactItem } from "types.slint";
+import { ContactItem, MapPin } from "types.slint";
 import { ToggleSwitch } from "components.slint";
 
 export component MapView inherits Rectangle {
@@ -19,9 +19,17 @@ export component MapView inherits Rectangle {
     in property <bool> wifi-on: false;
     in property <image> tile-image;
     in property <bool> has-tile-image: false;
-    in-out property <string> tile-status: "Offline RGB565 .pack • PSRAM LRU";
-    in property <string> pin-label: "Roseville, CA";
-    in property <string> coords-label: "38.7521, -121.2880";
+    in-out property <string> tile-status: "No tiles loaded";
+    in property <string> pin-label: "";
+    in property <string> coords-label: "--";
+
+    // Availability gate (owned by firmware/sim): 0 ready, 1 no Wi-Fi
+    // connection, 2 no SD card, 3 no tiles on SD, 4 no map center yet.
+    in property <int> availability: 1;
+    in property <int> tiles-on-sd: 0;
+    in property <bool> downloading: false;
+    in property <string> download-detail: "";
+    in property <[MapPin]> pins;
     property <bool> settings-open: false;
     property <bool> contacts-open: false;
     in-out property <string> map-search-query: "";
@@ -29,6 +37,7 @@ export component MapView inherits Rectangle {
     property <length> pan-y: 0px;
 
     callback enable-wifi();
+    callback connect-wifi();
     callback download-tiles();
     callback refresh-tiles();
     callback filter-map-contacts(string);
@@ -63,6 +72,9 @@ export component MapView inherits Rectangle {
                     root.pan-x = clamp(self.orig-pan-x + (self.mouse-x - self.start-x), -90px, 90px);
                     root.pan-y = clamp(self.orig-pan-y + (self.mouse-y - self.start-y), -70px, 70px);
                     root.auto-follow = false;
+                } else if (ev.kind == PointerEventKind.up) {
+                    // Let the firmware re-center/recompose for the panned view.
+                    root.refresh-tiles();
                 }
             }
         }
@@ -126,29 +138,21 @@ export component MapView inherits Rectangle {
             background: root.night-mode ? #334155 : #94a3b8;
         }
 
-        // RF Link dotted line between local node (159, 111) and SummitR1 repeater (242, 62)
-        for step in [1, 2, 3, 4, 5, 6] : Rectangle {
-            visible: root.show-link-lines && root.show-contacts;
-            x: 159px + (83px * step / 7) - 1.5px;
-            y: 111px - (49px * step / 7) - 1.5px;
-            width: 3px;
-            height: 3px;
-            border-radius: 1.5px;
-            background: Theme.good-green;
-        }
-
-        // Local Companion GPS Dot
-        Rectangle {
-            x: 150px;
-            y: 102px;
-            width: 18px;
-            height: 18px;
-            border-radius: 9px;
-            background: #38bdf833;
+        // Real pins projected by firmware/sim from contact GPS positions.
+        // Self pin renders as the blue GPS dot; contacts as labeled pills.
+        for pin in root.pins : Rectangle {
+            visible: pin.is-self || (root.show-contacts && (!pin.favorite || root.show-favorites));
+            x: pin.x * 1px - (pin.is-self ? 9px : 36px);
+            y: pin.y * 1px - (pin.is-self ? 9px : 10px);
+            width: pin.is-self ? 18px : 72px;
+            height: pin.is-self ? 18px : 20px;
+            border-radius: pin.is-self ? 9px : 10px;
+            background: pin.is-self ? #38bdf833 : Theme.card-bg;
             border-width: 1px;
-            border-color: Theme.accent;
+            border-color: pin.is-self ? Theme.accent : (pin.favorite ? Theme.mention-gold : Theme.good-green);
 
             Rectangle {
+                visible: pin.is-self;
                 x: 5px;
                 y: 5px;
                 width: 8px;
@@ -156,47 +160,15 @@ export component MapView inherits Rectangle {
                 border-radius: 4px;
                 background: Theme.accent;
             }
-        }
-
-        // Remote Repeater Pin (Direct 0-hop & Favorite)
-        Rectangle {
-            visible: root.show-contacts && root.show-favorites;
-            x: 204px;
-            y: 52px;
-            width: 72px;
-            height: 20px;
-            border-radius: 10px;
-            background: Theme.card-bg;
-            border-width: 1px;
-            border-color: Theme.good-green;
             Text {
-                text: "🏔 SummitR1";
+                visible: !pin.is-self;
+                text: (pin.favorite ? "★ " : "📍 ") + pin.name;
                 color: Theme.text-primary;
                 font-size: 10.5px * Theme.font-scale;
                 font-weight: 700;
                 horizontal-alignment: center;
                 vertical-alignment: center;
-            }
-        }
-
-        // Active Target / Dropped Pin (multi-hop contact, hidden when Direct Only is ON)
-        Rectangle {
-            visible: root.show-contacts && !root.show-direct-only;
-            x: 48px;
-            y: 136px;
-            width: 104px;
-            height: 20px;
-            border-radius: 10px;
-            background: Theme.card-bg;
-            border-width: 1px;
-            border-color: Theme.mention-gold;
-            Text {
-                text: "📍 " + root.pin-label;
-                color: Theme.mention-gold;
-                font-size: 10.5px * Theme.font-scale;
-                font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+                overflow: elide;
             }
         }
         } // end pannable map layer
@@ -451,6 +423,9 @@ export component MapView inherits Rectangle {
                     border-color: Theme.card-border;
 
                     TextInput {
+                        // Contacts-on-Map overlay exists only while open:
+                        // typing should filter immediately, no tap needed.
+                        init => { self.focus(); }
                         x: 6px;
                         y: 2px;
                         width: parent.width - 26px;
@@ -744,6 +719,119 @@ export component MapView inherits Rectangle {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // =========================================================================
+    // BLOCKED STATE — Maps needs Wi-Fi connected + tiles on SD (full-screen)
+    // =========================================================================
+    Rectangle {
+        visible: root.availability != 0;
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        background: root.night-mode ? #0a1424 : #dce6f2;
+
+        VerticalLayout {
+            padding: 10px;
+            // The bottom strip is reserved for the action button pinned
+            // below the layout: `visible:` siblings still reserve layout
+            // space in Slint, and at font-scale 1.25 the stacked
+            // Connect/Download pair used to push Download off the edge.
+            padding-bottom: 48px;
+            spacing: 6px;
+
+            HorizontalLayout {
+                height: 24px;
+                spacing: 6px;
+                Rectangle {
+                    width: 28px;
+                    border-radius: 6px;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+                    TouchArea { clicked => { root.back-home(); } }
+                    Text { text: "◀"; color: Theme.text-secondary; font-size: 12px * Theme.font-scale; horizontal-alignment: center; vertical-alignment: center; }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: "Map";
+                    color: Theme.text-primary;
+                    font-size: 12px * Theme.font-scale;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+
+            Rectangle { vertical-stretch: 1; }
+
+            Text {
+                text: "🗺";
+                font-size: 26px * Theme.font-scale;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: "Maps Unavailable";
+                color: Theme.text-primary;
+                font-size: 14px * Theme.font-scale;
+                font-weight: 700;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: root.availability == 1 ? "Maps needs a Wi-Fi connection to download map tiles." :
+                      root.availability == 2 ? "Insert a microSD card — map tiles are stored on SD." :
+                      root.availability == 3 ? "No map tiles saved on this SD card yet." :
+                      "Waiting for a GPS fix to know which tiles to download.";
+                color: Theme.text-secondary;
+                font-size: 11px * Theme.font-scale;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            Text {
+                visible: root.download-detail != "";
+                text: root.download-detail;
+                color: Theme.accent;
+                font-size: 10.5px * Theme.font-scale;
+                font-weight: 600;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+
+            Rectangle { vertical-stretch: 1; }
+        }
+
+        // Action button pinned to the panel's bottom edge, outside the
+        // layout, so text growth at large font scales can never push it
+        // off-screen. A single slot serves both actions (label and action
+        // switch on `availability`). Availability 2 (no SD) has no button:
+        // inserting a card re-evaluates the gate on its own.
+        Rectangle {
+            visible: root.availability == 1 || root.availability == 3 || root.availability == 4;
+            x: 12px;
+            y: parent.height - 42px;
+            width: parent.width - 24px;
+            height: 32px;
+            border-radius: 7px;
+            background: root.availability != 1 && root.downloading ? Theme.bg-mid : Theme.accent;
+            TouchArea {
+                clicked => {
+                    if (root.availability == 1) {
+                        root.connect-wifi();
+                    } else if (!root.downloading) {
+                        root.download-tiles();
+                    }
+                }
+            }
+            Text {
+                text: root.availability == 1 ? "Connect Wi-Fi" :
+                      root.downloading ? "Downloading…" : "Download Tiles for This Area";
+                color: root.availability != 1 && root.downloading ? Theme.text-muted : #090e18;
+                font-size: 11.5px * Theme.font-scale;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
             }
         }
     }

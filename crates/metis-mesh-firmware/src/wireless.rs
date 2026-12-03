@@ -45,6 +45,15 @@ use trouble_host::prelude::*;
 pub const DEFAULT_BT_PIN: u32 = 123_456;
 
 /// Commands sent from the UI/main loop to the radio tasks.
+/// One map tile to fetch (identity only — the URL is built in the Wi-Fi task).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MapTileReq {
+    pub topo: bool,
+    pub z: u8,
+    pub x: u32,
+    pub y: i32,
+}
+
 pub enum WirelessCmd {
     /// Turns the Wi-Fi station on (and optionally joins the saved network) or off.
     SetWifiEnabled {
@@ -65,6 +74,8 @@ pub enum WirelessCmd {
         file: String,
         url: String,
     },
+    /// Maps app: fetch a batch of tile PNGs from the public tile servers.
+    MapTilesFetch { tiles: Vec<MapTileReq> },
     /// Turns Bluetooth LE on or off. `companion_ble` controls advertising for the MeshCore app.
     SetBtEnabled {
         enabled: bool,
@@ -143,6 +154,16 @@ pub enum WirelessEvent {
     },
     /// Network/HTTP/TLS error during a Metis Market sync or download.
     MarketNetError(String),
+    /// Maps app: one tile PNG downloaded (decode + SD write happen in the main loop).
+    MapTileFetched {
+        topo: bool,
+        z: u8,
+        x: u32,
+        y: i32,
+        bytes: Vec<u8>,
+    },
+    /// Maps app: a tile batch finished (`ok` decoded-pending tiles, `failed` fetch errors).
+    MapTilesFetchDone { ok: u32, failed: u32 },
     /// Bluetooth LE status line for the UI. `connected` is true while a phone holds the link.
     BtState {
         status: String,
@@ -181,7 +202,8 @@ pub fn send_cmd(cmd: WirelessCmd) {
         | WirelessCmd::WifiConnect { .. }
         | WirelessCmd::WifiDisconnect
         | WirelessCmd::MarketSync
-        | WirelessCmd::MarketDownload { .. } => WIFI_CMDS.try_send(cmd).map_err(|_| "Wi-Fi"),
+        | WirelessCmd::MarketDownload { .. }
+        | WirelessCmd::MapTilesFetch { .. } => WIFI_CMDS.try_send(cmd).map_err(|_| "Wi-Fi"),
         _ => BLE_CMDS.try_send(cmd).map_err(|_| "BLE"),
     };
     if result.is_err() {
@@ -460,6 +482,55 @@ async fn session_cmd_loop(
                         emit(WirelessEvent::MarketNetError(format!("Download: {err}")));
                     }
                 }
+            }
+
+            WirelessCmd::MapTilesFetch { tiles } => {
+                if !stack.is_config_up() {
+                    println!("Metis Mesh OS: map tiles fetch skipped — no Wi-Fi IP yet");
+                    emit(WirelessEvent::MapTilesFetchDone {
+                        ok: 0,
+                        failed: tiles.len() as u32,
+                    });
+                    continue;
+                }
+                let total = tiles.len() as u32;
+                let (mut ok, mut failed) = (0u32, 0u32);
+                for t in &tiles {
+                    let url = metis_mesh_core::map_tiles::tile_url(
+                        t.topo,
+                        u32::from(t.z),
+                        t.x as i32,
+                        t.y,
+                    );
+                    match crate::net_market::fetch_https_with_ua(
+                        stack,
+                        &url,
+                        96 * 1024,
+                        "MetisMeshOS/0.1 (LILYGO T-Deck Plus; mesh node map)",
+                    )
+                    .await
+                    {
+                        Ok(bytes) => {
+                            ok += 1;
+                            emit(WirelessEvent::MapTileFetched {
+                                topo: t.topo,
+                                z: t.z,
+                                x: t.x,
+                                y: t.y,
+                                bytes,
+                            });
+                        }
+                        Err(err) => {
+                            failed += 1;
+                            println!(
+                                "Metis Mesh OS: map tile z{} {}/{} failed: {}",
+                                t.z, t.x, t.y, err
+                            );
+                        }
+                    }
+                }
+                println!("Metis Mesh OS: map tiles fetch done ({ok}/{total} ok, {failed} failed)");
+                emit(WirelessEvent::MapTilesFetchDone { ok, failed });
             }
 
             // Bluetooth commands never reach this queue (see `send_cmd`).

@@ -23,7 +23,7 @@ use metis_mesh_ui::passphrase::{
 use metis_mesh_ui::settings_bridge::{apply_settings, read_settings};
 use metis_mesh_ui::{
     AdminAclEntry, AdminClaimedNode, AdminNeighbor, AdminRegion, AppShortcut, BleDeviceItem, ContactItem,
-    ConversationItem, DiscoveredNode, MentionItem, MessageItem, MetisMeshWindow, RxHeardEntry,
+    ConversationItem, DiscoveredNode, MapPin, MentionItem, MessageItem, MetisMeshWindow, RxHeardEntry,
     SdEntry, SparkBar, WifiNetworkItem, XferPeer,
 };
 use std::collections::HashMap;
@@ -1788,7 +1788,44 @@ fn fuzzy_matches(haystack: &str, needle: &str) -> bool {
     false
 }
 
+/// Counts PNG tiles in the simulated SD tile cache (`.cache/sd_maps`).
+fn count_sim_tiles() -> u32 {
+    fn walk(dir: &std::path::Path) -> u32 {
+        let mut n = 0;
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    n += walk(&p);
+                } else if p.extension().is_some_and(|x| x == "png") {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+    walk(std::path::Path::new(".cache/sd_maps"))
+}
+
+/// Mirrors the firmware Maps gate: Wi-Fi connected AND tiles on SD, in that
+/// order (sim Wi-Fi toggle = connected; sim SD = `sd-card-mounted`).
+fn push_sim_map_availability(ui: &MetisMeshWindow) {
+    let tiles = count_sim_tiles();
+    let avail = if !ui.get_wifi_on() {
+        1
+    } else if !ui.get_sd_card_mounted() {
+        2
+    } else if tiles > 0 {
+        0
+    } else {
+        3
+    };
+    ui.set_map_availability(avail);
+    ui.set_map_tiles_on_sd(tiles as i32);
+}
+
 fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
+    push_sim_map_availability(ui);
     let zoom = ui.get_map_zoom().clamp(6, 16) as u32;
     let topo = ui.get_map_topo();
     let night = ui.get_map_night_mode();
@@ -1809,6 +1846,40 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
             "Offline • Enable Wi-Fi to fetch OSM tiles"
         }));
     }
+    ui.set_map_coords_label(SharedString::from(format!("{lat:.4}, {lon:.4}")));
+    // Project pins with the same core math the firmware uses.
+    let mut pins = vec![MapPin {
+        name: SharedString::new(),
+        x: 160,
+        y: 108,
+        favorite: false,
+        is_self: true,
+    }];
+    for c in ui.get_map_contacts().iter() {
+        if !c.has_gps {
+            continue;
+        }
+        let (x, y) = metis_mesh_core::map_tiles::project_to_viewport(
+            lat,
+            lon,
+            f64::from(c.lat),
+            f64::from(c.lon),
+            zoom,
+            320,
+            216,
+        );
+        if (-70..=390).contains(&x) && (-20..=236).contains(&y) {
+            pins.push(MapPin {
+                name: c.name.clone(),
+                x,
+                y,
+                favorite: c.favorite,
+                is_self: false,
+            });
+        }
+    }
+    ui.set_map_pins(ModelRc::new(VecModel::from(pins)));
+    push_sim_map_availability(ui);
 }
 
     // Wi-Fi gated offline map tile download to SD card (.pack)
@@ -1818,10 +1889,17 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
         ui.on_download_map_tiles(move || {
             if let Some(ui) = ui_weak.upgrade() {
                 if ui.get_wifi_on() {
+                    ui.set_map_downloading(true);
+                    ui.set_map_download_detail(SharedString::from("Downloading tiles for this view…"));
                     let st = state.borrow();
                     refresh_map(&ui, st.map_lat, st.map_lon);
+                    ui.set_map_downloading(false);
+                    let n = count_sim_tiles();
+                    ui.set_map_download_detail(SharedString::from(format!("Saved {n} tile(s) on SD")));
                 } else {
                     ui.set_map_tile_status(SharedString::from("Wi-Fi OFF — cannot download tiles"));
+                    ui.set_map_download_detail(SharedString::from("Wi-Fi is not connected"));
+                    push_sim_map_availability(&ui);
                 }
             }
         });
@@ -1838,6 +1916,45 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
             }
         });
     }
+
+    // Firmware parity: while Maps is open with Wi-Fi on, an SD card
+    // present, and no tiles cached yet, download the current view
+    // automatically instead of waiting for the Download button.
+    let map_timer = Timer::default();
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        map_timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                if ui.get_active_app().as_str() != "map" {
+                    return;
+                }
+                if ui.get_wifi_on()
+                    && ui.get_sd_card_mounted()
+                    && count_sim_tiles() == 0
+                    && !ui.get_map_downloading()
+                {
+                    ui.set_map_downloading(true);
+                    ui.set_map_download_detail(SharedString::from(
+                        "Downloading tiles for this view…",
+                    ));
+                    let st = state.borrow();
+                    refresh_map(&ui, st.map_lat, st.map_lon);
+                    ui.set_map_downloading(false);
+                    let n = count_sim_tiles();
+                    ui.set_map_download_detail(SharedString::from(format!(
+                        "Saved {n} tile(s) on SD"
+                    )));
+                } else {
+                    // Keep the availability gate in sync with the toggles.
+                    push_sim_map_availability(&ui);
+                }
+            }
+        });
+    }
+
+    // Initial Maps gate state (default center matches SimState::default).
+    refresh_map(&ui, 38.7521, -121.2880);
 
     // System: Factory Reset, Export/Import SD Backups
     {

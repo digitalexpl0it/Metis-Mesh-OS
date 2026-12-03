@@ -17,6 +17,7 @@ mod history;
 mod installer;
 mod keyboard;
 mod apps;
+mod maps;
 mod net_market;
 mod packs;
 mod radio;
@@ -160,6 +161,20 @@ fn dispatch_touch(window: &MinimalSoftwareWindow, event: TouchEvent) {
 /// Translates a decoded Q10 keyboard byte into Slint key press/release events. Returns
 /// `false` for bytes that map to no key, so the caller does not click for them.
 fn dispatch_key(window: &MinimalSoftwareWindow, byte: u8) -> bool {
+    // Word-delete marker from the keyboard hold-repeat: Ctrl+Backspace is
+    // Slint TextInput's delete-previous-word shortcut, so synthesize the
+    // modifier press around a Backspace press.
+    if byte == keyboard::KEY_WORD_BACKSPACE {
+        let ctrl: SharedString = Key::Control.into();
+        let backspace: SharedString = Key::Backspace.into();
+        window.dispatch_event(WindowEvent::KeyPressed { text: ctrl.clone() });
+        window.dispatch_event(WindowEvent::KeyPressed {
+            text: backspace.clone(),
+        });
+        window.dispatch_event(WindowEvent::KeyReleased { text: backspace });
+        window.dispatch_event(WindowEvent::KeyReleased { text: ctrl });
+        return true;
+    }
     let text: SharedString = match byte {
         0x08 | 0x7F => Key::Backspace.into(),
         0x0D | 0x0A => Key::Return.into(),
@@ -1487,10 +1502,25 @@ async fn main(spawner: Spawner) {
             }
         });
     }
+    // Maps app intent flags (handlers live in `pump_map` in the main loop).
+    let pending_map_download: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let pending_map_refresh: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let pending_map_filter: Rc<RefCell<alloc::string::String>> =
+        Rc::new(RefCell::new(alloc::string::String::new()));
+    let pending_map_focus: Rc<RefCell<Option<(f64, f64)>>> = Rc::new(RefCell::new(None));
+    wire_map_callbacks(
+        &ui,
+        &pending_map_download,
+        &pending_map_refresh,
+        &pending_map_filter,
+    );
+
     // Inline GPS coordinate chip (`[ 📍 lat, lon ]`) -> jump to Map view.
     {
         let ui_weak = ui.as_weak();
+        let pending_map_focus = pending_map_focus.clone();
         ui.on_open_gps_pin(move |lat, lon, label| {
+            *pending_map_focus.borrow_mut() = Some((f64::from(lat), f64::from(lon)));
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_map_auto_follow(false);
                 ui.set_active_app(SharedString::from("map"));
@@ -1864,6 +1894,8 @@ async fn main(spawner: Spawner) {
     let mut airtime_was_open = false;
     // Signal app auto-probe: last Discover-probe sent for live RF refresh.
     let mut last_signal_probe = Instant::now();
+    // Maps app: availability gate, SD tile store, viewport composition.
+    let mut map_state = maps::MapState::new();
 
     // T-Deck Plus GNSS receiver on UART1 (GPIO43 TX, GPIO44 RX, auto-baud 38400 -> 9600).
     if let Ok(gnss_uart) = Uart::new(
@@ -2668,272 +2700,26 @@ async fn main(spawner: Spawner) {
                 device_name: alloc::string::String::from(ui.get_node_name().as_str()),
             });
         }
-        while let Ok(ev) = wireless::WIRELESS_EVENTS.try_receive() {
-            if let wireless::WirelessEvent::BtBondsChanged(blob) = &ev {
-                match storage::save_ble_bonds(&mut kv, blob) {
-                    Ok(()) => println!("Metis Mesh OS: BLE bonds saved ({} bytes)", blob.len()),
-                    Err(e) => println!("Metis Mesh OS: BLE bond save failed ({e:?})"),
-                }
-            }
-            match ev {
-                wireless::WirelessEvent::WifiState {
-                    connected,
-                    ssid,
-                    status,
-                } => {
-                    ui.set_wifi_status(SharedString::from(status.as_str()));
-                    if connected && !ssid.is_empty() {
-                        ui.set_wifi_ssid(SharedString::from(ssid.as_str()));
-                        if let Some(pass) = pending_wifi_pass.borrow_mut().take() {
-                            ui.set_wifi_saved_passphrase(SharedString::from(pass.as_str()));
-                        }
-                        if !wifi_connected_toast_sent {
-                            wifi_connected_toast_sent = true;
-                            show_toast(&ui, "success", "Wi-Fi Connected", &ssid);
-                        }
-                    } else if !connected {
-                        wifi_connected_toast_sent = false;
-                    }
-                }
-                wireless::WirelessEvent::WifiScanResults(aps) => {
-                    ui.set_wifi_scanning(false);
-                    let rows: alloc::vec::Vec<WifiNetworkItem> = aps
-                        .into_iter()
-                        .map(|ap| WifiNetworkItem {
-                            ssid: SharedString::from(ap.ssid.as_str()),
-                            rssi: SharedString::from(format!("{} dBm", ap.rssi).as_str()),
-                            secured: ap.secured,
-                        })
-                        .collect();
-                    ui.set_wifi_networks(ModelRc::new(VecModel::from(rows)));
-                }
-                wireless::WirelessEvent::WifiError(msg) => {
-                    ui.set_wifi_scanning(false);
-                    show_toast(&ui, "error", "Wi-Fi", &msg);
-                }
-                wireless::WirelessEvent::MarketCatalog(cat) => {
-                    let total = cat.apps.len();
-                    market_rt.catalog = Some(cat);
-                    market_rt.sync_models(&ui, sd.as_ref().is_some_and(|s| s.is_mounted()));
-                    ui.set_market_syncing(false);
-                    let avail = slint::Model::row_count(&ui.get_market_online_apps());
-                    let msg = if avail > 0 {
-                        format!("GitHub synced: {avail} app(s) available")
-                    } else {
-                        format!("GitHub synced: all {total} app(s) up to date")
-                    };
-                    ui.set_market_status_banner(SharedString::from(msg.as_str()));
-                    ui.set_market_status_is_error(false);
-                    market_banner_until = Some(Instant::now() + Duration::from_secs(4));
-                }
-                wireless::WirelessEvent::MarketDownloaded { file, bytes } => {
-                    ui.set_market_syncing(false);
-                    match apps::install_downloaded_bundle(
-                        &file,
-                        &bytes,
-                        ui.get_save_to_sd(),
-                        &mut flash_fs,
-                        sd.as_mut(),
-                    ) {
-                        Ok(msg) => {
-                            market_rt.rescan_and_sync(&ui, &launcher_apps, &mut flash_fs, sd.as_mut());
-                            ui.set_market_status_banner(SharedString::from(msg.as_str()));
-                            ui.set_market_status_is_error(false);
-                            market_banner_until = Some(Instant::now() + Duration::from_secs(4));
-                            show_toast(&ui, "success", "Metis Market", &msg);
-                        }
-                        Err(err) => {
-                            ui.set_market_status_banner(SharedString::from(err.as_str()));
-                            ui.set_market_status_is_error(true);
-                            market_banner_until = Some(Instant::now() + Duration::from_secs(6));
-                            show_toast(&ui, "error", "Metis Market", &err);
-                        }
-                    }
-                }
-                wireless::WirelessEvent::MarketNetError(msg) => {
-                    ui.set_market_syncing(false);
-                    ui.set_market_status_banner(SharedString::from(msg.as_str()));
-                    ui.set_market_status_is_error(true);
-                    market_banner_until = Some(Instant::now() + Duration::from_secs(6));
-                    show_toast(&ui, "error", "Metis Market", &msg);
-                }
-                wireless::WirelessEvent::BtState { status, connected } => {
-                    ui.set_bt_status(SharedString::from(status.as_str()));
-                    ui.set_bt_connected(connected);
-                }
-                wireless::WirelessEvent::BtScanResults(devs) => {
-                    ui.set_bt_scanning(false);
-                    let rows: alloc::vec::Vec<BleDeviceItem> = devs
-                        .into_iter()
-                        .map(|d| BleDeviceItem {
-                            name: SharedString::from(d.name.as_str()),
-                            addr: SharedString::from(d.addr.as_str()),
-                            rssi: SharedString::from(format!("{} dBm", d.rssi).as_str()),
-                            companion: d.companion,
-                        })
-                        .collect();
-                    ui.set_bt_devices(ModelRc::new(VecModel::from(rows)));
-                }
-                wireless::WirelessEvent::BtError(msg) => {
-                    ui.set_bt_scanning(false);
-                    show_toast(&ui, "error", "Bluetooth LE", &msg);
-                }
-                // Persisted above, before the match; here only the UI count is refreshed.
-                wireless::WirelessEvent::BtBondsChanged(blob) => {
-                    ui.set_bt_bond_count(bond_count(&blob));
-                }
-                wireless::WirelessEvent::XferPeers(peers) => {
-                    transfer_state.peers = peers;
-                    let rows: alloc::vec::Vec<metis_mesh_ui::XferPeer> = transfer_state
-                        .peers
-                        .iter()
-                        .map(|p| metis_mesh_ui::XferPeer {
-                            name: SharedString::from(p.name.as_str()),
-                            rssi: i32::from(p.rssi),
-                        })
-                        .collect();
-                    let count = rows.len();
-                    ui.set_transfer_peers(ModelRc::new(VecModel::from(rows)));
-                    if ui.get_active_app().as_str() == "transfer" {
-                        ui.set_transfer_status(SharedString::from(if count == 0 {
-                            "No devices found — open Receive on the other device"
-                        } else {
-                            "Nearby devices — tap Exchange to swap cards"
-                        }));
-                    }
-                }
-                wireless::WirelessEvent::XferIncoming(bytes, from_addr, from_random) => {
-                    match metis_mesh_core::transfer::decode_contact_envelope(&bytes) {
-                        // Return leg of an exchange we started: we already chose
-                        // this device, so save its card without a second prompt.
-                        Some(contact)
-                            if ui.get_active_app().as_str() == "transfer"
-                                && transfer_state.expect_return.is_some() =>
-                        {
-                            let name = if contact.name.trim().is_empty() {
-                                alloc::string::String::from("contact")
-                            } else {
-                                contact.name.clone()
-                            };
-                            save_received_contact(
-                                &ui,
-                                &mut kv,
-                                &mut contact_store,
-                                &mut sd,
-                                &mut sd_contact_archive,
-                                &mut heard_contacts,
-                                contact,
-                                contacts_filter,
-                                contacts_sort,
-                                &contacts_search,
-                                &mut contacts_page,
-                            );
-                            wireless::send_cmd(wireless::WirelessCmd::XferDecision(true));
-                            transfer_state.expect_return = None;
-                            transfer_state.return_listening = false;
-                            wireless::send_cmd(wireless::WirelessCmd::XferReceiveStop);
-                            ui.set_transfer_status(SharedString::from(
-                                format!("Exchange complete — {name} saved. You can DM them now.")
-                                    .as_str(),
-                            ));
-                            show_toast(
-                                &ui,
-                                "success",
-                                "Contact Exchange",
-                                &format!("{name} is in your Contacts"),
-                            );
-                        }
-                        Some(contact)
-                            if ui.get_active_app().as_str() == "transfer"
-                                && transfer_state.pending.is_none() =>
-                        {
-                            let role = match contact.role {
-                                1 => "Repeater",
-                                2 => "Room server",
-                                _ => "Companion",
-                            };
-                            let mut detail = format!(
-                                "{role} · key {}…",
-                                bytes_to_hex_upper(&contact.public_key[..4])
-                            );
-                            if contact.location_e6.is_some() {
-                                detail.push_str(" · position included");
-                            }
-                            ui.set_transfer_incoming_name(SharedString::from(
-                                if contact.name.trim().is_empty() {
-                                    "Unknown contact"
-                                } else {
-                                    contact.name.as_str()
-                                },
-                            ));
-                            ui.set_transfer_incoming_detail(SharedString::from(detail.as_str()));
-                            ui.set_transfer_incoming_open(true);
-                            ui.set_transfer_status(SharedString::from("Incoming contact…"));
-                            transfer_state.pending =
-                                Some((contact, Instant::now(), from_addr, from_random));
-                        }
-                        Some(_) => {
-                            // Not on the Contact Exchange screen (or already deciding):
-                            // never save without the user's confirmation.
-                            wireless::send_cmd(wireless::WirelessCmd::XferDecision(false));
-                        }
-                        None => {
-                            wireless::send_cmd(wireless::WirelessCmd::XferDecision(false));
-                            show_toast(
-                                &ui,
-                                "error",
-                                "Contact Exchange",
-                                "Received unreadable contact data",
-                            );
-                        }
-                    }
-                }
-                wireless::WirelessEvent::XferSendResult(ok, msg) => {
-                    if transfer_state.return_in_flight {
-                        // This result is our card going back to a device whose
-                        // card we just saved — not a fresh send of ours.
-                        transfer_state.return_in_flight = false;
-                        let text = if ok {
-                            "Exchange complete — your card was sent back"
-                        } else {
-                            "Saved their card, but sending yours back failed"
-                        };
-                        ui.set_transfer_status(SharedString::from(text));
-                        show_toast(
-                            &ui,
-                            if ok { "success" } else { "warn" },
-                            "Contact Exchange",
-                            text,
-                        );
-                    } else if ok {
-                        // Our card was saved by the other device. Now listen
-                        // briefly for their card coming back so the exchange
-                        // completes both ways.
-                        let peer_name = transfer_state
-                            .last_sent
-                            .take()
-                            .map(|(_, _, n)| n)
-                            .unwrap_or_else(|| alloc::string::String::from("device"));
-                        transfer_state.expect_return =
-                            Some(Instant::now() + Duration::from_secs(25));
-                        transfer_state.return_listening = true;
-                        wireless::send_cmd(wireless::WirelessCmd::XferReceiveStart);
-                        ui.set_transfer_status(SharedString::from(
-                            format!("{peer_name} saved your card — waiting for theirs…")
-                                .as_str(),
-                        ));
-                        show_toast(&ui, "success", "Contact Exchange", &msg);
-                    } else {
-                        transfer_state.last_sent = None;
-                        ui.set_transfer_status(SharedString::from(msg.as_str()));
-                        show_toast(&ui, "warn", "Contact Exchange", &msg);
-                    }
-                }
-                wireless::WirelessEvent::XferState(msg) => {
-                    ui.set_transfer_status(SharedString::from(msg.as_str()));
-                }
-            }
-        }
+        drain_wireless_events(
+            &ui,
+            &mut kv,
+            &pending_wifi_pass,
+            &mut wifi_connected_toast_sent,
+            &mut market_rt,
+            &mut market_banner_until,
+            &launcher_apps,
+            &mut flash_fs,
+            &mut sd,
+            &mut transfer_state,
+            &mut map_state,
+            &mut contact_store,
+            &mut sd_contact_archive,
+            &mut heard_contacts,
+            contacts_filter,
+            contacts_sort,
+            &contacts_search,
+            &mut contacts_page,
+        );
 
         // Battery history: record every 2 minutes, OR immediately (rate-limited to 15 s)
         // when charging state changes or battery percentage moves by >= 5% so unplug/plug
@@ -3551,6 +3337,21 @@ async fn main(spawner: Spawner) {
         if terminal_state.reboot_request {
             restart();
         }
+
+        // Maps app: availability gate, tile downloads, viewport composition.
+        pump_map(
+            &ui,
+            &mut map_state,
+            &mut sd,
+            &heard_contacts,
+            latest_gps_fix
+                .filter(|f| f.has_fix)
+                .map(|f| (f.lat_deg, f.lon_deg)),
+            &pending_map_download,
+            &pending_map_refresh,
+            &pending_map_filter,
+            &pending_map_focus,
+        );
 
         // Transfer (BLE contact exchange) lifecycle: start/stop advertising
         // with the screen, 60 s screen timeout, confirm-before-save decisions.
@@ -6183,6 +5984,305 @@ fn my_card_contact(ui: &MetisMeshWindow, identity: &NodeIdentity) -> StoredConta
     }
 }
 
+/// Drain pending wireless-task events (Wi-Fi state/scan, Market, BLE, Xfer,
+/// map tiles). Extracted from the main task: inlined, its string literals push
+/// the embassy main-task function past the Xtensa L32R literal range.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn drain_wireless_events(
+    ui: &MetisMeshWindow,
+    kv: &mut InternalFlash,
+    pending_wifi_pass: &Rc<RefCell<Option<alloc::string::String>>>,
+    wifi_connected_toast_sent: &mut bool,
+    market_rt: &mut apps::MarketRuntime,
+    market_banner_until: &mut Option<Instant>,
+    launcher_apps: &Rc<RefCell<alloc::vec::Vec<AppShortcut>>>,
+    flash_fs: &mut flash_fs::FlashFs,
+    sd: &mut Option<sd::SdService>,
+    transfer_state: &mut TransferState,
+    map_state: &mut maps::MapState,
+    contact_store: &mut ContactStore,
+    sd_contact_archive: &mut history::SdAppendCursor,
+    heard_contacts: &mut alloc::vec::Vec<(StoredContact, ContactItem, Option<Instant>)>,
+    contacts_filter: i32,
+    contacts_sort: i32,
+    contacts_search: &str,
+    contacts_page: &mut usize,
+) {
+while let Ok(ev) = wireless::WIRELESS_EVENTS.try_receive() {
+    if let wireless::WirelessEvent::BtBondsChanged(blob) = &ev {
+        match storage::save_ble_bonds(kv, blob) {
+            Ok(()) => println!("Metis Mesh OS: BLE bonds saved ({} bytes)", blob.len()),
+            Err(e) => println!("Metis Mesh OS: BLE bond save failed ({e:?})"),
+        }
+    }
+    match ev {
+        wireless::WirelessEvent::WifiState {
+            connected,
+            ssid,
+            status,
+        } => {
+            ui.set_wifi_status(SharedString::from(status.as_str()));
+            if connected && !ssid.is_empty() {
+                ui.set_wifi_ssid(SharedString::from(ssid.as_str()));
+                if let Some(pass) = pending_wifi_pass.borrow_mut().take() {
+                    ui.set_wifi_saved_passphrase(SharedString::from(pass.as_str()));
+                }
+                if !*wifi_connected_toast_sent {
+                    *wifi_connected_toast_sent = true;
+                    show_toast(&ui, "success", "Wi-Fi Connected", &ssid);
+                }
+            } else if !connected {
+                *wifi_connected_toast_sent = false;
+            }
+        }
+        wireless::WirelessEvent::WifiScanResults(aps) => {
+            ui.set_wifi_scanning(false);
+            let rows: alloc::vec::Vec<WifiNetworkItem> = aps
+                .into_iter()
+                .map(|ap| WifiNetworkItem {
+                    ssid: SharedString::from(ap.ssid.as_str()),
+                    rssi: SharedString::from(format!("{} dBm", ap.rssi).as_str()),
+                    secured: ap.secured,
+                })
+                .collect();
+            ui.set_wifi_networks(ModelRc::new(VecModel::from(rows)));
+        }
+        wireless::WirelessEvent::WifiError(msg) => {
+            ui.set_wifi_scanning(false);
+            show_toast(&ui, "error", "Wi-Fi", &msg);
+        }
+        wireless::WirelessEvent::MarketCatalog(cat) => {
+            let total = cat.apps.len();
+            market_rt.catalog = Some(cat);
+            market_rt.sync_models(ui, sd.as_ref().is_some_and(|s| s.is_mounted()));
+            ui.set_market_syncing(false);
+            let avail = slint::Model::row_count(&ui.get_market_online_apps());
+            let msg = if avail > 0 {
+                format!("GitHub synced: {avail} app(s) available")
+            } else {
+                format!("GitHub synced: all {total} app(s) up to date")
+            };
+            ui.set_market_status_banner(SharedString::from(msg.as_str()));
+            ui.set_market_status_is_error(false);
+            *market_banner_until = Some(Instant::now() + Duration::from_secs(4));
+        }
+        wireless::WirelessEvent::MarketDownloaded { file, bytes } => {
+            ui.set_market_syncing(false);
+            match apps::install_downloaded_bundle(
+                &file,
+                &bytes,
+                ui.get_save_to_sd(),
+                flash_fs,
+                sd.as_mut(),
+            ) {
+                Ok(msg) => {
+                    market_rt.rescan_and_sync(&ui, &launcher_apps, flash_fs, sd.as_mut());
+                    ui.set_market_status_banner(SharedString::from(msg.as_str()));
+                    ui.set_market_status_is_error(false);
+                    *market_banner_until = Some(Instant::now() + Duration::from_secs(4));
+                    show_toast(&ui, "success", "Metis Market", &msg);
+                }
+                Err(err) => {
+                    ui.set_market_status_banner(SharedString::from(err.as_str()));
+                    ui.set_market_status_is_error(true);
+                    *market_banner_until = Some(Instant::now() + Duration::from_secs(6));
+                    show_toast(&ui, "error", "Metis Market", &err);
+                }
+            }
+        }
+        wireless::WirelessEvent::MarketNetError(msg) => {
+            ui.set_market_syncing(false);
+            ui.set_market_status_banner(SharedString::from(msg.as_str()));
+            ui.set_market_status_is_error(true);
+            *market_banner_until = Some(Instant::now() + Duration::from_secs(6));
+            show_toast(&ui, "error", "Metis Market", &msg);
+        }
+        wireless::WirelessEvent::MapTileFetched { topo, z, x, y, bytes } => {
+            handle_map_tile_fetched(ui, map_state, sd, topo, z, x, y, &bytes);
+        }
+        wireless::WirelessEvent::MapTilesFetchDone { ok, failed } => {
+            handle_map_tiles_done(ui, map_state, ok, failed);
+        }
+        wireless::WirelessEvent::BtState { status, connected } => {
+            ui.set_bt_status(SharedString::from(status.as_str()));
+            ui.set_bt_connected(connected);
+        }
+        wireless::WirelessEvent::BtScanResults(devs) => {
+            ui.set_bt_scanning(false);
+            let rows: alloc::vec::Vec<BleDeviceItem> = devs
+                .into_iter()
+                .map(|d| BleDeviceItem {
+                    name: SharedString::from(d.name.as_str()),
+                    addr: SharedString::from(d.addr.as_str()),
+                    rssi: SharedString::from(format!("{} dBm", d.rssi).as_str()),
+                    companion: d.companion,
+                })
+                .collect();
+            ui.set_bt_devices(ModelRc::new(VecModel::from(rows)));
+        }
+        wireless::WirelessEvent::BtError(msg) => {
+            ui.set_bt_scanning(false);
+            show_toast(&ui, "error", "Bluetooth LE", &msg);
+        }
+        // Persisted above, before the match; here only the UI count is refreshed.
+        wireless::WirelessEvent::BtBondsChanged(blob) => {
+            ui.set_bt_bond_count(bond_count(&blob));
+        }
+        wireless::WirelessEvent::XferPeers(peers) => {
+            transfer_state.peers = peers;
+            let rows: alloc::vec::Vec<metis_mesh_ui::XferPeer> = transfer_state
+                .peers
+                .iter()
+                .map(|p| metis_mesh_ui::XferPeer {
+                    name: SharedString::from(p.name.as_str()),
+                    rssi: i32::from(p.rssi),
+                })
+                .collect();
+            let count = rows.len();
+            ui.set_transfer_peers(ModelRc::new(VecModel::from(rows)));
+            if ui.get_active_app().as_str() == "transfer" {
+                ui.set_transfer_status(SharedString::from(if count == 0 {
+                    "No devices found — open Receive on the other device"
+                } else {
+                    "Nearby devices — tap Exchange to swap cards"
+                }));
+            }
+        }
+        wireless::WirelessEvent::XferIncoming(bytes, from_addr, from_random) => {
+            match metis_mesh_core::transfer::decode_contact_envelope(&bytes) {
+                // Return leg of an exchange we started: we already chose
+                // this device, so save its card without a second prompt.
+                Some(contact)
+                    if ui.get_active_app().as_str() == "transfer"
+                        && transfer_state.expect_return.is_some() =>
+                {
+                    let name = if contact.name.trim().is_empty() {
+                        alloc::string::String::from("contact")
+                    } else {
+                        contact.name.clone()
+                    };
+                    save_received_contact(
+                        ui,
+                        kv,
+                        contact_store,
+                        sd,
+                        sd_contact_archive,
+                        heard_contacts,
+                        contact,
+                        contacts_filter,
+                        contacts_sort,
+                        contacts_search,
+                        contacts_page,
+                    );
+                    wireless::send_cmd(wireless::WirelessCmd::XferDecision(true));
+                    transfer_state.expect_return = None;
+                    transfer_state.return_listening = false;
+                    wireless::send_cmd(wireless::WirelessCmd::XferReceiveStop);
+                    ui.set_transfer_status(SharedString::from(
+                        format!("Exchange complete — {name} saved. You can DM them now.")
+                            .as_str(),
+                    ));
+                    show_toast(
+                        &ui,
+                        "success",
+                        "Contact Exchange",
+                        &format!("{name} is in your Contacts"),
+                    );
+                }
+                Some(contact)
+                    if ui.get_active_app().as_str() == "transfer"
+                        && transfer_state.pending.is_none() =>
+                {
+                    let role = match contact.role {
+                        1 => "Repeater",
+                        2 => "Room server",
+                        _ => "Companion",
+                    };
+                    let mut detail = format!(
+                        "{role} · key {}…",
+                        bytes_to_hex_upper(&contact.public_key[..4])
+                    );
+                    if contact.location_e6.is_some() {
+                        detail.push_str(" · position included");
+                    }
+                    ui.set_transfer_incoming_name(SharedString::from(
+                        if contact.name.trim().is_empty() {
+                            "Unknown contact"
+                        } else {
+                            contact.name.as_str()
+                        },
+                    ));
+                    ui.set_transfer_incoming_detail(SharedString::from(detail.as_str()));
+                    ui.set_transfer_incoming_open(true);
+                    ui.set_transfer_status(SharedString::from("Incoming contact…"));
+                    transfer_state.pending =
+                        Some((contact, Instant::now(), from_addr, from_random));
+                }
+                Some(_) => {
+                    // Not on the Contact Exchange screen (or already deciding):
+                    // never save without the user's confirmation.
+                    wireless::send_cmd(wireless::WirelessCmd::XferDecision(false));
+                }
+                None => {
+                    wireless::send_cmd(wireless::WirelessCmd::XferDecision(false));
+                    show_toast(
+                        &ui,
+                        "error",
+                        "Contact Exchange",
+                        "Received unreadable contact data",
+                    );
+                }
+            }
+        }
+        wireless::WirelessEvent::XferSendResult(ok, msg) => {
+            if transfer_state.return_in_flight {
+                // This result is our card going back to a device whose
+                // card we just saved — not a fresh send of ours.
+                transfer_state.return_in_flight = false;
+                let text = if ok {
+                    "Exchange complete — your card was sent back"
+                } else {
+                    "Saved their card, but sending yours back failed"
+                };
+                ui.set_transfer_status(SharedString::from(text));
+                show_toast(
+                    &ui,
+                    if ok { "success" } else { "warn" },
+                    "Contact Exchange",
+                    text,
+                );
+            } else if ok {
+                // Our card was saved by the other device. Now listen
+                // briefly for their card coming back so the exchange
+                // completes both ways.
+                let peer_name = transfer_state
+                    .last_sent
+                    .take()
+                    .map(|(_, _, n)| n)
+                    .unwrap_or_else(|| alloc::string::String::from("device"));
+                transfer_state.expect_return =
+                    Some(Instant::now() + Duration::from_secs(25));
+                transfer_state.return_listening = true;
+                wireless::send_cmd(wireless::WirelessCmd::XferReceiveStart);
+                ui.set_transfer_status(SharedString::from(
+                    format!("{peer_name} saved your card — waiting for theirs…")
+                        .as_str(),
+                ));
+                show_toast(&ui, "success", "Contact Exchange", &msg);
+            } else {
+                transfer_state.last_sent = None;
+                ui.set_transfer_status(SharedString::from(msg.as_str()));
+                show_toast(&ui, "warn", "Contact Exchange", &msg);
+            }
+        }
+        wireless::WirelessEvent::XferState(msg) => {
+            ui.set_transfer_status(SharedString::from(msg.as_str()));
+        }
+    }
+}
+}
+
 /// Persist a contact the user accepted on the Receive screen. Mirrors the
 /// learned-contact path: heard-list merge (keeping local claim/favorite),
 /// flash upsert (errors logged, never silent), optional SD archive, UI sync.
@@ -6237,6 +6337,253 @@ fn save_received_contact(
 
 /// Transfer screen lifecycle pump: screen/mode entry starts the right BLE
 /// work, leaving stops it, screens time out after 60 s, and an unanswered
+/// Registers the Maps app callbacks (intent flags only). Out of the main
+/// task body for Xtensa L32R literal-range headroom.
+#[inline(never)]
+fn wire_map_callbacks(
+    ui: &MetisMeshWindow,
+    download: &Rc<Cell<bool>>,
+    refresh: &Rc<Cell<bool>>,
+    filter: &Rc<RefCell<alloc::string::String>>,
+) {
+    let download = download.clone();
+    ui.on_download_map_tiles(move || download.set(true));
+    let refresh = refresh.clone();
+    ui.on_refresh_map_tiles(move || refresh.set(true));
+    let filter = filter.clone();
+    ui.on_filter_map_contacts(move |q| {
+        *filter.borrow_mut() = alloc::string::String::from(q.as_str());
+    });
+}
+
+/// One downloaded tile PNG arrived: decode + store on SD, update progress.
+/// Kept out of the main task body for Xtensa L32R literal-range headroom.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn handle_map_tile_fetched(
+    ui: &MetisMeshWindow,
+    state: &mut maps::MapState,
+    sd: &mut Option<sd::SdService>,
+    topo: bool,
+    z: u8,
+    x: u32,
+    y: i32,
+    bytes: &[u8],
+) {
+    state.download_saved += 1;
+    let saved = state.download_saved;
+    let total = state.download_total;
+    let detail = match sd.as_mut().filter(|s| s.is_mounted()) {
+        Some(service) => match maps::store_tile(service, topo, z, x, y, bytes) {
+            Ok(path) => {
+                state.tiles_dirty = true;
+                println!("map: tile saved to {path}");
+                format!("Saving tiles {saved}/{total}…")
+            }
+            Err(e) => {
+                println!("map: tile z{z} {x}/{y} not saved: {e}");
+                format!("Tile save failed: {e}")
+            }
+        },
+        None => alloc::string::String::from("SD card removed during download"),
+    };
+    ui.set_map_download_detail(SharedString::from(detail.as_str()));
+}
+
+/// A tile batch finished: clear the downloading flag and report the tally.
+#[inline(never)]
+fn handle_map_tiles_done(ui: &MetisMeshWindow, state: &mut maps::MapState, ok: u32, failed: u32) {
+    state.downloading = false;
+    ui.set_map_downloading(false);
+    state.tiles_dirty = true;
+    state.force_compose = true;
+    let detail = if ok == 0 && failed > 0 {
+        format!("Download failed ({failed} tile(s)) — check Wi-Fi")
+    } else if failed > 0 {
+        format!("Saved {ok} tile(s) on SD • {failed} failed")
+    } else {
+        format!("Saved {ok} tile(s) on SD")
+    };
+    ui.set_map_download_detail(SharedString::from(detail.as_str()));
+    if ok > 0 {
+        show_toast(ui, "success", "Map Tiles", &detail);
+    } else {
+        show_toast(ui, "error", "Map Tiles", &detail);
+    }
+    println!("map: download batch done ({detail})");
+}
+
+/// Queues a fetch for the viewport tiles missing from SD around `center`.
+/// Returns true when a fetch was started. Cache-first: tiles already on SD
+/// are never re-fetched. Shared by the Download button and the automatic
+/// on-open download so both paths behave identically.
+#[inline(never)]
+fn start_map_tile_download(
+    ui: &MetisMeshWindow,
+    state: &mut maps::MapState,
+    sd: &mut Option<sd::SdService>,
+    center: (f64, f64),
+    zoom: u32,
+    topo: bool,
+) -> bool {
+    let missing = sd
+        .as_mut()
+        .map(|service| maps::missing_viewport_tiles(service, center, zoom, topo))
+        .unwrap_or_default();
+    if missing.is_empty() {
+        return false;
+    }
+    state.downloading = true;
+    state.download_total = missing.len() as u32;
+    state.download_saved = 0;
+    ui.set_map_downloading(true);
+    ui.set_map_download_detail(SharedString::from(
+        format!("Downloading {} tile(s)…", missing.len()).as_str(),
+    ));
+    println!(
+        "map: downloading {} viewport tile(s) at Z{zoom} ({:.4},{:.4})",
+        missing.len(),
+        center.0,
+        center.1
+    );
+    wireless::send_cmd(wireless::WirelessCmd::MapTilesFetch { tiles: missing });
+    true
+}
+
+/// Maps app pump: keeps the availability gate honest (Wi-Fi connected + SD
+/// tiles), starts viewport tile downloads, and recomposes/pins on change.
+/// Runs cheap checks only while the Map app is open.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn pump_map(
+    ui: &MetisMeshWindow,
+    state: &mut maps::MapState,
+    sd: &mut Option<sd::SdService>,
+    heard: &[(StoredContact, ContactItem, Option<Instant>)],
+    gps: Option<(f64, f64)>,
+    download_flag: &Cell<bool>,
+    refresh_flag: &Cell<bool>,
+    filter: &RefCell<alloc::string::String>,
+    focus: &RefCell<Option<(f64, f64)>>,
+) {
+    let open = ui.get_active_app().as_str() == "map";
+    let open_edge = open && !state.was_open;
+    state.was_open = open;
+    if !open {
+        let _ = download_flag.replace(false);
+        let _ = refresh_flag.replace(false);
+        return;
+    }
+
+    let wifi_connected = ui.get_wifi_status().as_str().starts_with("Connected:");
+    let sd_mounted = sd.as_ref().is_some_and(|s| s.is_mounted());
+
+    // Center: explicit focus (GPS chip / Contacts-on-Map) wins, then GPS
+    // follow, then any located contact so the app opens somewhere real.
+    if let Some(f) = focus.borrow_mut().take() {
+        state.center = Some(f);
+        state.force_compose = true;
+        println!("map: center focused at {:.4},{:.4}", f.0, f.1);
+    } else if ui.get_map_auto_follow() {
+        if let Some(g) = gps {
+            if state.center != Some(g) {
+                state.center = Some(g);
+            }
+        }
+    }
+    if state.center.is_none() {
+        state.center = heard.iter().find_map(|(c, _, _)| {
+            c.location_e6
+                .map(|(la, lo)| (f64::from(la) / 1_000_000.0, f64::from(lo) / 1_000_000.0))
+        });
+    }
+
+    if state.tiles_dirty {
+        state.tiles_on_sd = if sd_mounted {
+            sd.as_mut().map(maps::count_tiles_on_sd).unwrap_or(0)
+        } else {
+            0
+        };
+        state.tiles_dirty = false;
+        state.force_compose = true;
+    }
+    let avail = maps::availability_for(
+        wifi_connected,
+        sd_mounted,
+        state.tiles_on_sd,
+        state.center.is_some(),
+    );
+    let prev_avail = state.availability;
+    maps::push_availability(ui, state, avail);
+
+    let zoom = ui.get_map_zoom().clamp(6, 16) as u32;
+    let topo = ui.get_map_topo();
+    let night = ui.get_map_night_mode();
+
+    if download_flag.replace(false) && !state.downloading {
+        if !wifi_connected {
+            ui.set_map_download_detail(SharedString::from("Wi-Fi is not connected"));
+        } else if !sd_mounted {
+            ui.set_map_download_detail(SharedString::from("No microSD card mounted"));
+        } else if let Some(center) = state.center {
+            if !start_map_tile_download(ui, state, sd, center, zoom, topo) {
+                ui.set_map_download_detail(SharedString::from("This view is already saved on SD"));
+                state.force_compose = true;
+            }
+        } else {
+            ui.set_map_download_detail(SharedString::from(
+                "Waiting for GPS fix or a located contact",
+            ));
+        }
+    }
+
+    // Auto-download: when Maps opens (or the view/center/style changes, or
+    // the gate newly reaches the no-tiles state) with Wi-Fi connected, an SD
+    // card mounted, and a known center, fetch the missing viewport tiles
+    // right away so the map appears around the current position without a
+    // tap. Each view is auto-fetched at most once — a failed batch is left
+    // for the manual Download button instead of retrying in a loop.
+    let view_key = state.center.map(|(lat, lon)| {
+        (
+            (lat * 10_000.0) as i32,
+            (lon * 10_000.0) as i32,
+            zoom as i32,
+            topo,
+        )
+    });
+    let became_tileless = avail == maps::AVAIL_NO_TILES && prev_avail != maps::AVAIL_NO_TILES;
+    if (open_edge || became_tileless || view_key != state.auto_view_key)
+        && wifi_connected
+        && sd_mounted
+        && !state.downloading
+    {
+        state.auto_view_key = view_key;
+        if let Some(center) = state.center {
+            if start_map_tile_download(ui, state, sd, center, zoom, topo) {
+                println!("map: auto-download started for the current view");
+            }
+        }
+    }
+
+    if refresh_flag.replace(false) {
+        state.force_compose = true;
+    }
+    if let Some((lat, lon)) = state.center {
+        ui.set_map_coords_label(SharedString::from(format!("{lat:.4}, {lon:.4}").as_str()));
+    }
+
+    let query = filter.borrow().clone();
+    let query_changed = query != state.query;
+    if query_changed {
+        state.query = query;
+    }
+
+    let composed = maps::compose_if_needed(ui, state, sd, zoom, topo, night);
+    if open_edge || composed || query_changed {
+        maps::sync_contacts_and_pins(ui, state, heard, gps, zoom);
+    }
+}
+
 /// incoming contact is declined after 30 s so senders never hang.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]

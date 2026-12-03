@@ -109,6 +109,21 @@ impl BacklightMode {
     }
 }
 
+/// Marker byte emitted (instead of `0x08`) once a held Backspace escalates
+/// to whole-word deletes. The main loop translates it into Ctrl+Backspace,
+/// which is Slint `TextInput`'s delete-previous-word shortcut.
+pub const KEY_WORD_BACKSPACE: u8 = 0x17;
+
+// Backspace hold-to-repeat tuning (raw matrix mode only — the ASCII
+// fallback exposes no held-key state). The initial press plus the first
+// few repeats delete single characters (5 deletions total); after that
+// each repeat deletes a whole word, so clearing a long line is fast but
+// still controllable.
+const BS_REPEAT_DELAY: Duration = Duration::from_millis(400);
+const BS_CHAR_INTERVAL: Duration = Duration::from_millis(50);
+const BS_WORD_INTERVAL: Duration = Duration::from_millis(170);
+const BS_CHAR_REPEATS: u32 = 4;
+
 /// Decoded key byte from the Q10 keyboard controller.
 pub static KEY_EVENTS: Channel<CriticalSectionRawMutex, u8, 16> = Channel::new();
 
@@ -172,6 +187,11 @@ pub struct KeyboardPoller {
     last_probe_at: Option<Instant>,
     last_key_at: Option<Instant>,
     applied_level: Option<u8>,
+    /// Backspace hold-to-repeat state (raw mode): when the key went down,
+    /// when the last repeat was emitted, and how many repeats went out.
+    bs_held_since: Option<Instant>,
+    bs_last_repeat: Option<Instant>,
+    bs_repeats: u32,
 }
 
 impl KeyboardPoller {
@@ -188,6 +208,9 @@ impl KeyboardPoller {
             last_probe_at: None,
             last_key_at: None,
             applied_level: None,
+            bs_held_since: None,
+            bs_last_repeat: None,
+            bs_repeats: 0,
         }
     }
 
@@ -354,6 +377,35 @@ impl KeyboardPoller {
                     self.emit_key(out);
                 }
             }
+        }
+
+        // Backspace hold-to-repeat (0x08 is col 4 / row 3 in both layers).
+        // The press edge above already deleted the first character; repeats
+        // delete a few more characters, then whole words. Release resets.
+        if is_held(&cols, 4, 3) {
+            let now = Instant::now();
+            if self.bs_held_since.is_none() {
+                self.bs_held_since = Some(now);
+            }
+            let held_since = self.bs_held_since.unwrap();
+            if held_since.elapsed() >= BS_REPEAT_DELAY {
+                let word_phase = self.bs_repeats >= BS_CHAR_REPEATS;
+                let interval = if word_phase {
+                    BS_WORD_INTERVAL
+                } else {
+                    BS_CHAR_INTERVAL
+                };
+                let due = self.bs_last_repeat.is_none_or(|t| t.elapsed() >= interval);
+                if due {
+                    self.bs_last_repeat = Some(now);
+                    self.bs_repeats = self.bs_repeats.saturating_add(1);
+                    self.emit_key(if word_phase { KEY_WORD_BACKSPACE } else { 0x08 });
+                }
+            }
+        } else {
+            self.bs_held_since = None;
+            self.bs_last_repeat = None;
+            self.bs_repeats = 0;
         }
 
         self.prev_cols = cols;
