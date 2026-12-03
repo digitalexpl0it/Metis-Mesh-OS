@@ -495,21 +495,28 @@ async fn session_cmd_loop(
                 }
                 let total = tiles.len() as u32;
                 let (mut ok, mut failed) = (0u32, 0u32);
-                for t in &tiles {
-                    let url = metis_mesh_core::map_tiles::tile_url(
-                        t.topo,
-                        u32::from(t.z),
-                        t.x as i32,
-                        t.y,
-                    );
-                    match crate::net_market::fetch_https_with_ua(
-                        stack,
-                        &url,
-                        96 * 1024,
-                        "MetisMeshOS/0.1 (LILYGO T-Deck Plus; mesh node map)",
-                    )
-                    .await
-                    {
+                // One keep-alive connection for the whole batch (one TLS
+                // handshake) — per-tile connections made downloads crawl.
+                let urls: Vec<String> = tiles
+                    .iter()
+                    .map(|t| {
+                        metis_mesh_core::map_tiles::tile_url(
+                            t.topo,
+                            u32::from(t.z),
+                            t.x as i32,
+                            t.y,
+                        )
+                    })
+                    .collect();
+                let fetched = crate::net_market::fetch_https_batch(
+                    stack,
+                    &urls,
+                    96 * 1024,
+                    "MetisMeshOS/0.1 (LILYGO T-Deck Plus; mesh node map)",
+                )
+                .await;
+                for (t, res) in tiles.iter().zip(fetched) {
+                    match res {
                         Ok(bytes) => {
                             ok += 1;
                             emit(WirelessEvent::MapTileFetched {

@@ -61,7 +61,7 @@
 - [ ] Node adverts and broader auto-discovery polish (Advert flood path exists; Claim/Admin landed above)
 
 ## Phase 6: Map Engine, GNSS & Power Management
-- [x] **Maps app — Wi-Fi + SD-tile gated real tile engine:** full-screen blocked states unless Wi-Fi is connected AND tiles are on SD; in-app viewport tile download (OSM/OpenTopoMap) decoded by the no-deps PNG decoder in `metis-mesh-core` (`png.rs`) to `/sd/MAPS/{osm|topo}/{z}/{x}/{y}.565`; PSRAM viewport compositor with real GPS/contact pins (`maps.rs` + shared `map_tiles.rs` math, simulator parity). Hardware check pending: blocked screens without Wi-Fi/SD, download near a GPS fix, pan/zoom/pin rendering.
+- [x] **Maps app — Wi-Fi + SD-tile gated real tile engine:** full-screen blocked states unless Wi-Fi is connected AND tiles are on SD; in-app viewport tile download (OSM/OpenTopoMap) decoded by the no-deps PNG decoder in `metis-mesh-core` (`png.rs`) to `/sd/MAPS/{osm|topo}/{z}/{x}/{y}.565`; PSRAM viewport compositor with real GPS/contact pins (`maps.rs` + shared `map_tiles.rs` math, simulator parity). Pan re-centers (drag offset → `shift_center_px`) and fetches/reuses tiles; downloads ride one keep-alive TLS connection per batch. Hardware recheck pending: download speed (watch `https:` dns/tcp/tls/body timings in serial), pan to a new area (fetch on release), pan back (SD reuse, no network), drag smoothness.
 - [ ] PSRAM `.pack` / `.pmtiles` single-file tile packs from microSD (future format; Maps currently uses per-tile `.565` files)
 - [ ] MIA-M10Q / L76K GNSS NMEA parser & Offline City Locator (`cities.bin`)
 - [ ] Optional Wi-Fi local HTTP server & NVS-preserving HTTP OTA (the Transfer app itself is BLE-only by design now)

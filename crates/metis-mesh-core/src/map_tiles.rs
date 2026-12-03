@@ -52,6 +52,44 @@ pub fn lat_lon_to_world_px(lat: f64, lon: f64, zoom: u32) -> (f64, f64) {
     (fx * TILE_PX as f64, fy * TILE_PX as f64)
 }
 
+/// Inverse of [`lat_lon_to_world_px`]: global pixel coordinates at `zoom`
+/// back to (lat, lon) degrees.
+pub fn world_px_to_lat_lon(px: f64, py: f64, zoom: u32) -> (f64, f64) {
+    let z = zoom.clamp(2, MAX_ZOOM);
+    let world = TILE_PX as f64 * (1u64 << z) as f64;
+    let lon = px / world * 360.0 - 180.0;
+    // lat = atan(sinh(pi * (1 - 2*py/world))); |n| <= pi so exp can't overflow.
+    let n = core::f64::consts::PI * (1.0 - 2.0 * py.clamp(0.0, world) / world);
+    let e = libm::exp(n);
+    let lat = libm::atan((e - 1.0 / e) / 2.0) * (180.0 / core::f64::consts::PI);
+    (lat, lon)
+}
+
+/// Moves a map center by a screen-space pan, in pixels. Positive `pan_dx_px`
+/// means the map content was dragged right, so the center moves west (the
+/// view follows the drag); positive `pan_dy_px` (dragged down) moves the
+/// center north. Latitude is clamped to the valid Mercator range and
+/// longitude wraps at the antimeridian.
+pub fn shift_center_px(
+    lat: f64,
+    lon: f64,
+    zoom: u32,
+    pan_dx_px: f64,
+    pan_dy_px: f64,
+) -> (f64, f64) {
+    let z = zoom.clamp(2, MAX_ZOOM);
+    let (cx, cy) = lat_lon_to_world_px(lat, lon, z);
+    let world = TILE_PX as f64 * (1u64 << z) as f64;
+    let (nlat, mut nlon) = world_px_to_lat_lon(cx - pan_dx_px, (cy - pan_dy_px).clamp(0.0, world), z);
+    while nlon >= 180.0 {
+        nlon -= 360.0;
+    }
+    while nlon < -180.0 {
+        nlon += 360.0;
+    }
+    (nlat, nlon)
+}
+
 /// Tiles needed to fill a `view_w`×`view_h` viewport centered at (lat, lon),
 /// in row-major order. Y is clamped to the valid tile range; X is unwrapped
 /// (use [`TilePlacement::wrapped_x`] for fetches).
@@ -163,6 +201,34 @@ mod tests {
     fn center_projects_to_viewport_center() {
         let (x, y) = project_to_viewport(37.7749, -122.4194, 37.7749, -122.4194, 12, MAP_W, MAP_H);
         assert_eq!((x, y), (MAP_W / 2, MAP_H / 2));
+    }
+
+    #[test]
+    fn world_px_roundtrip() {
+        let (px, py) = lat_lon_to_world_px(37.7749, -122.4194, 12);
+        let (lat, lon) = world_px_to_lat_lon(px, py, 12);
+        assert!((lat - 37.7749).abs() < 1e-6, "lat {lat}");
+        assert!((lon - -122.4194).abs() < 1e-6, "lon {lon}");
+        // Zoomed far out near the pole clamp must stay finite.
+        let (lat2, _) = world_px_to_lat_lon(0.0, 0.0, 6);
+        assert!(lat2.is_finite() && lat2 > 80.0, "lat {lat2}");
+    }
+
+    #[test]
+    fn pan_shifts_center_with_drag() {
+        // Dragging the map right shows what's west: center longitude drops.
+        let (lat, lon) = shift_center_px(37.7749, -122.4194, 12, 160.0, 0.0);
+        assert!(lon < -122.4194, "lon {lon}");
+        assert!((lat - 37.7749).abs() < 1e-9, "lat {lat}");
+        // Dragging down shows what's north: center latitude rises.
+        let (lat2, lon2) = shift_center_px(37.7749, -122.4194, 12, 0.0, 100.0);
+        assert!(lat2 > 37.7749, "lat {lat2}");
+        assert!((lon2 - -122.4194).abs() < 1e-9, "lon {lon2}");
+        // A full-viewport pan east then west returns to the start.
+        let (blat, blon) = shift_center_px(37.7749, -122.4194, 12, 320.0, 216.0);
+        let (lat3, lon3) = shift_center_px(blat, blon, 12, -320.0, -216.0);
+        assert!((lat3 - 37.7749).abs() < 1e-6, "lat {lat3}");
+        assert!((lon3 - -122.4194).abs() < 1e-6, "lon {lon3}");
     }
 
     #[test]

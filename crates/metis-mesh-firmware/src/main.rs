@@ -1508,11 +1508,13 @@ async fn main(spawner: Spawner) {
     let pending_map_filter: Rc<RefCell<alloc::string::String>> =
         Rc::new(RefCell::new(alloc::string::String::new()));
     let pending_map_focus: Rc<RefCell<Option<(f64, f64)>>> = Rc::new(RefCell::new(None));
+    let pending_map_pan: Rc<RefCell<(f32, f32)>> = Rc::new(RefCell::new((0.0, 0.0)));
     wire_map_callbacks(
         &ui,
         &pending_map_download,
         &pending_map_refresh,
         &pending_map_filter,
+        &pending_map_pan,
     );
 
     // Inline GPS coordinate chip (`[ 📍 lat, lon ]`) -> jump to Map view.
@@ -3351,6 +3353,7 @@ async fn main(spawner: Spawner) {
             &pending_map_refresh,
             &pending_map_filter,
             &pending_map_focus,
+            &pending_map_pan,
         );
 
         // Transfer (BLE contact exchange) lifecycle: start/stop advertising
@@ -6345,6 +6348,7 @@ fn wire_map_callbacks(
     download: &Rc<Cell<bool>>,
     refresh: &Rc<Cell<bool>>,
     filter: &Rc<RefCell<alloc::string::String>>,
+    pan: &Rc<RefCell<(f32, f32)>>,
 ) {
     let download = download.clone();
     ui.on_download_map_tiles(move || download.set(true));
@@ -6353,6 +6357,12 @@ fn wire_map_callbacks(
     let filter = filter.clone();
     ui.on_filter_map_contacts(move |q| {
         *filter.borrow_mut() = alloc::string::String::from(q.as_str());
+    });
+    let pan = pan.clone();
+    ui.on_pan_map(move |dx, dy| {
+        let mut acc = pan.borrow_mut();
+        acc.0 += dx;
+        acc.1 += dy;
     });
 }
 
@@ -6405,11 +6415,9 @@ fn handle_map_tiles_done(ui: &MetisMeshWindow, state: &mut maps::MapState, ok: u
         format!("Saved {ok} tile(s) on SD")
     };
     ui.set_map_download_detail(SharedString::from(detail.as_str()));
-    if ok > 0 {
-        show_toast(ui, "success", "Map Tiles", &detail);
-    } else {
-        show_toast(ui, "error", "Map Tiles", &detail);
-    }
+    // No toast: batches fire automatically on open/pan/zoom, so a popup per
+    // batch is spam. Progress/result lives in the Maps detail line above,
+    // and the serial log keeps the full record.
     println!("map: download batch done ({detail})");
 }
 
@@ -6465,6 +6473,7 @@ fn pump_map(
     refresh_flag: &Cell<bool>,
     filter: &RefCell<alloc::string::String>,
     focus: &RefCell<Option<(f64, f64)>>,
+    pan: &RefCell<(f32, f32)>,
 ) {
     let open = ui.get_active_app().as_str() == "map";
     let open_edge = open && !state.was_open;
@@ -6472,6 +6481,7 @@ fn pump_map(
     if !open {
         let _ = download_flag.replace(false);
         let _ = refresh_flag.replace(false);
+        let _ = pan.replace((0.0, 0.0));
         return;
     }
 
@@ -6534,6 +6544,29 @@ fn pump_map(
             ui.set_map_download_detail(SharedString::from(
                 "Waiting for GPS fix or a located contact",
             ));
+        }
+    }
+
+    // Pan: the UI reports each drag's pixel offset; shift the center by it
+    // so the newly exposed area is composed (and auto-downloaded below)
+    // like any other view change. Tiles already on SD are reused — the
+    // compositor reads them fresh each time and RAM only ever holds the
+    // single 320x216 frame, so panning back costs no network at all.
+    let (pan_dx, pan_dy) = pan.replace((0.0, 0.0));
+    if pan_dx.abs() >= 6.0 || pan_dy.abs() >= 6.0 {
+        if let Some(center) = state.center {
+            let shifted = metis_mesh_core::map_tiles::shift_center_px(
+                center.0,
+                center.1,
+                zoom,
+                f64::from(pan_dx),
+                f64::from(pan_dy),
+            );
+            if shifted != center {
+                state.center = Some(shifted);
+                state.force_compose = true;
+                println!("map: panned to {:.4},{:.4}", shifted.0, shifted.1);
+            }
         }
     }
 

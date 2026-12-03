@@ -1917,6 +1917,35 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
         });
     }
 
+    // Pan: shift the sim center by the drag offset (same core math as the
+    // firmware), then re-render — newly exposed tiles download when Wi-Fi
+    // is on, tiles already in .cache are reused.
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_pan_map(move |dx, dy| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let (lat, lon) = {
+                    let mut st = state.borrow_mut();
+                    if dx.abs() >= 6.0 || dy.abs() >= 6.0 {
+                        let zoom = ui.get_map_zoom().clamp(6, 16) as u32;
+                        let shifted = metis_mesh_core::map_tiles::shift_center_px(
+                            st.map_lat,
+                            st.map_lon,
+                            zoom,
+                            f64::from(dx),
+                            f64::from(dy),
+                        );
+                        st.map_lat = shifted.0;
+                        st.map_lon = shifted.1;
+                    }
+                    (st.map_lat, st.map_lon)
+                };
+                refresh_map(&ui, lat, lon);
+            }
+        });
+    }
+
     // Firmware parity: while Maps is open with Wi-Fi on, an SD card
     // present, and no tiles cached yet, download the current view
     // automatically instead of waiting for the Download button.

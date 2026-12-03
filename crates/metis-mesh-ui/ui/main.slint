@@ -506,6 +506,7 @@ export component MetisMeshWindow inherits Window {
     callback show-toast(string, string, string);
     callback download-map-tiles();
     callback refresh-map-tiles();
+    callback pan-map(float, float);
     callback filter-map-contacts(string);
     callback open-contact-dm(int);
     pure callback tz-matches(string, string) -> bool;
@@ -825,6 +826,7 @@ export component MetisMeshWindow inherits Window {
                 enable-wifi => { root.wifi-on = true; root.refresh-map-tiles(); }
                 download-tiles => { root.download-map-tiles(); }
                 refresh-tiles => { root.refresh-map-tiles(); }
+                pan-by(dx, dy) => { root.pan-map(dx, dy); }
                 filter-map-contacts(q) => { root.filter-map-contacts(q); }
                 focus-contact(lat, lon, name) => { root.open-gps-pin(lat, lon, name); }
                 back-home => { root.active-app = "home"; }

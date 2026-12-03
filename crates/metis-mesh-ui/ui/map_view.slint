@@ -40,6 +40,9 @@ export component MapView inherits Rectangle {
     callback connect-wifi();
     callback download-tiles();
     callback refresh-tiles();
+    // Drag ended: pixel offset the user panned (firmware re-centers the
+    // map by it, fetching newly exposed tiles / reusing SD tiles).
+    callback pan-by(float, float);
     callback filter-map-contacts(string);
     callback focus-contact(float, float, string);
     callback back-home();
@@ -73,20 +76,25 @@ export component MapView inherits Rectangle {
                     root.pan-y = clamp(self.orig-pan-y + (self.mouse-y - self.start-y), -70px, 70px);
                     root.auto-follow = false;
                 } else if (ev.kind == PointerEventKind.up) {
-                    // Let the firmware re-center/recompose for the panned view.
-                    root.refresh-tiles();
+                    // Hand the drag offset to the firmware/simulator, which
+                    // re-centers the map by it (downloading any newly
+                    // exposed tiles, reusing tiles already on SD), then
+                    // reset the visual offset for the recomposed view.
+                    root.pan-by(root.pan-x / 1px, root.pan-y / 1px);
+                    root.pan-x = 0px;
+                    root.pan-y = 0px;
                 }
             }
         }
 
-        // Pannable map layer
+        // Pannable map layer. No x/y animation: the offset tracks the
+        // finger 1:1 (a 140 ms chase animation felt like rubber-banding).
         Rectangle {
             x: root.pan-x;
             y: root.pan-y;
             width: 320px;
             height: 216px;
             background: transparent;
-            animate x, y { duration: 140ms; }
 
             // Real OpenStreetMap / OpenTopoMap tile viewport when cached or fetched
             Image {
@@ -139,17 +147,19 @@ export component MapView inherits Rectangle {
         }
 
         // Real pins projected by firmware/sim from contact GPS positions.
-        // Self pin renders as the blue GPS dot; contacts as labeled pills.
+        // Self pin renders as the blue GPS dot; contacts as labeled pills
+        // whose width hugs the label (capped, then elided) so names never
+        // spill past the pill edges. Black pill, white text, green border.
         for pin in root.pins : Rectangle {
             visible: pin.is-self || (root.show-contacts && (!pin.favorite || root.show-favorites));
-            x: pin.x * 1px - (pin.is-self ? 9px : 36px);
-            y: pin.y * 1px - (pin.is-self ? 9px : 10px);
-            width: pin.is-self ? 18px : 72px;
+            width: pin.is-self ? 18px : min(pin-label.preferred-width + 14px, 150px);
             height: pin.is-self ? 18px : 20px;
+            x: pin.x * 1px - self.width / 2;
+            y: pin.y * 1px - self.height / 2;
             border-radius: pin.is-self ? 9px : 10px;
-            background: pin.is-self ? #38bdf833 : Theme.card-bg;
+            background: pin.is-self ? #38bdf833 : #000000e6;
             border-width: 1px;
-            border-color: pin.is-self ? Theme.accent : (pin.favorite ? Theme.mention-gold : Theme.good-green);
+            border-color: pin.is-self ? Theme.accent : #2ee66b;
 
             Rectangle {
                 visible: pin.is-self;
@@ -160,10 +170,12 @@ export component MapView inherits Rectangle {
                 border-radius: 4px;
                 background: Theme.accent;
             }
-            Text {
+            pin-label := Text {
                 visible: !pin.is-self;
+                width: parent.width;
+                height: parent.height;
                 text: (pin.favorite ? "★ " : "📍 ") + pin.name;
-                color: Theme.text-primary;
+                color: #ffffff;
                 font-size: 10.5px * Theme.font-scale;
                 font-weight: 700;
                 horizontal-alignment: center;
