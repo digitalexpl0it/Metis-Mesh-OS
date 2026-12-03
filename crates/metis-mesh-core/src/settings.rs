@@ -119,6 +119,10 @@ pub struct Settings {
     pub bt_pin: String,
     /// Active external theme pack name (empty = built-in OS theme).
     pub theme_pack: String,
+    /// Signal app: periodically send a Discover probe to refresh live RF stats.
+    pub signal_auto_discover: bool,
+    /// Signal app auto-probe interval in minutes (1, 5, 15, or 30).
+    pub signal_poll_mins: u8,
 }
 
 /// Returns `true` if `csv` (comma-separated decimal IDs) contains `id`.
@@ -219,6 +223,8 @@ impl Default for Settings {
             bt_companion_ble: true,
             bt_pin: String::from("123456"),
             theme_pack: String::new(),
+            signal_auto_discover: false,
+            signal_poll_mins: 5,
         }
     }
 }
@@ -355,6 +361,8 @@ mod tag {
     pub const BT_COMPANION_BLE: u8 = 61;
     pub const BT_PIN: u8 = 62;
     pub const THEME_PACK: u8 = 63;
+    pub const SIGNAL_AUTO_DISCOVER: u8 = 64;
+    pub const SIGNAL_POLL_MINS: u8 = 65;
 }
 
 impl Settings {
@@ -427,6 +435,8 @@ impl Settings {
         put_bool(&mut out, tag::BT_COMPANION_BLE, self.bt_companion_ble);
         put_str(&mut out, tag::BT_PIN, &self.bt_pin, MAX_BT_PIN);
         put_str(&mut out, tag::THEME_PACK, &self.theme_pack, MAX_THEME_PACK);
+        put_bool(&mut out, tag::SIGNAL_AUTO_DISCOVER, self.signal_auto_discover);
+        put_u8(&mut out, tag::SIGNAL_POLL_MINS, self.signal_poll_mins);
 
         let crc = crc32(&out);
         out.extend_from_slice(&crc.to_le_bytes());
@@ -571,6 +581,16 @@ impl Settings {
             tag::BT_COMPANION_BLE => set_bool(&mut self.bt_companion_ble, v),
             tag::BT_PIN => set_str(&mut self.bt_pin, v, MAX_BT_PIN),
             tag::THEME_PACK => set_str(&mut self.theme_pack, v, MAX_THEME_PACK),
+            tag::SIGNAL_AUTO_DISCOVER => set_bool(&mut self.signal_auto_discover, v),
+            tag::SIGNAL_POLL_MINS => {
+                if let Some(b) = one_byte(v) {
+                    // Only the UI-offered intervals are meaningful; snap anything else to 5.
+                    self.signal_poll_mins = match b {
+                        1 | 5 | 15 | 30 => b,
+                        _ => 5,
+                    };
+                }
+            }
             _ => {} // Unknown tag from a newer image: skip.
         }
     }
@@ -676,6 +696,8 @@ mod tests {
             bt_companion_ble: false,
             bt_pin: String::from("654321"),
             theme_pack: String::from("Solar Amber"),
+            signal_auto_discover: true,
+            signal_poll_mins: 15,
             ..Settings::default()
         }
     }

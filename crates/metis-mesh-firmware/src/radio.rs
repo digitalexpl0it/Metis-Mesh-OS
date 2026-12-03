@@ -428,6 +428,101 @@ impl<'a, 'b> Sx1262Radio<'a, 'b> {
     }
 }
 
+/// Session LoRa airtime accounting for the Airtime app.
+///
+/// Fed from every radio TX/RX site (main-loop packet paths, Discover,
+/// Admin/Terminal via `admin::Link`): cumulative TX/RX airtime estimated
+/// with `RadioConfig::estimate_airtime_ms`, packet/error counters, and a
+/// rolling 60-second utilization history — one sample per second holding
+/// the % of that second this radio spent on air (TX + received packets).
+/// Session-scoped (resets at boot); nothing is persisted.
+pub struct AirtimeTracker {
+    tx_ms: u64,
+    rx_ms: u64,
+    tx_pkts: u32,
+    rx_pkts: u32,
+    err_pkts: u32,
+    bucket_ms: u32,
+    samples: alloc::vec::Vec<f32>,
+}
+
+impl AirtimeTracker {
+    pub const fn new() -> Self {
+        Self {
+            tx_ms: 0,
+            rx_ms: 0,
+            tx_pkts: 0,
+            rx_pkts: 0,
+            err_pkts: 0,
+            bucket_ms: 0,
+            samples: alloc::vec::Vec::new(),
+        }
+    }
+
+    pub fn note_tx(&mut self, airtime_ms: u32) {
+        self.tx_ms += u64::from(airtime_ms);
+        self.tx_pkts = self.tx_pkts.saturating_add(1);
+        self.bucket_ms = self.bucket_ms.saturating_add(airtime_ms);
+    }
+
+    pub fn note_rx(&mut self, airtime_ms: u32) {
+        self.rx_ms += u64::from(airtime_ms);
+        self.rx_pkts = self.rx_pkts.saturating_add(1);
+        self.bucket_ms = self.bucket_ms.saturating_add(airtime_ms);
+    }
+
+    /// TX failure, RX CRC error, or undecodable packet.
+    pub fn note_err(&mut self) {
+        self.err_pkts = self.err_pkts.saturating_add(1);
+    }
+
+    /// Closes the current 1-second bucket and pushes its utilization %.
+    pub fn roll_second(&mut self) {
+        let pct = (self.bucket_ms as f32 / 10.0).clamp(0.0, 100.0);
+        self.bucket_ms = 0;
+        self.samples.push(pct);
+        if self.samples.len() > 60 {
+            self.samples.remove(0);
+        }
+    }
+
+    pub fn samples(&self) -> &[f32] {
+        &self.samples
+    }
+
+    pub fn avg_pct(&self) -> f32 {
+        if self.samples.is_empty() {
+            0.0
+        } else {
+            self.samples.iter().sum::<f32>() / self.samples.len() as f32
+        }
+    }
+
+    pub fn peak_pct(&self) -> f32 {
+        self.samples.iter().copied().fold(0.0_f32, f32::max)
+    }
+
+    pub fn tx_secs(&self) -> f32 {
+        self.tx_ms as f32 / 1000.0
+    }
+
+    pub fn rx_secs(&self) -> f32 {
+        self.rx_ms as f32 / 1000.0
+    }
+
+    pub fn tx_pkts(&self) -> u32 {
+        self.tx_pkts
+    }
+
+    pub fn rx_pkts(&self) -> u32 {
+        self.rx_pkts
+    }
+
+    pub fn err_pkts(&self) -> u32 {
+        self.err_pkts
+    }
+}
+
 fn bw_to_sx1262(bw_hz: u32) -> u8 {
     match bw_hz {
         0..=9_000 => 0x00,        // 7.8 kHz

@@ -1674,6 +1674,16 @@ async fn main(spawner: Spawner) {
         });
     }
 
+    // Signal & Traffic app: Probe Now intent (auto-probe uses Settings-backed
+    // signal-auto-discover / signal-poll-interval root properties directly).
+    let pending_signal_probe: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    {
+        let pending_signal_probe = pending_signal_probe.clone();
+        ui.on_probe_signal_now(move || {
+            pending_signal_probe.set(true);
+        });
+    }
+
     // Restore persisted contacts/nodes from internal flash at boot.
     {
         let restored = contact_store.load(&mut kv, 128);
@@ -1848,6 +1858,12 @@ async fn main(spawner: Spawner) {
     let mut tx_direct_total: i32 = 0;
     let mut rx_flood_total: i32 = 0;
     let mut rx_direct_total: i32 = 0;
+    // Airtime app: real session TX/RX airtime accounting (see radio.rs).
+    let mut airtime = radio::AirtimeTracker::new();
+    let mut last_air_tick = Instant::now();
+    let mut airtime_was_open = false;
+    // Signal app auto-probe: last Discover-probe sent for live RF refresh.
+    let mut last_signal_probe = Instant::now();
 
     // T-Deck Plus GNSS receiver on UART1 (GPIO43 TX, GPIO44 RX, auto-baud 38400 -> 9600).
     if let Ok(gnss_uart) = Uart::new(
@@ -3187,6 +3203,7 @@ async fn main(spawner: Spawner) {
                     match r.transmit(&wire) {
                         Ok(()) => {
                             tx_ok = true;
+                            airtime.note_tx(r.config().estimate_airtime_ms(wire.len()));
                             dedup.check_and_insert(tx_hash);
                             tx_flood_total += 1;
                             ui.set_traffic_sent_flood(tx_flood_total);
@@ -3198,6 +3215,7 @@ async fn main(spawner: Spawner) {
                             );
                         }
                         Err(e) => {
+                            airtime.note_err();
                             println!("Metis Mesh OS: LoRa TX #Public failed ({e:?})");
                             show_toast(&ui, "error", "Message TX Failed", &format!("{e:?}"));
                         }
@@ -3425,6 +3443,7 @@ async fn main(spawner: Spawner) {
                     &mut radio,
                     &mut dedup,
                     &mut tx_direct_total,
+                    &mut airtime,
                     &mut discover_scan_tag,
                     &discover_results,
                     &heard_contacts,
@@ -3466,6 +3485,7 @@ async fn main(spawner: Spawner) {
                     &mut radio,
                     &mut dedup,
                     &mut tx_direct_total,
+                    &mut airtime,
                     &mut discover_scan_tag,
                     &discover_results,
                     &heard_contacts,
@@ -3496,6 +3516,7 @@ async fn main(spawner: Spawner) {
             &mut radio,
             &mut dedup,
             &mut tx_flood_total,
+            &mut airtime,
             wall_clock,
             latest_gps_fix.and_then(|f| f.location_e6()),
             &mut admin,
@@ -3580,6 +3601,7 @@ async fn main(spawner: Spawner) {
                             ui.set_traffic_sent_direct(tx_direct_total);
                         }
                         let air_ms = r.config().estimate_airtime_ms(wire.len());
+                        airtime.note_tx(air_ms);
                         println!(
                             "Metis Mesh OS: LoRa TX {} advert ({} B, ~{} ms)",
                             mode,
@@ -3594,6 +3616,7 @@ async fn main(spawner: Spawner) {
                         );
                     }
                     Err(e) => {
+                        airtime.note_err();
                         println!("Metis Mesh OS: LoRa TX advert failed ({e:?})");
                         show_toast(&ui, "error", "Radio TX Failed", &format!("{e:?}"));
                     }
@@ -3610,6 +3633,7 @@ async fn main(spawner: Spawner) {
         if let Some(r) = radio.as_mut() {
             match r.poll_rx(&mut rx_buf) {
                 Ok(Some(meta)) => {
+                    airtime.note_rx(r.config().estimate_airtime_ms(meta.len));
                     // Smooth top-bar RSSI/SNR (75% previous + 25% new) so distant nodes don't
                     // make the signal bars flicker wildly between local and far repeaters.
                     let disp_rssi = match smoothed_rssi_dbm {
@@ -4255,12 +4279,97 @@ async fn main(spawner: Spawner) {
                 }
                 Ok(None) => {}
                 Err(radio::RadioError::CrcError) => {
+                    airtime.note_err();
                     println!("Metis Mesh OS: LoRa RX CRC error (discarded)");
                 }
                 Err(e) => {
+                    airtime.note_err();
                     println!("Metis Mesh OS: LoRa RX error ({e:?})");
                 }
             }
+        }
+
+        // Airtime app: close the 1-second utilization bucket, keep the Home
+        // KPI fresh, and repaint the app (graph render included) at 1 Hz
+        // only while it is open — same cadence as the simulator.
+        {
+            let air_open = ui.get_active_app().as_str() == "airtime";
+            if last_air_tick.elapsed() >= Duration::from_secs(1) {
+                last_air_tick = Instant::now();
+                airtime.roll_second();
+                ui.set_airtime_pct(airtime.avg_pct() as i32);
+                if air_open {
+                    sync_airtime_to_ui(&ui, &airtime);
+                }
+            } else if air_open && !airtime_was_open {
+                sync_airtime_to_ui(&ui, &airtime);
+            }
+            airtime_was_open = air_open;
+        }
+
+        // Signal & Traffic: Probe Now sends one Discover probe (replies refresh
+        // RSSI/SNR/bars through the normal RX path); Auto-Discover re-probes on
+        // the Settings-backed poll interval. Neither fights a running Discover
+        // scan — its replies already serve the same purpose.
+        if pending_signal_probe.replace(false) {
+            if discover_scanning {
+                show_toast(&ui, "info", "Signal Probe", "Discover scan already running");
+            } else {
+                send_discover_req(
+                    &ui,
+                    &mut radio,
+                    &mut dedup,
+                    &mut tx_direct_total,
+                    &mut airtime,
+                    &mut discover_scan_tag,
+                    &discover_results,
+                    &heard_contacts,
+                    true,
+                    discover_countdown,
+                    false,
+                );
+                last_signal_probe = Instant::now();
+                show_toast(
+                    &ui,
+                    "info",
+                    "Signal Probe",
+                    "Pinging nearby repeaters — watch SNR / RSSI",
+                );
+            }
+        }
+        if ui.get_signal_auto_discover() {
+            let interval_secs: u64 = match ui.get_signal_poll_interval().as_str() {
+                "1 min" => 60,
+                "15 min" => 900,
+                "30 min" => 1_800,
+                _ => 300,
+            };
+            if !discover_scanning
+                && radio.is_some()
+                && last_signal_probe.elapsed() >= Duration::from_secs(interval_secs)
+            {
+                last_signal_probe = Instant::now();
+                // Reuse the live tag once one exists so background probes stay
+                // toast-quiet (send_discover_req only announces fresh scans).
+                let reuse = discover_scan_tag != 0;
+                send_discover_req(
+                    &ui,
+                    &mut radio,
+                    &mut dedup,
+                    &mut tx_direct_total,
+                    &mut airtime,
+                    &mut discover_scan_tag,
+                    &discover_results,
+                    &heard_contacts,
+                    true,
+                    discover_countdown,
+                    reuse,
+                );
+                println!("Metis Mesh OS: signal auto-probe sent (every {interval_secs}s)");
+            }
+        } else {
+            // Disabled: keep the timer reset so enabling starts a fresh interval.
+            last_signal_probe = Instant::now();
         }
 
         // Claim verify replies arrive in the LoRa RX path above; finish before the next draw.
@@ -4308,6 +4417,7 @@ async fn main(spawner: Spawner) {
                             radio: &mut radio,
                             dedup: &mut dedup,
                             tx_flood_total: &mut tx_flood_total,
+                            airtime: &mut airtime,
                             wall_unix,
                             our_loc: latest_gps_fix.and_then(|f| f.location_e6()),
                         };
@@ -5121,6 +5231,58 @@ fn apply_pkt_graph_to_ui(ui: &MetisMeshWindow, pkt_slots: &[u32; 48]) {
     ui.set_pkt_points(ModelRc::new(VecModel::from(points)));
 }
 
+/// Pushes real session airtime accounting into the Airtime app (KPIs,
+/// RX/TX split, budget, 60 s utilization graph). Semantics mirror the
+/// simulator: average/peak over the rolling window, budget = 100 − avg,
+/// split by cumulative TX/RX airtime, high-load at avg ≥ 10 %.
+#[inline(never)]
+fn sync_airtime_to_ui(ui: &MetisMeshWindow, t: &radio::AirtimeTracker) {
+    use core::fmt::Write as _;
+    let samples = t.samples();
+    let avg = t.avg_pct();
+    let tx_s = t.tx_secs();
+    let rx_s = t.rx_secs();
+    let total_s = (tx_s + rx_s).max(0.1);
+    let rx_split = (((rx_s / total_s) * 100.0) + 0.5) as i32;
+    let rx_split = rx_split.clamp(0, 100);
+    let errs = t.err_pkts();
+
+    let mut path = alloc::string::String::new();
+    if samples.is_empty() {
+        let _ = write!(path, "M 0 42 L 266 42");
+    } else {
+        let n = samples.len().max(2);
+        for (i, &pct) in samples.iter().enumerate() {
+            let x = (i as f32) * (266.0 / (n - 1) as f32);
+            let y = 42.0 - (pct.clamp(0.0, 25.0) / 25.0) * 42.0;
+            let cmd = if i == 0 { 'M' } else { 'L' };
+            let _ = write!(path, "{cmd} {x:.1} {y:.1} ");
+        }
+    }
+
+    ui.set_air_avg_str(SharedString::from(format!("{avg:.1}%").as_str()));
+    ui.set_air_peak_str(SharedString::from(format!("{:.1}%", t.peak_pct()).as_str()));
+    ui.set_air_tx_str(SharedString::from(format!("{tx_s:.1} s").as_str()));
+    ui.set_air_rx_str(SharedString::from(format!("{rx_s:.0} s").as_str()));
+    ui.set_air_rx_split_pct(rx_split);
+    ui.set_air_tx_split_pct(100 - rx_split);
+    ui.set_air_budget_str(SharedString::from(
+        format!("{:.1}%", (100.0 - avg).clamp(0.0, 100.0)).as_str(),
+    ));
+    ui.set_air_budget_tx_str(SharedString::from(format!("{} pkt", t.tx_pkts()).as_str()));
+    ui.set_air_budget_rx_str(SharedString::from(format!("{} pkt", t.rx_pkts()).as_str()));
+    ui.set_air_budget_err_str(SharedString::from(format!("{errs}").as_str()));
+    ui.set_air_has_errors(errs > 0);
+    ui.set_air_high_load(avg >= 10.0);
+    ui.set_air_graph_img(metis_mesh_ui::graph_img::render_polyline_image(
+        &path,
+        266,
+        42,
+        metis_mesh_ui::graph_img::ACCENT_CYAN,
+        32,
+    ));
+}
+
 fn contains_mention_ci(body: &str, name: &str) -> bool {
     if name.is_empty() {
         return false;
@@ -5264,6 +5426,7 @@ fn pump_device_info_and_admin(
     radio: &mut Option<Sx1262Radio>,
     dedup: &mut DedupCache<64>,
     tx_flood_total: &mut i32,
+    airtime: &mut radio::AirtimeTracker,
     wall_clock: Option<(u32, Instant, u8)>,
     our_loc: Option<(i32, i32)>,
     admin: &mut admin::AdminState,
@@ -5376,6 +5539,7 @@ fn pump_device_info_and_admin(
         radio,
         dedup,
         tx_flood_total,
+        airtime,
         wall_clock,
         our_loc,
         admin,
@@ -5622,6 +5786,7 @@ fn admin_pump(
     radio: &mut Option<Sx1262Radio>,
     dedup: &mut DedupCache<64>,
     tx_flood_total: &mut i32,
+    airtime: &mut radio::AirtimeTracker,
     wall_clock: Option<(u32, Instant, u8)>,
     our_loc: Option<(i32, i32)>,
     admin: &mut admin::AdminState,
@@ -5637,6 +5802,7 @@ fn admin_pump(
         radio,
         dedup,
         tx_flood_total,
+        airtime,
         wall_unix,
         our_loc,
     };
@@ -6869,6 +7035,7 @@ fn send_discover_req<const N: usize>(
     radio: &mut Option<Sx1262Radio>,
     dedup: &mut DedupCache<N>,
     tx_direct_total: &mut i32,
+    airtime: &mut radio::AirtimeTracker,
     discover_scan_tag: &mut u32,
     discover_results: &[DiscoverEntry],
     heard_contacts: &[(StoredContact, ContactItem, Option<Instant>)],
@@ -6914,6 +7081,7 @@ fn send_discover_req<const N: usize>(
                 dedup.check_and_insert(pkt.dedup_hash());
                 *tx_direct_total += 1;
                 ui.set_traffic_sent_direct(*tx_direct_total);
+                airtime.note_tx(r.config().estimate_airtime_ms(wire.len()));
                 println!(
                     "Metis Mesh OS: TX NODE_DISCOVER_REQ tag=0x{:08x} filter=0x{:02x} ({} B)",
                     *discover_scan_tag,
@@ -6934,6 +7102,7 @@ fn send_discover_req<const N: usize>(
                 }
             }
             Err(e) => {
+                airtime.note_err();
                 println!("Metis Mesh OS: NODE_DISCOVER_REQ TX failed: {:?}", e);
                 show_toast(ui, "error", "Discover", "LoRa TX failed");
             }

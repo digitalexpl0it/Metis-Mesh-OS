@@ -93,6 +93,28 @@ pub fn read_settings(ui: &MetisMeshWindow, kb_backlight: KeyboardBacklightMode) 
         bt_companion_ble: ui.get_bt_companion_ble(),
         bt_pin: ui.get_bt_pin().to_string(),
         theme_pack: ui.get_theme_pack().to_string(),
+        signal_auto_discover: ui.get_signal_auto_discover(),
+        signal_poll_mins: poll_label_to_mins(ui.get_signal_poll_interval().as_str()),
+    }
+}
+
+/// Signal poll interval label ("15 min") → minutes; unknown labels fall back to 5.
+fn poll_label_to_mins(label: &str) -> u8 {
+    match label.trim() {
+        "1 min" => 1,
+        "15 min" => 15,
+        "30 min" => 30,
+        _ => 5,
+    }
+}
+
+/// Minutes → Signal poll interval label; only the UI-offered intervals exist.
+fn poll_mins_to_label(mins: u8) -> &'static str {
+    match mins {
+        1 => "1 min",
+        15 => "15 min",
+        30 => "30 min",
+        _ => "5 min",
     }
 }
 
@@ -167,4 +189,6 @@ pub fn apply_settings(ui: &MetisMeshWindow, s: &Settings) {
     ui.set_bt_companion_ble(s.bt_companion_ble);
     ui.set_bt_pin(SharedString::from(if s.bt_pin.is_empty() { "123456" } else { s.bt_pin.as_str() }));
     ui.set_theme_pack(SharedString::from(s.theme_pack.as_str()));
+    ui.set_signal_auto_discover(s.signal_auto_discover);
+    ui.set_signal_poll_interval(SharedString::from(poll_mins_to_label(s.signal_poll_mins)));
 }

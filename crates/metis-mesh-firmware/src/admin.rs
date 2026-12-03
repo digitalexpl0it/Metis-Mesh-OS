@@ -237,6 +237,8 @@ pub struct Link<'a, 'r, 'd, const N: usize> {
     pub radio: &'a mut Option<Sx1262Radio<'r, 'd>>,
     pub dedup: &'a mut DedupCache<N>,
     pub tx_flood_total: &'a mut i32,
+    /// Session airtime accounting (Airtime app) — Admin/Terminal TX counts too.
+    pub airtime: &'a mut crate::radio::AirtimeTracker,
     pub wall_unix: Option<u32>,
     /// Our GNSS fix as microdegrees, when available (distance + set position).
     pub our_loc: Option<(i32, i32)>,
@@ -1928,10 +1930,12 @@ fn tx_packet<const N: usize>(k: &mut Link<N>, pkt: &Packet) -> Result<(), &'stat
         return Err("Radio offline");
     };
     let wire = pkt.encode().map_err(|_| "Packet too long")?;
-    r.transmit(&wire).map_err(|e| {
+    if let Err(e) = r.transmit(&wire) {
         println!("admin: LoRa TX failed ({e:?})");
-        "LoRa TX failed"
-    })?;
+        k.airtime.note_err();
+        return Err("LoRa TX failed");
+    }
+    k.airtime.note_tx(r.config().estimate_airtime_ms(wire.len()));
     k.dedup.check_and_insert(pkt.dedup_hash());
     *k.tx_flood_total += 1;
     k.ui.set_traffic_sent_flood(*k.tx_flood_total);

@@ -214,6 +214,73 @@ export component FullAppDrawer inherits Rectangle {
     callback toggle-pin(string);
     callback close-drawer();
 
+    // Grid gesture state. All grid TouchAreas live in a STATIC overlay above
+    // the moving page strip: TouchAreas inside the strip measure the finger
+    // against an element that follows it, so swipe distances collapsed and a
+    // near-full-screen swipe was needed to flip pages. `gesture-active` also
+    // guards against the release of the dock swipe-up that opened the drawer
+    // (this component mounts mid-gesture, so its first release has no press —
+    // with a zero press origin that release read as a swipe-down and closed
+    // the drawer instantly).
+    private property <length> gesture-press-x: 0px;
+    private property <length> gesture-press-y: 0px;
+    private property <bool> gesture-active: false;
+    private property <bool> gesture-swiped: false;
+
+    function gesture-down(x: length, y: length) {
+        root.gesture-press-x = x;
+        root.gesture-press-y = y;
+        root.gesture-active = true;
+        root.gesture-swiped = false;
+        root.drag-offset-x = 0px;
+    }
+
+    function gesture-up(x: length, y: length) {
+        if (!root.gesture-active) {
+            // Release of the gesture that opened the drawer: not ours.
+            return;
+        }
+        root.gesture-active = false;
+        if (y - root.gesture-press-y > 24px && abs(y - root.gesture-press-y) > abs(x - root.gesture-press-x)) {
+            root.gesture-swiped = true;
+            root.drag-offset-x = 0px;
+            root.pin-mode = false;
+            root.close-drawer();
+        } else if (x - root.gesture-press-x < -100px && root.current-page + 1 < root.page-count) {
+            // ~100 px drag (under half the 320 px screen) flips the page.
+            root.gesture-swiped = true;
+            root.current-page += 1;
+            root.drag-offset-x = 0px;
+        } else if (x - root.gesture-press-x > 100px && root.current-page > 0) {
+            root.gesture-swiped = true;
+            root.current-page -= 1;
+            root.drag-offset-x = 0px;
+        } else {
+            root.drag-offset-x = 0px;
+        }
+    }
+
+    function gesture-cancel() {
+        root.gesture-active = false;
+        root.drag-offset-x = 0px;
+    }
+
+    function gesture-moved(x: length, y: length) {
+        if (!root.gesture-active) {
+            return;
+        }
+        if (y - root.gesture-press-y > 26px && abs(y - root.gesture-press-y) > abs(x - root.gesture-press-x)) {
+            root.gesture-active = false;
+            root.gesture-swiped = true;
+            root.drag-offset-x = 0px;
+            root.pin-mode = false;
+            root.close-drawer();
+        } else if (abs(x - root.gesture-press-x) > 8px && abs(x - root.gesture-press-x) > abs(y - root.gesture-press-y)) {
+            root.gesture-swiped = true;
+            root.drag-offset-x = max(-170px, min(170px, x - root.gesture-press-x));
+        }
+    }
+
     width: 320px;
     height: Theme.full-viewport-h;
     background: Theme.drawer-bg;
@@ -237,14 +304,21 @@ export component FullAppDrawer inherits Rectangle {
             height: 26px;
             TouchArea {
                 property <length> press-y: 0px;
+                property <bool> tracking: false;
                 pointer-event(ev) => {
                     if (ev.kind == PointerEventKind.down) {
                         self.press-y = self.mouse-y;
+                        self.tracking = true;
                     } else if (ev.kind == PointerEventKind.up) {
-                        if (self.mouse-y - self.press-y > 18px) {
+                        // Ignore releases without a press (e.g. the dock
+                        // swipe-up that opened the drawer ends here).
+                        if (self.tracking && self.mouse-y - self.press-y > 18px) {
                             root.pin-mode = false;
                             root.close-drawer();
                         }
+                        self.tracking = false;
+                    } else if (ev.kind == PointerEventKind.cancel) {
+                        self.tracking = false;
                     }
                 }
             }
@@ -315,50 +389,12 @@ export component FullAppDrawer inherits Rectangle {
             }
         }
 
-        // Snapping 4x3 paged app grid (threshold swipe snaps cleanly to page; never gets stuck halfway)
+        // Snapping 4x3 paged app grid. The moving strip carries visuals only;
+        // every gesture TouchArea lives in the static overlay after it, so
+        // swipe distances are measured against fixed geometry.
         Rectangle {
             vertical-stretch: 1;
             clip: true;
-
-            // Background swipe detector (horizontal page flip + vertical swipe-down to close)
-            TouchArea {
-                property <length> press-x: 0px;
-                property <length> press-y: 0px;
-                pointer-event(ev) => {
-                    if (ev.kind == PointerEventKind.down) {
-                        self.press-x = self.mouse-x;
-                        self.press-y = self.mouse-y;
-                        root.drag-offset-x = 0px;
-                    } else if (ev.kind == PointerEventKind.up) {
-                        if (self.mouse-y - self.press-y > 24px && abs(self.mouse-y - self.press-y) > abs(self.mouse-x - self.press-x)) {
-                            root.drag-offset-x = 0px;
-                            root.pin-mode = false;
-                            root.close-drawer();
-                        } else if (self.mouse-x - self.press-x < -30px && root.current-page + 1 < root.page-count) {
-                            root.current-page += 1;
-                            root.drag-offset-x = 0px;
-                        } else if (self.mouse-x - self.press-x > 30px && root.current-page > 0) {
-                            root.current-page -= 1;
-                            root.drag-offset-x = 0px;
-                        } else {
-                            root.drag-offset-x = 0px;
-                        }
-                    } else if (ev.kind == PointerEventKind.cancel) {
-                        root.drag-offset-x = 0px;
-                    }
-                }
-                moved => {
-                    if (self.pressed) {
-                        if (self.mouse-y - self.press-y > 26px && abs(self.mouse-y - self.press-y) > abs(self.mouse-x - self.press-x)) {
-                            root.drag-offset-x = 0px;
-                            root.pin-mode = false;
-                            root.close-drawer();
-                        } else if (abs(self.mouse-x - self.press-x) > 8px && abs(self.mouse-x - self.press-x) > abs(self.mouse-y - self.press-y)) {
-                            root.drag-offset-x = max(-90px, min(90px, self.mouse-x - self.press-x));
-                        }
-                    }
-                }
-            }
 
             Rectangle {
                 x: -root.current-page * 304px + root.drag-offset-x;
@@ -376,56 +412,6 @@ export component FullAppDrawer inherits Rectangle {
                     background: (root.pin-mode && app.pinned) ? Theme.accent-soft : Theme.card-bg;
                     border-width: 1px;
                     border-color: (root.pin-mode && app.pinned) ? Theme.accent : Theme.card-border;
-
-                    TouchArea {
-                        property <length> press-x: 0px;
-                        property <length> press-y: 0px;
-                        property <bool> swiped: false;
-                        pointer-event(ev) => {
-                            if (ev.kind == PointerEventKind.down) {
-                                self.press-x = self.mouse-x;
-                                self.press-y = self.mouse-y;
-                                self.swiped = false;
-                                root.drag-offset-x = 0px;
-                            } else if (ev.kind == PointerEventKind.up) {
-                                if (self.mouse-y - self.press-y > 26px && abs(self.mouse-y - self.press-y) > abs(self.mouse-x - self.press-x)) {
-                                    self.swiped = true;
-                                    root.drag-offset-x = 0px;
-                                    root.pin-mode = false;
-                                    root.close-drawer();
-                                } else if (self.mouse-x - self.press-x < -30px && root.current-page + 1 < root.page-count) {
-                                    self.swiped = true;
-                                    root.current-page += 1;
-                                    root.drag-offset-x = 0px;
-                                } else if (self.mouse-x - self.press-x > 30px && root.current-page > 0) {
-                                    self.swiped = true;
-                                    root.current-page -= 1;
-                                    root.drag-offset-x = 0px;
-                                } else {
-                                    root.drag-offset-x = 0px;
-                                }
-                            } else if (ev.kind == PointerEventKind.cancel) {
-                                root.drag-offset-x = 0px;
-                            }
-                        }
-                        moved => {
-                            if (self.pressed && abs(self.mouse-x - self.press-x) > 10px && abs(self.mouse-x - self.press-x) > abs(self.mouse-y - self.press-y)) {
-                                self.swiped = true;
-                                root.drag-offset-x = max(-90px, min(90px, self.mouse-x - self.press-x));
-                            }
-                        }
-                        clicked => {
-                            if (!self.swiped) {
-                                if (root.pin-mode) {
-                                    root.toggle-pin(app.id);
-                                } else {
-                                    root.select-app(app.id);
-                                }
-                            }
-                        }
-                    }
-
-                    FocusTarget { width: parent.width; height: parent.height; screen-id: "drawer"; target-id: "drawer-app-" + app.id; }
 
                     // Pinned star indicator in top-right corner
                     if app.pinned && root.pin-mode : Text {
@@ -482,6 +468,57 @@ export component FullAppDrawer inherits Rectangle {
                         vertical-alignment: center;
                         overflow: elide;
                     }
+                }
+            }
+
+            // Static gesture layer: catches drags that start in tile gaps…
+            TouchArea {
+                pointer-event(ev) => {
+                    if (ev.kind == PointerEventKind.down) {
+                        root.gesture-down(self.mouse-x, self.mouse-y);
+                    } else if (ev.kind == PointerEventKind.up) {
+                        root.gesture-up(self.mouse-x, self.mouse-y);
+                    } else if (ev.kind == PointerEventKind.cancel) {
+                        root.gesture-cancel();
+                    }
+                }
+                moved => { root.gesture-moved(self.mouse-x, self.mouse-y); }
+            }
+
+            // …and a fixed 4x3 tap/drag cell grid aligned with the visuals.
+            for cell[idx] in 12 : Rectangle {
+                x: Math.mod(idx, 4) * 76px;
+                y: Math.floor(idx / 4) * 56px;
+                width: 72px;
+                height: 52px;
+                property <int> app-index: root.current-page * 12 + idx;
+
+                TouchArea {
+                    pointer-event(ev) => {
+                        if (ev.kind == PointerEventKind.down) {
+                            root.gesture-down(self.mouse-x, self.mouse-y);
+                        } else if (ev.kind == PointerEventKind.up) {
+                            root.gesture-up(self.mouse-x, self.mouse-y);
+                        } else if (ev.kind == PointerEventKind.cancel) {
+                            root.gesture-cancel();
+                        }
+                    }
+                    moved => { root.gesture-moved(self.mouse-x, self.mouse-y); }
+                    clicked => {
+                        if (!root.gesture-swiped && app-index < root.apps.length) {
+                            if (root.pin-mode) {
+                                root.toggle-pin(root.apps[app-index].id);
+                            } else {
+                                root.select-app(root.apps[app-index].id);
+                            }
+                        }
+                    }
+                }
+                if app-index < root.apps.length : FocusTarget {
+                    width: parent.width;
+                    height: parent.height;
+                    screen-id: "drawer";
+                    target-id: "drawer-app-" + root.apps[app-index].id;
                 }
             }
         }

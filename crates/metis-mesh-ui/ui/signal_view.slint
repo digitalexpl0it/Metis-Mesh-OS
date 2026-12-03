@@ -2,17 +2,17 @@ import { Theme } from "theme.slint";
 import { PillToggleCard, StatTile } from "components.slint";
 
 export component SignalView inherits Rectangle {
-    // Signal metrics
-    in property <string> snr-str: "+7.2 dB";
-    in property <int> signal-bars: 4; // 0..5
-    in property <int> rssi-dbm: -82;
-    in property <int> heard-count: 18;
+    // Signal metrics (zero/placeholder defaults; live values always bound by main)
+    in property <string> snr-str: "--";
+    in property <int> signal-bars: 0; // 0..5
+    in property <int> rssi-dbm: 0;
+    in property <int> heard-count: 0;
 
     // Traffic counters
-    in property <int> sent-flood: 42;
-    in property <int> sent-direct: 19;
-    in property <int> recv-flood: 186;
-    in property <int> recv-direct: 34;
+    in property <int> sent-flood: 0;
+    in property <int> sent-direct: 0;
+    in property <int> recv-flood: 0;
+    in property <int> recv-direct: 0;
 
     // Signal Probe controls
     in-out property <bool> auto-discover: false;
