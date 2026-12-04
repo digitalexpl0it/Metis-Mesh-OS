@@ -1953,7 +1953,16 @@ async fn main(spawner: Spawner) {
     }
     let mut latest_gps_fix: Option<GpsFix> = None;
     let mut latest_skyplot: Option<metis_mesh_core::gps::GpsSkyplot> = None;
-    let mut rf_history: [i16; 24] = [-116; 24];
+    // Swept-spectrum engine (Spectrum `.mapp`): while that app is open and
+    // scanning, the loop borrows the SX1262 from the mesh, sweeps 96 bins a
+    // few at a time, and restores the mesh config when the scan stops.
+    let mut spec_state = metis_mesh_core::spectrum::SpectrumState::new();
+    let mut spec_open = false;
+    let mut spec_scanning = false;
+    let mut spec_span_mode: u8 = metis_mesh_core::spectrum::SPAN_FULL;
+    let mut spec_center_hz: u32 = 915_000_000;
+    let mut spec_pos: usize = 0;
+    let mut spec_err_logged = false;
     let mut last_mapp_tick = Instant::now();
     let mut market_was_open = false;
     let mut market_banner_until: Option<Instant> = None;
@@ -2581,174 +2590,71 @@ async fn main(spawner: Spawner) {
         }
         market_was_open = market_open_now;
 
+        // Swept spectrum: owns the radio while the Spectrum app is open and
+        // scanning (mesh RX/TX below is gated on `spec_owns_radio`). Opening
+        // the app auto-starts a scan; closing it or pressing Stop restores
+        // the mesh configuration and continuous RX.
+        let spectrum_running =
+            market_open_now && ui.get_market_active_app_id().as_str() == "spectrum";
+        let spec_owns_radio = spectrum_step(
+            &mut spec_state,
+            &mut spec_open,
+            &mut spec_scanning,
+            spec_span_mode,
+            &mut spec_center_hz,
+            &mut spec_pos,
+            &mut spec_err_logged,
+            spectrum_running,
+            active_radio_cfg,
+            &mut radio,
+        );
+
         // 1 Hz live auto-refresh while a `.mapp` app is open (live GPS skyplot/coords, RF spectrum, etc.).
         if market_rt.running.is_some()
             && market_open_now
             && last_mapp_tick.elapsed() >= Duration::from_secs(1)
         {
             last_mapp_tick = Instant::now();
-            rf_history.copy_within(1..24, 0);
-            // Gently decay tail toward noise floor (-116 dBm) when no packet arrived this second.
-            let prev = rf_history[22];
-            rf_history[23] = if prev > -116 { (prev - 4).max(-116) } else { -116 };
+            if spec_scanning {
+                spec_state.push_waterfall_row();
+            }
             if pending_market_action.borrow().is_none() {
                 *pending_market_action.borrow_mut() = Some(apps::MarketAction::AppEvent(0));
             }
         }
 
         if let Some(action) = pending_market_action.borrow_mut().take() {
-            let pk_full = ui.get_public_key();
-            let pk_short = if pk_full.len() >= 8 {
-                alloc::string::String::from(&pk_full.as_str()[..8])
-            } else {
-                alloc::string::String::from(pk_full.as_str())
-            };
-            let fix = latest_gps_fix;
-            let (gps_fix_type, gps_hdop_str, gps_lat_str, gps_lon_str, gps_alt_str, gps_speed_str, gps_heading_str) =
-                if let Some(f) = fix.filter(|f| f.has_fix) {
-                    let hdop_x10 = (f.hdop * 10.0) as i32;
-                    let lat_hemi = if f.lat_deg >= 0.0 { "N" } else { "S" };
-                    let lon_hemi = if f.lon_deg >= 0.0 { "E" } else { "W" };
-                    let lat_e4 = (f.lat_deg.abs() * 10_000.0) as u32;
-                    let lon_e4 = (f.lon_deg.abs() * 10_000.0) as u32;
-                    let spd_x10 = (f.speed_kmh * 10.0) as i32;
-                    (
-                        alloc::string::String::from(if f.fix_quality >= 2 { "DGPS Fix" } else { "3D Fix" }),
-                        format!("{}.{}", hdop_x10 / 10, (hdop_x10 % 10).abs()),
-                        format!("{}.{:04}° {}", lat_e4 / 10_000, lat_e4 % 10_000, lat_hemi),
-                        format!("{}.{:04}° {}", lon_e4 / 10_000, lon_e4 % 10_000, lon_hemi),
-                        format!("{} m", f.altitude_m as i32),
-                        format!("{}.{} km/h", spd_x10 / 10, (spd_x10 % 10).abs()),
-                        format!("{:03}°", (f.course_deg as i32).rem_euclid(360)),
-                    )
-                } else {
-                    (
-                        alloc::string::String::from("Searching..."),
-                        alloc::string::String::from("--"),
-                        alloc::string::String::from("--"),
-                        alloc::string::String::from("--"),
-                        alloc::string::String::from("--"),
-                        alloc::string::String::from("--"),
-                        alloc::string::String::from("--"),
-                    )
-                };
-            let gps_sky_summary = apps::sync_skyplot_to_ui(&ui, latest_skyplot.as_ref());
-            let (lora_spectrum_path, lora_peak_dbm, lora_noise_floor_dbm, lora_busy_pct) =
-                apps::build_spectrum_svg(&rf_history);
-            let mut host = apps::HostTelemetry {
-                node_name: alloc::string::String::from(ui.get_node_name().as_str()),
-                pubkey_short: pk_short,
-                lora_freq: alloc::string::String::from(ui.get_lora_preset().as_str()),
-                lora_rssi: i32::from(smoothed_rssi_dbm.unwrap_or(-116)),
-                lora_snr_x10: i32::from(smoothed_snr_x10.unwrap_or(0)),
-                lora_noise_floor_dbm,
-                lora_peak_dbm,
-                lora_busy_pct,
-                lora_spectrum_path,
-                battery_pct: ui.get_battery_pct(),
-                battery_mv: ui.get_battery_resting_mv(),
-                uptime_secs: Instant::now().as_secs() as i32,
-                contacts_count: slint::Model::row_count(&ui.get_contacts()) as i32,
-                messages_count: public_messages.borrow().len() as i32,
-                gps_has_fix: fix.is_some_and(|f| f.has_fix),
-                gps_sats: fix.map_or(0, |f| i32::from(f.satellites)),
-                gps_lat_e6: fix.map_or(0, |f| (f.lat_deg * 1_000_000.0) as i32),
-                gps_lon_e6: fix.map_or(0, |f| (f.lon_deg * 1_000_000.0) as i32),
-                gps_fix_type,
-                gps_hdop_str,
-                gps_lat_str,
-                gps_lon_str,
-                gps_alt_str,
-                gps_speed_str,
-                gps_heading_str,
-                gps_sky_summary,
-                requested_advert: false,
-                xfer_status: transfer_state.status.clone(),
-                xfer_peers: transfer_state
-                    .peers
-                    .iter()
-                    .take(6)
-                    .map(|p| {
-                        (
-                            if p.name.trim().is_empty() {
-                                alloc::string::String::from("Metis T-Deck")
-                            } else {
-                                p.name.clone()
-                            },
-                            format!("{} dBm", p.rssi),
-                        )
-                    })
-                    .collect(),
-                xfer_countdown: transfer_state.countdown,
-                xfer_bt_on: ui.get_bt_on(),
-                xfer_has_incoming: transfer_state.pending.is_some(),
-                xfer_incoming_name: transfer_state.incoming_name.clone(),
-                xfer_incoming_detail: transfer_state.incoming_detail.clone(),
-                xfer_scan: false,
-                xfer_send_to: None,
-                xfer_decide: None,
-                xfer_enable_bt: false,
-                xfer_mode_send: None,
-                sig_bars: ui.get_signal_bars(),
-                sig_snr_str: alloc::string::String::from(ui.get_snr_str().as_str()),
-                sig_heard: heard_nodes.len() as i32,
-                sig_sent_flood: tx_flood_total,
-                sig_sent_direct: tx_direct_total,
-                sig_recv_flood: rx_flood_total,
-                sig_recv_direct: rx_direct_total,
-                sig_auto_discover: ui.get_signal_auto_discover(),
-                sig_poll_mins: match ui.get_signal_poll_interval().as_str() {
-                    "1 min" => 1,
-                    "15 min" => 15,
-                    "30 min" => 30,
-                    _ => 5,
-                },
-                sig_probe: false,
-                sig_set_auto: None,
-                sig_set_poll: None,
-            };
-            let (rescanned, want_advert) =
-                apps::handle_action(&mut market_rt, action, &ui, &mut flash_fs, sd.as_mut(), &mut host);
-            // Drain Contact Exchange intents raised by the running `.mapp`.
-            if host.xfer_scan {
-                transfer_events.scan.set(true);
-            }
-            if let Some(idx) = host.xfer_send_to {
-                transfer_events.send_to.set(Some(idx));
-            }
-            if let Some(ok) = host.xfer_decide {
-                transfer_events.decide.set(Some(ok));
-            }
-            if host.xfer_enable_bt {
-                transfer_events.enable_bt.set(true);
-            }
-            if let Some(send) = host.xfer_mode_send {
-                transfer_events.mode.set(Some(send));
-            }
-            // Drain Signal & Traffic intents raised by the running `.mapp`
-            // (written back through the Settings bridge props, so the normal
-            // debounced settings save persists them).
-            if host.sig_probe {
-                pending_signal_probe.set(true);
-            }
-            if let Some(on) = host.sig_set_auto {
-                ui.set_signal_auto_discover(on);
-            }
-            if let Some(mins) = host.sig_set_poll {
-                ui.set_signal_poll_interval(SharedString::from(match mins {
-                    1 => "1 min",
-                    15 => "15 min",
-                    30 => "30 min",
-                    _ => "5 min",
-                }));
-            }
-            if rescanned {
-                apps::sync_drawer_apps(&ui, &launcher_apps, &market_rt.installed);
-                publish_flash_usage(&ui, &mut flash_fs);
-            }
-            if want_advert {
-                *pending_advert.borrow_mut() = Some(alloc::string::String::from("flood"));
-            }
+            run_market_action(
+                action,
+                &ui,
+                &mut market_rt,
+                &mut flash_fs,
+                &mut sd,
+                latest_gps_fix,
+                &latest_skyplot,
+                smoothed_rssi_dbm,
+                smoothed_snr_x10,
+                &public_messages,
+                &transfer_state,
+                &transfer_events,
+                &heard_nodes,
+                tx_flood_total,
+                tx_direct_total,
+                rx_flood_total,
+                rx_direct_total,
+                &pending_signal_probe,
+                &pending_advert,
+                &launcher_apps,
+                &mut spec_state,
+                spec_open,
+                &mut spec_scanning,
+                &mut spec_span_mode,
+                &mut spec_center_hz,
+                &mut spec_pos,
+                &mut spec_err_logged,
+                active_radio_cfg,
+                &mut radio,
+            );
         }
 
         // Wi-Fi & Bluetooth LE: react immediately to live toggles from Quick Settings or
@@ -2943,7 +2849,10 @@ async fn main(spawner: Spawner) {
                 &snapshot.tx_dbm_str,
             );
             if desired_cfg != active_radio_cfg {
-                if let Some(r) = radio.as_mut() {
+                if spec_owns_radio {
+                    // Spectrum owns the modem; the retune lands on scan stop.
+                    active_radio_cfg = desired_cfg;
+                } else if let Some(r) = radio.as_mut() {
                     match r.apply_config(desired_cfg).and_then(|()| r.start_rx()) {
                         Ok(()) => {
                             active_radio_cfg = desired_cfg;
@@ -3005,7 +2914,12 @@ async fn main(spawner: Spawner) {
         }
 
         // Outgoing channel message TX (#Public or any user-joined channel).
-        if let Some(body) = pending_chat_tx.borrow_mut().take() {
+        // Deferred (not dropped) while the spectrum sweep owns the radio.
+        if let Some(body) = if spec_owns_radio {
+            None
+        } else {
+            pending_chat_tx.borrow_mut().take()
+        } {
             let active_conv_id = ui.get_open_conversation_id().max(0);
             let (tx_secret, tx_channel_tag) = if active_conv_id == 0 {
                 (public_secret, alloc::string::String::from("#Public"))
@@ -3338,7 +3252,7 @@ async fn main(spawner: Spawner) {
                 discover_countdown,
             );
         }
-        if pending_discover_scan.take() {
+        if !spec_owns_radio && pending_discover_scan.take() {
             let can_probe = last_discover_probe
                 .map(|t| t.elapsed() >= Duration::from_secs(3))
                 .unwrap_or(true);
@@ -3498,7 +3412,12 @@ async fn main(spawner: Spawner) {
         );
 
         // SX1262 LoRa TX (queued Advertise) + non-blocking RX poll (single GPIO read when idle).
-        if let Some(mode) = pending_advert.borrow_mut().take() {
+        // The advert stays queued while the spectrum sweep owns the radio.
+        if let Some(mode) = if spec_owns_radio {
+            None
+        } else {
+            pending_advert.borrow_mut().take()
+        } {
             let is_flood = mode == "flood";
             let route = if is_flood { RouteType::Flood } else { RouteType::Direct };
             let name = ui.get_node_name();
@@ -3555,7 +3474,7 @@ async fn main(spawner: Spawner) {
             }
         }
 
-        if let Some(r) = radio.as_mut() {
+        if let Some(r) = radio.as_mut().filter(|_| !spec_owns_radio) {
             match r.poll_rx(&mut rx_buf) {
                 Ok(Some(meta)) => {
                     airtime.note_rx(r.config().estimate_airtime_ms(meta.len));
@@ -3571,7 +3490,6 @@ async fn main(spawner: Spawner) {
                     };
                     smoothed_rssi_dbm = Some(disp_rssi);
                     smoothed_snr_x10 = Some(disp_snr);
-                    rf_history[23] = meta.rssi_dbm.clamp(-120, -60);
 
                     ui.set_rssi_dbm(i32::from(disp_rssi));
                     let snr_whole = disp_snr / 10;
@@ -4234,7 +4152,7 @@ async fn main(spawner: Spawner) {
         // RSSI/SNR/bars through the normal RX path); Auto-Discover re-probes on
         // the Settings-backed poll interval. Neither fights a running Discover
         // scan — its replies already serve the same purpose.
-        if pending_signal_probe.replace(false) {
+        if !spec_owns_radio && pending_signal_probe.replace(false) {
             if discover_scanning {
                 show_toast(&ui, "info", "Signal Probe", "Discover scan already running");
             } else {
@@ -4268,6 +4186,7 @@ async fn main(spawner: Spawner) {
                 _ => 300,
             };
             if !discover_scanning
+                && !spec_owns_radio
                 && radio.is_some()
                 && last_signal_probe.elapsed() >= Duration::from_secs(interval_secs)
             {
@@ -7603,8 +7522,363 @@ fn handle_discover_add_or_fav(
     }
 }
 
+/// Runs one queued Metis Market action: builds the live `HostTelemetry`
+/// snapshot, lets `apps::handle_action` drive the runtime, then drains the
+/// intents the running `.mapp` raised. Out-of-line so the telemetry format
+/// machinery stays out of the main task's literal pool (Xtensa L32R range).
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
+fn run_market_action(
+    action: apps::MarketAction,
+    ui: &MetisMeshWindow,
+    market_rt: &mut apps::MarketRuntime,
+    flash_fs: &mut flash_fs::FlashFs,
+    sd: &mut Option<sd::SdService>,
+    latest_gps_fix: Option<GpsFix>,
+    latest_skyplot: &Option<metis_mesh_core::gps::GpsSkyplot>,
+    smoothed_rssi_dbm: Option<i16>,
+    smoothed_snr_x10: Option<i16>,
+    public_messages: &Rc<RefCell<alloc::vec::Vec<MessageItem>>>,
+    transfer_state: &TransferState,
+    transfer_events: &TransferEvents,
+    heard_nodes: &[([u8; 32], NodeRole)],
+    tx_flood_total: i32,
+    tx_direct_total: i32,
+    rx_flood_total: i32,
+    rx_direct_total: i32,
+    pending_signal_probe: &Cell<bool>,
+    pending_advert: &Rc<RefCell<Option<alloc::string::String>>>,
+    launcher_apps: &Rc<RefCell<alloc::vec::Vec<metis_mesh_ui::AppShortcut>>>,
+    spec_state: &mut metis_mesh_core::spectrum::SpectrumState,
+    spec_open: bool,
+    spec_scanning: &mut bool,
+    spec_span_mode: &mut u8,
+    spec_center_hz: &mut u32,
+    spec_pos: &mut usize,
+    spec_err_logged: &mut bool,
+    active_radio_cfg: RadioConfig,
+    radio: &mut Option<Sx1262Radio>,
+) {
+    let pk_full = ui.get_public_key();
+    let pk_short = if pk_full.len() >= 8 {
+        alloc::string::String::from(&pk_full.as_str()[..8])
+    } else {
+        alloc::string::String::from(pk_full.as_str())
+    };
+    let fix = latest_gps_fix;
+    let (gps_fix_type, gps_hdop_str, gps_lat_str, gps_lon_str, gps_alt_str, gps_speed_str, gps_heading_str) =
+        if let Some(f) = fix.filter(|f| f.has_fix) {
+            let hdop_x10 = (f.hdop * 10.0) as i32;
+            let lat_hemi = if f.lat_deg >= 0.0 { "N" } else { "S" };
+            let lon_hemi = if f.lon_deg >= 0.0 { "E" } else { "W" };
+            let lat_e4 = (f.lat_deg.abs() * 10_000.0) as u32;
+            let lon_e4 = (f.lon_deg.abs() * 10_000.0) as u32;
+            let spd_x10 = (f.speed_kmh * 10.0) as i32;
+            (
+                alloc::string::String::from(if f.fix_quality >= 2 { "DGPS Fix" } else { "3D Fix" }),
+                format!("{}.{}", hdop_x10 / 10, (hdop_x10 % 10).abs()),
+                format!("{}.{:04}° {}", lat_e4 / 10_000, lat_e4 % 10_000, lat_hemi),
+                format!("{}.{:04}° {}", lon_e4 / 10_000, lon_e4 % 10_000, lon_hemi),
+                format!("{} m", f.altitude_m as i32),
+                format!("{}.{} km/h", spd_x10 / 10, (spd_x10 % 10).abs()),
+                format!("{:03}°", (f.course_deg as i32).rem_euclid(360)),
+            )
+        } else {
+            (
+                alloc::string::String::from("Searching..."),
+                alloc::string::String::from("--"),
+                alloc::string::String::from("--"),
+                alloc::string::String::from("--"),
+                alloc::string::String::from("--"),
+                alloc::string::String::from("--"),
+                alloc::string::String::from("--"),
+            )
+        };
+    let gps_sky_summary = apps::sync_skyplot_to_ui(ui, latest_skyplot.as_ref());
+    let (lora_spectrum_path, _, _, _) = apps::build_spectrum_svg(spec_state.bins());
+    let lora_peak_dbm = i32::from(spec_state.peak().0);
+    let lora_noise_floor_dbm = i32::from(spec_state.floor_dbm());
+    let lora_busy_pct = spec_state.busy_pct();
+    let (spec_status, spec_peak_str, spec_axis_l, spec_axis_c, spec_axis_r) =
+        apps::spectrum_telemetry_strings(spec_state, spec_open, *spec_scanning);
+    let mut host = apps::HostTelemetry {
+        node_name: alloc::string::String::from(ui.get_node_name().as_str()),
+        pubkey_short: pk_short,
+        lora_freq: alloc::string::String::from(ui.get_lora_preset().as_str()),
+        lora_rssi: i32::from(smoothed_rssi_dbm.unwrap_or(-116)),
+        lora_snr_x10: i32::from(smoothed_snr_x10.unwrap_or(0)),
+        lora_noise_floor_dbm,
+        lora_peak_dbm,
+        lora_busy_pct,
+        lora_spectrum_path,
+        battery_pct: ui.get_battery_pct(),
+        battery_mv: ui.get_battery_resting_mv(),
+        uptime_secs: Instant::now().as_secs() as i32,
+        contacts_count: slint::Model::row_count(&ui.get_contacts()) as i32,
+        messages_count: public_messages.borrow().len() as i32,
+        gps_has_fix: fix.is_some_and(|f| f.has_fix),
+        gps_sats: fix.map_or(0, |f| i32::from(f.satellites)),
+        gps_lat_e6: fix.map_or(0, |f| (f.lat_deg * 1_000_000.0) as i32),
+        gps_lon_e6: fix.map_or(0, |f| (f.lon_deg * 1_000_000.0) as i32),
+        gps_fix_type,
+        gps_hdop_str,
+        gps_lat_str,
+        gps_lon_str,
+        gps_alt_str,
+        gps_speed_str,
+        gps_heading_str,
+        gps_sky_summary,
+        requested_advert: false,
+        xfer_status: transfer_state.status.clone(),
+        xfer_peers: transfer_state
+            .peers
+            .iter()
+            .take(6)
+            .map(|p| {
+                (
+                    if p.name.trim().is_empty() {
+                        alloc::string::String::from("Metis T-Deck")
+                    } else {
+                        p.name.clone()
+                    },
+                    format!("{} dBm", p.rssi),
+                )
+            })
+            .collect(),
+        xfer_countdown: transfer_state.countdown,
+        xfer_bt_on: ui.get_bt_on(),
+        xfer_has_incoming: transfer_state.pending.is_some(),
+        xfer_incoming_name: transfer_state.incoming_name.clone(),
+        xfer_incoming_detail: transfer_state.incoming_detail.clone(),
+        xfer_scan: false,
+        xfer_send_to: None,
+        xfer_decide: None,
+        xfer_enable_bt: false,
+        xfer_mode_send: None,
+        sig_bars: ui.get_signal_bars(),
+        sig_snr_str: alloc::string::String::from(ui.get_snr_str().as_str()),
+        sig_heard: heard_nodes.len() as i32,
+        sig_sent_flood: tx_flood_total,
+        sig_sent_direct: tx_direct_total,
+        sig_recv_flood: rx_flood_total,
+        sig_recv_direct: rx_direct_total,
+        sig_auto_discover: ui.get_signal_auto_discover(),
+        sig_poll_mins: match ui.get_signal_poll_interval().as_str() {
+            "1 min" => 1,
+            "15 min" => 15,
+            "30 min" => 30,
+            _ => 5,
+        },
+        sig_probe: false,
+        sig_set_auto: None,
+        sig_set_poll: None,
+        spec_scanning: *spec_scanning,
+        spec_span: i32::from(*spec_span_mode),
+        spec_status,
+        spec_peak_str,
+        spec_axis_l,
+        spec_axis_c,
+        spec_axis_r,
+        spec_waterfall_img: if spec_open {
+            Some(apps::render_spectrum_image(spec_state, *spec_center_hz))
+        } else {
+            None
+        },
+        spec_scan_toggle: false,
+        spec_set_span: None,
+    };
+    let (rescanned, want_advert) =
+        apps::handle_action(market_rt, action, ui, flash_fs, sd.as_mut(), &mut host);
+    // Drain Contact Exchange intents raised by the running `.mapp`.
+    if host.xfer_scan {
+        transfer_events.scan.set(true);
+    }
+    if let Some(idx) = host.xfer_send_to {
+        transfer_events.send_to.set(Some(idx));
+    }
+    if let Some(ok) = host.xfer_decide {
+        transfer_events.decide.set(Some(ok));
+    }
+    if host.xfer_enable_bt {
+        transfer_events.enable_bt.set(true);
+    }
+    if let Some(send) = host.xfer_mode_send {
+        transfer_events.mode.set(Some(send));
+    }
+    // Drain Signal & Traffic intents raised by the running `.mapp`
+    // (written back through the Settings bridge props, so the normal
+    // debounced settings save persists them).
+    if host.sig_probe {
+        pending_signal_probe.set(true);
+    }
+    if let Some(on) = host.sig_set_auto {
+        ui.set_signal_auto_discover(on);
+    }
+    if let Some(mins) = host.sig_set_poll {
+        ui.set_signal_poll_interval(SharedString::from(match mins {
+            1 => "1 min",
+            15 => "15 min",
+            30 => "30 min",
+            _ => "5 min",
+        }));
+    }
+    // Drain swept-spectrum intents raised by the running `.mapp`.
+    spectrum_drain_intents(
+        &host,
+        spec_state,
+        spec_open,
+        spec_scanning,
+        spec_span_mode,
+        spec_center_hz,
+        spec_pos,
+        spec_err_logged,
+        active_radio_cfg,
+        radio,
+    );
+    if rescanned {
+        apps::sync_drawer_apps(ui, launcher_apps, &market_rt.installed);
+        publish_flash_usage(ui, flash_fs);
+    }
+    if want_advert {
+        *pending_advert.borrow_mut() = Some(alloc::string::String::from("flood"));
+    }
+}
+
+/// Per-frame spectrum engine step: handles app open/close edges (borrow /
+/// restore the radio) and sweeps a few bins. Returns `true` while the sweep
+/// owns the radio (mesh RX/TX must yield). Kept `#[inline(never)]` so its
+/// literals stay out of the main task's literal pool.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn spectrum_step(
+    state: &mut metis_mesh_core::spectrum::SpectrumState,
+    open: &mut bool,
+    scanning: &mut bool,
+    span_mode: u8,
+    center_hz: &mut u32,
+    pos: &mut usize,
+    err_logged: &mut bool,
+    running: bool,
+    cfg: RadioConfig,
+    radio: &mut Option<Sx1262Radio>,
+) -> bool {
+    use metis_mesh_core::spectrum::{span_range, SPEC_BINS};
+    if running && !*open {
+        *open = true;
+        *center_hz = cfg.freq_hz;
+        let (lo, hi) = span_range(span_mode, *center_hz, cfg.bw_hz);
+        state.set_span(lo, hi);
+        *pos = 0;
+        *err_logged = false;
+        if let Some(r) = radio.as_mut() {
+            match r.spectrum_prepare() {
+                Ok(()) => *scanning = true,
+                Err(e) => println!("Metis Mesh OS: spectrum prepare failed ({e:?})"),
+            }
+        }
+    } else if !running && *open {
+        *open = false;
+        if *scanning {
+            *scanning = false;
+            spectrum_restore(radio, cfg);
+        }
+    }
+    if *open && *scanning {
+        if let Some(r) = radio.as_mut() {
+            // A few bins per frame (~3 ms each) keeps the UI responsive.
+            for _ in 0..6 {
+                let f = state.bin_freq_hz(*pos);
+                match r.spectrum_measure(f) {
+                    Ok(v) if v > -200 => state.record_bin(*pos, v),
+                    Ok(_) => {}
+                    Err(e) => {
+                        if !*err_logged {
+                            *err_logged = true;
+                            println!("Metis Mesh OS: spectrum measure failed ({e:?})");
+                        }
+                    }
+                }
+                *pos += 1;
+                if *pos >= SPEC_BINS {
+                    *pos = 0;
+                    state.complete_sweep();
+                }
+            }
+        }
+    }
+    *open && *scanning
+}
+
+/// Hands the radio back to the mesh after a spectrum scan.
+#[inline(never)]
+fn spectrum_restore(radio: &mut Option<Sx1262Radio>, cfg: RadioConfig) {
+    if let Some(r) = radio.as_mut() {
+        let restored = match r.apply_config(cfg) {
+            Ok(()) => r.start_rx(),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = restored {
+            println!("Metis Mesh OS: spectrum restore failed ({e:?})");
+        }
+    }
+}
+
+/// Applies Start/Stop + span intents raised by the Spectrum `.mapp`.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn spectrum_drain_intents(
+    host: &apps::HostTelemetry,
+    state: &mut metis_mesh_core::spectrum::SpectrumState,
+    open: bool,
+    scanning: &mut bool,
+    span_mode: &mut u8,
+    center_hz: &mut u32,
+    pos: &mut usize,
+    err_logged: &mut bool,
+    cfg: RadioConfig,
+    radio: &mut Option<Sx1262Radio>,
+) {
+    use metis_mesh_core::spectrum::span_range;
+    if host.spec_scan_toggle {
+        if *scanning {
+            *scanning = false;
+            spectrum_restore(radio, cfg);
+        } else if open {
+            *center_hz = cfg.freq_hz;
+            let (lo, hi) = span_range(*span_mode, *center_hz, cfg.bw_hz);
+            state.set_span(lo, hi);
+            *pos = 0;
+            *err_logged = false;
+            if let Some(r) = radio.as_mut() {
+                match r.spectrum_prepare() {
+                    Ok(()) => *scanning = true,
+                    Err(e) => println!("Metis Mesh OS: spectrum prepare failed ({e:?})"),
+                }
+            }
+        }
+    }
+    if let Some(mode) = host.spec_set_span {
+        let mode = mode.clamp(0, 5) as u8;
+        if open && mode != *span_mode {
+            *span_mode = mode;
+            *center_hz = cfg.freq_hz;
+            let (lo, hi) = span_range(mode, *center_hz, cfg.bw_hz);
+            state.set_span(lo, hi);
+            *pos = 0;
+        } else {
+            *span_mode = mode;
+        }
+    }
+}
+
+/// Formats a Hz frequency as MHz with up to 3 decimals, trailing zeros
+/// trimmed (`902`, `910.525`, `914.938`) for spectrum axis labels.
+fn fmt_mhz(hz: u32) -> alloc::string::String {
+    let raw = format!("{:.3}", hz as f64 / 1_000_000.0);
+    let trimmed = raw.trim_end_matches('0').trim_end_matches('.');
+    alloc::string::String::from(trimmed)
+}
+
 fn send_discover_req<const N: usize>(
     ui: &MetisMeshWindow,
     radio: &mut Option<Sx1262Radio>,

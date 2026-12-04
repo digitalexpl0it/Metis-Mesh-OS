@@ -33,6 +33,7 @@ pub mod ota;
 pub mod parser;
 pub mod records;
 pub mod settings;
+pub mod spectrum;
 pub mod store;
 pub mod theme_pack;
 pub mod transfer;

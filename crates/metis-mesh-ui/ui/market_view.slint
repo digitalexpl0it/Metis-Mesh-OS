@@ -639,6 +639,7 @@ export component MarketView inherits Rectangle {
                 background: transparent;
                 height: w.kind == "section" ? 22px :
                         w.kind == "skyplot" ? 120px :
+                        w.kind == "waterfall" ? 118px :
                         w.kind == "graph"   ? 82px :
                         w.kind == "kpi"     ? 48px :
                         w.kind == "badge"   ? 34px :
@@ -814,6 +815,31 @@ export component MarketView inherits Rectangle {
                         source: w.img;
                         image-fit: fill;
                     }
+                }
+
+                // Swept-spectrum raster: host-rendered trace + waterfall image
+                // with frequency axis labels (b = start, c = center, d = stop).
+                if w.kind == "waterfall" : Rectangle {
+                    border-radius: 8px;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+                    clip: true;
+
+                    MarqueeText { x: 8px; y: 4px; width: 288px; text: w.a; text-color: Theme.text-secondary; font-size: 8.5px * Theme.font-scale; font-weight: 700; }
+
+                    Image {
+                        x: 8px;
+                        y: 18px;
+                        width: 288px;
+                        height: 80px;
+                        source: w.img;
+                        image-fit: fill;
+                    }
+
+                    Text { x: 8px; y: 102px; width: 90px; text: w.b; color: Theme.text-muted; font-size: 8px; overflow: elide; }
+                    Text { x: 104px; y: 102px; width: 90px; text: w.c; color: Theme.text-muted; font-size: 8px; horizontal-alignment: center; overflow: elide; }
+                    Text { x: 198px; y: 102px; width: 90px; text: w.d; color: Theme.text-muted; font-size: 8px; horizontal-alignment: right; overflow: elide; }
                 }
             }
         }

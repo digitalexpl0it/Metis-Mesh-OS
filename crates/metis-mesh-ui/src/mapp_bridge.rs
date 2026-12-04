@@ -12,6 +12,28 @@ pub fn widgets_to_model(widgets: &[HostWidget]) -> ModelRc<HostWidgetItem> {
     ModelRc::new(VecModel::from(items))
 }
 
+/// Like [`widgets_to_model`], but stamps the host-rendered spectrum raster
+/// into any waterfall widget (the VM supplies labels only; the host owns the
+/// sweep state and renders the trace + waterfall image).
+pub fn widgets_to_model_with_waterfall(
+    widgets: &[HostWidget],
+    waterfall: Option<Image>,
+) -> ModelRc<HostWidgetItem> {
+    let items: Vec<HostWidgetItem> = widgets
+        .iter()
+        .map(|w| {
+            let mut item = widget_to_item(w);
+            if item.kind.as_str() == "waterfall" {
+                if let Some(img) = waterfall.clone() {
+                    item.img = img;
+                }
+            }
+            item
+        })
+        .collect();
+    ModelRc::new(VecModel::from(items))
+}
+
 pub fn widget_to_item(w: &HostWidget) -> HostWidgetItem {
     match w {
         HostWidget::SectionHeader { text } => HostWidgetItem {
@@ -93,6 +115,16 @@ pub fn widget_to_item(w: &HostWidget) -> HostWidgetItem {
             d: SharedString::from(min_label.as_str()),
             flag: false,
             img: render_polyline_image(svg_path, 264, 48, ACCENT_CYAN, 36),
+        },
+        HostWidget::Waterfall { title, left_label, center_label, right_label } => HostWidgetItem {
+            kind: SharedString::from("waterfall"),
+            action_id: 0,
+            a: SharedString::from(title.as_str()),
+            b: SharedString::from(left_label.as_str()),
+            c: SharedString::from(center_label.as_str()),
+            d: SharedString::from(right_label.as_str()),
+            flag: false,
+            img: Image::default(),
         },
     }
 }

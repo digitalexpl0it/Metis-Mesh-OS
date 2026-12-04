@@ -315,8 +315,40 @@ impl<'a, 'b> Sx1262Radio<'a, 'b> {
         self.last_tx_at.map_or(true, |t| t.elapsed() >= cooldown)
     }
 
+    /// Prepares the modem for a spectrum sweep: narrow 62.5 kHz receive
+    /// bandwidth (the resolution filter) with the mesh SF/CR kept. The mesh
+    /// configuration is restored afterwards via [`Self::apply_config`].
+    pub fn spectrum_prepare(&mut self) -> Result<(), RadioError> {
+        self.write_cmd(OP_SET_STANDBY, &[0x00])?;
+        let sf = self.cfg.sf.clamp(5, 12);
+        let cr_code = (self.cfg.cr.clamp(5, 8) - 4) as u8;
+        self.write_cmd(OP_SET_MODULATION_PARAMS, &[sf, bw_to_sx1262(62_500), cr_code, 0])
+    }
+
+    /// Measures one sweep bin: retune, enter RX, settle, then peak-hold a few
+    /// instantaneous-RSSI reads. Returns `-200` when every read looked like a
+    /// bus glitch (real channel power at this bandwidth never nears -5 dBm),
+    /// so callers keep the bin's previous value.
+    pub fn spectrum_measure(&mut self, freq_hz: u32) -> Result<i16, RadioError> {
+        self.write_cmd(OP_SET_STANDBY, &[0x00])?;
+        let rf_freq = (((freq_hz as u64) << 25) / 32_000_000) as u32;
+        self.write_cmd(OP_SET_RF_FREQUENCY, &rf_freq.to_be_bytes())?;
+        self.start_rx()?;
+        // Instantaneous RSSI needs a couple of ms in RX to settle after a
+        // retune; early reads report the reset default and lose the max().
+        self.delay.delay_millis(2);
+        let mut peak = -200i16;
+        for _ in 0..3 {
+            let r = self.get_rssi_inst()?;
+            if (-180..=-5).contains(&r) && r > peak {
+                peak = r;
+            }
+            self.delay.delay_millis(1);
+        }
+        Ok(peak)
+    }
+
     /// Reads instantaneous RSSI in dBm while in RX mode (useful for noise floor / spectrum).
-    #[allow(dead_code)]
     pub fn get_rssi_inst(&mut self) -> Result<i16, RadioError> {
         let mut raw = [0u8; 1];
         self.read_cmd(OP_GET_RSSI_INST, &mut raw)?;

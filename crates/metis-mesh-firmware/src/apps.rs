@@ -618,6 +618,20 @@ pub struct HostTelemetry {
     pub sig_probe: bool,
     pub sig_set_auto: Option<bool>,
     pub sig_set_poll: Option<i32>,
+    // Swept spectrum snapshot (filled from the sweep engine each tick).
+    pub spec_scanning: bool,
+    pub spec_span: i32,
+    pub spec_status: String,
+    pub spec_peak_str: String,
+    pub spec_axis_l: String,
+    pub spec_axis_c: String,
+    pub spec_axis_r: String,
+    /// Host-rendered trace + waterfall raster injected into the app's
+    /// waterfall widget (the VM carries labels only).
+    pub spec_waterfall_img: Option<slint::Image>,
+    // Swept spectrum intents raised by the app (drained by the main loop).
+    pub spec_scan_toggle: bool,
+    pub spec_set_span: Option<i32>,
 }
 
 impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
@@ -684,6 +698,15 @@ impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
     fn on_sig_probe(&mut self) { self.sig_probe = true; }
     fn on_sig_set_auto(&mut self, on: bool) { self.sig_set_auto = Some(on); }
     fn on_sig_set_poll(&mut self, mins: i32) { self.sig_set_poll = Some(mins); }
+    fn spec_scanning(&self) -> bool { self.spec_scanning }
+    fn spec_span(&self) -> i32 { self.spec_span }
+    fn spec_status(&self) -> &str { &self.spec_status }
+    fn spec_peak_str(&self) -> &str { &self.spec_peak_str }
+    fn spec_axis_l(&self) -> &str { &self.spec_axis_l }
+    fn spec_axis_c(&self) -> &str { &self.spec_axis_c }
+    fn spec_axis_r(&self) -> &str { &self.spec_axis_r }
+    fn on_spec_scan_toggle(&mut self) { self.spec_scan_toggle = true; }
+    fn on_spec_set_span(&mut self, mode: i32) { self.spec_set_span = Some(mode); }
     fn on_play_chime(&mut self) {
         crate::audio::play(metis_mesh_core::audio::Cue::ChannelMessage);
     }
@@ -726,12 +749,13 @@ pub fn sync_skyplot_to_ui(
 
 /// Builds a 264×48 SVG path (`-60..-120 dBm`) and `(peak, floor, busy_pct)` from 24 RSSI bins.
 #[inline(never)]
-pub fn build_spectrum_svg(samples: &[i16; 24]) -> (String, i32, i32, i32) {
+pub fn build_spectrum_svg(samples: &[i16]) -> (String, i32, i32, i32) {
     use core::fmt::Write;
     let mut peak = -120i32;
     let mut floor = -60i32;
     let mut busy = 0i32;
-    let mut path = String::with_capacity(256);
+    let mut path = String::with_capacity(512);
+    let last = samples.len().saturating_sub(1).max(1) as i32;
     for (i, &s) in samples.iter().enumerate() {
         let dbm = i32::from(s).clamp(-120, -60);
         if dbm > peak {
@@ -743,7 +767,7 @@ pub fn build_spectrum_svg(samples: &[i16; 24]) -> (String, i32, i32, i32) {
         if dbm > -105 {
             busy += 1;
         }
-        let x = (i as i32) * 264 / 23;
+        let x = (i as i32) * 264 / last;
         let y = 2 + ((-60 - dbm) * 44) / 60;
         if i == 0 {
             let _ = write!(&mut path, "M {} {}", x, y);
@@ -751,8 +775,133 @@ pub fn build_spectrum_svg(samples: &[i16; 24]) -> (String, i32, i32, i32) {
             let _ = write!(&mut path, " L {} {}", x, y);
         }
     }
-    let busy_pct = (busy * 100) / 24;
+    let busy_pct = if samples.is_empty() {
+        0
+    } else {
+        (busy * 100) / samples.len() as i32
+    };
     (path, peak, floor, busy_pct)
+}
+
+/// Spectrum snapshot strings for `HostTelemetry`: scan status banner, peak
+/// readout, and the three frequency axis labels. Out-of-line so the format
+/// machinery stays out of the main task.
+#[inline(never)]
+pub fn spectrum_telemetry_strings(
+    state: &metis_mesh_core::spectrum::SpectrumState,
+    open: bool,
+    scanning: bool,
+) -> (String, String, String, String, String) {
+    let (peak_dbm, peak_idx) = state.peak();
+    let status = if !open {
+        String::new()
+    } else if scanning {
+        String::from("Mesh paused while scanning")
+    } else {
+        String::from("Scan stopped — mesh live")
+    };
+    let peak = format!(
+        "{} dBm @ {} MHz",
+        peak_dbm,
+        crate::fmt_mhz(state.bin_freq_hz(peak_idx))
+    );
+    let axis_l = crate::fmt_mhz(state.start_hz());
+    let axis_c = crate::fmt_mhz((state.start_hz() + state.stop_hz()) / 2);
+    let axis_r = format!("{} MHz", crate::fmt_mhz(state.stop_hz()));
+    (status, peak, axis_l, axis_c, axis_r)
+}
+
+/// Renders the spectrum raster (trace plot over waterfall) into a Slint
+/// image, 288x80: top 30 px plot the latest sweep (mint) and peak-hold
+/// (amber) traces against the auto-scaled Y range with a channel marker;
+/// the lower 50 px are the rolling waterfall, newest row at top, colored by
+/// the floor-relative heat scale. Called at most once per second while the
+/// Spectrum app is open.
+pub fn render_spectrum_image(
+    state: &metis_mesh_core::spectrum::SpectrumState,
+    center_hz: u32,
+) -> slint::Image {
+    use metis_mesh_core::spectrum::{heat_rgb8, SPEC_BINS};
+    use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
+
+    const W: i32 = 288;
+    const PLOT_H: i32 = 30;
+    const WF_H: i32 = 50;
+    let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(W as u32, (PLOT_H + WF_H) as u32);
+    let px = buf.make_mut_slice();
+    let put = |px: &mut [Rgba8Pixel], x: i32, y: i32, c: [u8; 3]| {
+        if x >= 0 && x < W && y >= 0 && y < PLOT_H + WF_H {
+            px[(y * W + x) as usize] = Rgba8Pixel::new(c[0], c[1], c[2], 0xFF);
+        }
+    };
+
+    // Background + horizontal gridlines at yhi / mid / ylo.
+    for p in px.iter_mut() {
+        *p = Rgba8Pixel::new(0x05, 0x07, 0x0D, 0xFF);
+    }
+    let (ylo, yhi) = (i32::from(state.ylo()), i32::from(state.yhi()));
+    let span_db = (yhi - ylo).max(1);
+    let y_of = |dbm: i32| -> i32 { (yhi - dbm) * (PLOT_H - 2) / span_db };
+    for dbm in [yhi, (yhi + ylo) / 2, ylo] {
+        let y = y_of(dbm);
+        for x in 0..W {
+            put(px, x, y, [0x1C, 0x27, 0x33]);
+        }
+    }
+
+    let bins = state.bins();
+    let hold = state.hold();
+    let x_of_bin = |i: usize| -> i32 { (i as i32) * (W - 1) / (SPEC_BINS as i32 - 1) };
+    // Area fill under the live trace, then peak-hold dots, then the trace.
+    for i in 0..SPEC_BINS {
+        let x = x_of_bin(i);
+        let y = y_of(i32::from(bins[i]));
+        for yy in y..PLOT_H {
+            put(px, x, yy, [0x0A, 0x2A, 0x26]);
+        }
+    }
+    for i in 0..SPEC_BINS {
+        let x = x_of_bin(i);
+        if hold[i] > bins[i] + 1 {
+            put(px, x, y_of(i32::from(hold[i])), [0xB7, 0x79, 0x1F]);
+        }
+        put(px, x, y_of(i32::from(bins[i])), [0x34, 0xF5, 0xC5]);
+        if i + 1 < SPEC_BINS {
+            // Connect steep steps so fast risers don't look dotted.
+            let (ya, yb) = (y_of(i32::from(bins[i])), y_of(i32::from(bins[i + 1])));
+            let (lo, hi) = if ya <= yb { (ya, yb) } else { (yb, ya) };
+            for yy in lo..=hi {
+                put(px, x, yy, [0x34, 0xF5, 0xC5]);
+            }
+        }
+    }
+
+    // Waterfall: newest row at top, one data row per display row at most.
+    let filled = state.waterfall_rows();
+    let floor = state.floor_dbm();
+    if filled > 0 {
+        for dy in 0..WF_H {
+            let age = (dy as usize * filled) / (WF_H as usize);
+            let Some(row) = state.waterfall_row(age) else {
+                continue;
+            };
+            for x in 0..W {
+                let bin = (x as usize * SPEC_BINS) / (W as usize);
+                put(px, x, PLOT_H + dy, heat_rgb8(row[bin], floor));
+            }
+        }
+    }
+
+    // Own-channel marker across both panels (drawn last so it stays visible).
+    let cx = state.freq_to_x(center_hz, W);
+    for y in 0..(PLOT_H + WF_H) {
+        let cur = px[(y * W + cx) as usize];
+        let blend = |c: u8| -> u8 { ((u16::from(c) * 6 + 230 * 4) / 10) as u8 };
+        px[(y * W + cx) as usize] =
+            Rgba8Pixel::new(blend(cur.r), blend(cur.g), blend(cur.b), 0xFF);
+    }
+
+    Image::from_rgba8(buf)
 }
 
 /// Handles a queued Metis Market / `.mapp` runtime action. Kept `#[inline(never)]` so its
@@ -797,7 +946,7 @@ pub fn handle_action(
                                 ui.set_market_active_app_name(SharedString::from(bundle.manifest.name.as_str()));
                                 ui.set_market_active_app_version(SharedString::from(bundle.manifest.version.as_str()));
                                 ui.set_market_active_app_storage(SharedString::from(app.location.label()));
-                                ui.set_market_host_widgets(metis_mesh_ui::mapp_bridge::widgets_to_model(&widgets));
+                                ui.set_market_host_widgets(metis_mesh_ui::mapp_bridge::widgets_to_model_with_waterfall(&widgets, host.spec_waterfall_img.clone()));
                                 ui.set_market_status_banner(SharedString::new());
                                 ui.set_market_status_is_error(false);
                                 rt.running = Some((bundle, vm_state, app.location));
@@ -826,7 +975,7 @@ pub fn handle_action(
             if let Some((bundle, vm_state, _loc)) = rt.running.as_mut() {
                 match metis_mesh_core::mapp_vm::run_tick(&bundle.payload, vm_state, act_id, host) {
                     Ok(widgets) => {
-                        ui.set_market_host_widgets(metis_mesh_ui::mapp_bridge::widgets_to_model(&widgets));
+                        ui.set_market_host_widgets(metis_mesh_ui::mapp_bridge::widgets_to_model_with_waterfall(&widgets, host.spec_waterfall_img.clone()));
                         ui.set_market_status_banner(SharedString::new());
                         ui.set_market_status_is_error(false);
                     }

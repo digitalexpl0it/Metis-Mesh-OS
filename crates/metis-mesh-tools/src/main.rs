@@ -873,50 +873,21 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
         .map_err(|e| format!("write {}: {e}", gps_path.display()))?;
     println!("wrote {} ({} bytes)", gps_path.display(), gps_bytes.len());
 
-    // 4. RF Spectrum (`SPECTRUM.MAP`) — live SX1262 RF curve, peak/floor, preset, RSSI, SNR & busy %
-    let mut spec = ProgramBuilder::new();
-    spec.push_str("Live RF Spectrum (dBm)");
-    spec.sys_str(sys::LORA_SPECTRUM_PATH);
-    spec.push_str("-60");
-    spec.push_str("-120");
-    spec.emit_line_graph();
-
-    spec.push_str("Peak");
-    spec.sys_i32(sys::LORA_PEAK_DBM);
-    spec.fmt_int("", " dBm");
-    spec.push_str("Noise Floor");
-    spec.sys_i32(sys::LORA_NOISE_FLOOR_DBM);
-    spec.fmt_int("", " dBm");
-    spec.emit_kpi();
-
-    spec.push_str("Last RSSI");
-    spec.sys_i32(sys::LORA_RSSI);
-    spec.fmt_int("", " dBm");
-    spec.push_str("Channel Busy");
-    spec.sys_i32(sys::LORA_BUSY_PCT);
-    spec.fmt_int("", "%");
-    spec.emit_kpi();
-
-    spec.push_str("Active LoRa Preset");
-    spec.sys_str(sys::LORA_PRESET);
-    spec.emit_card();
-
-    spec.emit_button(0, "Rescan Now", "Live 1 Hz SX1262 spectrum active", true);
-    spec.halt();
-
+    // 4. Spectrum (`SPECTRUM.MAP`) — swept SX1262 analyzer: live trace,
+    // peak-hold waterfall, span modes; the firmware owns the sweep engine.
     let spec_manifest = MappManifest {
         id: "spectrum".into(),
         name: "Spectrum".into(),
-        version: "1.1.0".into(),
+        version: "1.2.0".into(),
         author: "Metis".into(),
-        description: "Live SX1262 RF spectrum curve, peak/floor, RSSI & busy %.".into(),
+        description: "Swept spectrum analyzer with waterfall; pauses the mesh while scanning.".into(),
         icon: "spectrum".into(),
         runtime: RuntimeKind::MetisBytecodeV1,
         permissions: perm::RADIO_RX,
         min_os_api: CURRENT_OS_API,
         signed: signing_seed.is_some(),
     };
-    let spec_bytes = mapp::encode(&spec_manifest, &spec.finish(), signing_seed.as_ref())
+    let spec_bytes = mapp::encode(&spec_manifest, &spectrum_payload(), signing_seed.as_ref())
         .map_err(|e| format!("encode spectrum: {e:?}"))?;
     let spec_path = apps_dir.join("SPECTRUM.MAP");
     fs::write(&spec_path, &spec_bytes)
@@ -967,6 +938,116 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
     println!("wrote {} ({} bytes)", sig_path.display(), sig_bytes.len());
 
     Ok(())
+}
+
+/// Bytecode for the Spectrum app. The firmware borrows the SX1262 and runs
+/// the swept-tuned scan (96 bins, peak-hold, waterfall); this program only
+/// renders host state and forwards taps: action 1 = Start/Stop scan,
+/// 10..15 = span mode 0..5 (Full, +/-2M, 125k, 250k, Channel, Band).
+fn spectrum_payload() -> Vec<u8> {
+    use metis_mesh_core::mapp_vm::{sys, ProgramBuilder};
+
+    let mut x = ProgramBuilder::new();
+    let mut to_render: Vec<usize> = Vec::new();
+
+    // ---- Event dispatch ---------------------------------------------------
+    // Event 1: Start/Stop scan toggle.
+    x.load_event();
+    x.push_i32(1);
+    x.eq();
+    let skip = x.jump_if_zero_placeholder();
+    x.sys_act(sys::SPEC_SCAN);
+    to_render.push(x.jump_placeholder());
+    x.patch_jump(skip);
+
+    // Events 10..15: span modes.
+    for mode in 0..6i32 {
+        x.load_event();
+        x.push_i32(10 + mode);
+        x.eq();
+        let skip = x.jump_if_zero_placeholder();
+        x.push_i32(mode);
+        x.sys_act_at(sys::SPEC_SET_SPAN);
+        to_render.push(x.jump_placeholder());
+        x.patch_jump(skip);
+    }
+
+    // ---- Render -----------------------------------------------------------
+    for patch in to_render {
+        x.patch_jump(patch);
+    }
+
+    x.emit_section("SPECTRUM ANALYZER");
+
+    // Status card: paused-mesh banner with the live peak readout.
+    x.sys_str(sys::SPEC_STATUS);
+    x.sys_str(sys::SPEC_PEAK_STR);
+    x.emit_card();
+
+    // Start/Stop button mirrors the engine state.
+    x.sys_i32(sys::SPEC_SCANNING);
+    let stopped = x.jump_if_zero_placeholder();
+    x.emit_button(1, "Stop Scan", "Hand the radio back to the mesh", true);
+    let after = x.jump_placeholder();
+    x.patch_jump(stopped);
+    x.emit_button(1, "Start Scan", "Borrows the radio — mesh pauses", false);
+    x.patch_jump(after);
+
+    // Latest sweep as a polyline (host-rendered image under the hood).
+    x.push_str("Sweep Trace (dBm)");
+    x.sys_str(sys::LORA_SPECTRUM_PATH);
+    x.push_str("-60");
+    x.push_str("-120");
+    x.emit_line_graph();
+
+    // Rolling waterfall raster with frequency axis labels.
+    x.push_str("Waterfall — newest at top");
+    x.sys_str(sys::SPEC_AXIS_L);
+    x.sys_str(sys::SPEC_AXIS_C);
+    x.sys_str(sys::SPEC_AXIS_R);
+    x.emit_waterfall();
+
+    x.push_str("Peak");
+    x.sys_i32(sys::LORA_PEAK_DBM);
+    x.fmt_int("", " dBm");
+    x.push_str("Noise Floor");
+    x.sys_i32(sys::LORA_NOISE_FLOOR_DBM);
+    x.fmt_int("", " dBm");
+    x.emit_kpi();
+
+    x.push_str("Channel Busy");
+    x.sys_i32(sys::LORA_BUSY_PCT);
+    x.fmt_int("", "%");
+    x.push_str("RBW");
+    x.push_str("62.5 kHz");
+    x.emit_kpi();
+
+    x.emit_section("SPAN");
+    for (mode, label, sub) in [
+        (0, "Full", "Channel +/-12 MHz"),
+        (1, "+/-2M", "Channel +/-2 MHz"),
+        (2, "125k", "125 kHz zoom"),
+        (3, "250k", "250 kHz zoom"),
+        (4, "Channel", "16 channel widths"),
+        (5, "Band", "Whole band segment"),
+    ] {
+        x.sys_i32(sys::SPEC_SPAN);
+        x.push_i32(mode);
+        x.eq();
+        let plain = x.jump_if_zero_placeholder();
+        x.emit_button(10 + mode, label, sub, true);
+        let after = x.jump_placeholder();
+        x.patch_jump(plain);
+        x.emit_button(10 + mode, label, sub, false);
+        x.patch_jump(after);
+    }
+
+    x.push_str("Active LoRa Preset");
+    x.sys_str(sys::LORA_PRESET);
+    x.emit_card();
+
+    x.halt();
+    x.finish()
 }
 
 /// Bytecode for the Signal & Traffic app. The firmware keeps the RF counters
@@ -1486,6 +1567,93 @@ mod tests {
         let raw = metis_mesh_core::mapp::encode(&manifest, &payload, None).unwrap();
         let decoded = metis_mesh_core::mapp::decode(&raw).unwrap();
         assert_eq!(decoded.manifest.permissions, perm::RADIO_RX | perm::RADIO_TX);
+        assert_eq!(decoded.payload, payload);
+    }
+
+    #[derive(Default)]
+    struct SpecHost {
+        scanning: bool,
+        span: i32,
+        toggles: u32,
+        set_span: Option<i32>,
+    }
+
+    impl HostContext for SpecHost {
+        fn node_name(&self) -> &str { "Metis-01" }
+        fn public_key_short(&self) -> &str { "8F9188D1" }
+        fn battery_pct(&self) -> i32 { 87 }
+        fn battery_mv(&self) -> i32 { 4080 }
+        fn uptime_secs(&self) -> i32 { 320 }
+        fn lora_freq_mhz(&self) -> &str { "910.525 MHz" }
+        fn lora_rssi(&self) -> i32 { -62 }
+        fn lora_snr_x10(&self) -> i32 { 85 }
+        fn contacts_count(&self) -> i32 { 14 }
+        fn messages_count(&self) -> i32 { 42 }
+        fn gps_has_fix(&self) -> bool { false }
+        fn gps_sats(&self) -> i32 { 0 }
+        fn gps_lat_e6(&self) -> i32 { 0 }
+        fn gps_lon_e6(&self) -> i32 { 0 }
+        fn lora_preset(&self) -> &str { "US (910.525)" }
+        fn lora_spectrum_path(&self) -> &str { "M 0 40 L 132 20 L 264 42" }
+        fn lora_peak_dbm(&self) -> i32 { -87 }
+        fn lora_noise_floor_dbm(&self) -> i32 { -112 }
+        fn lora_busy_pct(&self) -> i32 { 6 }
+        fn spec_scanning(&self) -> bool { self.scanning }
+        fn spec_span(&self) -> i32 { self.span }
+        fn spec_status(&self) -> &str { "Mesh paused while scanning" }
+        fn spec_peak_str(&self) -> &str { "-87 dBm @ 910.525 MHz" }
+        fn spec_axis_l(&self) -> &str { "903" }
+        fn spec_axis_c(&self) -> &str { "915" }
+        fn spec_axis_r(&self) -> &str { "927 MHz" }
+        fn on_spec_scan_toggle(&mut self) { self.toggles += 1; self.scanning = !self.scanning; }
+        fn on_spec_set_span(&mut self, mode: i32) { self.set_span = Some(mode); self.span = mode; }
+    }
+
+    #[test]
+    fn spectrum_program_renders_waterfall_and_forwards_controls() {
+        let payload = spectrum_payload();
+        let mut host = SpecHost { scanning: true, ..Default::default() };
+        let mut state = VmState::new(perm::RADIO_RX);
+
+        let w = run_tick(&payload, &mut state, 0, &mut host).unwrap();
+        // While scanning the button offers Stop; the waterfall carries axis labels.
+        assert_eq!(button_label(&w, 1), Some("Stop Scan"));
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::Waterfall { left_label, center_label, right_label, .. }
+            if left_label == "903" && center_label == "915" && right_label == "927 MHz")));
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::InfoCard { title, body, .. }
+            if title == "Mesh paused while scanning" && body == "-87 dBm @ 910.525 MHz")));
+        // Span mode 0 (Full) starts accented.
+        assert!(matches!(button(&w, 10), Some(HostWidget::ActionButton { accent: true, .. })));
+        assert!(matches!(button(&w, 11), Some(HostWidget::ActionButton { accent: false, .. })));
+
+        // Stop forwards the toggle and the button flips to Start.
+        let w = run_tick(&payload, &mut state, 1, &mut host).unwrap();
+        assert_eq!(host.toggles, 1);
+        assert_eq!(button_label(&w, 1), Some("Start Scan"));
+
+        // Picking the Channel span forwards mode 4 and re-accents.
+        let w = run_tick(&payload, &mut state, 14, &mut host).unwrap();
+        assert_eq!(host.set_span, Some(4));
+        assert!(matches!(button(&w, 14), Some(HostWidget::ActionButton { accent: true, .. })));
+
+        // The bundle encodes/decodes with the RX permission.
+        let manifest = MappManifest {
+            id: "spectrum".into(),
+            name: "Spectrum".into(),
+            version: "1.2.0".into(),
+            author: "Metis".into(),
+            description: "Swept spectrum analyzer with waterfall.".into(),
+            icon: "spectrum".into(),
+            runtime: RuntimeKind::MetisBytecodeV1,
+            permissions: perm::RADIO_RX,
+            min_os_api: CURRENT_OS_API,
+            signed: false,
+        };
+        let raw = metis_mesh_core::mapp::encode(&manifest, &payload, None).unwrap();
+        let decoded = metis_mesh_core::mapp::decode(&raw).unwrap();
+        assert_eq!(decoded.manifest.permissions, perm::RADIO_RX);
         assert_eq!(decoded.payload, payload);
     }
 

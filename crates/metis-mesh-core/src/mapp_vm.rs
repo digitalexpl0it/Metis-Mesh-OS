@@ -64,6 +64,15 @@ pub enum HostWidget {
         max_label: String,
         min_label: String,
     },
+    /// Swept-spectrum waterfall raster. The raster image itself is rendered
+    /// by the host (it owns the sweep state); the app supplies the title and
+    /// frequency axis labels.
+    Waterfall {
+        title: String,
+        left_label: String,
+        center_label: String,
+        right_label: String,
+    },
 }
 
 /// Read-only + permission-gated host environment provided by firmware or simulator.
@@ -115,6 +124,14 @@ pub trait HostContext {
     fn sig_recv_direct(&self) -> i32 { 0 }
     fn sig_auto_discover(&self) -> bool { false }
     fn sig_poll_mins(&self) -> i32 { 5 }
+    // Swept spectrum (host owns the radio sweep engine; the app is its UI).
+    fn spec_scanning(&self) -> bool { false }
+    fn spec_span(&self) -> i32 { 0 }
+    fn spec_status(&self) -> &str { "" }
+    fn spec_peak_str(&self) -> &str { "" }
+    fn spec_axis_l(&self) -> &str { "" }
+    fn spec_axis_c(&self) -> &str { "" }
+    fn spec_axis_r(&self) -> &str { "" }
     /// Optional side-effect actions (permission-checked by the VM before calling).
     fn on_play_chime(&mut self) {}
     fn on_send_advert(&mut self) {}
@@ -126,6 +143,8 @@ pub trait HostContext {
     fn on_sig_probe(&mut self) {}
     fn on_sig_set_auto(&mut self, _on: bool) {}
     fn on_sig_set_poll(&mut self, _mins: i32) {}
+    fn on_spec_scan_toggle(&mut self) {}
+    fn on_spec_set_span(&mut self, _mode: i32) {}
 }
 
 /// Host syscall IDs for `SysI32`, `SysStr`, and `SysAct`.
@@ -158,6 +177,9 @@ pub mod sys {
     pub const SIG_RECV_DIRECT: u8 = 24;
     pub const SIG_AUTO_DISCOVER: u8 = 25;
     pub const SIG_POLL_MINS: u8 = 26;
+    // Swept spectrum state (host sweep engine; see `spectrum` module).
+    pub const SPEC_SCANNING: u8 = 27;
+    pub const SPEC_SPAN: u8 = 28;
 
     // String queries (`SysStr`)
     pub const NODE_NAME: u8 = 1;
@@ -180,6 +202,11 @@ pub mod sys {
     pub const XFER_PEER_NAME: u8 = 17;
     pub const XFER_PEER_DETAIL: u8 = 18;
     pub const SIG_SNR_STR: u8 = 19;
+    pub const SPEC_STATUS: u8 = 20;
+    pub const SPEC_PEAK_STR: u8 = 21;
+    pub const SPEC_AXIS_L: u8 = 22;
+    pub const SPEC_AXIS_C: u8 = 23;
+    pub const SPEC_AXIS_R: u8 = 24;
 
     // Side-effect actions (`SysAct`)
     pub const PLAY_CHIME: u8 = 1;
@@ -194,6 +221,9 @@ pub mod sys {
     // Parameterised (continued): auto-discover on/off, poll interval minutes.
     pub const SIG_SET_AUTO: u8 = 9;
     pub const SIG_SET_POLL: u8 = 10;
+    pub const SPEC_SCAN: u8 = 11;
+    // Parameterised (continued): spectrum span mode index.
+    pub const SPEC_SET_SPAN: u8 = 12;
 }
 
 /// Bytecode opcodes for `RuntimeKind::MetisBytecodeV1`.
@@ -235,6 +265,7 @@ pub mod op {
     pub const EMIT_SKYPLOT: u8 = 0x46; // pops has_fix i32, lon str, lat str, summary str, fix_label str
     pub const EMIT_LINE_GRAPH: u8 = 0x47; // pops min_label str, max_label str, svg_path str, title str
     pub const EMIT_BUTTON_DYN: u8 = 0x48; // u8 accent; pops action_id i32, subtitle str, label str
+    pub const EMIT_WATERFALL: u8 = 0x49; // pops right str, center str, left str, title str
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -461,6 +492,14 @@ pub fn run_tick(
                         require_perm(state.permissions, perm::RADIO_RX)?;
                         host.sig_poll_mins()
                     }
+                    sys::SPEC_SCANNING => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        i32::from(host.spec_scanning())
+                    }
+                    sys::SPEC_SPAN => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        host.spec_span()
+                    }
                     _ => 0,
                 };
                 push(&mut stack, v)?;
@@ -527,6 +566,26 @@ pub fn run_tick(
                         require_perm(state.permissions, perm::RADIO_RX)?;
                         String::from(host.sig_snr_str())
                     }
+                    sys::SPEC_STATUS => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        String::from(host.spec_status())
+                    }
+                    sys::SPEC_PEAK_STR => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        String::from(host.spec_peak_str())
+                    }
+                    sys::SPEC_AXIS_L => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        String::from(host.spec_axis_l())
+                    }
+                    sys::SPEC_AXIS_C => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        String::from(host.spec_axis_c())
+                    }
+                    sys::SPEC_AXIS_R => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        String::from(host.spec_axis_r())
+                    }
                     _ => String::new(),
                 };
                 let idx = push_string(&mut strings, s)?;
@@ -554,6 +613,10 @@ pub fn run_tick(
                     sys::SIG_PROBE => {
                         require_perm(state.permissions, perm::RADIO_TX)?;
                         host.on_sig_probe();
+                    }
+                    sys::SPEC_SCAN => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        host.on_spec_scan_toggle();
                     }
                     _ => {}
                 }
@@ -593,6 +656,10 @@ pub fn run_tick(
                     sys::SIG_SET_POLL => {
                         require_perm(state.permissions, perm::RADIO_TX)?;
                         host.on_sig_set_poll(arg);
+                    }
+                    sys::SPEC_SET_SPAN => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        host.on_spec_set_span(arg);
                     }
                     _ => {}
                 }
@@ -674,6 +741,17 @@ pub fn run_tick(
                 push_widget(
                     &mut widgets,
                     HostWidget::ActionButton { action_id, label, subtitle, accent },
+                )?;
+            }
+            op::EMIT_WATERFALL => {
+                require_perm(state.permissions, perm::RADIO_RX)?;
+                let right_label = get_string(&strings, pop(&mut stack)?)?;
+                let center_label = get_string(&strings, pop(&mut stack)?)?;
+                let left_label = get_string(&strings, pop(&mut stack)?)?;
+                let title = get_string(&strings, pop(&mut stack)?)?;
+                push_widget(
+                    &mut widgets,
+                    HostWidget::Waterfall { title, left_label, center_label, right_label },
                 )?;
             }
             other => return Err(VmError::UnknownOpcode(other)),
@@ -884,6 +962,7 @@ impl ProgramBuilder {
     pub fn emit_badge(&mut self) { self.code.push(op::EMIT_BADGE); }
     pub fn emit_skyplot(&mut self) { self.code.push(op::EMIT_SKYPLOT); }
     pub fn emit_line_graph(&mut self) { self.code.push(op::EMIT_LINE_GRAPH); }
+    pub fn emit_waterfall(&mut self) { self.code.push(op::EMIT_WATERFALL); }
     pub fn halt(&mut self) { self.code.push(op::HALT); }
 
     pub fn finish(self) -> Vec<u8> {
@@ -913,6 +992,10 @@ mod tests {
         auto: bool,
         set_auto: Option<bool>,
         set_poll: Option<i32>,
+        scanning: bool,
+        span: i32,
+        scan_toggles: u32,
+        set_span: Option<i32>,
     }
 
     fn mock_host() -> MockHost {
@@ -927,6 +1010,10 @@ mod tests {
             auto: false,
             set_auto: None,
             set_poll: None,
+            scanning: true,
+            span: 0,
+            scan_toggles: 0,
+            set_span: None,
         }
     }
 
@@ -972,6 +1059,15 @@ mod tests {
         fn on_sig_probe(&mut self) { self.probed = true; }
         fn on_sig_set_auto(&mut self, on: bool) { self.set_auto = Some(on); self.auto = on; }
         fn on_sig_set_poll(&mut self, mins: i32) { self.set_poll = Some(mins); }
+        fn spec_scanning(&self) -> bool { self.scanning }
+        fn spec_span(&self) -> i32 { self.span }
+        fn spec_status(&self) -> &str { "Mesh paused while scanning" }
+        fn spec_peak_str(&self) -> &str { "-87 dBm @ 910.525 MHz" }
+        fn spec_axis_l(&self) -> &str { "903" }
+        fn spec_axis_c(&self) -> &str { "915" }
+        fn spec_axis_r(&self) -> &str { "927 MHz" }
+        fn on_spec_scan_toggle(&mut self) { self.scan_toggles += 1; self.scanning = !self.scanning; }
+        fn on_spec_set_span(&mut self, mode: i32) { self.set_span = Some(mode); self.span = mode; }
     }
 
     #[test]
@@ -1183,6 +1279,73 @@ mod tests {
         // Without RADIO_RX the metric queries are denied.
         let mut host = mock_host();
         let mut denied = VmState::new(perm::RADIO_TX);
+        assert_eq!(
+            run_tick(&payload, &mut denied, 0, &mut host),
+            Err(VmError::PermissionDenied)
+        );
+    }
+
+    #[test]
+    fn spectrum_syscalls_render_waterfall_and_forward_controls() {
+        let mut b = ProgramBuilder::new();
+        // Event 1 => scan toggle; event 13 => span mode 2.
+        b.load_event();
+        b.push_i32(1);
+        b.eq();
+        let skip = b.jump_if_zero_placeholder();
+        b.sys_act(sys::SPEC_SCAN);
+        b.patch_jump(skip);
+        b.load_event();
+        b.push_i32(13);
+        b.eq();
+        let skip = b.jump_if_zero_placeholder();
+        b.push_i32(2);
+        b.sys_act_at(sys::SPEC_SET_SPAN);
+        b.patch_jump(skip);
+
+        b.emit_section("SPECTRUM");
+        b.push_str("Waterfall");
+        b.sys_str(sys::SPEC_AXIS_L);
+        b.sys_str(sys::SPEC_AXIS_C);
+        b.sys_str(sys::SPEC_AXIS_R);
+        b.emit_waterfall();
+        b.push_str("State");
+        b.sys_str(sys::SPEC_STATUS);
+        b.push_str("Peak");
+        b.sys_str(sys::SPEC_PEAK_STR);
+        b.emit_kpi();
+        b.push_str("Scanning");
+        b.sys_i32(sys::SPEC_SCANNING);
+        b.fmt_int("", "");
+        b.push_str("Span");
+        b.sys_i32(sys::SPEC_SPAN);
+        b.fmt_int("", "");
+        b.emit_kpi();
+        b.halt();
+        let payload = b.finish();
+
+        let mut host = mock_host();
+        let mut state = VmState::new(perm::RADIO_RX);
+        let w = run_tick(&payload, &mut state, 0, &mut host).unwrap();
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::Waterfall { title, left_label, center_label, right_label }
+            if title == "Waterfall" && left_label == "903" && center_label == "915" && right_label == "927 MHz")));
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::KpiRow { label1, val1, .. }
+            if label1 == "State" && val1 == "Mesh paused while scanning")));
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::KpiRow { label1, val1, label2, val2 }
+            if label1 == "Scanning" && val1 == "1" && label2 == "Span" && val2 == "0")));
+
+        // Scan toggle + span selection reach the host.
+        run_tick(&payload, &mut state, 1, &mut host).unwrap();
+        assert_eq!(host.scan_toggles, 1);
+        assert!(!host.scanning);
+        run_tick(&payload, &mut state, 13, &mut host).unwrap();
+        assert_eq!(host.set_span, Some(2));
+
+        // Without RADIO_RX the waterfall emit is denied.
+        let mut denied = VmState::new(perm::NONE);
         assert_eq!(
             run_tick(&payload, &mut denied, 0, &mut host),
             Err(VmError::PermissionDenied)

@@ -15,12 +15,12 @@
     {
       "id": "spectrum",
       "name": "Spectrum",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "author": "Metis",
-      "description": "Live SX1262 RF spectrum curve, peak/floor, RSSI & busy %.",
+      "description": "Swept spectrum analyzer with waterfall; pauses the mesh while scanning.",
       "icon": "spectrum",
       "file": "apps/SPECTRUM.MAP",
-      "size": 368
+      "size": 1002
     },
     {
       "id": "contact_exchange",
