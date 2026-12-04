@@ -9,6 +9,10 @@ The firmware on the device is **v0.1.0**.
 - **Market updates the copy that is already installed, on flash or the microSD card (`apps.rs`, `mapp.rs`, `main.rs`):** Opening Market with Wi-Fi connected, connecting Wi-Fi while Market is already open, or tapping Sync refreshes the GitHub catalog and then downloads newer installed apps one at a time. Each download overwrites the live copy — `/flash/APPS/` or `/sd/APPS/`, whichever scan is actually running — and ignores Save to SD for that update. A first install still follows Save to SD. If the live copy is on the card and the card is out, that app is skipped instead of being written to flash. Versions compare as dotted numbers (`1.10` is newer than `1.9`); a non-numeric catalog version is not an update. Removed apps stay removed.
 - **Spectrum 1.4.0 compact analyzer (`SPECTRUM.MAP`, `market_view.slint`):** Span widths and the view switch share one chip row (**Full**, **±2M**, **125k**, **250k**, **Chan**, **Band**). Scan state is a thin banner with a small Stop/Start button. The sweep plot is shorter and the waterfall sits 1 px under it. Seed v6 replaces an already-installed flash copy of `SPECTRUM.MAP` on boot and does not restore one the user removed.
 
+### Changed
+- **List-row marquees (`MarqueeText`):** Chat, Contacts, Mentions, Discover, Files, Admin claimed, language/`ListPickerModal`, and Terminal target rows scroll long names instead of `...`. Rows gate with `active: touch.pressed` or the selected picker entry so idle lists do not run per-row 60 ms timers. Market catalog/installed card marquees stay `active: false`.
+- **Market Installed tab:** Hidden Market-catalog blocks collapse to 0 height so the Installed list starts at the top of the tab instead of below the off-screen catalog.
+
 ## Firmware v0.1.0 — 2026-12-03
 
 ### Changed

@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { AdminClaimedNode, AdminNeighbor, AdminAclEntry, AdminRegion } from "types.slint";
-import { ConfirmModal } from "components.slint";
+import { ConfirmModal, MarqueeText } from "components.slint";
 
 /// Compact action button (shared so Admin screens stay small in `.rodata`).
 component ABtn inherits Rectangle {
@@ -266,7 +266,7 @@ export component AdminView inherits Rectangle {
                         border-width: 1px;
                         border-color: Theme.mention-gold;
                         clip: true;
-                        TouchArea { clicked => { root.select-claimed(n.node-id); root.screen = 1; } }
+                        row-touch := TouchArea { clicked => { root.select-claimed(n.node-id); root.screen = 1; } }
                         VerticalLayout {
                             width: parent.width;
                             padding-left: 8px;
@@ -274,13 +274,13 @@ export component AdminView inherits Rectangle {
                             padding-top: 7px;
                             padding-bottom: 7px;
                             spacing: 1px;
-                            Text {
+                            MarqueeText {
                                 width: parent.width - 16px;
                                 text: n.name;
-                                color: Theme.text-primary;
+                                text-color: Theme.text-primary;
                                 font-size: 12.5px * Theme.font-scale;
                                 font-weight: 700;
-                                overflow: elide;
+                                active: row-touch.pressed;
                             }
                             Text {
                                 width: parent.width - 16px;

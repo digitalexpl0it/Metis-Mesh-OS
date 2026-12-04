@@ -615,14 +615,13 @@ export component ListPickerModal inherits ModalShell {
                     padding-left: 9px;
                     padding-right: 9px;
                     alignment: space-between;
-                    Text {
+                    MarqueeText {
                         horizontal-stretch: 1;
                         text: root.first-item;
-                        color: root.selected == root.first-item ? Theme.accent : Theme.text-primary;
+                        text-color: root.selected == root.first-item ? Theme.accent : Theme.text-primary;
                         font-size: 11px * Theme.font-scale;
                         font-weight: root.selected == root.first-item ? 700 : 500;
-                        vertical-alignment: center;
-                        overflow: elide;
+                        active: root.selected == root.first-item;
                     }
                     Text {
                         text: root.selected == root.first-item ? "✓" : "";
@@ -652,14 +651,13 @@ export component ListPickerModal inherits ModalShell {
                     padding-left: 9px;
                     padding-right: 9px;
                     alignment: space-between;
-                    Text {
+                    MarqueeText {
                         horizontal-stretch: 1;
                         text: item;
-                        color: root.selected == item ? Theme.accent : Theme.text-primary;
+                        text-color: root.selected == item ? Theme.accent : Theme.text-primary;
                         font-size: 11px * Theme.font-scale;
                         font-weight: root.selected == item ? 700 : 500;
-                        vertical-alignment: center;
-                        overflow: elide;
+                        active: root.selected == item;
                     }
                     Text {
                         text: root.selected == item ? "✓" : "";

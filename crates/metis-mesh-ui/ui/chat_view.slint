@@ -20,7 +20,7 @@ component ConversationRow inherits Rectangle {
     clip: true;
 
     // Press-and-hold + swipe left reveals Delete; horizontal swipe right cancels
-    TouchArea {
+    row-touch := TouchArea {
         property <length> down-x: 0px;
         property <bool> did-swipe: false;
 
@@ -78,13 +78,13 @@ component ConversationRow inherits Rectangle {
                     horizontal-stretch: 1;
                     alignment: start;
                     spacing: 4px;
-                    Text {
+                    MarqueeText {
+                        horizontal-stretch: 1;
                         text: root.item.title;
-                        color: Theme.text-primary;
+                        text-color: Theme.text-primary;
                         font-size: 12.5px * Theme.font-scale;
                         font-weight: 700;
-                        overflow: elide;
-                        vertical-alignment: center;
+                        active: row-touch.pressed;
                     }
                     if root.item.region-scope != "" : Text {
                         text: "[" + root.item.region-scope + "]";
@@ -107,13 +107,12 @@ component ConversationRow inherits Rectangle {
                 alignment: space-between;
                 spacing: 6px;
 
-                Text {
+                MarqueeText {
                     horizontal-stretch: 1;
                     text: root.item.preview;
-                    color: Theme.text-secondary;
+                    text-color: Theme.text-secondary;
                     font-size: 12px * Theme.font-scale;
-                    overflow: elide;
-                    vertical-alignment: center;
+                    active: row-touch.pressed;
                 }
 
                 if root.item.unread > 0 : Rectangle {

@@ -446,7 +446,7 @@ export component SdFilesView inherits Rectangle {
                         Rectangle {
                             horizontal-stretch: 1;
                             background: transparent;
-                            TouchArea {
+                            row-touch := TouchArea {
                                 clicked => {
                                     if (entry.is-dir) {
                                         root.open-dir(entry.id);
@@ -464,12 +464,12 @@ export component SdFilesView inherits Rectangle {
                                     horizontal-stretch: 1;
                                     alignment: center;
                                     spacing: 1px;
-                                    Text {
+                                    MarqueeText {
                                         text: entry.name;
-                                        color: Theme.text-primary;
+                                        text-color: Theme.text-primary;
                                         font-size: 11.5px * Theme.font-scale;
                                         font-weight: 600;
-                                        overflow: elide;
+                                        active: row-touch.pressed;
                                     }
                                     Text {
                                         text: entry.size-label;

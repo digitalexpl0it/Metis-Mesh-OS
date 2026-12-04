@@ -1,7 +1,7 @@
 import { Theme } from "theme.slint";
 import { I18n } from "i18n.slint";
 import { ContactItem } from "types.slint";
-import { AvatarBadge } from "components.slint";
+import { AvatarBadge, MarqueeText } from "components.slint";
 
 export component ContactsView inherits Rectangle {
     in property <[ContactItem]> contacts;
@@ -237,7 +237,7 @@ export component ContactsView inherits Rectangle {
                     border-color: root.swiped-node-id == c.node-id ? Theme.danger-red : (root.action-mode == 1 ? #ef444466 : (root.action-mode == 2 ? #f59e0b66 : Theme.card-border));
                     clip: true;
 
-                    TouchArea {
+                    row-touch := TouchArea {
                         property <length> down-x: 0px;
                         property <bool> did-swipe: false;
 
@@ -295,12 +295,13 @@ export component ContactsView inherits Rectangle {
 
                             HorizontalLayout {
                                 spacing: 5px;
-                                Text {
+                                MarqueeText {
+                                    horizontal-stretch: 1;
                                     text: c.name;
-                                    color: Theme.text-primary;
+                                    text-color: Theme.text-primary;
                                     font-size: 12.5px * Theme.font-scale;
                                     font-weight: 700;
-                                    overflow: elide;
+                                    active: row-touch.pressed;
                                 }
                                 Text {
                                     text: c.favorite ? "★" : "";
