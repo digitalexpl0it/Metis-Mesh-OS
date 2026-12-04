@@ -5,7 +5,11 @@ use metis_mesh_core::mapp_vm::HostWidget;
 use slint::{Image, ModelRc, SharedString, VecModel};
 
 use crate::graph_img::{render_polyline_image, ACCENT_CYAN};
-use crate::HostWidgetItem;
+use crate::{HostWidgetItem, MarketRowButton};
+
+fn empty_buttons() -> ModelRc<MarketRowButton> {
+    ModelRc::new(VecModel::<MarketRowButton>::default())
+}
 
 pub fn widgets_to_model(widgets: &[HostWidget]) -> ModelRc<HostWidgetItem> {
     let items: Vec<HostWidgetItem> = widgets.iter().map(widget_to_item).collect();
@@ -45,6 +49,7 @@ pub fn widget_to_item(w: &HostWidget) -> HostWidgetItem {
             d: SharedString::new(),
             flag: false,
             img: Image::default(),
+            buttons: empty_buttons(),
         },
         HostWidget::KpiRow { label1, val1, label2, val2 } => HostWidgetItem {
             kind: SharedString::from("kpi"),
@@ -55,6 +60,7 @@ pub fn widget_to_item(w: &HostWidget) -> HostWidgetItem {
             d: SharedString::from(val2.as_str()),
             flag: false,
             img: Image::default(),
+            buttons: empty_buttons(),
         },
         HostWidget::InfoCard { title, body } => HostWidgetItem {
             kind: SharedString::from("card"),
@@ -65,6 +71,7 @@ pub fn widget_to_item(w: &HostWidget) -> HostWidgetItem {
             d: SharedString::new(),
             flag: false,
             img: Image::default(),
+            buttons: empty_buttons(),
         },
         HostWidget::ActionButton { action_id, label, subtitle, accent } => HostWidgetItem {
             kind: SharedString::from("button"),
@@ -75,6 +82,7 @@ pub fn widget_to_item(w: &HostWidget) -> HostWidgetItem {
             d: SharedString::new(),
             flag: *accent,
             img: Image::default(),
+            buttons: empty_buttons(),
         },
         HostWidget::ToggleRow { action_id, label, subtitle, checked } => HostWidgetItem {
             kind: SharedString::from("toggle"),
@@ -85,6 +93,7 @@ pub fn widget_to_item(w: &HostWidget) -> HostWidgetItem {
             d: SharedString::new(),
             flag: *checked,
             img: Image::default(),
+            buttons: empty_buttons(),
         },
         HostWidget::StatusBadge { label, value, good } => HostWidgetItem {
             kind: SharedString::from("badge"),
@@ -95,6 +104,7 @@ pub fn widget_to_item(w: &HostWidget) -> HostWidgetItem {
             d: SharedString::new(),
             flag: *good,
             img: Image::default(),
+            buttons: empty_buttons(),
         },
         HostWidget::Skyplot { fix_label, summary, lat, lon, has_fix } => HostWidgetItem {
             kind: SharedString::from("skyplot"),
@@ -105,6 +115,7 @@ pub fn widget_to_item(w: &HostWidget) -> HostWidgetItem {
             d: SharedString::from(lon.as_str()),
             flag: *has_fix,
             img: Image::default(),
+            buttons: empty_buttons(),
         },
         HostWidget::LineGraph { title, svg_path, max_label, min_label } => HostWidgetItem {
             kind: SharedString::from("graph"),
@@ -115,6 +126,7 @@ pub fn widget_to_item(w: &HostWidget) -> HostWidgetItem {
             d: SharedString::from(min_label.as_str()),
             flag: false,
             img: render_polyline_image(svg_path, 264, 48, ACCENT_CYAN, 36),
+            buttons: empty_buttons(),
         },
         HostWidget::Waterfall { title, left_label, center_label, right_label } => HostWidgetItem {
             kind: SharedString::from("waterfall"),
@@ -125,6 +137,27 @@ pub fn widget_to_item(w: &HostWidget) -> HostWidgetItem {
             d: SharedString::from(right_label.as_str()),
             flag: false,
             img: Image::default(),
+            buttons: empty_buttons(),
+        },
+        HostWidget::ButtonRow { buttons } => HostWidgetItem {
+            kind: SharedString::from("buttonrow"),
+            action_id: 0,
+            a: SharedString::new(),
+            b: SharedString::new(),
+            c: SharedString::new(),
+            d: SharedString::new(),
+            flag: false,
+            img: Image::default(),
+            buttons: ModelRc::new(VecModel::from(
+                buttons
+                    .iter()
+                    .map(|(action_id, label, accent)| MarketRowButton {
+                        action_id: *action_id,
+                        label: SharedString::from(label.as_str()),
+                        accent: *accent,
+                    })
+                    .collect::<Vec<_>>(),
+            )),
         },
     }
 }

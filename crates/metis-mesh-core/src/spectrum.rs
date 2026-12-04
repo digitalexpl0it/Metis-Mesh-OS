@@ -20,13 +20,17 @@ pub const SPEC_WF_HEADROOM_DB: i16 = 24;
 /// A bin counts as busy when it sits this many dB above the floor.
 pub const SPEC_BUSY_DB: i16 = 8;
 
-/// Span modes (mirror the Spectrum app's mode buttons).
-pub const SPAN_FULL: u8 = 0;
-pub const SPAN_NEAR: u8 = 1;
-pub const SPAN_125K: u8 = 2;
-pub const SPAN_250K: u8 = 3;
-pub const SPAN_CHANNEL: u8 = 4;
-pub const SPAN_BAND: u8 = 5;
+/// Span widths (Spectrum app's width buttons).
+pub const WIDTH_FULL: u8 = 0;
+pub const WIDTH_NEAR: u8 = 1; // ±2 MHz
+pub const WIDTH_125K: u8 = 2;
+pub const WIDTH_250K: u8 = 3;
+
+/// View anchors: exactly one is always active. Channel centers every width
+/// on the active channel; Band centers on the band segment (and Full means
+/// the whole segment).
+pub const VIEW_CHANNEL: u8 = 0;
+pub const VIEW_BAND: u8 = 1;
 
 /// Regulatory-ish band segment containing `freq_hz`, matching the radio
 /// driver's image-calibration segments. Returns `(low_hz, high_hz)`.
@@ -45,28 +49,33 @@ pub fn band_segment(freq_hz: u32) -> (u32, u32) {
     }
 }
 
-/// Frequency range swept for `mode` around the active channel.
-pub fn span_range(mode: u8, center_hz: u32, bw_hz: u32) -> (u32, u32) {
+/// Frequency range swept for a span `width` in the given `view`.
+/// `center_hz` is the active channel frequency.
+pub fn span_range(width: u8, view: u8, center_hz: u32) -> (u32, u32) {
     let (seg_lo, seg_hi) = band_segment(center_hz);
-    if mode == SPAN_BAND {
+    if view == VIEW_BAND && width == WIDTH_FULL {
         return (seg_lo, seg_hi);
     }
-    let width: u32 = match mode {
-        SPAN_NEAR => 4_000_000,
-        SPAN_125K => 125_000,
-        SPAN_250K => 250_000,
-        SPAN_CHANNEL => bw_hz.saturating_mul(16).clamp(500_000, 4_000_000),
-        _ => 24_000_000, // SPAN_FULL
+    let anchor = if view == VIEW_BAND {
+        (seg_lo + seg_hi) / 2
+    } else {
+        center_hz
     };
-    let half = width / 2;
-    let mut start = center_hz.saturating_sub(half).max(seg_lo);
-    let mut stop = (center_hz + half).min(seg_hi);
+    let width_hz: u32 = match width {
+        WIDTH_NEAR => 4_000_000,
+        WIDTH_125K => 125_000,
+        WIDTH_250K => 250_000,
+        _ => 24_000_000, // WIDTH_FULL
+    };
+    let half = width_hz / 2;
+    let mut start = anchor.saturating_sub(half).max(seg_lo);
+    let mut stop = (anchor + half).min(seg_hi);
     // Keep the full width when one side clamped and the segment has room.
-    if stop.saturating_sub(start) < width && seg_hi - seg_lo >= width {
+    if stop.saturating_sub(start) < width_hz && seg_hi - seg_lo >= width_hz {
         if start == seg_lo {
-            stop = (start + width).min(seg_hi);
+            stop = (start + width_hz).min(seg_hi);
         } else if stop == seg_hi {
-            start = stop - width;
+            start = stop - width_hz;
         }
     }
     (start, stop)
@@ -326,20 +335,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn span_modes_stay_inside_band_segment() {
-        // US 915 MHz channel, 125 kHz BW.
-        assert_eq!(span_range(SPAN_BAND, 915_000_000, 125_000), (902_000_000, 928_000_000));
-        assert_eq!(span_range(SPAN_FULL, 915_000_000, 125_000), (903_000_000, 927_000_000));
-        assert_eq!(span_range(SPAN_NEAR, 915_000_000, 125_000), (913_000_000, 917_000_000));
-        assert_eq!(span_range(SPAN_125K, 915_000_000, 125_000), (914_937_500, 915_062_500));
-        assert_eq!(span_range(SPAN_250K, 915_000_000, 125_000), (914_875_000, 915_125_000));
-        // Channel view: 16 x 125 kHz = 2 MHz.
-        assert_eq!(span_range(SPAN_CHANNEL, 915_000_000, 125_000), (914_000_000, 916_000_000));
-        // EU 868 edge: full span clamps to segment, keeps width when possible.
-        let (lo, hi) = span_range(SPAN_FULL, 869_000_000, 125_000);
+    fn span_widths_and_views_stay_inside_band_segment() {
+        // Channel view on a US 915 MHz channel.
+        assert_eq!(span_range(WIDTH_FULL, VIEW_CHANNEL, 915_000_000), (903_000_000, 927_000_000));
+        assert_eq!(span_range(WIDTH_NEAR, VIEW_CHANNEL, 915_000_000), (913_000_000, 917_000_000));
+        assert_eq!(span_range(WIDTH_125K, VIEW_CHANNEL, 915_000_000), (914_937_500, 915_062_500));
+        assert_eq!(span_range(WIDTH_250K, VIEW_CHANNEL, 915_000_000), (914_875_000, 915_125_000));
+        // Band view: Full is the whole segment; other widths anchor mid-band.
+        assert_eq!(span_range(WIDTH_FULL, VIEW_BAND, 910_000_000), (902_000_000, 928_000_000));
+        assert_eq!(span_range(WIDTH_NEAR, VIEW_BAND, 910_000_000), (913_000_000, 917_000_000));
+        assert_eq!(span_range(WIDTH_NEAR, VIEW_CHANNEL, 910_000_000), (908_000_000, 912_000_000));
+        // EU 868: widths clamp to the segment, sliding instead of shrinking.
+        let (lo, hi) = span_range(WIDTH_FULL, VIEW_CHANNEL, 869_000_000);
         assert_eq!((lo, hi), (863_000_000, 870_000_000));
-        // Near the US band edge the window slides instead of shrinking.
-        let (lo, hi) = span_range(SPAN_NEAR, 903_000_000, 125_000);
+        let (lo, hi) = span_range(WIDTH_NEAR, VIEW_CHANNEL, 903_000_000);
         assert_eq!((lo, hi), (902_000_000, 906_000_000));
     }
 

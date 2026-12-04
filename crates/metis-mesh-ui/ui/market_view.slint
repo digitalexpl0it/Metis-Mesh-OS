@@ -16,11 +16,14 @@ export component MarketView inherits Rectangle {
     in property <[SatDot]> host-satellites: [];
     in property <string> status-banner: "";
     in property <bool> status-is-error: false;
+    in property <[string]> categories: [];
+    in property <string> category: "All";
     in property <bool> sd-mounted: false;
     in property <bool> save-to-sd: false;
 
     callback back-home();
     callback refresh-market();
+    callback category-selected(string);
     callback launch-app(string);
     callback close-app();
     callback app-action(int);
@@ -28,6 +31,10 @@ export component MarketView inherits Rectangle {
     callback install-online(string);
     callback remove-app(string);
     callback move-app(string);
+
+    // Market-mode navigation state (session-only): 0 = Market, 1 = Installed.
+    property <int> tab: 0;
+    property <bool> cat-open: false;
 
     width: 320px;
     height: 240px - Theme.top-bar-h;
@@ -150,11 +157,112 @@ export component MarketView inherits Rectangle {
             }
         }
 
+        // ── Tabs: Market (catalog + SD sideloads) / Installed ──
+        Rectangle {
+            x: 6px;
+            y: root.status-banner != "" ? 34px : 6px;
+            width: 308px;
+            height: 26px;
+            border-radius: 8px;
+            background: Theme.bg-mid;
+            border-width: 1px;
+            border-color: Theme.card-border;
+
+            Rectangle {
+                x: 2px;
+                y: 2px;
+                width: 151px;
+                height: 22px;
+                border-radius: 6px;
+                background: root.tab == 0 ? Theme.accent : transparent;
+                Text {
+                    text: "Market";
+                    color: root.tab == 0 ? Theme.bg-deep : Theme.text-secondary;
+                    font-size: 10.5px * Theme.font-scale;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                TouchArea { clicked => { root.tab = 0; } }
+            }
+
+            Rectangle {
+                x: 155px;
+                y: 2px;
+                width: 151px;
+                height: 22px;
+                border-radius: 6px;
+                background: root.tab == 1 ? Theme.accent : transparent;
+                Text {
+                    text: "Installed (" + root.installed-apps.length + ")";
+                    color: root.tab == 1 ? Theme.bg-deep : Theme.text-secondary;
+                    font-size: 10.5px * Theme.font-scale;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                TouchArea { clicked => { root.tab = 1; root.cat-open = false; } }
+            }
+        }
+
+        // ── Category filter (Market tab only) ──
+        Rectangle {
+            visible: root.tab == 0;
+            x: 6px;
+            y: (root.status-banner != "" ? 34px : 6px) + 30px;
+            width: 308px;
+            height: 24px;
+
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: 176px;
+                height: 24px;
+                border-radius: 7px;
+                background: Theme.card-bg;
+                border-width: 1px;
+                border-color: root.cat-open ? Theme.accent : Theme.card-border;
+                MarqueeText {
+                    x: 8px;
+                    y: 3px;
+                    width: 142px;
+                    text: "Category: " + root.category;
+                    text-color: Theme.text-primary;
+                    font-size: 10px * Theme.font-scale;
+                    font-weight: 600;
+                }
+                Text {
+                    x: 152px;
+                    y: 0px;
+                    width: 16px;
+                    height: 24px;
+                    text: "▾";
+                    color: Theme.text-muted;
+                    font-size: 10px * Theme.font-scale;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                TouchArea { clicked => { root.cat-open = !root.cat-open; } }
+            }
+
+            Text {
+                x: 184px;
+                y: 0px;
+                width: 124px;
+                height: 24px;
+                text: root.online-apps.length + " online";
+                color: Theme.text-muted;
+                font-size: 9.5px * Theme.font-scale;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+        }
+
         Flickable {
             x: 0px;
-            y: root.status-banner != "" ? 34px : 6px;
+            y: (root.status-banner != "" ? 34px : 6px) + 30px + (root.tab == 0 ? 28px : 0px);
             width: 320px;
-            height: parent.height - (root.status-banner != "" ? 34px : 6px);
+            height: parent.height - ((root.status-banner != "" ? 34px : 6px) + 30px + (root.tab == 0 ? 28px : 0px));
             content-width: 320px;
 
             VerticalLayout {
@@ -165,7 +273,8 @@ export component MarketView inherits Rectangle {
                 spacing: 8px;
 
                 // ── Ready on SD card ──
-                if root.sideload-apps.length > 0 : VerticalLayout {
+                VerticalLayout {
+                    visible: root.tab == 0 && root.sideload-apps.length > 0;
                     spacing: 7px;
                     Text {
                         height: 18px;
@@ -306,7 +415,8 @@ export component MarketView inherits Rectangle {
                 }
 
                 // ── Available Online (GitHub) ──
-                if root.online-apps.length > 0 : VerticalLayout {
+                VerticalLayout {
+                    visible: root.tab == 0 && root.online-apps.length > 0;
                     spacing: 7px;
                     Text {
                         height: 18px;
@@ -451,8 +561,23 @@ export component MarketView inherits Rectangle {
                     }
                 }
 
+                // ── Market tab empty state (no catalog yet, or filter is empty) ──
+                Text {
+                    visible: root.tab == 0 && root.online-apps.length == 0 && root.sideload-apps.length == 0;
+                    height: 36px;
+                    text: root.category != "All"
+                        ? "No " + root.category + " apps — try another category."
+                        : "Nothing here yet — tap Sync with Wi-Fi on to fetch apps.";
+                    color: Theme.text-muted;
+                    font-size: 10px * Theme.font-scale;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
                 // ── Installed ──
                 Text {
+                    visible: root.tab == 1;
                     height: 18px;
                     text: "INSTALLED (" + root.installed-apps.length + ")";
                     color: Theme.text-muted;
@@ -462,6 +587,7 @@ export component MarketView inherits Rectangle {
                 }
 
                 VerticalLayout {
+                    visible: root.tab == 1;
                     spacing: 8px;
                     for app in root.installed-apps : Rectangle {
                         height: 88px;
@@ -593,6 +719,7 @@ export component MarketView inherits Rectangle {
 
                 // Hint shown below the list so people know how to add apps by hand.
                 Text {
+                    visible: root.tab == 1;
                     height: 36px;
                     text: root.sd-mounted
                         ? "To add an app by hand, copy a .MAP file to /sd/MARKET/ on the microSD card."
@@ -602,6 +729,46 @@ export component MarketView inherits Rectangle {
                     wrap: word-wrap;
                     horizontal-alignment: center;
                     vertical-alignment: center;
+                }
+            }
+        }
+
+        // ── Category dropdown overlay (drawn above the list) ──
+        Rectangle {
+            visible: root.cat-open && root.tab == 0;
+            x: 6px;
+            y: (root.status-banner != "" ? 34px : 6px) + 58px;
+            width: 176px;
+            height: min(root.categories.length * 26px + 4px, 172px);
+            border-radius: 8px;
+            background: Theme.bg-mid;
+            border-width: 1px;
+            border-color: Theme.accent;
+            clip: true;
+
+            VerticalLayout {
+                padding: 2px;
+                spacing: 0px;
+                for cat in root.categories : Rectangle {
+                    height: 26px;
+                    border-radius: 6px;
+                    background: cat == root.category ? Theme.accent-soft : transparent;
+                    Text {
+                        x: 8px;
+                        width: parent.width - 12px;
+                        text: cat;
+                        color: cat == root.category ? Theme.accent : Theme.text-primary;
+                        font-size: 10.5px * Theme.font-scale;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    TouchArea {
+                        clicked => {
+                            root.cat-open = false;
+                            root.category-selected(cat);
+                        }
+                    }
                 }
             }
         }
@@ -640,12 +807,14 @@ export component MarketView inherits Rectangle {
                 height: w.kind == "section" ? 22px :
                         w.kind == "skyplot" ? 120px :
                         w.kind == "waterfall" ? 118px :
+                        w.kind == "buttonrow" ? 30px :
                         w.kind == "graph"   ? 82px :
                         w.kind == "kpi"     ? 48px :
                         w.kind == "badge"   ? 34px :
                         w.kind == "card"    ? 52px : 48px;
 
-                if w.kind == "section" : MarqueeText {
+                MarqueeText {
+                    visible: w.kind == "section";
                     x: 2px;
                     y: 4px;
                     width: parent.width - 4px;
@@ -655,7 +824,8 @@ export component MarketView inherits Rectangle {
                     font-weight: 700;
                 }
 
-                if w.kind == "kpi" : HorizontalLayout {
+                HorizontalLayout {
+                    visible: w.kind == "kpi";
                     spacing: 6px;
                     Rectangle {
                         horizontal-stretch: 1;
@@ -677,7 +847,8 @@ export component MarketView inherits Rectangle {
                     }
                 }
 
-                if w.kind == "card" : Rectangle {
+                Rectangle {
+                    visible: w.kind == "card";
                     border-radius: 8px;
                     background: Theme.card-bg;
                     border-width: 1px;
@@ -686,7 +857,8 @@ export component MarketView inherits Rectangle {
                     MarqueeText { x: 10px; y: 23px; width: parent.width - 20px; text: w.b; text-color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 600; }
                 }
 
-                if w.kind == "badge" : Rectangle {
+                Rectangle {
+                    visible: w.kind == "badge";
                     border-radius: 8px;
                     background: Theme.card-bg;
                     border-width: 1px;
@@ -695,7 +867,8 @@ export component MarketView inherits Rectangle {
                     Text { x: 184px; y: 0px; width: 110px; height: 34px; text: w.b; color: w.flag ? Theme.good-green : Theme.warn-amber; font-size: 12px * Theme.font-scale; font-weight: 700; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
                 }
 
-                if w.kind == "button" : Rectangle {
+                Rectangle {
+                    visible: w.kind == "button";
                     border-radius: 8px;
                     background: w.flag ? Theme.accent : Theme.card-bg;
                     border-width: 1px;
@@ -705,7 +878,31 @@ export component MarketView inherits Rectangle {
                     TouchArea { clicked => { root.app-action(w.action-id); } }
                 }
 
-                if w.kind == "toggle" : Rectangle {
+                // Compact segmented button row (span/view selectors etc.)
+                HorizontalLayout {
+                    visible: w.kind == "buttonrow";
+                    spacing: 4px;
+                    for b in w.buttons : Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 7px;
+                        background: b.accent ? Theme.accent : Theme.card-bg;
+                        border-width: 1px;
+                        border-color: b.accent ? Theme.accent : Theme.card-border;
+                        Text {
+                            text: b.label;
+                            color: b.accent ? Theme.bg-deep : Theme.text-primary;
+                            font-size: 10px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        TouchArea { clicked => { root.app-action(b.action-id); } }
+                    }
+                }
+
+                Rectangle {
+                    visible: w.kind == "toggle";
                     border-radius: 8px;
                     background: Theme.card-bg;
                     border-width: 1px;
@@ -717,7 +914,8 @@ export component MarketView inherits Rectangle {
                 }
 
                 // Live GNSS Skyplot Radar + Coordinates card
-                if w.kind == "skyplot" : Rectangle {
+                Rectangle {
+                    visible: w.kind == "skyplot";
                     border-radius: 8px;
                     background: Theme.card-bg;
                     border-width: 1px;
@@ -787,7 +985,8 @@ export component MarketView inherits Rectangle {
                 }
 
                 // Live RF Spectrum Line Graph card
-                if w.kind == "graph" : Rectangle {
+                Rectangle {
+                    visible: w.kind == "graph";
                     border-radius: 8px;
                     background: Theme.card-bg;
                     border-width: 1px;
@@ -819,7 +1018,8 @@ export component MarketView inherits Rectangle {
 
                 // Swept-spectrum raster: host-rendered trace + waterfall image
                 // with frequency axis labels (b = start, c = center, d = stop).
-                if w.kind == "waterfall" : Rectangle {
+                Rectangle {
+                    visible: w.kind == "waterfall";
                     border-radius: 8px;
                     background: Theme.card-bg;
                     border-width: 1px;

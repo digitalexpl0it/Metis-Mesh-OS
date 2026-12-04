@@ -732,6 +732,12 @@ async fn main(spawner: Spawner) {
     }
     {
         let p = pending_market_action.clone();
+        ui.on_market_category_changed(move |cat| {
+            *p.borrow_mut() = Some(apps::MarketAction::SetCategory(alloc::string::String::from(cat.as_str())));
+        });
+    }
+    {
+        let p = pending_market_action.clone();
         ui.on_market_launch_app(move |id| {
             *p.borrow_mut() = Some(apps::MarketAction::Launch(alloc::string::String::from(id.as_str())));
         });
@@ -1959,7 +1965,8 @@ async fn main(spawner: Spawner) {
     let mut spec_state = metis_mesh_core::spectrum::SpectrumState::new();
     let mut spec_open = false;
     let mut spec_scanning = false;
-    let mut spec_span_mode: u8 = metis_mesh_core::spectrum::SPAN_FULL;
+    let mut spec_width: u8 = metis_mesh_core::spectrum::WIDTH_FULL;
+    let mut spec_view: u8 = metis_mesh_core::spectrum::VIEW_CHANNEL;
     let mut spec_center_hz: u32 = 915_000_000;
     let mut spec_pos: usize = 0;
     let mut spec_err_logged = false;
@@ -2600,7 +2607,8 @@ async fn main(spawner: Spawner) {
             &mut spec_state,
             &mut spec_open,
             &mut spec_scanning,
-            spec_span_mode,
+            spec_width,
+            spec_view,
             &mut spec_center_hz,
             &mut spec_pos,
             &mut spec_err_logged,
@@ -2648,7 +2656,8 @@ async fn main(spawner: Spawner) {
                 &mut spec_state,
                 spec_open,
                 &mut spec_scanning,
-                &mut spec_span_mode,
+                &mut spec_width,
+                &mut spec_view,
                 &mut spec_center_hz,
                 &mut spec_pos,
                 &mut spec_err_logged,
@@ -7552,7 +7561,8 @@ fn run_market_action(
     spec_state: &mut metis_mesh_core::spectrum::SpectrumState,
     spec_open: bool,
     spec_scanning: &mut bool,
-    spec_span_mode: &mut u8,
+    spec_width: &mut u8,
+    spec_view: &mut u8,
     spec_center_hz: &mut u32,
     spec_pos: &mut usize,
     spec_err_logged: &mut bool,
@@ -7673,7 +7683,8 @@ fn run_market_action(
         sig_set_auto: None,
         sig_set_poll: None,
         spec_scanning: *spec_scanning,
-        spec_span: i32::from(*spec_span_mode),
+        spec_width: i32::from(*spec_width),
+        spec_view: i32::from(*spec_view),
         spec_status,
         spec_peak_str,
         spec_axis_l,
@@ -7685,7 +7696,8 @@ fn run_market_action(
             None
         },
         spec_scan_toggle: false,
-        spec_set_span: None,
+        spec_set_width: None,
+        spec_set_view: None,
     };
     let (rescanned, want_advert) =
         apps::handle_action(market_rt, action, ui, flash_fs, sd.as_mut(), &mut host);
@@ -7728,7 +7740,8 @@ fn run_market_action(
         spec_state,
         spec_open,
         spec_scanning,
-        spec_span_mode,
+        spec_width,
+        spec_view,
         spec_center_hz,
         spec_pos,
         spec_err_logged,
@@ -7754,7 +7767,8 @@ fn spectrum_step(
     state: &mut metis_mesh_core::spectrum::SpectrumState,
     open: &mut bool,
     scanning: &mut bool,
-    span_mode: u8,
+    width: u8,
+    view: u8,
     center_hz: &mut u32,
     pos: &mut usize,
     err_logged: &mut bool,
@@ -7766,7 +7780,7 @@ fn spectrum_step(
     if running && !*open {
         *open = true;
         *center_hz = cfg.freq_hz;
-        let (lo, hi) = span_range(span_mode, *center_hz, cfg.bw_hz);
+        let (lo, hi) = span_range(width, view, *center_hz);
         state.set_span(lo, hi);
         *pos = 0;
         *err_logged = false;
@@ -7831,7 +7845,8 @@ fn spectrum_drain_intents(
     state: &mut metis_mesh_core::spectrum::SpectrumState,
     open: bool,
     scanning: &mut bool,
-    span_mode: &mut u8,
+    width: &mut u8,
+    view: &mut u8,
     center_hz: &mut u32,
     pos: &mut usize,
     err_logged: &mut bool,
@@ -7839,15 +7854,26 @@ fn spectrum_drain_intents(
     radio: &mut Option<Sx1262Radio>,
 ) {
     use metis_mesh_core::spectrum::span_range;
+    // Re-aims the sweep at the current width/view around the active channel.
+    fn retarget(
+        state: &mut metis_mesh_core::spectrum::SpectrumState,
+        width: u8,
+        view: u8,
+        center_hz: &mut u32,
+        pos: &mut usize,
+        cfg: RadioConfig,
+    ) {
+        *center_hz = cfg.freq_hz;
+        let (lo, hi) = span_range(width, view, *center_hz);
+        state.set_span(lo, hi);
+        *pos = 0;
+    }
     if host.spec_scan_toggle {
         if *scanning {
             *scanning = false;
             spectrum_restore(radio, cfg);
         } else if open {
-            *center_hz = cfg.freq_hz;
-            let (lo, hi) = span_range(*span_mode, *center_hz, cfg.bw_hz);
-            state.set_span(lo, hi);
-            *pos = 0;
+            retarget(state, *width, *view, center_hz, pos, cfg);
             *err_logged = false;
             if let Some(r) = radio.as_mut() {
                 match r.spectrum_prepare() {
@@ -7857,16 +7883,22 @@ fn spectrum_drain_intents(
             }
         }
     }
-    if let Some(mode) = host.spec_set_span {
-        let mode = mode.clamp(0, 5) as u8;
-        if open && mode != *span_mode {
-            *span_mode = mode;
-            *center_hz = cfg.freq_hz;
-            let (lo, hi) = span_range(mode, *center_hz, cfg.bw_hz);
-            state.set_span(lo, hi);
-            *pos = 0;
+    if let Some(w) = host.spec_set_width {
+        let w = w.clamp(0, 3) as u8;
+        if open && w != *width {
+            *width = w;
+            retarget(state, w, *view, center_hz, pos, cfg);
         } else {
-            *span_mode = mode;
+            *width = w;
+        }
+    }
+    if let Some(v) = host.spec_set_view {
+        let v = v.clamp(0, 1) as u8;
+        if open && v != *view {
+            *view = v;
+            retarget(state, *width, v, center_hz, pos, cfg);
+        } else {
+            *view = v;
         }
     }
 }

@@ -483,7 +483,10 @@ export component MetisMeshWindow inherits Window {
     in property <[SatDot]> market-host-satellites;
     in property <string> market-status-banner: "";
     in property <bool> market-status-is-error: false;
+    in property <[string]> market-categories;
+    in property <string> market-category: "All";
     callback market-refresh();
+    callback market-category-changed(string);
     callback market-launch-app(string);
     callback market-close-app();
     // True when an app was opened straight from the launcher, so closing it returns Home.
@@ -994,6 +997,9 @@ export component MetisMeshWindow inherits Window {
                 host-satellites: root.market-host-satellites;
                 status-banner: root.market-status-banner;
                 status-is-error: root.market-status-is-error;
+                categories: root.market-categories;
+                category: root.market-category;
+                category-selected(cat) => { root.market-category-changed(cat); }
                 sd-mounted: root.sd-card-mounted;
                 save-to-sd: root.save-to-sd;
                 back-home => {

@@ -878,7 +878,7 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
     let spec_manifest = MappManifest {
         id: "spectrum".into(),
         name: "Spectrum".into(),
-        version: "1.2.0".into(),
+        version: "1.3.0".into(),
         author: "Metis".into(),
         description: "Swept spectrum analyzer with waterfall; pauses the mesh while scanning.".into(),
         icon: "spectrum".into(),
@@ -943,7 +943,9 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
 /// Bytecode for the Spectrum app. The firmware borrows the SX1262 and runs
 /// the swept-tuned scan (96 bins, peak-hold, waterfall); this program only
 /// renders host state and forwards taps: action 1 = Start/Stop scan,
-/// 10..15 = span mode 0..5 (Full, +/-2M, 125k, 250k, Channel, Band).
+/// 10..13 = span width (Full, +/-2M, 125k, 250k), 20/21 = Channel/Band view.
+/// Layout is compact like WADAMESH: chip rows on top, then trace, waterfall,
+/// and KPI cards below.
 fn spectrum_payload() -> Vec<u8> {
     use metis_mesh_core::mapp_vm::{sys, ProgramBuilder};
 
@@ -960,14 +962,26 @@ fn spectrum_payload() -> Vec<u8> {
     to_render.push(x.jump_placeholder());
     x.patch_jump(skip);
 
-    // Events 10..15: span modes.
-    for mode in 0..6i32 {
+    // Events 10..13: span widths.
+    for w in 0..4i32 {
         x.load_event();
-        x.push_i32(10 + mode);
+        x.push_i32(10 + w);
         x.eq();
         let skip = x.jump_if_zero_placeholder();
-        x.push_i32(mode);
-        x.sys_act_at(sys::SPEC_SET_SPAN);
+        x.push_i32(w);
+        x.sys_act_at(sys::SPEC_SET_WIDTH);
+        to_render.push(x.jump_placeholder());
+        x.patch_jump(skip);
+    }
+
+    // Events 20/21: Channel / Band view (exactly one is always active).
+    for v in 0..2i32 {
+        x.load_event();
+        x.push_i32(20 + v);
+        x.eq();
+        let skip = x.jump_if_zero_placeholder();
+        x.push_i32(v);
+        x.sys_act_at(sys::SPEC_SET_VIEW);
         to_render.push(x.jump_placeholder());
         x.patch_jump(skip);
     }
@@ -977,20 +991,29 @@ fn spectrum_payload() -> Vec<u8> {
         x.patch_jump(patch);
     }
 
-    x.emit_section("SPECTRUM ANALYZER");
+    // Span width chip row (accent = active width).
+    for w in 0..4i32 {
+        x.sys_i32(sys::SPEC_WIDTH);
+        x.push_i32(w);
+        x.eq();
+    }
+    x.emit_button_row(&[(10, "Full"), (11, "+/-2M"), (12, "125k"), (13, "250k")]);
 
-    // Status card: paused-mesh banner with the live peak readout.
-    x.sys_str(sys::SPEC_STATUS);
-    x.sys_str(sys::SPEC_PEAK_STR);
-    x.emit_card();
+    // View chip row (accent = active view).
+    for v in 0..2i32 {
+        x.sys_i32(sys::SPEC_VIEW);
+        x.push_i32(v);
+        x.eq();
+    }
+    x.emit_button_row(&[(20, "Channel"), (21, "Band")]);
 
-    // Start/Stop button mirrors the engine state.
+    // Start/Stop mirrors the engine state; its subtitle is the paused banner.
     x.sys_i32(sys::SPEC_SCANNING);
     let stopped = x.jump_if_zero_placeholder();
-    x.emit_button(1, "Stop Scan", "Hand the radio back to the mesh", true);
+    x.emit_button(1, "Stop Scan", "Mesh paused while scanning", true);
     let after = x.jump_placeholder();
     x.patch_jump(stopped);
-    x.emit_button(1, "Start Scan", "Borrows the radio — mesh pauses", false);
+    x.emit_button(1, "Start Scan", "Mesh live — tap to borrow the radio", false);
     x.patch_jump(after);
 
     // Latest sweep as a polyline (host-rendered image under the hood).
@@ -1022,25 +1045,10 @@ fn spectrum_payload() -> Vec<u8> {
     x.push_str("62.5 kHz");
     x.emit_kpi();
 
-    x.emit_section("SPAN");
-    for (mode, label, sub) in [
-        (0, "Full", "Channel +/-12 MHz"),
-        (1, "+/-2M", "Channel +/-2 MHz"),
-        (2, "125k", "125 kHz zoom"),
-        (3, "250k", "250 kHz zoom"),
-        (4, "Channel", "16 channel widths"),
-        (5, "Band", "Whole band segment"),
-    ] {
-        x.sys_i32(sys::SPEC_SPAN);
-        x.push_i32(mode);
-        x.eq();
-        let plain = x.jump_if_zero_placeholder();
-        x.emit_button(10 + mode, label, sub, true);
-        let after = x.jump_placeholder();
-        x.patch_jump(plain);
-        x.emit_button(10 + mode, label, sub, false);
-        x.patch_jump(after);
-    }
+    // Status card: engine state + strongest-bin readout.
+    x.sys_str(sys::SPEC_STATUS);
+    x.sys_str(sys::SPEC_PEAK_STR);
+    x.emit_card();
 
     x.push_str("Active LoRa Preset");
     x.sys_str(sys::LORA_PRESET);
@@ -1573,9 +1581,11 @@ mod tests {
     #[derive(Default)]
     struct SpecHost {
         scanning: bool,
-        span: i32,
+        width: i32,
+        view: i32,
         toggles: u32,
-        set_span: Option<i32>,
+        set_width: Option<i32>,
+        set_view: Option<i32>,
     }
 
     impl HostContext for SpecHost {
@@ -1599,14 +1609,29 @@ mod tests {
         fn lora_noise_floor_dbm(&self) -> i32 { -112 }
         fn lora_busy_pct(&self) -> i32 { 6 }
         fn spec_scanning(&self) -> bool { self.scanning }
-        fn spec_span(&self) -> i32 { self.span }
+        fn spec_width(&self) -> i32 { self.width }
+        fn spec_view(&self) -> i32 { self.view }
         fn spec_status(&self) -> &str { "Mesh paused while scanning" }
         fn spec_peak_str(&self) -> &str { "-87 dBm @ 910.525 MHz" }
         fn spec_axis_l(&self) -> &str { "903" }
         fn spec_axis_c(&self) -> &str { "915" }
         fn spec_axis_r(&self) -> &str { "927 MHz" }
         fn on_spec_scan_toggle(&mut self) { self.toggles += 1; self.scanning = !self.scanning; }
-        fn on_spec_set_span(&mut self, mode: i32) { self.set_span = Some(mode); self.span = mode; }
+        fn on_spec_set_width(&mut self, w: i32) { self.set_width = Some(w); self.width = w; }
+        fn on_spec_set_view(&mut self, v: i32) { self.set_view = Some(v); self.view = v; }
+    }
+
+    fn row_accents(widgets: &[HostWidget], row: usize) -> Vec<bool> {
+        let mut seen = 0usize;
+        for w in widgets {
+            if let HostWidget::ButtonRow { buttons } = w {
+                if seen == row {
+                    return buttons.iter().map(|b| b.2).collect();
+                }
+                seen += 1;
+            }
+        }
+        Vec::new()
     }
 
     #[test]
@@ -1616,6 +1641,9 @@ mod tests {
         let mut state = VmState::new(perm::RADIO_RX);
 
         let w = run_tick(&payload, &mut state, 0, &mut host).unwrap();
+        // Chip rows come first: Full width + Channel view accented by default.
+        assert_eq!(row_accents(&w, 0), vec![true, false, false, false]);
+        assert_eq!(row_accents(&w, 1), vec![true, false]);
         // While scanning the button offers Stop; the waterfall carries axis labels.
         assert_eq!(button_label(&w, 1), Some("Stop Scan"));
         assert!(w.iter().any(|x| matches!(x,
@@ -1624,25 +1652,27 @@ mod tests {
         assert!(w.iter().any(|x| matches!(x,
             HostWidget::InfoCard { title, body, .. }
             if title == "Mesh paused while scanning" && body == "-87 dBm @ 910.525 MHz")));
-        // Span mode 0 (Full) starts accented.
-        assert!(matches!(button(&w, 10), Some(HostWidget::ActionButton { accent: true, .. })));
-        assert!(matches!(button(&w, 11), Some(HostWidget::ActionButton { accent: false, .. })));
 
         // Stop forwards the toggle and the button flips to Start.
         let w = run_tick(&payload, &mut state, 1, &mut host).unwrap();
         assert_eq!(host.toggles, 1);
         assert_eq!(button_label(&w, 1), Some("Start Scan"));
 
-        // Picking the Channel span forwards mode 4 and re-accents.
-        let w = run_tick(&payload, &mut state, 14, &mut host).unwrap();
-        assert_eq!(host.set_span, Some(4));
-        assert!(matches!(button(&w, 14), Some(HostWidget::ActionButton { accent: true, .. })));
+        // Picking the 250k width forwards width 3 and re-accents its chip.
+        let w = run_tick(&payload, &mut state, 13, &mut host).unwrap();
+        assert_eq!(host.set_width, Some(3));
+        assert_eq!(row_accents(&w, 0), vec![false, false, false, true]);
+
+        // Switching to Band view forwards view 1; Channel/Band stay exclusive.
+        let w = run_tick(&payload, &mut state, 21, &mut host).unwrap();
+        assert_eq!(host.set_view, Some(1));
+        assert_eq!(row_accents(&w, 1), vec![false, true]);
 
         // The bundle encodes/decodes with the RX permission.
         let manifest = MappManifest {
             id: "spectrum".into(),
             name: "Spectrum".into(),
-            version: "1.2.0".into(),
+            version: "1.3.0".into(),
             author: "Metis".into(),
             description: "Swept spectrum analyzer with waterfall.".into(),
             icon: "spectrum".into(),

@@ -73,6 +73,11 @@ pub enum HostWidget {
         center_label: String,
         right_label: String,
     },
+    /// A compact row of small buttons (segmented-control style):
+    /// `(action_id, label, accent)` per button.
+    ButtonRow {
+        buttons: Vec<(i32, String, bool)>,
+    },
 }
 
 /// Read-only + permission-gated host environment provided by firmware or simulator.
@@ -126,7 +131,8 @@ pub trait HostContext {
     fn sig_poll_mins(&self) -> i32 { 5 }
     // Swept spectrum (host owns the radio sweep engine; the app is its UI).
     fn spec_scanning(&self) -> bool { false }
-    fn spec_span(&self) -> i32 { 0 }
+    fn spec_width(&self) -> i32 { 0 }
+    fn spec_view(&self) -> i32 { 0 }
     fn spec_status(&self) -> &str { "" }
     fn spec_peak_str(&self) -> &str { "" }
     fn spec_axis_l(&self) -> &str { "" }
@@ -144,7 +150,8 @@ pub trait HostContext {
     fn on_sig_set_auto(&mut self, _on: bool) {}
     fn on_sig_set_poll(&mut self, _mins: i32) {}
     fn on_spec_scan_toggle(&mut self) {}
-    fn on_spec_set_span(&mut self, _mode: i32) {}
+    fn on_spec_set_width(&mut self, _width: i32) {}
+    fn on_spec_set_view(&mut self, _view: i32) {}
 }
 
 /// Host syscall IDs for `SysI32`, `SysStr`, and `SysAct`.
@@ -179,7 +186,8 @@ pub mod sys {
     pub const SIG_POLL_MINS: u8 = 26;
     // Swept spectrum state (host sweep engine; see `spectrum` module).
     pub const SPEC_SCANNING: u8 = 27;
-    pub const SPEC_SPAN: u8 = 28;
+    pub const SPEC_WIDTH: u8 = 28;
+    pub const SPEC_VIEW: u8 = 29;
 
     // String queries (`SysStr`)
     pub const NODE_NAME: u8 = 1;
@@ -222,8 +230,9 @@ pub mod sys {
     pub const SIG_SET_AUTO: u8 = 9;
     pub const SIG_SET_POLL: u8 = 10;
     pub const SPEC_SCAN: u8 = 11;
-    // Parameterised (continued): spectrum span mode index.
-    pub const SPEC_SET_SPAN: u8 = 12;
+    // Parameterised (continued): spectrum span width / view anchor indices.
+    pub const SPEC_SET_WIDTH: u8 = 12;
+    pub const SPEC_SET_VIEW: u8 = 13;
 }
 
 /// Bytecode opcodes for `RuntimeKind::MetisBytecodeV1`.
@@ -266,6 +275,7 @@ pub mod op {
     pub const EMIT_LINE_GRAPH: u8 = 0x47; // pops min_label str, max_label str, svg_path str, title str
     pub const EMIT_BUTTON_DYN: u8 = 0x48; // u8 accent; pops action_id i32, subtitle str, label str
     pub const EMIT_WATERFALL: u8 = 0x49; // pops right str, center str, left str, title str
+    pub const EMIT_BUTTON_ROW: u8 = 0x4A; // u8 count; per button i32 action_id, u16 label; accents popped (reverse order)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -496,9 +506,13 @@ pub fn run_tick(
                         require_perm(state.permissions, perm::RADIO_RX)?;
                         i32::from(host.spec_scanning())
                     }
-                    sys::SPEC_SPAN => {
+                    sys::SPEC_WIDTH => {
                         require_perm(state.permissions, perm::RADIO_RX)?;
-                        host.spec_span()
+                        host.spec_width()
+                    }
+                    sys::SPEC_VIEW => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        host.spec_view()
                     }
                     _ => 0,
                 };
@@ -657,9 +671,13 @@ pub fn run_tick(
                         require_perm(state.permissions, perm::RADIO_TX)?;
                         host.on_sig_set_poll(arg);
                     }
-                    sys::SPEC_SET_SPAN => {
+                    sys::SPEC_SET_WIDTH => {
                         require_perm(state.permissions, perm::RADIO_RX)?;
-                        host.on_spec_set_span(arg);
+                        host.on_spec_set_width(arg);
+                    }
+                    sys::SPEC_SET_VIEW => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        host.on_spec_set_view(arg);
                     }
                     _ => {}
                 }
@@ -753,6 +771,25 @@ pub fn run_tick(
                     &mut widgets,
                     HostWidget::Waterfall { title, left_label, center_label, right_label },
                 )?;
+            }
+            op::EMIT_BUTTON_ROW => {
+                let count = usize::from(read_u8(code, &mut pc)?);
+                if count == 0 || count > 6 {
+                    return Err(VmError::BadProgram);
+                }
+                let mut specs: Vec<(i32, String)> = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let action_id = read_i32(code, &mut pc)?;
+                    let label = get_string(&strings, i32::from(read_u16(code, &mut pc)?))?;
+                    specs.push((action_id, label));
+                }
+                // Accents were pushed in button order; pop them back off.
+                let mut buttons: Vec<(i32, String, bool)> =
+                    specs.into_iter().map(|(id, label)| (id, label, false)).collect();
+                for i in (0..count).rev() {
+                    buttons[i].2 = pop(&mut stack)? != 0;
+                }
+                push_widget(&mut widgets, HostWidget::ButtonRow { buttons })?;
             }
             other => return Err(VmError::UnknownOpcode(other)),
         }
@@ -963,6 +1000,17 @@ impl ProgramBuilder {
     pub fn emit_skyplot(&mut self) { self.code.push(op::EMIT_SKYPLOT); }
     pub fn emit_line_graph(&mut self) { self.code.push(op::EMIT_LINE_GRAPH); }
     pub fn emit_waterfall(&mut self) { self.code.push(op::EMIT_WATERFALL); }
+    /// Emits a compact button row. Push one accent `i32` per button (in
+    /// button order) before calling this.
+    pub fn emit_button_row(&mut self, buttons: &[(i32, &str)]) {
+        self.code.push(op::EMIT_BUTTON_ROW);
+        self.code.push(buttons.len() as u8);
+        for (action_id, label) in buttons {
+            let l = self.intern(label);
+            self.code.extend_from_slice(&action_id.to_le_bytes());
+            self.code.extend_from_slice(&l.to_le_bytes());
+        }
+    }
     pub fn halt(&mut self) { self.code.push(op::HALT); }
 
     pub fn finish(self) -> Vec<u8> {
@@ -993,9 +1041,11 @@ mod tests {
         set_auto: Option<bool>,
         set_poll: Option<i32>,
         scanning: bool,
-        span: i32,
+        width: i32,
+        view: i32,
         scan_toggles: u32,
-        set_span: Option<i32>,
+        set_width: Option<i32>,
+        set_view: Option<i32>,
     }
 
     fn mock_host() -> MockHost {
@@ -1011,9 +1061,11 @@ mod tests {
             set_auto: None,
             set_poll: None,
             scanning: true,
-            span: 0,
+            width: 0,
+            view: 0,
             scan_toggles: 0,
-            set_span: None,
+            set_width: None,
+            set_view: None,
         }
     }
 
@@ -1060,14 +1112,16 @@ mod tests {
         fn on_sig_set_auto(&mut self, on: bool) { self.set_auto = Some(on); self.auto = on; }
         fn on_sig_set_poll(&mut self, mins: i32) { self.set_poll = Some(mins); }
         fn spec_scanning(&self) -> bool { self.scanning }
-        fn spec_span(&self) -> i32 { self.span }
+        fn spec_width(&self) -> i32 { self.width }
+        fn spec_view(&self) -> i32 { self.view }
         fn spec_status(&self) -> &str { "Mesh paused while scanning" }
         fn spec_peak_str(&self) -> &str { "-87 dBm @ 910.525 MHz" }
         fn spec_axis_l(&self) -> &str { "903" }
         fn spec_axis_c(&self) -> &str { "915" }
         fn spec_axis_r(&self) -> &str { "927 MHz" }
         fn on_spec_scan_toggle(&mut self) { self.scan_toggles += 1; self.scanning = !self.scanning; }
-        fn on_spec_set_span(&mut self, mode: i32) { self.set_span = Some(mode); self.span = mode; }
+        fn on_spec_set_width(&mut self, w: i32) { self.set_width = Some(w); self.width = w; }
+        fn on_spec_set_view(&mut self, v: i32) { self.set_view = Some(v); self.view = v; }
     }
 
     #[test]
@@ -1288,7 +1342,7 @@ mod tests {
     #[test]
     fn spectrum_syscalls_render_waterfall_and_forward_controls() {
         let mut b = ProgramBuilder::new();
-        // Event 1 => scan toggle; event 13 => span mode 2.
+        // Event 1 => scan toggle; event 12 => width 2; event 21 => Band view.
         b.load_event();
         b.push_i32(1);
         b.eq();
@@ -1296,14 +1350,28 @@ mod tests {
         b.sys_act(sys::SPEC_SCAN);
         b.patch_jump(skip);
         b.load_event();
-        b.push_i32(13);
+        b.push_i32(12);
         b.eq();
         let skip = b.jump_if_zero_placeholder();
         b.push_i32(2);
-        b.sys_act_at(sys::SPEC_SET_SPAN);
+        b.sys_act_at(sys::SPEC_SET_WIDTH);
+        b.patch_jump(skip);
+        b.load_event();
+        b.push_i32(21);
+        b.eq();
+        let skip = b.jump_if_zero_placeholder();
+        b.push_i32(1);
+        b.sys_act_at(sys::SPEC_SET_VIEW);
         b.patch_jump(skip);
 
         b.emit_section("SPECTRUM");
+        // Width button row: accents computed from the host's current width.
+        for w in 0..3i32 {
+            b.sys_i32(sys::SPEC_WIDTH);
+            b.push_i32(w);
+            b.eq();
+        }
+        b.emit_button_row(&[(10, "Full"), (11, "+/-2M"), (12, "125k")]);
         b.push_str("Waterfall");
         b.sys_str(sys::SPEC_AXIS_L);
         b.sys_str(sys::SPEC_AXIS_C);
@@ -1317,8 +1385,8 @@ mod tests {
         b.push_str("Scanning");
         b.sys_i32(sys::SPEC_SCANNING);
         b.fmt_int("", "");
-        b.push_str("Span");
-        b.sys_i32(sys::SPEC_SPAN);
+        b.push_str("Width");
+        b.sys_i32(sys::SPEC_WIDTH);
         b.fmt_int("", "");
         b.emit_kpi();
         b.halt();
@@ -1335,14 +1403,23 @@ mod tests {
             if label1 == "State" && val1 == "Mesh paused while scanning")));
         assert!(w.iter().any(|x| matches!(x,
             HostWidget::KpiRow { label1, val1, label2, val2 }
-            if label1 == "Scanning" && val1 == "1" && label2 == "Span" && val2 == "0")));
+            if label1 == "Scanning" && val1 == "1" && label2 == "Width" && val2 == "0")));
+        // Button row carries per-button accents from the stack (width 0 active).
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::ButtonRow { buttons }
+            if buttons.len() == 3
+                && buttons[0] == (10, String::from("Full"), true)
+                && buttons[1] == (11, String::from("+/-2M"), false)
+                && buttons[2] == (12, String::from("125k"), false))));
 
-        // Scan toggle + span selection reach the host.
+        // Scan toggle + width/view selection reach the host.
         run_tick(&payload, &mut state, 1, &mut host).unwrap();
         assert_eq!(host.scan_toggles, 1);
         assert!(!host.scanning);
-        run_tick(&payload, &mut state, 13, &mut host).unwrap();
-        assert_eq!(host.set_span, Some(2));
+        run_tick(&payload, &mut state, 12, &mut host).unwrap();
+        assert_eq!(host.set_width, Some(2));
+        run_tick(&payload, &mut state, 21, &mut host).unwrap();
+        assert_eq!(host.set_view, Some(1));
 
         // Without RADIO_RX the waterfall emit is denied.
         let mut denied = VmState::new(perm::NONE);

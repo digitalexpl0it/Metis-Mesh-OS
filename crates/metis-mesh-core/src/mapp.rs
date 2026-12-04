@@ -406,6 +406,28 @@ mod tests {
     }
 
     #[test]
+    fn catalog_categories_parse_default_and_dedupe() {
+        let json = r#"{
+          "schema": 1,
+          "base_url": "https://example.invalid/market/",
+          "apps": [
+            { "id": "a", "file": "apps/A.MAP", "category": "Radio" },
+            { "id": "b", "file": "apps/B.MAP", "category": "Navigation" },
+            { "id": "c", "file": "apps/C.MAP", "category": "Radio" },
+            { "id": "d", "file": "apps/D.MAP" }
+          ]
+        }"#;
+        let cat = parse_catalog_json(json).expect("valid catalog");
+        assert_eq!(cat.apps[0].category, "Radio");
+        assert_eq!(cat.apps[3].category_label(), "Utilities"); // missing -> fallback
+        let cats = catalog_categories(&cat.apps);
+        assert_eq!(cats.len(), 3);
+        assert_eq!(cats[0], "Radio");
+        assert_eq!(cats[1], "Navigation");
+        assert_eq!(cats[2], "Utilities");
+    }
+
+    #[test]
     fn rejects_invalid_or_unsupported_catalog_json() {
         assert_eq!(parse_catalog_json(""), Err(CatalogError::Malformed));
         assert_eq!(parse_catalog_json("{\"schema\": 99, \"apps\": []}"), Err(CatalogError::UnsupportedSchema));
@@ -432,6 +454,33 @@ pub struct CatalogEntry {
     pub icon: String,
     pub file: String,
     pub size: u32,
+    /// Market tab grouping (e.g. "Radio", "Navigation"). May be empty in
+    /// older catalogs; see [`CatalogEntry::category_label`].
+    pub category: String,
+}
+
+impl CatalogEntry {
+    /// Display/filter category; entries without one land in "Utilities".
+    pub fn category_label(&self) -> &str {
+        if self.category.is_empty() {
+            "Utilities"
+        } else {
+            self.category.as_str()
+        }
+    }
+}
+
+/// Distinct categories present in `apps`, in catalog order, excluding the
+/// synthetic "All" — used to build the Market category dropdown.
+pub fn catalog_categories(apps: &[CatalogEntry]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for e in apps {
+        let c = e.category_label();
+        if !out.iter().any(|x| x == c) {
+            out.push(String::from(c));
+        }
+    }
+    out
 }
 
 /// Parsed Metis Market catalog index.
@@ -634,6 +683,7 @@ impl<'a> JsonCursor<'a> {
             icon: String::new(),
             file: String::new(),
             size: 0,
+            category: String::new(),
         };
         if self.peek() == Some(b'}') {
             self.pos += 1;
@@ -651,6 +701,7 @@ impl<'a> JsonCursor<'a> {
                 "icon" => entry.icon = self.parse_string()?,
                 "file" => entry.file = self.parse_string()?,
                 "size" => entry.size = self.parse_u32()?,
+                "category" => entry.category = self.parse_string()?,
                 _ => self.skip_value(0)?,
             }
             match self.peek() {

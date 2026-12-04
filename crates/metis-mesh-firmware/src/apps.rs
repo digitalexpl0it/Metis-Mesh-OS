@@ -389,6 +389,8 @@ pub enum MarketAction {
     InstallOnline(String),
     Remove(String),
     Move(String),
+    /// Market tab category filter selection ("All" or a catalog category).
+    SetCategory(String),
 }
 
 pub struct MarketRuntime {
@@ -396,6 +398,8 @@ pub struct MarketRuntime {
     pub sideloads: Vec<SideloadApp>,
     pub catalog: Option<mapp::Catalog>,
     pub running: Option<(MappBundle, metis_mesh_core::mapp_vm::VmState, AppLocation)>,
+    /// Selected Market tab category filter ("All" shows everything).
+    pub category: String,
 }
 
 impl MarketRuntime {
@@ -410,6 +414,7 @@ impl MarketRuntime {
             sideloads,
             catalog: None,
             running: None,
+            category: String::from("All"),
         }
     }
 
@@ -454,12 +459,32 @@ impl MarketRuntime {
         ui.set_market_installed_apps(ModelRc::new(VecModel::from(inst_items)));
         ui.set_market_sideload_apps(ModelRc::new(VecModel::from(side_items)));
 
+        // Category dropdown model + selection for the Market tab. The list
+        // is derived from the synced catalog; a selection that no longer
+        // exists (catalog changed) falls back to "All".
+        let mut cat_options: Vec<SharedString> = alloc::vec![SharedString::from("All")];
+        if let Some(cat) = self.catalog.as_ref() {
+            for c in metis_mesh_core::mapp::catalog_categories(&cat.apps) {
+                cat_options.push(SharedString::from(c.as_str()));
+            }
+        }
+        let selected = if cat_options.iter().any(|c| c.as_str() == self.category) {
+            self.category.as_str()
+        } else {
+            "All"
+        };
+        ui.set_market_category(SharedString::from(selected));
+        ui.set_market_categories(ModelRc::new(VecModel::from(cat_options)));
+
         let online_items: Vec<metis_mesh_ui::MarketAppItem> = self
             .catalog
             .as_ref()
             .map(|cat| {
                 cat.apps
                     .iter()
+                    .filter(|entry| {
+                        selected == "All" || entry.category_label() == selected
+                    })
                     .filter_map(|entry| {
                         let existing = self.installed.iter().find(|i| i.manifest.id == entry.id);
                         let storage_tag = match existing {
@@ -620,7 +645,8 @@ pub struct HostTelemetry {
     pub sig_set_poll: Option<i32>,
     // Swept spectrum snapshot (filled from the sweep engine each tick).
     pub spec_scanning: bool,
-    pub spec_span: i32,
+    pub spec_width: i32,
+    pub spec_view: i32,
     pub spec_status: String,
     pub spec_peak_str: String,
     pub spec_axis_l: String,
@@ -631,7 +657,8 @@ pub struct HostTelemetry {
     pub spec_waterfall_img: Option<slint::Image>,
     // Swept spectrum intents raised by the app (drained by the main loop).
     pub spec_scan_toggle: bool,
-    pub spec_set_span: Option<i32>,
+    pub spec_set_width: Option<i32>,
+    pub spec_set_view: Option<i32>,
 }
 
 impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
@@ -699,14 +726,16 @@ impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
     fn on_sig_set_auto(&mut self, on: bool) { self.sig_set_auto = Some(on); }
     fn on_sig_set_poll(&mut self, mins: i32) { self.sig_set_poll = Some(mins); }
     fn spec_scanning(&self) -> bool { self.spec_scanning }
-    fn spec_span(&self) -> i32 { self.spec_span }
+    fn spec_width(&self) -> i32 { self.spec_width }
+    fn spec_view(&self) -> i32 { self.spec_view }
     fn spec_status(&self) -> &str { &self.spec_status }
     fn spec_peak_str(&self) -> &str { &self.spec_peak_str }
     fn spec_axis_l(&self) -> &str { &self.spec_axis_l }
     fn spec_axis_c(&self) -> &str { &self.spec_axis_c }
     fn spec_axis_r(&self) -> &str { &self.spec_axis_r }
     fn on_spec_scan_toggle(&mut self) { self.spec_scan_toggle = true; }
-    fn on_spec_set_span(&mut self, mode: i32) { self.spec_set_span = Some(mode); }
+    fn on_spec_set_width(&mut self, width: i32) { self.spec_set_width = Some(width); }
+    fn on_spec_set_view(&mut self, view: i32) { self.spec_set_view = Some(view); }
     fn on_play_chime(&mut self) {
         crate::audio::play(metis_mesh_core::audio::Cue::ChannelMessage);
     }
@@ -920,6 +949,11 @@ pub fn handle_action(
 
     let mut needs_rescan = false;
     match action {
+        MarketAction::SetCategory(cat) => {
+            rt.category = cat;
+            let sd_mounted = sd.as_ref().is_some_and(|s| s.is_mounted());
+            rt.sync_models(ui, sd_mounted);
+        }
         MarketAction::Refresh => {
             needs_rescan = true;
             if ui.get_wifi_on() && ui.get_wifi_status().as_str().starts_with("Connected:") {

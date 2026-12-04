@@ -190,6 +190,12 @@ export struct MarketAppItem {
     can-move: bool,
 }
 
+export struct MarketRowButton {
+    action-id: int,
+    label: string,
+    accent: bool,
+}
+
 export struct HostWidgetItem {
     kind: string,
     action-id: int,
@@ -199,6 +205,7 @@ export struct HostWidgetItem {
     d: string,
     flag: bool,
     img: image,
+    buttons: [MarketRowButton],
 }
 
 export struct AdminClaimedNode {

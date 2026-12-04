@@ -9,18 +9,20 @@
       "author": "Metis",
       "description": "Live GNSS skyplot radar, coordinates, altitude, speed & heading.",
       "icon": "gps",
+      "category": "Navigation",
       "file": "apps/GPS.MAP",
       "size": 308
     },
     {
       "id": "spectrum",
       "name": "Spectrum",
-      "version": "1.2.0",
+      "version": "1.3.0",
       "author": "Metis",
       "description": "Swept spectrum analyzer with waterfall; pauses the mesh while scanning.",
       "icon": "spectrum",
+      "category": "Radio",
       "file": "apps/SPECTRUM.MAP",
-      "size": 1002
+      "size": 750
     },
     {
       "id": "contact_exchange",
@@ -29,6 +31,7 @@
       "author": "Metis",
       "description": "Swap contact cards with nearby MetisMesh devices over Bluetooth LE.",
       "icon": "transfer",
+      "category": "Social",
       "file": "apps/XFER.MAP",
       "size": 1202
     },
@@ -39,6 +42,7 @@
       "author": "Metis",
       "description": "Live battery, LoRa RSSI, contacts, and GNSS lock telemetry.",
       "icon": "signal",
+      "category": "Utilities",
       "file": "apps/NODEDIAG.MAP",
       "size": 355
     },
@@ -49,6 +53,7 @@
       "author": "Metis",
       "description": "Broadcast LoRa presence adverts and test speaker audio.",
       "icon": "advertise",
+      "category": "Utilities",
       "file": "apps/PINGTOOL.MAP",
       "size": 378
     },
@@ -59,6 +64,7 @@
       "author": "Metis",
       "description": "Live SNR/RSSI, flood/direct traffic counters, and repeater probing.",
       "icon": "signal",
+      "category": "Radio",
       "file": "apps/SIGNAL.MAP",
       "size": 834
     }
