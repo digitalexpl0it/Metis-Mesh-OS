@@ -37,7 +37,7 @@ espflash flash --flash-size 16mb --flash-mode qio --flash-freq 80mhz \
   target/xtensa-esp32s3-none-elf/release/metis-mesh-firmware --monitor
 ```
 
-After every release build, run the size gate from the workspace root: `./scripts/check-firmware-size.sh`. The ceiling is the 5 MiB OTA slot minus a 128 KiB reserve (**5,111,808 bytes**). Current image (2026-12-02): **5,038,528 bytes** (73,280 bytes under the cap).
+After every release build, run the size gate from the workspace root: `./scripts/check-firmware-size.sh`. The ceiling is the 5 MiB OTA slot minus a 128 KiB reserve (**5,111,808 bytes**). Current image (2026-12-03): **5,084,112 bytes** (27,696 bytes under the cap).
 
 See [`crates/metis-mesh-firmware/README.md`](crates/metis-mesh-firmware/README.md) for prerequisites, partition layout, storage paths, and Ed25519 firmware signing.
 
@@ -57,7 +57,7 @@ Host builds must not inherit the ESP toolchain's bindgen/target settings:
 unset LIBCLANG_PATH CARGO_TARGET_DIR BINDGEN_EXTRA_CLANG_ARGS
 HOST=$(rustc -vV | sed -n 's/^host: //p')
 
-# Core unit tests (221 passed, 1 ignored as of 2026-12-02)
+# Core unit tests (247 passed, 1 ignored as of 2026-12-03)
 cargo test -p metis-mesh-core --target "$HOST"
 
 # Type-check the shared UI + desktop simulator

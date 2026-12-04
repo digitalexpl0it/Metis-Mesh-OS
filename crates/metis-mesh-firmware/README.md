@@ -50,7 +50,7 @@ cargo +esp build --release
 espflash flash --flash-size 16mb --flash-mode qio --flash-freq 80mhz --partition-table partitions.csv target/xtensa-esp32s3-none-elf/release/metis-mesh-firmware
 ```
 
-The real flash ceiling is the 5 MiB OTA slot (`0x500000` = 5,242,880 bytes in `partitions.csv`; `esp-hal 1.2` maps a 32 MB IROM/DROM window). Dependencies build with `opt-level = "z"` in `Cargo.toml`; the firmware crate stays at `"s"` because of an Xtensa LLVM crash in Slint-generated code. Run `./scripts/check-firmware-size.sh` after each release build to verify the `espflash save-image` output stays under `5,111,808` bytes (5 MiB minus a 128 KiB reserve). Current image (2026-12-02): **5,038,528 bytes** (73,280 bytes under the cap).
+The real flash ceiling is the 5 MiB OTA slot (`0x500000` = 5,242,880 bytes in `partitions.csv`; `esp-hal 1.2` maps a 32 MB IROM/DROM window). Dependencies build with `opt-level = "z"` in `Cargo.toml`; the firmware crate stays at `"s"` because of an Xtensa LLVM crash in Slint-generated code. Run `./scripts/check-firmware-size.sh` after each release build to verify the `espflash save-image` output stays under `5,111,808` bytes (5 MiB minus a 128 KiB reserve). Current image (2026-12-03): **5,084,112 bytes** (27,696 bytes under the cap).
 
 ## Storage Layout
 
