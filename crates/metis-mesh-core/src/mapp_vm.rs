@@ -78,6 +78,13 @@ pub enum HostWidget {
     ButtonRow {
         buttons: Vec<(i32, String, bool)>,
     },
+    /// Thin status strip: message on the left, a small action button on the right.
+    Banner {
+        action_id: i32,
+        message: String,
+        button: String,
+        accent: bool,
+    },
 }
 
 /// Read-only + permission-gated host environment provided by firmware or simulator.
@@ -276,6 +283,7 @@ pub mod op {
     pub const EMIT_BUTTON_DYN: u8 = 0x48; // u8 accent; pops action_id i32, subtitle str, label str
     pub const EMIT_WATERFALL: u8 = 0x49; // pops right str, center str, left str, title str
     pub const EMIT_BUTTON_ROW: u8 = 0x4A; // u8 count; per button i32 action_id, u16 label; accents popped (reverse order)
+    pub const EMIT_BANNER: u8 = 0x4B; // i32 action_id, u16 message, u16 button, u8 accent
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -791,6 +799,16 @@ pub fn run_tick(
                 }
                 push_widget(&mut widgets, HostWidget::ButtonRow { buttons })?;
             }
+            op::EMIT_BANNER => {
+                let action_id = read_i32(code, &mut pc)?;
+                let message = get_string(&strings, i32::from(read_u16(code, &mut pc)?))?;
+                let button = get_string(&strings, i32::from(read_u16(code, &mut pc)?))?;
+                let accent = read_u8(code, &mut pc)? != 0;
+                push_widget(
+                    &mut widgets,
+                    HostWidget::Banner { action_id, message, button, accent },
+                )?;
+            }
             other => return Err(VmError::UnknownOpcode(other)),
         }
     }
@@ -1010,6 +1028,17 @@ impl ProgramBuilder {
             self.code.extend_from_slice(&action_id.to_le_bytes());
             self.code.extend_from_slice(&l.to_le_bytes());
         }
+    }
+
+    /// Thin status strip: `message` on the left, a small `button` on the right.
+    pub fn emit_banner(&mut self, action_id: i32, message: &str, button: &str, accent: bool) {
+        let m = self.intern(message);
+        let b = self.intern(button);
+        self.code.push(op::EMIT_BANNER);
+        self.code.extend_from_slice(&action_id.to_le_bytes());
+        self.code.extend_from_slice(&m.to_le_bytes());
+        self.code.extend_from_slice(&b.to_le_bytes());
+        self.code.push(u8::from(accent));
     }
     pub fn halt(&mut self) { self.code.push(op::HALT); }
 

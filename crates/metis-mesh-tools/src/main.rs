@@ -878,7 +878,7 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
     let spec_manifest = MappManifest {
         id: "spectrum".into(),
         name: "Spectrum".into(),
-        version: "1.3.0".into(),
+        version: "1.4.0".into(),
         author: "Metis".into(),
         description: "Swept spectrum analyzer with waterfall; pauses the mesh while scanning.".into(),
         icon: "spectrum".into(),
@@ -943,9 +943,9 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
 /// Bytecode for the Spectrum app. The firmware borrows the SX1262 and runs
 /// the swept-tuned scan (96 bins, peak-hold, waterfall); this program only
 /// renders host state and forwards taps: action 1 = Start/Stop scan,
-/// 10..13 = span width (Full, +/-2M, 125k, 250k), 20/21 = Channel/Band view.
-/// Layout is compact like WADAMESH: chip rows on top, then trace, waterfall,
-/// and KPI cards below.
+/// 10..13 = span width (Full, +/-2M, 125k, 250k), 20/21 = Chan/Band view.
+/// Layout: one chip row, a thin scan banner, the sweep trace, the waterfall
+/// directly under it, then KPI cards.
 fn spectrum_payload() -> Vec<u8> {
     use metis_mesh_core::mapp_vm::{sys, ProgramBuilder};
 
@@ -991,29 +991,33 @@ fn spectrum_payload() -> Vec<u8> {
         x.patch_jump(patch);
     }
 
-    // Span width chip row (accent = active width).
+    // One chip row: span widths, then Chan / Band (accent = active choice).
     for w in 0..4i32 {
         x.sys_i32(sys::SPEC_WIDTH);
         x.push_i32(w);
         x.eq();
     }
-    x.emit_button_row(&[(10, "Full"), (11, "+/-2M"), (12, "125k"), (13, "250k")]);
-
-    // View chip row (accent = active view).
     for v in 0..2i32 {
         x.sys_i32(sys::SPEC_VIEW);
         x.push_i32(v);
         x.eq();
     }
-    x.emit_button_row(&[(20, "Channel"), (21, "Band")]);
+    x.emit_button_row(&[
+        (10, "Full"),
+        (11, "+/-2M"),
+        (12, "125k"),
+        (13, "250k"),
+        (20, "Chan"),
+        (21, "Band"),
+    ]);
 
-    // Start/Stop mirrors the engine state; its subtitle is the paused banner.
+    // Thin scan banner: status on the left, a small Stop/Start button on the right.
     x.sys_i32(sys::SPEC_SCANNING);
     let stopped = x.jump_if_zero_placeholder();
-    x.emit_button(1, "Stop Scan", "Mesh paused while scanning", true);
+    x.emit_banner(1, "Mesh paused while scanning", "Stop", true);
     let after = x.jump_placeholder();
     x.patch_jump(stopped);
-    x.emit_button(1, "Start Scan", "Mesh live — tap to borrow the radio", false);
+    x.emit_banner(1, "Mesh live", "Start", false);
     x.patch_jump(after);
 
     // Latest sweep as a polyline (host-rendered image under the hood).
@@ -1641,11 +1645,17 @@ mod tests {
         let mut state = VmState::new(perm::RADIO_RX);
 
         let w = run_tick(&payload, &mut state, 0, &mut host).unwrap();
-        // Chip rows come first: Full width + Channel view accented by default.
-        assert_eq!(row_accents(&w, 0), vec![true, false, false, false]);
-        assert_eq!(row_accents(&w, 1), vec![true, false]);
-        // While scanning the button offers Stop; the waterfall carries axis labels.
-        assert_eq!(button_label(&w, 1), Some("Stop Scan"));
+        // One chip row: Full width + Chan view accented by default.
+        assert_eq!(row_accents(&w, 0), vec![true, false, false, false, true, false]);
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::ButtonRow { buttons }
+            if buttons.len() == 6
+                && buttons[4].1 == "Chan"
+                && buttons[5].1 == "Band")));
+        // While scanning the banner offers Stop; the waterfall carries axis labels.
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::Banner { action_id: 1, message, button, accent: true }
+            if message == "Mesh paused while scanning" && button == "Stop")));
         assert!(w.iter().any(|x| matches!(x,
             HostWidget::Waterfall { left_label, center_label, right_label, .. }
             if left_label == "903" && center_label == "915" && right_label == "927 MHz")));
@@ -1653,26 +1663,28 @@ mod tests {
             HostWidget::InfoCard { title, body, .. }
             if title == "Mesh paused while scanning" && body == "-87 dBm @ 910.525 MHz")));
 
-        // Stop forwards the toggle and the button flips to Start.
+        // Stop forwards the toggle and the banner flips to Start.
         let w = run_tick(&payload, &mut state, 1, &mut host).unwrap();
         assert_eq!(host.toggles, 1);
-        assert_eq!(button_label(&w, 1), Some("Start Scan"));
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::Banner { action_id: 1, message, button, accent: false }
+            if message == "Mesh live" && button == "Start")));
 
         // Picking the 250k width forwards width 3 and re-accents its chip.
         let w = run_tick(&payload, &mut state, 13, &mut host).unwrap();
         assert_eq!(host.set_width, Some(3));
-        assert_eq!(row_accents(&w, 0), vec![false, false, false, true]);
+        assert_eq!(row_accents(&w, 0), vec![false, false, false, true, true, false]);
 
-        // Switching to Band view forwards view 1; Channel/Band stay exclusive.
+        // Switching to Band view forwards view 1; Chan/Band stay exclusive.
         let w = run_tick(&payload, &mut state, 21, &mut host).unwrap();
         assert_eq!(host.set_view, Some(1));
-        assert_eq!(row_accents(&w, 1), vec![false, true]);
+        assert_eq!(row_accents(&w, 0), vec![false, false, false, true, false, true]);
 
         // The bundle encodes/decodes with the RX permission.
         let manifest = MappManifest {
             id: "spectrum".into(),
             name: "Spectrum".into(),
-            version: "1.3.0".into(),
+            version: "1.4.0".into(),
             author: "Metis".into(),
             description: "Swept spectrum analyzer with waterfall.".into(),
             icon: "spectrum".into(),

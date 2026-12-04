@@ -78,10 +78,11 @@ pub struct SideloadApp {
 
 /// Seeds built-in starter `.mapp` bundles into `/flash/APPS/` once on first boot.
 /// After `APPS/.SEEDED` is written, moving a starter app to `/sd/APPS/` or removing it
-/// is preserved across reboots and firmware updates.
+/// is preserved across reboots and firmware updates. Seed v6 refreshes an
+/// already-installed Spectrum bundle in place (a removed copy stays removed).
 pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
     let marker = fs.read(SEEDED_MARKER).ok().flatten();
-    if marker.as_deref() == Some(b"v5") {
+    if marker.as_deref() == Some(b"v6") {
         return 0;
     }
     // Cumulative seeding: devices only receive the migrations they missed, so
@@ -98,6 +99,7 @@ pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
             to_seed.extend_from_slice(V4_MIGRATED_APPS);
         }
         Some(b"v4") => to_seed.extend_from_slice(V4_MIGRATED_APPS),
+        Some(b"v5") => {}
         _ => to_seed.extend_from_slice(BUILTIN_APPS),
     }
     let mut written = 0usize;
@@ -115,7 +117,23 @@ pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
             Err(e) => println!("apps: could not seed /flash/{path} ({e:?})"),
         }
     }
-    let _ = fs.write(SEEDED_MARKER, b"v5");
+    // Replace an installed Spectrum app with this firmware's copy. Skip when
+    // the file is absent so a user who removed it is not given it back.
+    if let Some((_, bytes)) = BUILTIN_APPS.iter().find(|(name, _)| *name == "SPECTRUM.MAP") {
+        let path = format!("{APPS_DIR}/SPECTRUM.MAP");
+        if let Ok(Some(existing)) = fs.read(&path) {
+            if existing.as_slice() != *bytes {
+                match fs.write(&path, bytes) {
+                    Ok(()) => {
+                        written += 1;
+                        println!("apps: updated /flash/{path} ({} B)", bytes.len());
+                    }
+                    Err(e) => println!("apps: could not update /flash/{path} ({e:?})"),
+                }
+            }
+        }
+    }
+    let _ = fs.write(SEEDED_MARKER, b"v6");
     written
 }
 
@@ -776,7 +794,7 @@ pub fn sync_skyplot_to_ui(
     format!("{used_count} used • {total} view")
 }
 
-/// Builds a 264×48 SVG path (`-60..-120 dBm`) and `(peak, floor, busy_pct)` from 24 RSSI bins.
+/// Builds a 264×44 SVG path (`-60..-120 dBm`) and `(peak, floor, busy_pct)` from 24 RSSI bins.
 #[inline(never)]
 pub fn build_spectrum_svg(samples: &[i16]) -> (String, i32, i32, i32) {
     use core::fmt::Write;
@@ -797,7 +815,7 @@ pub fn build_spectrum_svg(samples: &[i16]) -> (String, i32, i32, i32) {
             busy += 1;
         }
         let x = (i as i32) * 264 / last;
-        let y = 2 + ((-60 - dbm) * 44) / 60;
+        let y = 1 + ((-60 - dbm) * 40) / 60;
         if i == 0 {
             let _ = write!(&mut path, "M {} {}", x, y);
         } else {

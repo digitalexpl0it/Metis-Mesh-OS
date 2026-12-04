@@ -16,13 +16,13 @@
     {
       "id": "spectrum",
       "name": "Spectrum",
-      "version": "1.3.0",
+      "version": "1.4.0",
       "author": "Metis",
       "description": "Swept spectrum analyzer with waterfall; pauses the mesh while scanning.",
       "icon": "spectrum",
       "category": "Radio",
       "file": "apps/SPECTRUM.MAP",
-      "size": 750
+      "size": 707
     },
     {
       "id": "contact_exchange",
