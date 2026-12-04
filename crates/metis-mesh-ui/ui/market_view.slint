@@ -126,9 +126,9 @@ export component MarketView inherits Rectangle {
         }
     }
 
-    // ── Market Mode: one list ─────────────────────────────────────────────
-    // "Ready on SD card" (files copied to /sd/MARKET/ that are not installed yet) appears only
-    // when there is something to install, followed by every installed app with its storage tag.
+    // ── Market Mode ───────────────────────────────────────────────────────
+    // Market and Installed are separate blocks. A hidden block must be 0px tall:
+    // `visible: false` still occupies layout space and would push the other tab off screen.
     if root.active-app-id == "" : Rectangle {
         x: 0px;
         y: 28px;
@@ -183,7 +183,7 @@ export component MarketView inherits Rectangle {
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
-                TouchArea { clicked => { root.tab = 0; } }
+                TouchArea { clicked => { root.tab = 0; app-list.content-y = 0; } }
             }
 
             Rectangle {
@@ -201,7 +201,7 @@ export component MarketView inherits Rectangle {
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
-                TouchArea { clicked => { root.tab = 1; root.cat-open = false; } }
+                TouchArea { clicked => { root.tab = 1; root.cat-open = false; app-list.content-y = 0; } }
             }
         }
 
@@ -258,7 +258,7 @@ export component MarketView inherits Rectangle {
             }
         }
 
-        Flickable {
+        app-list := Flickable {
             x: 0px;
             y: (root.status-banner != "" ? 34px : 6px) + 30px + (root.tab == 0 ? 28px : 0px);
             width: 320px;
@@ -270,12 +270,19 @@ export component MarketView inherits Rectangle {
                 padding-right: 6px;
                 padding-top: 2px;
                 padding-bottom: 10px;
-                spacing: 8px;
+                spacing: 0px;
+
+                // Catalog + SD sideloads. Height 0 on the Installed tab.
+                VerticalLayout {
+                    visible: root.tab == 0;
+                    spacing: 8px;
+                    height: root.tab == 0 ? self.preferred-height : 0px;
 
                 // ── Ready on SD card ──
                 VerticalLayout {
                     visible: root.tab == 0 && root.sideload-apps.length > 0;
                     spacing: 7px;
+                    height: (root.tab == 0 && root.sideload-apps.length > 0) ? self.preferred-height : 0px;
                     Text {
                         height: 18px;
                         text: "READY TO INSTALL FROM SD CARD";
@@ -418,6 +425,7 @@ export component MarketView inherits Rectangle {
                 VerticalLayout {
                     visible: root.tab == 0 && root.online-apps.length > 0;
                     spacing: 7px;
+                    height: (root.tab == 0 && root.online-apps.length > 0) ? self.preferred-height : 0px;
                     Text {
                         height: 18px;
                         text: "AVAILABLE ONLINE (" + root.online-apps.length + ")";
@@ -564,7 +572,7 @@ export component MarketView inherits Rectangle {
                 // ── Market tab empty state (no catalog yet, or filter is empty) ──
                 Text {
                     visible: root.tab == 0 && root.online-apps.length == 0 && root.sideload-apps.length == 0;
-                    height: 36px;
+                    height: (root.tab == 0 && root.online-apps.length == 0 && root.sideload-apps.length == 0) ? 36px : 0px;
                     text: root.category != "All"
                         ? "No " + root.category + " apps — try another category."
                         : "Nothing here yet — tap Sync with Wi-Fi on to fetch apps.";
@@ -575,10 +583,18 @@ export component MarketView inherits Rectangle {
                     vertical-alignment: center;
                 }
 
+                }
+
+                // Installed apps. Height 0 on the Market tab so this list starts at the top.
+                VerticalLayout {
+                    visible: root.tab == 1;
+                    spacing: 8px;
+                    height: root.tab == 1 ? self.preferred-height : 0px;
+
                 // ── Installed ──
                 Text {
                     visible: root.tab == 1;
-                    height: 18px;
+                    height: root.tab == 1 ? 18px : 0px;
                     text: "INSTALLED (" + root.installed-apps.length + ")";
                     color: Theme.text-muted;
                     font-size: 10px * Theme.font-scale;
@@ -589,6 +605,7 @@ export component MarketView inherits Rectangle {
                 VerticalLayout {
                     visible: root.tab == 1;
                     spacing: 8px;
+                    height: root.tab == 1 ? self.preferred-height : 0px;
                     for app in root.installed-apps : Rectangle {
                         height: 88px;
                         border-radius: 9px;
@@ -720,7 +737,7 @@ export component MarketView inherits Rectangle {
                 // Hint shown below the list so people know how to add apps by hand.
                 Text {
                     visible: root.tab == 1;
-                    height: 36px;
+                    height: root.tab == 1 ? 36px : 0px;
                     text: root.sd-mounted
                         ? "To add an app by hand, copy a .MAP file to /sd/MARKET/ on the microSD card."
                         : "Insert a microSD card and copy .MAP files to /sd/MARKET/ to add more apps.";
@@ -729,6 +746,7 @@ export component MarketView inherits Rectangle {
                     wrap: word-wrap;
                     horizontal-alignment: center;
                     vertical-alignment: center;
+                }
                 }
             }
         }
