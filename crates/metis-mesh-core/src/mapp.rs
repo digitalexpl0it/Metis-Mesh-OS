@@ -428,6 +428,20 @@ mod tests {
     }
 
     #[test]
+    fn version_is_newer_compares_dotted_numbers_only() {
+        assert!(version_is_newer("1.3.0", "1.4.0"));
+        assert!(version_is_newer("1.4.0", "1.4.1"));
+        assert!(version_is_newer("1.9", "1.10"));
+        assert!(version_is_newer("1.4", "1.4.1"));
+        assert!(!version_is_newer("1.4.0", "1.4.0"));
+        assert!(!version_is_newer("1.4.0", "1.4"));
+        assert!(!version_is_newer("1.4.0", "1.3.9"));
+        assert!(!version_is_newer("1.4.0", "v1.5.0"));
+        assert!(!version_is_newer("1.4.0", ""));
+        assert!(!version_is_newer("1.4.0", "1.4.0-beta"));
+    }
+
+    #[test]
     fn rejects_invalid_or_unsupported_catalog_json() {
         assert_eq!(parse_catalog_json(""), Err(CatalogError::Malformed));
         assert_eq!(parse_catalog_json("{\"schema\": 99, \"apps\": []}"), Err(CatalogError::UnsupportedSchema));
@@ -715,6 +729,41 @@ impl<'a> JsonCursor<'a> {
         }
         Ok(entry)
     }
+}
+
+/// True when `catalog` is a strictly newer dotted-numeric version than
+/// `installed` (`1.4.0` is newer than `1.3.0`, `1.10` is newer than `1.9`).
+/// A part that is not entirely digits makes the pair incomparable, so a
+/// malformed catalog version never counts as an update.
+pub fn version_is_newer(installed: &str, catalog: &str) -> bool {
+    fn parts(s: &str) -> Option<Vec<u32>> {
+        if s.is_empty() {
+            return None;
+        }
+        let mut out = Vec::new();
+        for part in s.split('.') {
+            if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            out.push(part.parse().ok()?);
+        }
+        Some(out)
+    }
+    let (Some(have), Some(remote)) = (parts(installed), parts(catalog)) else {
+        return false;
+    };
+    let n = have.len().max(remote.len());
+    for i in 0..n {
+        let a = have.get(i).copied().unwrap_or(0);
+        let b = remote.get(i).copied().unwrap_or(0);
+        if b > a {
+            return true;
+        }
+        if b < a {
+            return false;
+        }
+    }
+    false
 }
 
 /// Parses a Metis Market `catalog.json` document without `serde_json`.

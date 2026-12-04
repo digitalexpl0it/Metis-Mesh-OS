@@ -285,34 +285,28 @@ pub fn install_sideload(
     }
 }
 
-/// Validates and installs a `.MAP` bundle downloaded over Wi-Fi HTTPS to `/flash/APPS/`
-/// (or `/sd/APPS/` when `save_to_sd` is enabled and microSD is mounted).
-#[inline(never)]
-pub fn install_downloaded_bundle(
-    file: &str,
-    raw: &[u8],
-    save_to_sd: bool,
-    fs: &mut FlashFs,
-    sd: Option<&mut SdService<'_, '_>>,
-) -> Result<String, String> {
-    let bundle = mapp::decode(raw).map_err(|e| format!("Invalid .mapp bundle: {e:?}"))?;
-    let base = file.rsplit('/').next().unwrap_or(file).trim();
-    if base.is_empty() || base.contains("..") {
-        return Err(String::from("Invalid bundle filename"));
-    }
-    let filename = base.to_ascii_uppercase();
+fn dispatch_market_download(
+    entry: &mapp::CatalogEntry,
+    base_url: &str,
+    ui: &metis_mesh_ui::MetisMeshWindow,
+    verb: &str,
+) {
+    use slint::SharedString;
+    let base = base_url.trim_end_matches('/');
+    let rel = entry.file.trim_start_matches('/');
+    let url = format!("{base}/{rel}");
+    ui.set_market_syncing(true);
+    ui.set_market_status_banner(SharedString::from(
+        format!("{verb} {}…", entry.name).as_str(),
+    ));
+    ui.set_market_status_is_error(false);
+    crate::wireless::send_cmd(crate::wireless::WirelessCmd::MarketDownload {
+        file: entry.file.clone(),
+        url,
+    });
+}
 
-    if save_to_sd {
-        if let Some(sd) = sd {
-            if sd.is_mounted() {
-                let dst = format!("{APPS_DIR}/{filename}");
-                sd.write_file(&dst, raw)
-                    .map_err(|e| format!("SD install failed: {e:?}"))?;
-                return Ok(format!("Installed {} to SD", bundle.manifest.name));
-            }
-        }
-    }
-
+fn commit_flash_app(fs: &mut FlashFs, filename: &str, raw: &[u8]) -> Result<(), String> {
     let _ = fs.mkdir(APPS_DIR);
     let tmp = format!("{APPS_DIR}/INSTALL.TMP");
     let dst = format!("{APPS_DIR}/{filename}");
@@ -320,7 +314,61 @@ pub fn install_downloaded_bundle(
         .map_err(|e| format!("Flash write failed: {e:?}"))?;
     let _ = fs.remove(&dst);
     fs.rename(&tmp, &dst)
-        .map_err(|e| format!("Flash commit failed: {e:?}"))?;
+        .map_err(|e| format!("Flash commit failed: {e:?}"))
+}
+
+fn commit_sd_app(sd: &mut SdService<'_, '_>, filename: &str, raw: &[u8]) -> Result<(), String> {
+    if !sd.is_mounted() {
+        return Err(String::from("microSD card not mounted"));
+    }
+    let dst = format!("{APPS_DIR}/{filename}");
+    sd.write_file(&dst, raw)
+        .map_err(|e| format!("SD install failed: {e:?}"))
+}
+
+/// Validates a downloaded `.MAP` and writes it. An app that is already
+/// installed is overwritten on the volume that holds the live copy (flash
+/// wins when both exist). Save to SD applies only to a first install.
+#[inline(never)]
+pub fn install_downloaded_bundle(
+    file: &str,
+    raw: &[u8],
+    save_to_sd: bool,
+    fs: &mut FlashFs,
+    mut sd: Option<&mut SdService<'_, '_>>,
+    installed: &[InstalledApp],
+) -> Result<String, String> {
+    let bundle = mapp::decode(raw).map_err(|e| format!("Invalid .mapp bundle: {e:?}"))?;
+    let base = file.rsplit('/').next().unwrap_or(file).trim();
+    if base.is_empty() || base.contains("..") {
+        return Err(String::from("Invalid bundle filename"));
+    }
+
+    if let Some(existing) = installed.iter().find(|a| a.manifest.id == bundle.manifest.id) {
+        let filename = existing.filename.as_str();
+        return match existing.location {
+            AppLocation::Flash => {
+                commit_flash_app(fs, filename, raw)?;
+                Ok(format!("Updated {} on Flash", bundle.manifest.name))
+            }
+            AppLocation::Sd => {
+                let sd = sd.as_deref_mut().ok_or_else(|| String::from("microSD card not mounted"))?;
+                commit_sd_app(sd, filename, raw)?;
+                Ok(format!("Updated {} on SD", bundle.manifest.name))
+            }
+        };
+    }
+
+    let filename = base.to_ascii_uppercase();
+    if save_to_sd {
+        if let Some(sd) = sd.as_deref_mut() {
+            if sd.is_mounted() {
+                commit_sd_app(sd, &filename, raw)?;
+                return Ok(format!("Installed {} to SD", bundle.manifest.name));
+            }
+        }
+    }
+    commit_flash_app(fs, &filename, raw)?;
     Ok(format!("Installed {} to Flash", bundle.manifest.name))
 }
 
@@ -418,6 +466,12 @@ pub struct MarketRuntime {
     pub running: Option<(MappBundle, metis_mesh_core::mapp_vm::VmState, AppLocation)>,
     /// Selected Market tab category filter ("All" shows everything).
     pub category: String,
+    /// Installed app ids waiting for an in-place update, one download at a time.
+    pub update_queue: Vec<String>,
+    /// App id whose `.MAP` download is already on the wire.
+    pub update_inflight: Option<String>,
+    pub updates_applied: u32,
+    pub updates_failed: u32,
 }
 
 impl MarketRuntime {
@@ -433,7 +487,85 @@ impl MarketRuntime {
             catalog: None,
             running: None,
             category: String::from("All"),
+            update_queue: Vec::new(),
+            update_inflight: None,
+            updates_applied: 0,
+            updates_failed: 0,
         }
+    }
+
+    /// Queue installed apps whose catalog version is strictly newer. An SD
+    /// copy is skipped (and counted failed) when the card is not mounted, so
+    /// a second copy is never written to flash. The in-flight id is left to
+    /// finish and is not queued again.
+    pub fn enqueue_newer_updates(&mut self, sd_mounted: bool) {
+        self.update_queue.clear();
+        self.updates_applied = 0;
+        self.updates_failed = 0;
+        let Some(cat) = self.catalog.as_ref() else {
+            return;
+        };
+        let mut ids: Vec<String> = Vec::new();
+        for entry in &cat.apps {
+            let Some(inst) = self.installed.iter().find(|i| i.manifest.id == entry.id) else {
+                continue;
+            };
+            if !mapp::version_is_newer(&inst.manifest.version, &entry.version) {
+                continue;
+            }
+            if self.update_inflight.as_deref() == Some(entry.id.as_str()) {
+                continue;
+            }
+            if inst.location == AppLocation::Sd && !sd_mounted {
+                self.updates_failed = self.updates_failed.saturating_add(1);
+                continue;
+            }
+            ids.push(entry.id.clone());
+        }
+        self.update_queue = ids;
+    }
+
+    /// Pop the next queued update and start its download. Returns false when
+    /// the queue is empty.
+    pub fn begin_next_update(&mut self, ui: &metis_mesh_ui::MetisMeshWindow) -> bool {
+        let entry = loop {
+            let Some(id) = self.update_queue.first().cloned() else {
+                self.update_inflight = None;
+                return false;
+            };
+            self.update_queue.remove(0);
+            if let Some(entry) = self
+                .catalog
+                .as_ref()
+                .and_then(|c| c.apps.iter().find(|e| e.id == id).cloned())
+            {
+                self.update_inflight = Some(id);
+                break entry;
+            }
+        };
+        let base = self
+            .catalog
+            .as_ref()
+            .map(|c| c.base_url.clone())
+            .unwrap_or_default();
+        dispatch_market_download(&entry, &base, ui, "Updating");
+        true
+    }
+
+    /// True when `file` is the catalog path of the download currently in flight.
+    pub fn download_is_inflight(&self, file: &str) -> bool {
+        let Some(id) = self.update_inflight.as_deref() else {
+            return false;
+        };
+        self.catalog
+            .as_ref()
+            .and_then(|c| c.apps.iter().find(|e| e.id == id))
+            .is_some_and(|e| e.file == file)
+    }
+
+    pub fn update_already_scheduled(&self, app_id: &str) -> bool {
+        self.update_inflight.as_deref() == Some(app_id)
+            || self.update_queue.iter().any(|id| id == app_id)
     }
 
     #[inline(never)]
@@ -507,7 +639,14 @@ impl MarketRuntime {
                         let existing = self.installed.iter().find(|i| i.manifest.id == entry.id);
                         let storage_tag = match existing {
                             None => "GitHub",
-                            Some(inst) if inst.manifest.version != entry.version => "Update",
+                            Some(inst)
+                                if metis_mesh_core::mapp::version_is_newer(
+                                    &inst.manifest.version,
+                                    &entry.version,
+                                ) =>
+                            {
+                                "Update"
+                            }
                             Some(_) => return None,
                         };
                         Some(metis_mesh_ui::MarketAppItem {
@@ -544,6 +683,19 @@ impl MarketRuntime {
         self.sideloads = scan_sd_sideloads(sd);
         self.sync_models(ui, sd_mounted);
         sync_drawer_apps(ui, launcher_apps, &self.installed);
+    }
+}
+
+/// Banner text after the auto-update queue drains.
+pub fn update_queue_summary(rt: &MarketRuntime) -> String {
+    let applied = rt.updates_applied;
+    let failed = rt.updates_failed;
+    if failed == 0 {
+        format!("Updated {applied} app(s)")
+    } else if applied == 0 {
+        format!("{failed} update(s) failed")
+    } else {
+        format!("Updated {applied} app(s), {failed} failed")
     }
 }
 
@@ -1053,20 +1205,12 @@ pub fn handle_action(
             }
         }
         MarketAction::InstallOnline(app_id) => {
-            if let Some(cat) = rt.catalog.as_ref() {
-                if let Some(entry) = cat.apps.iter().find(|e| e.id == app_id) {
-                    let base = cat.base_url.trim_end_matches('/');
-                    let rel = entry.file.trim_start_matches('/');
-                    let url = format!("{base}/{rel}");
-                    ui.set_market_syncing(true);
-                    ui.set_market_status_banner(SharedString::from(
-                        format!("Downloading {}…", entry.name).as_str(),
-                    ));
-                    ui.set_market_status_is_error(false);
-                    crate::wireless::send_cmd(crate::wireless::WirelessCmd::MarketDownload {
-                        file: entry.file.clone(),
-                        url,
-                    });
+            if rt.update_already_scheduled(&app_id) {
+                // The auto-update queue already owns this download.
+            } else if let Some(cat) = rt.catalog.as_ref() {
+                if let Some(entry) = cat.apps.iter().find(|e| e.id == app_id).cloned() {
+                    let base = cat.base_url.clone();
+                    dispatch_market_download(&entry, &base, ui, "Downloading");
                 }
             }
         }

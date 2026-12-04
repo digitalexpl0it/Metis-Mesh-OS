@@ -63,7 +63,7 @@ The volume is formatted automatically only when its region is blank (first boot)
 | `BACKUPS/BKPnnnnn.MBK` | Always written. Encrypted settings backups. | Mirror, only when `save_to_sd` is on. |
 | `DATA/BATTA.LOG`, `DATA/BATTB.LOG` | Always written. Battery history segments. | Mirror, only when `save_to_sd` is on. |
 | `LANG/*.LPK`, `THEMES/*.THE` | Built-in packs seeded on boot; primary source. | Optional import (never overwrites `/flash`). |
-| `APPS/*.MAP` | Installed `.mapp` apps (starter apps seeded once). | Optional secondary store (Move to SD / `save_to_sd`). |
+| `APPS/*.MAP` | Installed `.mapp` apps (starter apps seeded once). A Market update overwrites this copy when it is the one in use. | Optional secondary store (Move to SD / `save_to_sd` for a first install). A Market update overwrites this copy when the app lives here. |
 | `MARKET/*.MAP` | Not used. | Sideload inbox for manual `.mapp` installs. |
 | `DATA/MSGSA.LOG`, `DATA/CNTCA.LOG` (and `B` segments) | Not used. | Chat and contact archives, only when `save_to_sd` is on. |
 | `FIRMWARE/UPDATE.BIN` | Not used. | Firmware image (ESP app format, first byte `0xE9`), at most 5 MB. |

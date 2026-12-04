@@ -1972,6 +1972,7 @@ async fn main(spawner: Spawner) {
     let mut spec_err_logged = false;
     let mut last_mapp_tick = Instant::now();
     let mut market_was_open = false;
+    let mut market_wifi_was_up = ui.get_wifi_status().as_str().starts_with("Connected:");
     let mut market_banner_until: Option<Instant> = None;
     let mut wifi_connected_toast_sent = false;
 
@@ -2584,18 +2585,23 @@ async fn main(spawner: Spawner) {
         }
 
         // Metis Market & .mapp runtime host actions (out-of-line in `apps::handle_action`).
-        // Auto-sync the GitHub catalog when opening Market while Wi-Fi is connected.
+        // Refresh the catalog whenever Market is opened with Wi-Fi, and when
+        // Wi-Fi connects while Market is already on screen. The sync result
+        // queues in-place updates; nothing downloads from other apps.
         let market_open_now = ui.get_active_app().as_str() == "market";
-        if market_open_now && !market_was_open {
-            if market_rt.catalog.is_none()
-                && !ui.get_market_syncing()
-                && ui.get_wifi_status().as_str().starts_with("Connected:")
-                && pending_market_action.borrow().is_none()
-            {
-                *pending_market_action.borrow_mut() = Some(apps::MarketAction::Refresh);
-            }
+        let wifi_up = ui.get_wifi_status().as_str().starts_with("Connected:");
+        let opened_market = market_open_now && !market_was_open;
+        let wifi_just_up = wifi_up && !market_wifi_was_up;
+        if market_open_now
+            && wifi_up
+            && (opened_market || wifi_just_up)
+            && !ui.get_market_syncing()
+            && pending_market_action.borrow().is_none()
+        {
+            *pending_market_action.borrow_mut() = Some(apps::MarketAction::Refresh);
         }
         market_was_open = market_open_now;
+        market_wifi_was_up = wifi_up;
 
         // Swept spectrum: owns the radio while the Spectrum app is open and
         // scanning (mesh RX/TX below is gated on `spec_owns_radio`). Opening
@@ -6190,40 +6196,78 @@ while let Ok(ev) = wireless::WIRELESS_EVENTS.try_receive() {
         }
         wireless::WirelessEvent::MarketCatalog(cat) => {
             let total = cat.apps.len();
+            let sd_mounted = sd.as_ref().is_some_and(|s| s.is_mounted());
             market_rt.catalog = Some(cat);
-            market_rt.sync_models(ui, sd.as_ref().is_some_and(|s| s.is_mounted()));
-            ui.set_market_syncing(false);
-            let avail = slint::Model::row_count(&ui.get_market_online_apps());
-            let msg = if avail > 0 {
-                format!("GitHub synced: {avail} app(s) available")
+            market_rt.sync_models(ui, sd_mounted);
+            market_rt.enqueue_newer_updates(sd_mounted);
+            if market_rt.begin_next_update(ui) {
+                *market_banner_until = None;
             } else {
-                format!("GitHub synced: all {total} app(s) up to date")
-            };
-            ui.set_market_status_banner(SharedString::from(msg.as_str()));
-            ui.set_market_status_is_error(false);
-            *market_banner_until = Some(Instant::now() + Duration::from_secs(4));
+                ui.set_market_syncing(false);
+                let avail = slint::Model::row_count(&ui.get_market_online_apps());
+                let skipped = market_rt.updates_failed;
+                let msg = if skipped > 0 {
+                    format!("GitHub synced: {skipped} update(s) need the microSD card")
+                } else if avail > 0 {
+                    format!("GitHub synced: {avail} app(s) available")
+                } else {
+                    format!("GitHub synced: all {total} app(s) up to date")
+                };
+                ui.set_market_status_banner(SharedString::from(msg.as_str()));
+                ui.set_market_status_is_error(skipped > 0);
+                *market_banner_until = Some(Instant::now() + Duration::from_secs(4));
+            }
         }
         wireless::WirelessEvent::MarketDownloaded { file, bytes } => {
-            ui.set_market_syncing(false);
+            let from_queue = market_rt.download_is_inflight(&file);
             match apps::install_downloaded_bundle(
                 &file,
                 &bytes,
                 ui.get_save_to_sd(),
                 flash_fs,
                 sd.as_mut(),
+                &market_rt.installed,
             ) {
                 Ok(msg) => {
                     market_rt.rescan_and_sync(&ui, &launcher_apps, flash_fs, sd.as_mut());
-                    ui.set_market_status_banner(SharedString::from(msg.as_str()));
-                    ui.set_market_status_is_error(false);
-                    *market_banner_until = Some(Instant::now() + Duration::from_secs(4));
-                    show_toast(&ui, "success", "Metis Market", &msg);
+                    if from_queue {
+                        market_rt.updates_applied = market_rt.updates_applied.saturating_add(1);
+                        market_rt.update_inflight = None;
+                        if !market_rt.begin_next_update(ui) {
+                            let summary = apps::update_queue_summary(market_rt);
+                            ui.set_market_syncing(false);
+                            ui.set_market_status_banner(SharedString::from(summary.as_str()));
+                            ui.set_market_status_is_error(market_rt.updates_failed > 0);
+                            *market_banner_until = Some(Instant::now() + Duration::from_secs(4));
+                            show_toast(&ui, "success", "Metis Market", &summary);
+                        }
+                    } else {
+                        ui.set_market_syncing(false);
+                        ui.set_market_status_banner(SharedString::from(msg.as_str()));
+                        ui.set_market_status_is_error(false);
+                        *market_banner_until = Some(Instant::now() + Duration::from_secs(4));
+                        show_toast(&ui, "success", "Metis Market", &msg);
+                    }
                 }
                 Err(err) => {
-                    ui.set_market_status_banner(SharedString::from(err.as_str()));
-                    ui.set_market_status_is_error(true);
-                    *market_banner_until = Some(Instant::now() + Duration::from_secs(6));
-                    show_toast(&ui, "error", "Metis Market", &err);
+                    if from_queue {
+                        market_rt.updates_failed = market_rt.updates_failed.saturating_add(1);
+                        market_rt.update_inflight = None;
+                        if !market_rt.begin_next_update(ui) {
+                            let summary = apps::update_queue_summary(market_rt);
+                            ui.set_market_syncing(false);
+                            ui.set_market_status_banner(SharedString::from(summary.as_str()));
+                            ui.set_market_status_is_error(true);
+                            *market_banner_until = Some(Instant::now() + Duration::from_secs(6));
+                            show_toast(&ui, "error", "Metis Market", &summary);
+                        }
+                    } else {
+                        ui.set_market_syncing(false);
+                        ui.set_market_status_banner(SharedString::from(err.as_str()));
+                        ui.set_market_status_is_error(true);
+                        *market_banner_until = Some(Instant::now() + Duration::from_secs(6));
+                        show_toast(&ui, "error", "Metis Market", &err);
+                    }
                 }
             }
         }
