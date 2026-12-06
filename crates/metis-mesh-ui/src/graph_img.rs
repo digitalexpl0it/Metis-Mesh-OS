@@ -7,8 +7,19 @@
 use alloc::vec::Vec;
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
-/// Default Metis accent cyan (`#38BDF8`, opaque).
+/// Default Metis accent cyan (`#38BDF8`, opaque) — matches Theme accent-name "Cyan".
 pub const ACCENT_CYAN: [u8; 4] = [0x38, 0xBD, 0xF8, 0xFF];
+
+/// Converts a Slint ARGB-encoded color to RGBA8 for [`render_polyline_image`].
+#[inline]
+pub fn rgba8_from_argb(argb: u32) -> [u8; 4] {
+    [
+        ((argb >> 16) & 0xff) as u8,
+        ((argb >> 8) & 0xff) as u8,
+        (argb & 0xff) as u8,
+        ((argb >> 24) & 0xff) as u8,
+    ]
+}
 
 /// Parses an SVG polyline path (`"M x y L x y ..."`) into `(x, y)` pixel coordinates.
 fn parse_points(svg_path: &str) -> Vec<(i32, i32)> {

@@ -68,14 +68,17 @@ export component MarketView inherits Rectangle {
     property <bool> cat-open: false;
     // Parity host shells mount their own chrome (no Market header / widget Flickable).
     private property <bool> host-shell: root.active-app-id == "terminal" || root.active-app-id == "advertise" || root.active-app-id == "discover";
+    // Host-widget apps (GPS/Spectrum/…) use a compact 22px bar; Market catalog keeps 28px.
+    private property <bool> host-widget-app: root.active-app-id != "" && !root.host-shell;
+    private property <length> app-chrome-h: root.host-widget-app ? 22px : 28px;
 
     width: 320px;
     height: 240px - Theme.top-bar-h;
     background: Theme.bg-deep;
 
-    // ── Header Bar (hidden for host shells — each view has its own) ─
+    // ── Market catalog header (Home + Sync) — not used while a .mapp runs ─
     Rectangle {
-        visible: !root.host-shell;
+        visible: root.active-app-id == "";
         x: 0px;
         y: 0px;
         width: 320px;
@@ -92,40 +95,30 @@ export component MarketView inherits Rectangle {
             border-width: 1px;
             border-color: Theme.card-border;
             Text {
-                text: root.active-app-id == "" ? "‹ Home" : "‹ Back";
+                text: "‹ Home";
                 color: Theme.text-primary;
-                font-size: 9px * Theme.font-scale;
+                font-size: 10.5px * Theme.font-scale;
                 font-weight: 600;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
-            TouchArea {
-                clicked => {
-                    if (root.active-app-id == "") {
-                        root.back-home();
-                    } else {
-                        root.close-app();
-                    }
-                }
-            }
+            TouchArea { clicked => { root.back-home(); } }
         }
 
-        MarqueeText {
+        Text {
             x: 62px;
             y: 5px;
             width: 170px;
-            text: root.active-app-id == "" ? "Metis Market" : root.active-app-name;
-            text-color: Theme.text-primary;
+            height: 18px;
+            text: "Metis Market";
+            color: Theme.text-primary;
             font-size: 11.5px * Theme.font-scale;
             font-weight: 700;
+            overflow: elide;
+            vertical-alignment: center;
         }
 
-        // Sync: rescans local storage & fetches GitHub catalog when Wi-Fi
-        // is connected. Market mode ONLY — while a downloaded app runs,
-        // this Market chrome must not leak into the app (apps render their
-        // own labeled buttons, e.g. "Refresh Now", in the content area).
         Rectangle {
-            visible: root.active-app-id == "";
             x: 240px;
             y: 3px;
             width: 74px;
@@ -154,6 +147,57 @@ export component MarketView inherits Rectangle {
         Rectangle {
             x: 0px;
             y: 27px;
+            width: 320px;
+            height: 1px;
+            background: Theme.card-border;
+        }
+    }
+
+    // ── Compact in-app chrome for host-widget .mapp apps (Back + title) ─
+    Rectangle {
+        visible: root.host-widget-app;
+        x: 0px;
+        y: 0px;
+        width: 320px;
+        height: 22px;
+        background: Theme.card-bg;
+
+        Rectangle {
+            x: 4px;
+            y: 1px;
+            width: 48px;
+            height: 20px;
+            border-radius: 6px;
+            background: Theme.bg-mid;
+            border-width: 1px;
+            border-color: Theme.card-border;
+            Text {
+                text: "‹ Back";
+                color: Theme.text-primary;
+                font-size: 10.5px * Theme.font-scale;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            TouchArea { clicked => { root.close-app(); } }
+        }
+
+        Text {
+            x: 58px;
+            y: 2px;
+            width: 254px;
+            height: 18px;
+            text: root.active-app-name;
+            color: Theme.text-primary;
+            font-size: 12px * Theme.font-scale;
+            font-weight: 700;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+
+        Rectangle {
+            x: 0px;
+            y: 21px;
             width: 320px;
             height: 1px;
             background: Theme.card-border;
@@ -881,9 +925,9 @@ export component MarketView inherits Rectangle {
     // ── Sandboxed .mapp Runtime Host Mode ─────────────────────────────────
     if root.active-app-id != "" && !root.host-shell : Flickable {
         x: 0px;
-        y: 28px;
+        y: root.app-chrome-h;
         width: 320px;
-        height: parent.height - 28px;
+        height: parent.height - root.app-chrome-h;
         content-width: 320px;
 
         VerticalLayout {
@@ -895,16 +939,19 @@ export component MarketView inherits Rectangle {
                 Rectangle {
                     height: 30px;
                     border-radius: 6px;
-                    background: root.status-is-error ? #7f1d1d : Theme.bg-mid;
+                    background: root.status-is-error ? Theme.danger-red.transparentize(0.55) : Theme.bg-mid;
                     border-width: 1px;
                     border-color: root.status-is-error ? Theme.danger-red : Theme.accent;
-                    MarqueeText {
+                    Text {
                         x: 8px;
-                        y: 7px;
+                        y: 0px;
                         width: 288px;
+                        height: 30px;
                         text: root.status-banner;
-                        text-color: Theme.text-primary;
-                        font-size: 9px * Theme.font-scale;
+                        color: Theme.text-primary;
+                        font-size: 10.5px * Theme.font-scale;
+                        overflow: elide;
+                        vertical-alignment: center;
                     }
                 }
                 Rectangle { height: 7px; }
@@ -918,8 +965,8 @@ export component MarketView inherits Rectangle {
                 height: w.kind == "section" ? 22px :
                         w.kind == "skyplot" ? 120px :
                         w.kind == "waterfall" ? 96px :
-                        w.kind == "buttonrow" ? 24px :
-                        w.kind == "banner" ? 20px :
+                        w.kind == "buttonrow" ? 28px :
+                        w.kind == "banner" ? 28px :
                         w.kind == "graph"   ? 58px :
                         w.kind == "kpi"     ? 48px :
                         w.kind == "badge"   ? 34px :
@@ -935,7 +982,7 @@ export component MarketView inherits Rectangle {
                     width: parent.width - 4px;
                     text: w.a;
                     color: Theme.accent;
-                    font-size: 10.5px * Theme.font-scale;
+                    font-size: 11px * Theme.font-scale;
                     font-weight: 700;
                     overflow: elide;
                 }
@@ -949,8 +996,8 @@ export component MarketView inherits Rectangle {
                         background: Theme.card-bg;
                         border-width: 1px;
                         border-color: Theme.card-border;
-                        Text { x: 8px; y: 4px; width: parent.width - 16px; text: w.a; color: Theme.text-muted; font-size: 9.5px * Theme.font-scale; overflow: elide; }
-                        MarqueeText { x: 8px; y: 20px; width: parent.width - 16px; text: w.b; text-color: Theme.text-primary; font-size: 13px * Theme.font-scale; font-weight: 700; }
+                        Text { x: 8px; y: 4px; width: parent.width - 16px; text: w.a; color: Theme.text-muted; font-size: 10px * Theme.font-scale; overflow: elide; }
+                        Text { x: 8px; y: 20px; width: parent.width - 16px; text: w.b; color: Theme.text-primary; font-size: 13px * Theme.font-scale; font-weight: 700; overflow: elide; }
                     }
                     Rectangle {
                         horizontal-stretch: 1;
@@ -958,8 +1005,8 @@ export component MarketView inherits Rectangle {
                         background: Theme.card-bg;
                         border-width: 1px;
                         border-color: Theme.card-border;
-                        Text { x: 8px; y: 4px; width: parent.width - 16px; text: w.c; color: Theme.text-muted; font-size: 9.5px * Theme.font-scale; overflow: elide; }
-                        MarqueeText { x: 8px; y: 20px; width: parent.width - 16px; text: w.d; text-color: Theme.text-primary; font-size: 13px * Theme.font-scale; font-weight: 700; }
+                        Text { x: 8px; y: 4px; width: parent.width - 16px; text: w.c; color: Theme.text-muted; font-size: 10px * Theme.font-scale; overflow: elide; }
+                        Text { x: 8px; y: 20px; width: parent.width - 16px; text: w.d; color: Theme.text-primary; font-size: 13px * Theme.font-scale; font-weight: 700; overflow: elide; }
                     }
                 }
 
@@ -969,7 +1016,8 @@ export component MarketView inherits Rectangle {
                     background: Theme.card-bg;
                     border-width: 1px;
                     border-color: Theme.card-border;
-                    Text { x: 10px; y: 5px; width: parent.width - 20px; text: w.a; color: Theme.text-muted; font-size: 10px * Theme.font-scale; overflow: elide; }
+                    Text { x: 10px; y: 5px; width: parent.width - 20px; text: w.a; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; overflow: elide; }
+                    // Long peer / body strings (e.g. XFER) may still overflow — marquee OK here.
                     MarqueeText { x: 10px; y: 23px; width: parent.width - 20px; text: w.b; text-color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 600; }
                 }
 
@@ -989,8 +1037,8 @@ export component MarketView inherits Rectangle {
                     background: w.flag ? Theme.accent : Theme.card-bg;
                     border-width: 1px;
                     border-color: w.flag ? Theme.accent : Theme.card-border;
-                    MarqueeText { x: 10px; y: 5px; width: parent.width - 20px; text: w.a; text-color: w.flag ? Theme.bg-deep : Theme.text-primary; font-size: 12.5px * Theme.font-scale; font-weight: 700; }
-                    Text { x: 10px; y: 26px; width: parent.width - 20px; text: w.b; color: w.flag ? Theme.bg-deep : Theme.text-secondary; font-size: 10px * Theme.font-scale; overflow: elide; }
+                    Text { x: 10px; y: 5px; width: parent.width - 20px; text: w.a; color: w.flag ? Theme.bg-deep : Theme.text-primary; font-size: 12.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
+                    Text { x: 10px; y: 26px; width: parent.width - 20px; text: w.b; color: w.flag ? Theme.bg-deep : Theme.text-secondary; font-size: 10.5px * Theme.font-scale; overflow: elide; }
                     TouchArea { clicked => { root.app-action(w.action-id); } }
                 }
 
@@ -1001,7 +1049,7 @@ export component MarketView inherits Rectangle {
                     Text {
                         text: w.a;
                         color: Theme.accent;
-                        font-size: 10.5px * Theme.font-scale;
+                        font-size: 11px * Theme.font-scale;
                         font-weight: 700;
                         overflow: elide;
                     }
@@ -1044,20 +1092,20 @@ export component MarketView inherits Rectangle {
                     }
                 }
 
-                // Compact segmented button row (span/view selectors etc.)
+                // Segmented button row (span/view selectors) — ≥28px touch height.
                 HorizontalLayout {
                     visible: w.kind == "buttonrow";
-                    spacing: 2px;
+                    spacing: 3px;
                     for b in w.buttons : Rectangle {
                         horizontal-stretch: 1;
-                        border-radius: 5px;
+                        border-radius: 6px;
                         background: b.accent ? Theme.accent : Theme.card-bg;
                         border-width: 1px;
                         border-color: b.accent ? Theme.accent : Theme.card-border;
                         Text {
                             text: b.label;
                             color: b.accent ? Theme.bg-deep : Theme.text-primary;
-                            font-size: 9px * Theme.font-scale;
+                            font-size: 10.5px * Theme.font-scale;
                             font-weight: 700;
                             horizontal-alignment: center;
                             vertical-alignment: center;
@@ -1067,34 +1115,37 @@ export component MarketView inherits Rectangle {
                     }
                 }
 
-                // Thin status strip with a small action button on the right.
+                // Status strip with action button (≥28px tall).
                 Rectangle {
                     visible: w.kind == "banner";
-                    border-radius: 5px;
+                    border-radius: 6px;
                     background: w.flag ? Theme.accent-soft : Theme.card-bg;
                     border-width: 1px;
                     border-color: w.flag ? Theme.warn-amber : Theme.card-border;
 
-                    MarqueeText {
+                    Text {
                         x: 8px;
-                        y: (parent.height - self.height) / 2;
-                        width: parent.width - 58px;
+                        y: 0px;
+                        width: parent.width - 64px;
+                        height: parent.height;
                         text: w.a;
-                        text-color: Theme.text-secondary;
-                        font-size: 9px * Theme.font-scale;
+                        color: Theme.text-secondary;
+                        font-size: 10.5px * Theme.font-scale;
+                        overflow: elide;
+                        vertical-alignment: center;
                     }
 
                     Rectangle {
-                        x: parent.width - 48px;
-                        y: 2px;
-                        width: 42px;
-                        height: 16px;
-                        border-radius: 4px;
+                        x: parent.width - 52px;
+                        y: (parent.height - 24px) / 2;
+                        width: 46px;
+                        height: 24px;
+                        border-radius: 5px;
                         background: w.flag ? Theme.danger-red : Theme.accent;
                         Text {
                             text: w.b;
-                            color: w.flag ? #f8fafc : Theme.bg-deep;
-                            font-size: 9px * Theme.font-scale;
+                            color: w.flag ? Theme.text-primary : Theme.bg-deep;
+                            font-size: 10.5px * Theme.font-scale;
                             font-weight: 700;
                             horizontal-alignment: center;
                             vertical-alignment: center;
@@ -1109,8 +1160,8 @@ export component MarketView inherits Rectangle {
                     background: Theme.card-bg;
                     border-width: 1px;
                     border-color: w.flag ? Theme.accent : Theme.card-border;
-                    MarqueeText { x: 10px; y: 5px; width: 224px; text: w.a; text-color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 600; }
-                    Text { x: 10px; y: 26px; width: 224px; text: w.b; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; overflow: elide; }
+                    Text { x: 10px; y: 5px; width: 224px; text: w.a; color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 600; overflow: elide; }
+                    Text { x: 10px; y: 26px; width: 224px; text: w.b; color: Theme.text-secondary; font-size: 10.5px * Theme.font-scale; overflow: elide; }
                     Text { x: 244px; y: 0px; width: 50px; height: 48px; text: w.flag ? "ON" : "OFF"; color: w.flag ? Theme.accent : Theme.text-muted; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: right; vertical-alignment: center; }
                     TouchArea { clicked => { root.app-action(w.action-id); } }
                 }
@@ -1124,40 +1175,36 @@ export component MarketView inherits Rectangle {
                     border-color: w.flag ? Theme.good-green : Theme.card-border;
                     clip: true;
 
-                    // 96x96 circular skyplot dial on the left
                     Rectangle {
                         x: 10px;
                         y: 12px;
                         width: 96px;
                         height: 96px;
                         border-radius: 48px;
-                        background: #071324;
+                        background: Theme.bg-deep;
                         border-width: 1.5px;
                         border-color: Theme.accent;
 
-                        // 30 deg & 60 deg elevation rings
-                        Rectangle { x: 16px; y: 16px; width: 64px; height: 64px; border-radius: 32px; background: transparent; border-width: 1px; border-color: #38bdf833; }
-                        Rectangle { x: 32px; y: 32px; width: 32px; height: 32px; border-radius: 16px; background: transparent; border-width: 1px; border-color: #38bdf833; }
-                        // Crosshairs
-                        Rectangle { x: 47.5px; y: 2px; width: 1px; height: 92px; background: #38bdf826; }
-                        Rectangle { x: 2px; y: 47.5px; width: 92px; height: 1px; background: #38bdf826; }
+                        Rectangle { x: 16px; y: 16px; width: 64px; height: 64px; border-radius: 32px; background: transparent; border-width: 1px; border-color: Theme.accent.transparentize(0.80); }
+                        Rectangle { x: 32px; y: 32px; width: 32px; height: 32px; border-radius: 16px; background: transparent; border-width: 1px; border-color: Theme.accent.transparentize(0.80); }
+                        Rectangle { x: 47.5px; y: 2px; width: 1px; height: 92px; background: Theme.accent.transparentize(0.85); }
+                        Rectangle { x: 2px; y: 47.5px; width: 92px; height: 1px; background: Theme.accent.transparentize(0.85); }
 
-                        Text { x: 42px; y: 2px; width: 12px; text: "N"; color: Theme.accent; font-size: 8px; font-weight: 700; horizontal-alignment: center; }
-                        Text { x: 42px; y: 84px; width: 12px; text: "S"; color: Theme.text-muted; font-size: 8px; font-weight: 700; horizontal-alignment: center; }
-                        Text { x: 84px; y: 42px; width: 10px; text: "E"; color: Theme.text-muted; font-size: 8px; font-weight: 700; horizontal-alignment: center; }
-                        Text { x: 2px; y: 42px; width: 10px; text: "W"; color: Theme.text-muted; font-size: 8px; font-weight: 700; horizontal-alignment: center; }
+                        Text { x: 42px; y: 2px; width: 12px; text: "N"; color: Theme.accent; font-size: 8.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; }
+                        Text { x: 42px; y: 84px; width: 12px; text: "S"; color: Theme.text-muted; font-size: 8.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; }
+                        Text { x: 84px; y: 42px; width: 10px; text: "E"; color: Theme.text-muted; font-size: 8.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; }
+                        Text { x: 2px; y: 42px; width: 10px; text: "W"; color: Theme.text-muted; font-size: 8.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; }
 
                         for sat in root.host-satellites : Rectangle {
-                            x: sat.x-px * 1px - 3px;
-                            y: sat.y-px * 1px - 3px;
-                            width: 6px;
-                            height: 6px;
-                            border-radius: 3px;
+                            x: sat.x-px * 1px - 3.5px;
+                            y: sat.y-px * 1px - 3.5px;
+                            width: 7px;
+                            height: 7px;
+                            border-radius: 3.5px;
                             background: sat.used ? Theme.good-green : Theme.mention-gold;
                         }
                     }
 
-                    // Right column: Fix status pill, Latitude, Longitude, Satellites summary
                     Rectangle {
                         x: 116px;
                         y: 10px;
@@ -1170,20 +1217,21 @@ export component MarketView inherits Rectangle {
                         Text {
                             text: (w.flag ? "● " : "◌ ") + w.a;
                             color: w.flag ? Theme.good-green : Theme.mention-gold;
-                            font-size: 9px * Theme.font-scale;
+                            font-size: 10px * Theme.font-scale;
                             font-weight: 700;
                             horizontal-alignment: center;
                             vertical-alignment: center;
+                            overflow: elide;
                         }
                     }
 
-                    Text { x: 118px; y: 34px; width: 174px; text: "LATITUDE"; color: Theme.text-muted; font-size: 7.5px * Theme.font-scale; font-weight: 700; }
-                    MarqueeText { x: 118px; y: 45px; width: 174px; text: w.c; text-color: Theme.text-primary; font-size: 11px * Theme.font-scale; font-weight: 700; }
+                    Text { x: 118px; y: 34px; width: 174px; text: "LATITUDE"; color: Theme.text-muted; font-size: 9px * Theme.font-scale; font-weight: 700; }
+                    Text { x: 118px; y: 45px; width: 174px; text: w.c; color: Theme.text-primary; font-size: 11px * Theme.font-scale; font-weight: 700; overflow: elide; }
 
-                    Text { x: 118px; y: 65px; width: 174px; text: "LONGITUDE"; color: Theme.text-muted; font-size: 7.5px * Theme.font-scale; font-weight: 700; }
-                    MarqueeText { x: 118px; y: 76px; width: 174px; text: w.d; text-color: Theme.text-primary; font-size: 11px * Theme.font-scale; font-weight: 700; }
+                    Text { x: 118px; y: 65px; width: 174px; text: "LONGITUDE"; color: Theme.text-muted; font-size: 9px * Theme.font-scale; font-weight: 700; }
+                    Text { x: 118px; y: 76px; width: 174px; text: w.d; color: Theme.text-primary; font-size: 11px * Theme.font-scale; font-weight: 700; overflow: elide; }
 
-                    MarqueeText { x: 118px; y: 98px; width: 174px; text: w.b; text-color: Theme.accent; font-size: 8.5px * Theme.font-scale; font-weight: 600; }
+                    Text { x: 118px; y: 98px; width: 174px; text: w.b; color: Theme.accent; font-size: 10px * Theme.font-scale; font-weight: 600; overflow: elide; }
                 }
 
                 // Live RF Spectrum Line Graph card
@@ -1195,18 +1243,16 @@ export component MarketView inherits Rectangle {
                     border-color: Theme.card-border;
                     clip: true;
 
-                    Text { x: 8px; y: 1px; width: 288px; text: w.a; color: Theme.text-secondary; font-size: 8px * Theme.font-scale; font-weight: 700; overflow: elide; }
+                    Text { x: 8px; y: 1px; width: 288px; text: w.a; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; font-weight: 700; overflow: elide; }
 
-                    // Horizontal dBm gridlines. The 44px plot sits on the card's bottom edge.
                     Rectangle { x: 32px; y: 15px; width: 264px; height: 1px; background: Theme.card-border; }
                     Rectangle { x: 32px; y: 35px; width: 264px; height: 1px; background: Theme.card-border; }
                     Rectangle { x: 32px; y: 55px; width: 264px; height: 1px; background: Theme.card-border; }
-                    // Active LoRa channel vertical marker
                     Rectangle { x: 118px; y: 14px; width: 1px; height: 44px; background: Theme.accent.transparentize(0.45); }
 
-                    Text { x: 2px; y: 11px; width: 26px; text: w.c; color: Theme.text-muted; font-size: 8px; horizontal-alignment: right; }
-                    Text { x: 2px; y: 31px; width: 26px; text: "-90"; color: Theme.text-muted; font-size: 8px; horizontal-alignment: right; }
-                    Text { x: 2px; y: 49px; width: 26px; text: w.d; color: Theme.text-muted; font-size: 8px; horizontal-alignment: right; }
+                    Text { x: 2px; y: 11px; width: 26px; text: w.c; color: Theme.text-muted; font-size: 9.5px * Theme.font-scale; horizontal-alignment: right; }
+                    Text { x: 2px; y: 31px; width: 26px; text: "-90"; color: Theme.text-muted; font-size: 9.5px * Theme.font-scale; horizontal-alignment: right; }
+                    Text { x: 2px; y: 49px; width: 26px; text: w.d; color: Theme.text-muted; font-size: 9.5px * Theme.font-scale; horizontal-alignment: right; }
 
                     Image {
                         x: 32px;
@@ -1218,8 +1264,6 @@ export component MarketView inherits Rectangle {
                     }
                 }
 
-                // Swept-spectrum raster: host-rendered trace + waterfall image
-                // with frequency axis labels (b = start, c = center, d = stop).
                 Rectangle {
                     visible: w.kind == "waterfall";
                     border-radius: 8px;
@@ -1237,13 +1281,12 @@ export component MarketView inherits Rectangle {
                         image-fit: fill;
                     }
 
-                    Text { x: 8px; y: 82px; width: 90px; text: w.b; color: Theme.text-muted; font-size: 8px; overflow: elide; }
-                    Text { x: 104px; y: 82px; width: 90px; text: w.c; color: Theme.text-muted; font-size: 8px; horizontal-alignment: center; overflow: elide; }
-                    Text { x: 198px; y: 82px; width: 90px; text: w.d; color: Theme.text-muted; font-size: 8px; horizontal-alignment: right; overflow: elide; }
+                    Text { x: 8px; y: 82px; width: 90px; text: w.b; color: Theme.text-muted; font-size: 9.5px * Theme.font-scale; overflow: elide; }
+                    Text { x: 104px; y: 82px; width: 90px; text: w.c; color: Theme.text-muted; font-size: 9.5px * Theme.font-scale; horizontal-alignment: center; overflow: elide; }
+                    Text { x: 198px; y: 82px; width: 90px; text: w.d; color: Theme.text-muted; font-size: 9.5px * Theme.font-scale; horizontal-alignment: right; overflow: elide; }
                 }
                 }
 
-                // 1px between the sweep and the waterfall; other widgets keep their gap.
                 Rectangle {
                     height: w.kind == "graph" ? 1px :
                             w.kind == "buttonrow" ? 3px :

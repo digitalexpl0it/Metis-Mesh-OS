@@ -1832,7 +1832,7 @@ pub fn handle_action(
                                     ui.set_market_active_app_name(SharedString::from(bundle.manifest.name.as_str()));
                                     ui.set_market_active_app_version(SharedString::from(bundle.manifest.version.as_str()));
                                     ui.set_market_active_app_storage(SharedString::from(app.location.label()));
-                                    ui.set_market_host_widgets(metis_mesh_ui::mapp_bridge::widgets_to_model_with_waterfall(&widgets, host.spec_waterfall_img.clone()));
+                                    ui.set_market_host_widgets(metis_mesh_ui::mapp_bridge::widgets_to_model_with_waterfall(ui, &widgets, host.spec_waterfall_img.clone()));
                                     ui.set_market_host_list_rows(metis_mesh_ui::mapp_bridge::list_rows_to_model(&widgets));
                                     ui.set_market_status_banner(SharedString::new());
                                     ui.set_market_status_is_error(false);
@@ -1878,7 +1878,7 @@ pub fn handle_action(
                         let save_to_sd = ui.get_save_to_sd();
                         drain_v2_local_intents(host, &app_id, fs, sd.as_deref_mut(), save_to_sd);
                         reclaim_app_session(rt, host);
-                        ui.set_market_host_widgets(metis_mesh_ui::mapp_bridge::widgets_to_model_with_waterfall(&widgets, host.spec_waterfall_img.clone()));
+                        ui.set_market_host_widgets(metis_mesh_ui::mapp_bridge::widgets_to_model_with_waterfall(ui, &widgets, host.spec_waterfall_img.clone()));
                         ui.set_market_host_list_rows(metis_mesh_ui::mapp_bridge::list_rows_to_model(&widgets));
                         ui.set_market_status_banner(SharedString::new());
                         ui.set_market_status_is_error(false);
