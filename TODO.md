@@ -108,6 +108,33 @@
 - [x] **Firmware `main.rs` shrink (2026-12-05):** Behavior-identical source split — `pending` / `ui_wiring` / `boot` / `loop_*` pumps, then Maps / Transfer / Spectrum / Discover / Emoji extracts (`maps.rs`, `transfer.rs`, `discover.rs`, `radio.rs`, `display.rs`). `main.rs` ≈ **5,463** lines; `async fn main` ≈ **2,642** lines (stretch goal of ~1k `main` not met; further Admin/contacts carve-outs remain optional). Market 1 Hz HostTelemetry strings gated by active `.mapp` id.
 - [ ] **Asset relocation:** Candidates are the NotoEmoji subset (`assets/fonts`, 114 KB TTF, about 135 KB of glyph data in `.rodata`), the 80 SVG icons, and the emoji SVGs. Each should load from `/flash` or `/sd` into PSRAM at boot instead of being compiled in, once the emoji font's use is confirmed. The font alone is larger than the current reserve shortfall.
 
+## Phase 7b: Post-shrink security hardening & further carve-outs (2026-12-05 review)
+
+Already landed (do not reopen): prefix→full upgrade guards on primary contact merges; GrpTxt no longer votes on mesh clock; private-channel create uses TRNG; BLE xfer names clamped; Market HostTelemetry gated by active `.mapp`; boot SD mount rescans drawer via `on_sd_mounted`.
+
+### Security (priority order)
+- [ ] **Companion BLE: gate NUS / refuse unauthenticated secret leaks:** Require encrypted+authenticated link (or refuse write) before answering companion frames. Never return the BT PIN in `DEVICE_QUERY` (send 0); omit private channel secrets from `GET_CHANNEL` until the link is bonded/authenticated. (`wireless.rs` `handle_gatt_event`, `companion::respond`, `loop_power` snapshot.)
+- [ ] **Contact Exchange return-leg binding:** Bind auto-save of the return card to the confirmed peer address (and a session nonce); keep user confirmation for first contact. Xfer GATT remains unauthenticated today.
+- [ ] **Verify / harden TRNG at key-gen time:** Confirm `Rng::new()` is true TRNG when seeding Ed25519 identity, private channel secrets, and backup salts (Wi-Fi/BT often still off). Keep a continuous entropy source if needed.
+- [ ] **Market TLS pin + signed `.mapp` installs:** Replace `UnsecureProvider` with pinned GitHub cert(s). Call `mapp::verify_signature` against a baked-in key before install/auto-update; require consent when an update raises permissions. Until then, consider disabling silent auto-overwrite of installed apps.
+- [ ] **Contact actions by key, not 31-bit `node_id`:** Claim / Unclaim / Delete / Admin select / Discover add currently match the first `ContactItem.node_id` (first 4 pubkey bytes). Carry full key or ≥8-byte prefix in the UI model; refuse ambiguous collisions.
+- [ ] **One shared contact key-match helper:** Replace remaining unguarded `public_key[..8]` / `storage::same_key` / admin claim-prefix paths with a single policy (`Exact` vs `PrefixUpgrade` only when `!pubkey_is_full`). Sites: `storage.rs`, `admin.rs` claim/reconcile, boot re-stamp, `resolve_contact_name`, Discover UI sync.
+- [ ] **Boot clock not from forged message history:** Stop seeding wall clock from max stored `#Public` timestamp; clamp stored GrpTxt timestamps to wall-clock ± skew.
+- [ ] **Lock PIN hardening:** Salted KDF (not plain domain SHA-256), persist fail counter, exponential backoff (RAM-only 30 s lockout resets on reboot today).
+- [ ] **Admin hygiene:** Don’t log password-bearing CLI lines; bind Admin replies to request tag/timestamp to reduce replay; rate-limit advert→contact persist / flash wear.
+- [ ] **Lower priority:** Random BT PIN on first boot (not default `123456`); blocked-sender check on joined private channels; reject own-key / zero-tail keys in xfer + manual/share add; document flash-dump limits (Wi-Fi pass / claim seed adjacent in `kv`).
+
+### Further `main` shrink & dedupe (optional, mechanical first)
+- [ ] **Extract Admin + Terminal + claim UI** → `admin_ui.rs` / `terminal.rs` (~800 lines).
+- [ ] **Extract contacts book helpers** → `contacts.rs` (~600): sync/upsert/evict/`parse_or_derive_pubkey` / archive helper; own `ContactsView` / `HeardContact` instead of threaded quads + 3-tuples.
+- [ ] **Split `drain_wireless_events`** into Market / Xfer / Wi-Fi handlers (~320); dedupe market status banner helper.
+- [ ] **Move `run_market_action` + airtime format** into `apps.rs` / `host_telemetry.rs`; `HostTelemetry: Default` (~400).
+- [ ] **Chat/message helpers** → `chat_ui.rs`; clock/pkt-graph → `clock.rs`; companion BLE helpers → `wireless.rs`.
+- [ ] **State structs:** `DiscoverState`, `SpectrumEngine`, `WallClock` (shared `MIN_VALID_UNIX` + `now_unix()`); shared `radio::tx_packet` for advert/discover/chat/admin TX tails.
+- [ ] **Wiring macros:** `wire!` / `intent!` for pending cells in `ui_wiring` + `wire_info_admin_callbacks`.
+- [ ] **Alloc hot paths:** throttle `apply_pkt_graph_to_ui` (not every LoRa RX); allocation-free contacts sort / dirty flag; persistent message `VecModel` deltas; empty emoji `ModelRc` when no glyphs; map label/query only on change; persistent terminal `VecModel`.
+- [ ] **Dead code sweep:** unused `board::pins`, `Sx1262Radio::sleep`, unused `AdminSession` fields; fix stale esp-hal 0.23 comments.
+
 ## Phase 8: Release & Web Flasher
 - [ ] **WebSerial Web Flasher (Cloudflare Pages):** Build a browser-based installer page (Chrome / Chromium / Microsoft Edge via WebSerial / `esp-web-tools`, similar to WADAMESH) hosted on Cloudflare so users can perform a one-click fresh install directly from the web page.
   - Fresh-install manifest flashes bootloader, partition table, firmware (`ota_0` at `0x60000`), and `emoji.blob` (`storage` at `0xAC0000`) in a single pass so brand-new T-Deck Plus units work out of the box with full-color emojis and no SD card required.

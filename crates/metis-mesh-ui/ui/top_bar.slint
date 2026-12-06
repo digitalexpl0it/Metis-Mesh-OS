@@ -107,12 +107,15 @@ export component TopActionBar inherits Rectangle {
 
     HorizontalLayout {
         padding-left: 8px;
-        padding-right: 8px;
-        spacing: 6px;
+        padding-right: 6px;
+        spacing: 4px;
 
-        // Left: Companion/Node name (or slim non-blocking ticker)
+        // Left: Companion/Node name (or slim non-blocking ticker).
+        // Reserve ~15 bold glyphs so names like "rose01-tdeck" stay fully
+        // visible; MarqueeText only scrolls when the label is longer.
         VerticalLayout {
             horizontal-stretch: 1;
+            min-width: 110px * Theme.font-scale;
             alignment: center;
             MarqueeText {
                 text: root.ticker-text != "" ? root.ticker-text : root.title;
@@ -124,7 +127,8 @@ export component TopActionBar inherits Rectangle {
 
         // Right: Conditional SVG icons + Battery + 12h/24h Time
         HorizontalLayout {
-            spacing: 6px;
+            horizontal-stretch: 0;
+            spacing: 4px;
             alignment: end;
 
             if root.dnd-on : VerticalLayout {

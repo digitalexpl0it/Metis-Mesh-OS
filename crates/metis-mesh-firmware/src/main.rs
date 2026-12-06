@@ -1241,7 +1241,8 @@ async fn main(spawner: Spawner) {
     let mut installer_job: Option<Install> = None;
     let mut confirm_retry_at_ms: u64 = 0;
     // Tracks `save_to_sd` so turning it on live catches the SD archives up.
-    let mut sd_archive_enabled = false;
+    // Seeded from settings before the early boot SD poll (which may archive).
+    let mut sd_archive_enabled = ui.get_save_to_sd();
     let mut last_history_write = Instant::now();
 
     let mut last_bat_poll = Instant::now();
@@ -1312,7 +1313,6 @@ async fn main(spawner: Spawner) {
     // Must run the full mount path (Market/drawer rescan): MarketRuntime was
     // created before the card was mounted, and later heartbeats only see NoChange.
     ui.set_boot_status(SharedString::from("Checking microSD..."));
-    sd_archive_enabled = ui.get_save_to_sd();
     if let Some(service) = sd.as_mut() {
         match service.poll() {
             sd::SdEvent::Mounted => {

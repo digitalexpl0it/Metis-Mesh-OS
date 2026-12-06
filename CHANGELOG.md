@@ -5,7 +5,7 @@ The firmware on the device is **v0.1.0**.
 
 ## Firmware v0.1.0 — 2026-12-05
 
-Current release image: **5,102,224 B** (**9,584 B / ~9 KiB under** the OTA budget cap).
+Current release image: **5,102,288 B** (**9,520 B / ~9 KiB under** the OTA budget cap).
 
 ### Fixed
 - **App Drawer missing Market apps until Market was opened:** The early boot microSD poll mounted the card for the readiness rail but never rescanned `/sd/APPS/` into the drawer; later 3 s heartbeats only saw `NoChange`, so SD-hosted installs stayed invisible until a Market Refresh. Boot now runs the same mount path as hotplug (`on_sd_mounted` — drawer/Market rescan, pack import, emoji cache). Opening Market also always local-rescans even without Wi-Fi. (Re-applied 2026-12-05 after a later `main` extract dropped the boot call.)
