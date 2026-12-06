@@ -833,7 +833,7 @@ export component MarketView inherits Rectangle {
             }
         }
 
-        // ── Category dropdown overlay (drawn above the list) ──
+        // ── Category dropdown overlay (drawn above the list; scrolls when tall) ──
         Rectangle {
             visible: root.cat-open && root.tab == 0;
             x: 6px;
@@ -846,27 +846,34 @@ export component MarketView inherits Rectangle {
             border-color: Theme.accent;
             clip: true;
 
-            VerticalLayout {
-                padding: 2px;
-                spacing: 0px;
-                for cat in root.categories : Rectangle {
-                    height: 26px;
-                    border-radius: 6px;
-                    background: cat == root.category ? Theme.accent-soft : transparent;
-                    Text {
-                        x: 8px;
-                        width: parent.width - 12px;
-                        text: cat;
-                        color: cat == root.category ? Theme.accent : Theme.text-primary;
-                        font-size: 10.5px * Theme.font-scale;
-                        font-weight: 700;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    TouchArea {
-                        clicked => {
-                            root.cat-open = false;
-                            root.category-selected(cat);
+            Flickable {
+                width: parent.width;
+                height: parent.height;
+                content-width: self.width;
+                content-height: cat-col.preferred-height;
+
+                cat-col := VerticalLayout {
+                    padding: 2px;
+                    spacing: 0px;
+                    for cat in root.categories : Rectangle {
+                        height: 26px;
+                        border-radius: 6px;
+                        background: cat == root.category ? Theme.accent-soft : transparent;
+                        Text {
+                            x: 8px;
+                            width: parent.width - 12px;
+                            text: cat;
+                            color: cat == root.category ? Theme.accent : Theme.text-primary;
+                            font-size: 10.5px * Theme.font-scale;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        TouchArea {
+                            clicked => {
+                                root.cat-open = false;
+                                root.category-selected(cat);
+                            }
                         }
                     }
                 }

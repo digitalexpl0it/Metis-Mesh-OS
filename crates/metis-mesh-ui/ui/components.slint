@@ -618,13 +618,17 @@ export component ListPickerModal inherits ModalShell {
                 HorizontalLayout {
                     padding-left: 9px;
                     padding-right: 9px;
-                    alignment: space-between;
-                    MarqueeText {
+                    spacing: 6px;
+                    // Plain Text (not MarqueeText): preferred-width 0 + space-between
+                    // collapses the label to 0px so picker rows look like blank cards.
+                    Text {
                         horizontal-stretch: 1;
                         text: root.first-item;
-                        text-color: root.selected == root.first-item ? Theme.accent : Theme.text-primary;
+                        color: root.selected == root.first-item ? Theme.accent : Theme.text-primary;
                         font-size: 11px * Theme.font-scale;
                         font-weight: root.selected == root.first-item ? 700 : 500;
+                        vertical-alignment: center;
+                        overflow: elide;
                     }
                     Text {
                         text: root.selected == root.first-item ? "✓" : "";
@@ -653,13 +657,15 @@ export component ListPickerModal inherits ModalShell {
                 HorizontalLayout {
                     padding-left: 9px;
                     padding-right: 9px;
-                    alignment: space-between;
-                    MarqueeText {
+                    spacing: 6px;
+                    Text {
                         horizontal-stretch: 1;
                         text: item;
-                        text-color: root.selected == item ? Theme.accent : Theme.text-primary;
+                        color: root.selected == item ? Theme.accent : Theme.text-primary;
                         font-size: 11px * Theme.font-scale;
                         font-weight: root.selected == item ? 700 : 500;
+                        vertical-alignment: center;
+                        overflow: elide;
                     }
                     Text {
                         text: root.selected == item ? "✓" : "";

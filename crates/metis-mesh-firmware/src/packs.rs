@@ -151,12 +151,16 @@ pub fn list_lang_packs(fs: &mut FlashFs) -> Vec<String> {
         let path = format!("{LANG_DIR}/{}", e.name);
         if let Ok(Some(raw)) = fs.read(&path) {
             if let Ok(pack) = lang_pack::decode(&raw) {
+                if pack.name.is_empty() {
+                    continue;
+                }
                 if !out.iter().any(|n| n == &pack.name) {
                     out.push(pack.name);
                 }
             }
         }
     }
+    out.sort_by(|a, b| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()));
     out
 }
 
@@ -166,6 +170,7 @@ pub fn load_lang_pack(fs: &mut FlashFs, target: &str) -> Option<LangPack> {
     if target.is_empty() || target.eq_ignore_ascii_case("English (US)") {
         return None;
     }
+    let target_fold = fold_lang_key(target);
     let entries = fs.list(LANG_DIR).ok()?;
     for e in entries {
         if e.is_dir || !has_ext_ignore_case(&e.name, ".lpk") {
@@ -186,6 +191,8 @@ pub fn load_lang_pack(fs: &mut FlashFs, target: &str) -> Option<LangPack> {
                 if pack.name.eq_ignore_ascii_case(target)
                     || pack.code.eq_ignore_ascii_case(target)
                     || stem.eq_ignore_ascii_case(target)
+                    // Settings may still store pre-fold names like "Español".
+                    || fold_lang_key(&pack.name) == target_fold
                 {
                     return Some(pack);
                 }
@@ -196,6 +203,32 @@ pub fn load_lang_pack(fs: &mut FlashFs, target: &str) -> Option<LangPack> {
         }
     }
     None
+}
+
+/// ASCII-fold a language key so "Español" matches pack name "Espanol".
+fn fold_lang_key(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        let mapped = match ch {
+            'À'..='Å' | 'à'..='å' => Some('a'),
+            'Ç' | 'ç' => Some('c'),
+            'È'..='Ë' | 'è'..='ë' => Some('e'),
+            'Ì'..='Ï' | 'ì'..='ï' => Some('i'),
+            'Ñ' | 'ñ' => Some('n'),
+            'Ò'..='Ö' | 'ò'..='ö' => Some('o'),
+            'Ù'..='Ü' | 'ù'..='ü' => Some('u'),
+            'Ý' | 'Ÿ' | 'ý' | 'ÿ' => Some('y'),
+            c if c.is_ascii_alphanumeric() => Some(c.to_ascii_lowercase()),
+            c if c.is_ascii_whitespace() || c == '-' || c == '_' || c == '(' || c == ')' => {
+                Some(c)
+            }
+            _ => None,
+        };
+        if let Some(c) = mapped {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Lists display names of valid `.the`/`.theme` packs installed in `/flash/THEMES/`.
