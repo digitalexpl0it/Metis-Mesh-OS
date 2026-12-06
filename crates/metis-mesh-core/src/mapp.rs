@@ -443,11 +443,12 @@ mod tests {
               "category": "Languages"
             },
             {
-              "id": "wallpaper.x",
+              "id": "wallpaper.alpine",
               "kind": "wallpaper",
-              "name": "Skip Me",
-              "file": "packs/WALL/X.PNG",
-              "size": 1
+              "name": "Alpine Mesh",
+              "file": "packs/WPAPER/ALPINE.PNG",
+              "size": 49547,
+              "category": "Wallpapers"
             },
             {
               "id": "bad.empty",
@@ -458,16 +459,20 @@ mod tests {
         }"#;
         let cat = parse_catalog_json(json).expect("valid catalog");
         assert_eq!(cat.apps.len(), 1);
-        assert_eq!(cat.packs.len(), 2);
+        assert_eq!(cat.packs.len(), 3);
         assert_eq!(cat.packs[0].id, "theme.term");
         assert!(cat.packs[0].is_theme());
         assert_eq!(cat.packs[0].file, "packs/THEMES/TERM.THE");
         assert_eq!(cat.packs[0].category_label(), "Themes");
         assert_eq!(cat.packs[1].id, "lang.pt");
         assert!(cat.packs[1].is_lang());
+        assert_eq!(cat.packs[2].id, "wallpaper.alpine");
+        assert!(cat.packs[2].is_wallpaper());
+        assert_eq!(cat.packs[2].category_label(), "Wallpapers");
         let cats = catalog_all_categories(&cat.apps, &cat.packs);
         assert!(cats.iter().any(|c| c == "Themes"));
         assert!(cats.iter().any(|c| c == "Languages"));
+        assert!(cats.iter().any(|c| c == "Wallpapers"));
     }
 
     #[test]
@@ -579,7 +584,7 @@ pub fn catalog_categories(apps: &[CatalogEntry]) -> Vec<String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogPackEntry {
     pub id: String,
-    /// `"lang"` or `"theme"` (Phase A). Unknown kinds are dropped at parse time.
+    /// `"lang"`, `"theme"`, or `"wallpaper"`. Unknown kinds are dropped at parse time.
     pub kind: String,
     pub name: String,
     pub version: String,
@@ -600,12 +605,18 @@ impl CatalogPackEntry {
         self.kind.eq_ignore_ascii_case("theme")
     }
 
+    pub fn is_wallpaper(&self) -> bool {
+        self.kind.eq_ignore_ascii_case("wallpaper")
+    }
+
     /// Display/filter category; falls back from `kind` when `category` is empty.
     pub fn category_label(&self) -> &str {
         if !self.category.is_empty() {
             self.category.as_str()
         } else if self.is_lang() {
             "Languages"
+        } else if self.is_wallpaper() {
+            "Wallpapers"
         } else {
             "Themes"
         }
@@ -980,7 +991,8 @@ pub fn parse_catalog_json(input: &str) -> Result<Catalog, CatalogError> {
                     if c.peek() != Some(b']') {
                         loop {
                             let entry = c.parse_pack_entry()?;
-                            let kind_ok = entry.is_lang() || entry.is_theme();
+                            let kind_ok =
+                                entry.is_lang() || entry.is_theme() || entry.is_wallpaper();
                             if !entry.id.is_empty() && !entry.file.is_empty() && kind_ok {
                                 packs.push(entry);
                             }

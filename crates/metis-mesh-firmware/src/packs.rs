@@ -1,6 +1,6 @@
-//! Discovers, imports, and loads external Language Packs (`.lpk`) and Theme Packs (`.the`/`.theme`)
-//! from internal LittleFS (`/flash/LANG/` and `/flash/THEMES/`) with automatic caching from
-//! microSD (`/LANG/` and `/THEMES/`) on mount.
+//! Discovers, imports, and loads external Language Packs (`.lpk`), Theme Packs (`.the`/`.theme`),
+//! and wallpaper PNGs from internal LittleFS (`/flash/LANG|THEMES|WPAPER/`) with automatic
+//! caching from microSD (`/LANG/`, `/THEMES/`, `/wpaper/`) on mount.
 //!
 //! All I/O and decode errors are logged and fall back cleanly to built-in English /
 //! built-in OS theme so a corrupt or missing pack never blocks boot or panics.
@@ -12,12 +12,15 @@ use esp_println::println;
 use metis_mesh_core::lang_pack::{self, LangPack};
 use metis_mesh_core::mapp;
 use metis_mesh_core::theme_pack::{self, ThemePack};
+use metis_mesh_core::wallpaper;
 
 use crate::flash_fs::FlashFs;
 use crate::sd::SdService;
 
 pub const LANG_DIR: &str = "LANG";
 pub const THEME_DIR: &str = "THEMES";
+pub const WPAPER_FLASH_DIR: &str = wallpaper::FLASH_DIR;
+pub const WPAPER_SD_DIR: &str = wallpaper::SD_DIR;
 
 /// Built-in starter packs (about 4 KB total) compiled into the firmware. [`seed_builtin_packs`]
 /// writes them to `/flash` at boot, so a fresh device has them without a microSD card.
@@ -53,13 +56,13 @@ pub fn seed_builtin_packs(fs: &mut FlashFs) -> usize {
     written
 }
 
-/// Imports valid `.lpk` and `.the`/`.theme` packs from microSD (`/LANG/` and `/THEMES/`) into
-/// internal LittleFS (`/flash/LANG/` and `/flash/THEMES/`). Internal storage stays the source of
-/// truth: an SD file only fills a name that is not already in `/flash`, so a different SD copy
-/// never replaces an installed pack. Returns `(lang_imported, theme_imported)`.
-pub fn import_from_sd(sd: &mut SdService<'_, '_>, fs: &mut FlashFs) -> (usize, usize) {
+/// Imports valid `.lpk`, `.the`/`.theme`, and wallpaper `.PNG` files from microSD into
+/// internal LittleFS. Internal storage stays the source of truth: an SD file only fills a
+/// name that is not already in `/flash`. Returns `(lang, theme, wallpaper)` import counts.
+pub fn import_from_sd(sd: &mut SdService<'_, '_>, fs: &mut FlashFs) -> (usize, usize, usize) {
     let mut lang_count = 0usize;
     let mut theme_count = 0usize;
+    let mut wallpaper_count = 0usize;
 
     if let Ok(files) = sd.list_dir(LANG_DIR) {
         for f in files {
@@ -135,7 +138,43 @@ pub fn import_from_sd(sd: &mut SdService<'_, '_>, fs: &mut FlashFs) -> (usize, u
         }
     }
 
-    (lang_count, theme_count)
+    if let Ok(files) = sd.list_dir(WPAPER_SD_DIR) {
+        for f in files {
+            if f.size == 0 || f.size as usize > wallpaper::MAX_WALLPAPER_BYTES {
+                continue;
+            }
+            if !has_ext_ignore_case(&f.name, ".png") {
+                continue;
+            }
+            let filename = f.name.to_ascii_uppercase();
+            let dst = format!("{WPAPER_FLASH_DIR}/{filename}");
+            if matches!(fs.read(&dst), Ok(Some(_))) {
+                continue;
+            }
+            let sd_path = format!("{WPAPER_SD_DIR}/{}", f.name);
+            let Ok(Some(raw)) = sd.read_file(&sd_path) else {
+                continue;
+            };
+            match wallpaper::validate_wallpaper_png(&raw) {
+                Ok(()) => {
+                    let _ = fs.mkdir(WPAPER_FLASH_DIR);
+                    match fs.write(&dst, &raw) {
+                        Ok(()) => {
+                            println!(
+                                "packs: imported wallpaper '{filename}' from SD -> /flash/{dst} ({} B)",
+                                raw.len()
+                            );
+                            wallpaper_count += 1;
+                        }
+                        Err(e) => println!("packs: failed caching {dst} ({e:?})"),
+                    }
+                }
+                Err(e) => println!("packs: skipping invalid SD wallpaper {sd_path} ({e})"),
+            }
+        }
+    }
+
+    (lang_count, theme_count, wallpaper_count)
 }
 
 /// Lists display names of valid `.lpk` language packs installed in `/flash/LANG/`.
@@ -293,6 +332,7 @@ pub fn load_theme_pack(fs: &mut FlashFs, target: &str) -> Option<ThemePack> {
 pub enum PackKind {
     Lang,
     Theme,
+    Wallpaper,
 }
 
 /// A language or theme pack already present under `/flash`.
@@ -307,12 +347,13 @@ pub struct InstalledPack {
     pub display_name: String,
 }
 
-/// True when `file` looks like a Market language/theme pack path (not a `.MAP`).
+/// True when `file` looks like a Market language/theme/wallpaper path (not a `.MAP`).
 pub fn is_pack_download(file: &str) -> bool {
     let base = file.rsplit('/').next().unwrap_or(file);
     has_ext_ignore_case(base, ".lpk")
         || has_ext_ignore_case(base, ".the")
         || has_ext_ignore_case(base, ".theme")
+        || has_ext_ignore_case(base, ".png")
 }
 
 /// Lists valid packs on flash with optional Market `.VER` sidecars for version gates.
@@ -320,6 +361,7 @@ pub fn scan_installed_packs(fs: &mut FlashFs) -> Vec<InstalledPack> {
     let mut out = Vec::new();
     scan_pack_dir(fs, LANG_DIR, PackKind::Lang, &mut out);
     scan_pack_dir(fs, THEME_DIR, PackKind::Theme, &mut out);
+    scan_pack_dir(fs, WPAPER_FLASH_DIR, PackKind::Wallpaper, &mut out);
     out
 }
 
@@ -334,6 +376,7 @@ fn scan_pack_dir(fs: &mut FlashFs, dir: &str, kind: PackKind, out: &mut Vec<Inst
         let ok = match kind {
             PackKind::Lang => has_ext_ignore_case(&e.name, ".lpk"),
             PackKind::Theme => is_theme_ext(&e.name),
+            PackKind::Wallpaper => has_ext_ignore_case(&e.name, ".png"),
         };
         if !ok {
             continue;
@@ -351,6 +394,12 @@ fn scan_pack_dir(fs: &mut FlashFs, dir: &str, kind: PackKind, out: &mut Vec<Inst
                 Ok(p) => p.name,
                 Err(_) => continue,
             },
+            PackKind::Wallpaper => {
+                if wallpaper::validate_wallpaper_png(&raw).is_err() {
+                    continue;
+                }
+                wallpaper::pretty_label(&e.name)
+            }
         };
         let version = read_ver_sidecar(fs, dir, &e.name).unwrap_or_default();
         out.push(InstalledPack {
@@ -362,7 +411,7 @@ fn scan_pack_dir(fs: &mut FlashFs, dir: &str, kind: PackKind, out: &mut Vec<Inst
     }
 }
 
-/// Decodes a Market download and writes it under `/flash/LANG` or `/flash/THEMES`.
+/// Decodes a Market download and writes it under `/flash/LANG`, `/flash/THEMES`, or `/flash/WPAPER`.
 /// Refuses to replace an existing flash pack unless `catalog_version` is strictly newer
 /// than the sibling `.VER` (missing `.VER` is treated as `0.0.0`). Optionally mirrors to SD.
 pub fn install_downloaded_pack(
@@ -375,20 +424,26 @@ pub fn install_downloaded_pack(
     mut sd: Option<&mut SdService<'_, '_>>,
 ) -> Result<String, String> {
     let filename = pack_flash_filename(file, kind)?;
-    let (dir, display) = match kind {
+    let (dir, display, sd_dir) = match kind {
         PackKind::Lang => {
             if raw.len() > lang_pack::MAX_PACK_BYTES {
                 return Err(String::from("Language pack too large"));
             }
             let pack = lang_pack::decode(raw).map_err(|e| format!("Invalid .LPK ({e:?})"))?;
-            (LANG_DIR, pack.name)
+            (LANG_DIR, pack.name, LANG_DIR)
         }
         PackKind::Theme => {
             if raw.len() > theme_pack::MAX_PACK_BYTES {
                 return Err(String::from("Theme pack too large"));
             }
             let pack = theme_pack::decode(raw).map_err(|e| format!("Invalid .THE ({e:?})"))?;
-            (THEME_DIR, pack.name)
+            (THEME_DIR, pack.name, THEME_DIR)
+        }
+        PackKind::Wallpaper => {
+            wallpaper::validate_wallpaper_png(raw)
+                .map_err(|e| format!("Invalid wallpaper PNG ({e})"))?;
+            let label = wallpaper::pretty_label(&filename);
+            (WPAPER_FLASH_DIR, label, WPAPER_SD_DIR)
         }
     };
 
@@ -412,7 +467,7 @@ pub fn install_downloaded_pack(
     if save_to_sd {
         if let Some(sd) = sd.as_deref_mut() {
             if sd.is_mounted() {
-                let sd_path = format!("{dir}/{filename}");
+                let sd_path = format!("{sd_dir}/{filename}");
                 if let Err(e) = sd.write_file(&sd_path, raw) {
                     println!("packs: SD mirror of {sd_path} failed ({e:?})");
                 }
@@ -436,6 +491,8 @@ pub fn pack_kind_from_catalog(kind: &str) -> Option<PackKind> {
         Some(PackKind::Lang)
     } else if kind.eq_ignore_ascii_case("theme") {
         Some(PackKind::Theme)
+    } else if kind.eq_ignore_ascii_case("wallpaper") {
+        Some(PackKind::Wallpaper)
     } else {
         None
     }
@@ -448,6 +505,8 @@ pub fn pack_kind_from_file(file: &str) -> Option<PackKind> {
         Some(PackKind::Lang)
     } else if is_theme_ext(base) {
         Some(PackKind::Theme)
+    } else if has_ext_ignore_case(base, ".png") {
+        Some(PackKind::Wallpaper)
     } else {
         None
     }
@@ -462,6 +521,7 @@ fn pack_flash_filename(file: &str, kind: PackKind) -> Result<String, String> {
     let ok = match kind {
         PackKind::Lang => has_ext_ignore_case(&upper, ".lpk"),
         PackKind::Theme => is_theme_ext(&upper),
+        PackKind::Wallpaper => has_ext_ignore_case(&upper, ".png"),
     };
     if !ok {
         return Err(String::from("Pack filename extension mismatch"));
@@ -474,6 +534,7 @@ fn pack_flash_filename(file: &str, kind: PackKind) -> Result<String, String> {
     let ext = match kind {
         PackKind::Lang => "LPK",
         PackKind::Theme => "THE",
+        PackKind::Wallpaper => "PNG",
     };
     Ok(format!("{stem}.{ext}"))
 }

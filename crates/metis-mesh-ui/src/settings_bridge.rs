@@ -53,15 +53,17 @@ pub fn read_settings(ui: &MetisMeshWindow, kb_backlight: KeyboardBacklightMode) 
         timezone: ui.get_timezone().to_string(),
         theme_accent: ui.get_theme_accent().to_string(),
         keep_chat_history: ui.get_keep_chat_history().to_string(),
-        // Out-of-range values are stored as 0 (uncalibrated) by the core decoder too.
-        battery_full_mv: u32::try_from(ui.get_battery_full_mv()).unwrap_or(0),
+        // User calibration UI removed; always persist the built-in curve (0 = default).
+        battery_full_mv: 0,
         pinned_apps,
         text_size: theme.get_text_size().to_string(),
         light_mode: theme.get_light_mode(),
         high_contrast: theme.get_high_contrast(),
         accent_name: theme.get_accent_name().to_string(),
         bg_mode: theme.get_bg_mode().to_string(),
-        bg_image_name: theme.get_bg_image_name().to_string(),
+        bg_image_name: metis_mesh_core::wallpaper::migrate_legacy_name(
+            theme.get_bg_image_name().as_str(),
+        ),
         card_gradient: theme.get_card_gradient(),
         color_chat_bubbles: theme.get_color_chat_bubbles(),
         compact_messages: theme.get_compact_messages(),
@@ -158,8 +160,6 @@ pub fn apply_settings(ui: &MetisMeshWindow, s: &Settings) {
     ui.set_timezone(SharedString::from(s.timezone.as_str()));
     ui.set_theme_accent(SharedString::from(s.theme_accent.as_str()));
     ui.set_keep_chat_history(SharedString::from(s.keep_chat_history.as_str()));
-    ui.set_battery_full_mv(i32::try_from(s.battery_full_mv).unwrap_or(0));
-
     theme.set_text_size(SharedString::from(s.text_size.as_str()));
     theme.set_light_mode(s.light_mode);
     theme.set_high_contrast(s.high_contrast);
@@ -168,7 +168,9 @@ pub fn apply_settings(ui: &MetisMeshWindow, s: &Settings) {
     theme.set_bg_solid_color(Color::from_argb_encoded(s.bg_solid_argb));
     theme.set_bg_grad_start(Color::from_argb_encoded(s.bg_grad_start_argb));
     theme.set_bg_grad_end(Color::from_argb_encoded(s.bg_grad_end_argb));
-    theme.set_bg_image_name(SharedString::from(s.bg_image_name.as_str()));
+    theme.set_bg_image_name(SharedString::from(
+        metis_mesh_core::wallpaper::migrate_legacy_name(s.bg_image_name.as_str()).as_str(),
+    ));
     theme.set_card_tint_color(Color::from_argb_encoded(s.card_tint_argb));
     theme.set_card_gradient(s.card_gradient);
     theme.set_color_chat_bubbles(s.color_chat_bubbles);

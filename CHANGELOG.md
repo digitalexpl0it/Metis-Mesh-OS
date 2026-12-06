@@ -5,10 +5,13 @@ The firmware on the device is **v0.1.0**.
 
 ## Firmware v0.1.0 — 2026-12-06
 
-Current release image: **5,103,056 B** (**8,752 B / ~8 KiB under** the OTA budget cap).
+Current release image: **5,095,344 B** (**16,464 B / ~16 KiB under** the OTA budget cap).
+
+### Added (Wallpaper Phase B)
+- **Real PNG desktop wallpapers:** Market `kind: wallpaper` installs 320×240 RGB PNG files to `/flash/WPAPER/` (optional `/sd/wpaper` mirror). Settings Image mode lists discovered files with pretty labels while storing FAT 8.3 names (`ALPINE.PNG`, …); legacy pretty strings migrate on load. Desktop blits a PSRAM RGBA image (map-tile pattern). First catalog drop: Alpine Mesh, Deep Orbit, Sierra Dusk, Topo Ridge, Mesh Color under `market/packs/WPAPER/` (not embedded in OTA).
 
 ### Added (Market Packs Phase A)
-- **Wi‑Fi install for language + theme packs:** `catalog.json` gains a `packs[]` array (`kind`: `lang` | `theme`). Market Available Online lists Themes / Languages; Install downloads over the pinned catalog origin, CRC-decodes `.LPK` / `.THE`, and writes `/flash/LANG` or `/flash/THEMES` (optional SD mirror). A `.VER` sidecar blocks same/older overwrites. Settings language/theme pickers refresh after install. Pack Ed25519 signing is deferred (TLS pin + origin still gate downloads); wallpaper image files remain Phase B.
+- **Wi‑Fi install for language + theme packs:** `catalog.json` gains a `packs[]` array (`kind`: `lang` | `theme`). Market Available Online lists Themes / Languages; Install downloads over the pinned catalog origin, CRC-decodes `.LPK` / `.THE`, and writes `/flash/LANG` or `/flash/THEMES` (optional SD mirror). A `.VER` sidecar blocks same/older overwrites. Settings language/theme pickers refresh after install. Pack Ed25519 signing is deferred (TLS pin + origin still gate downloads).
 - **First catalog drop (not in firmware flash):** Themes — Terminal Green, Galaxy Cyan/Pink/Violet, Sakura, Neon Anime, Radio Comms, Night Ops. Languages — Português, Italiano, 日本語, Nederlands. Built-in ES/DE/FR + Solar/Nordic/Emerald seeds are unchanged.
 
 ### Added (Phase 6 power)

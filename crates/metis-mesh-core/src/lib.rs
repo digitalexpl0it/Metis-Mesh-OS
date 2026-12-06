@@ -38,6 +38,7 @@ pub mod spectrum;
 pub mod store;
 pub mod theme_pack;
 pub mod transfer;
+pub mod wallpaper;
 
 #[cfg(feature = "demo")]
 pub mod demo;

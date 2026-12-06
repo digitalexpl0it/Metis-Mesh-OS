@@ -362,7 +362,7 @@ impl Default for Settings {
             high_contrast: false,
             accent_name: String::from("Cyan"),
             bg_mode: String::from("Gradient"),
-            bg_image_name: String::from("Topo Ridge"),
+            bg_image_name: String::from("TOPO.PNG"),
             card_gradient: true,
             color_chat_bubbles: true,
             compact_messages: false,

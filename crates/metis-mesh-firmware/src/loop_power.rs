@@ -1,7 +1,6 @@
 //! Battery / power-related render-loop helpers (carved from `async fn main`).
 
 use alloc::format;
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use embassy_time::{Duration, Instant};
@@ -22,38 +21,9 @@ pub type BatteryAdc = Adc<'static, ADC1<'static>, esp_hal::Blocking>;
 /// eFuse-curve-calibrated GPIO4 battery sense pin.
 pub type BatteryPin = AdcPin<GPIO4<'static>, ADC1<'static>, AdcCalCurve<ADC1<'static>>>;
 
-/// Settle time after USB is removed before the cell voltage may be calibrated.
-pub const CAL_SETTLE_SECS: u64 = metis_mesh_core::battery::CAL_SETTLE_SECS;
-
-/// Reads the user's saved "100% full" calibration (mV) from the UI. `0` = uncalibrated.
-pub fn battery_full_mv(ui: &MetisMeshWindow) -> u32 {
-    ui.get_battery_full_mv().max(0) as u32
-}
-
-/// Publishes the resting voltage and calibration readiness to the Settings card.
-///
-/// Calibration is only allowed once USB has been unplugged for `CAL_SETTLE_SECS`, so the
-/// stored reference is the true resting cell voltage rather than the charger-boosted one.
-pub fn publish_calibration(ui: &MetisMeshWindow, raw_mv: u32, charging: bool, settled_secs: u64) {
-    let full_mv = battery_full_mv(ui);
-    let ready = !charging && settled_secs >= CAL_SETTLE_SECS;
-
+/// Publishes live cell voltage for Market Node Diagnostics / companion telemetry.
+pub fn publish_resting_mv(ui: &MetisMeshWindow, raw_mv: u32) {
     ui.set_battery_resting_mv(raw_mv as i32);
-    ui.set_battery_cal_ready(ready);
-    ui.set_battery_cal_status(SharedString::from(if full_mv > 0 {
-        format!("{}.{:02} V", full_mv / 1000, (full_mv % 1000) / 10)
-    } else {
-        String::from("Not set")
-    }));
-
-    let hint = if charging {
-        format!("Unplug USB, then wait {} min", CAL_SETTLE_SECS / 60)
-    } else if !ready {
-        format!("Settling, ready in {}s", CAL_SETTLE_SECS - settled_secs)
-    } else {
-        String::from("Ready: tap to save as 100%")
-    };
-    ui.set_battery_cal_hint(SharedString::from(hint));
 }
 
 pub fn read_battery_adc_mv(adc: &mut BatteryAdc, pin: &mut BatteryPin) -> Option<u32> {
@@ -82,7 +52,7 @@ pub fn read_battery_adc_mv(adc: &mut BatteryAdc, pin: &mut BatteryPin) -> Option
 
 /// Polls the GPIO4 battery ADC every 5 seconds (8-sample trimmed mean, eFuse-calibrated mV),
 /// skipping reads while `tx_settled` is false so +22 dBm LoRa current sag doesn't bias the
-/// reading. Updates the status bar, Settings calibration card, and companion snapshot.
+/// reading. Updates the status bar, resting mV telemetry, and companion snapshot.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub fn poll_battery(
@@ -94,7 +64,6 @@ pub fn poll_battery(
     charge_detector: &mut ChargeDetector,
     discharge_ratchet: &mut DischargeRatchet,
     last_bat_poll: &mut Instant,
-    last_cal_full_mv: &mut u32,
     charge_anchor: &mut Option<(u8, Instant)>,
     last_charge_edge: &mut Instant,
     extra_channels: &[ExtraChannel],
@@ -109,22 +78,18 @@ pub fn poll_battery(
     let Some(adc_mv) = read_battery_adc_mv(adc, pin) else {
         return;
     };
-    let full_mv = battery_full_mv(ui);
-    if full_mv != *last_cal_full_mv {
-        // User changed or reset battery calibration; allow percentage to move freely.
-        discharge_ratchet.reset();
-        *last_cal_full_mv = full_mv;
-    }
+    // `0` = built-in LiPo curve (user "calibrate as full" UI removed).
+    const FULL_MV: u32 = 0;
     let prev_charging = ui.get_battery_charging();
     let prev_shown_pct = ui.get_battery_raw_pct().clamp(0, 100) as u8;
-    let (mut bat_mv, mut raw_pct) = battery.update(adc_mv, full_mv);
+    let (mut bat_mv, mut raw_pct) = battery.update(adc_mv, FULL_MV);
     // Detector uses the raw reading: the EMA would blunt the fast plug/unplug step.
     let charging = charge_detector.update(adc_mv.saturating_mul(2));
 
     if prev_charging && !charging {
         // USB unplugged: snap the EMA directly to the real resting cell voltage so
         // the level shows straight away instead of ticking down over ~80 s.
-        let (snapped_mv, snapped_pct) = battery.snap(adc_mv, full_mv);
+        let (snapped_mv, snapped_pct) = battery.snap(adc_mv, FULL_MV);
         bat_mv = snapped_mv;
         raw_pct = snapped_pct;
         *charge_anchor = None;
@@ -172,7 +137,7 @@ pub fn poll_battery(
         bat_mv / 1000,
         (bat_mv % 1000) / 10
     )));
-    publish_calibration(ui, bat_mv, charging, last_charge_edge.elapsed().as_secs());
+    publish_resting_mv(ui, bat_mv);
     let rows: Vec<(&str, [u8; 16])> = extra_channels
         .iter()
         .map(|c| (c.name.as_str(), c.secret.0))

@@ -245,6 +245,61 @@
       "file": "packs/LANG/NL.LPK",
       "size": 1357,
       "category": "Languages"
+    },
+    {
+      "id": "wallpaper.alpine",
+      "kind": "wallpaper",
+      "name": "Alpine Mesh",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "320x240 alpine mesh desktop wallpaper.",
+      "file": "packs/WPAPER/ALPINE.PNG",
+      "size": 49547,
+      "category": "Wallpapers"
+    },
+    {
+      "id": "wallpaper.orbit",
+      "kind": "wallpaper",
+      "name": "Deep Orbit",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "320x240 deep orbit desktop wallpaper.",
+      "file": "packs/WPAPER/ORBIT.PNG",
+      "size": 50778,
+      "category": "Wallpapers"
+    },
+    {
+      "id": "wallpaper.sierra",
+      "kind": "wallpaper",
+      "name": "Sierra Dusk",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "320x240 sierra dusk desktop wallpaper.",
+      "file": "packs/WPAPER/SIERRA.PNG",
+      "size": 51823,
+      "category": "Wallpapers"
+    },
+    {
+      "id": "wallpaper.topo",
+      "kind": "wallpaper",
+      "name": "Topo Ridge",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "320x240 topo ridge desktop wallpaper.",
+      "file": "packs/WPAPER/TOPO.PNG",
+      "size": 61750,
+      "category": "Wallpapers"
+    },
+    {
+      "id": "wallpaper.meshcolor",
+      "kind": "wallpaper",
+      "name": "Mesh Color",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "320x240 mesh color desktop wallpaper.",
+      "file": "packs/WPAPER/MESHCOL.PNG",
+      "size": 51723,
+      "category": "Wallpapers"
     }
   ]
 }

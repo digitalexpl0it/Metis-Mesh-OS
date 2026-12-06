@@ -157,23 +157,17 @@ export component MetisMeshWindow inherits Window {
     in property <int> airtime-pct: 0;
     in property <int> packets-heard: 0;
     in property <string> battery-v: "4.04 V";
-    // Battery: raw ADC-derived reading -> calibrated, clamped 0..100 value shared by every indicator
+    // Battery: ADC → built-in LiPo curve, clamped 0..100 (shared by every indicator).
     in property <int> battery-raw-pct: 84;
     // True while the battery voltage trend indicates USB charging (see ChargeDetector)
     in property <bool> battery-charging: false;
-    // Calibration: resting cell voltage (mV) saved as "100% full" (0 = uncalibrated).
-    in-out property <int> battery-full-mv: 0;
-    // Firmware-supplied calibration state for the Settings card.
+    // Live cell mV for Market Node Diagnostics / companion telemetry (not user-calibrated).
     in property <int> battery-resting-mv: 0;
-    in property <bool> battery-cal-ready: false;
-    in property <string> battery-cal-status: "Not set";
-    in property <string> battery-cal-hint: "";
     in property <image> battery-graph-img;
     in property <bool> battery-has-data: false;
     in property <int> battery-awake-cycles: 0;
     in property <int> battery-screen-on-pct: 0;
     in property <int> battery-sleep-pct: 0;
-    // Already calibrated by firmware (see `calibrated_mv` in metis-mesh-core).
     out property <int> battery-pct: battery-raw-pct;
     in property <string> region-label: "US-West";
     // Screen idle timeout (0=30s, 1=60s, 2=2m, 3=5m, 4=10m, 5=Never) & auto-lock on sleep
@@ -217,6 +211,12 @@ export component MetisMeshWindow inherits Window {
     in-out property <string> theme-pack: "";
     in property <[string]> installed-theme-packs: [];
     in property <[string]> installed-lang-packs: [];
+    in property <[string]> installed-wallpaper-labels: [];
+    in property <[string]> installed-wallpaper-files: [];
+    in property <string> wallpaper-path-hint: "/flash/WPAPER/";
+    in property <string> wallpaper-selected-label: "";
+    in property <image> wallpaper-image;
+    in property <bool> wallpaper-image-ready: false;
     callback cycle-theme-pack();
     in-out property <bool> distance-miles: true;
     in-out property <bool> temp-fahrenheit: true;
@@ -641,48 +641,33 @@ export component MetisMeshWindow inherits Window {
             background:
                 Theme.bg-mode == "Black" ? #000000 :
                 Theme.bg-mode == "Color" ? Theme.bg-solid-color :
-                Theme.bg-mode == "Image" ? (
-                    Theme.bg-image-name == "Alpine Mesh" ? @linear-gradient(170deg, #1b3a4b 0%, #0d2137 55%, #07131e 100%) :
-                    Theme.bg-image-name == "Deep Orbit"  ? @linear-gradient(145deg, #241442 0%, #10162f 55%, #060913 100%) :
-                    @linear-gradient(160deg, #102a2e 0%, #0b1c26 55%, #071018 100%)
+                Theme.bg-mode == "Image" && !root.wallpaper-image-ready ? (
+                    Theme.light-mode
+                        ? @linear-gradient(155deg, #dbeafe 0%, #e8eef6 55%, #cbd5e1 100%)
+                        : @linear-gradient(155deg, Theme.bg-grad-start 0%, Theme.bg-grad-end 100%)
                 ) :
+                Theme.bg-mode == "Image" ? #000000 :
                 (Theme.light-mode
                     ? @linear-gradient(155deg, #dbeafe 0%, #e8eef6 55%, #cbd5e1 100%)
                     : @linear-gradient(155deg, Theme.bg-grad-start 0%, Theme.bg-grad-end 100%));
 
-            // Subtle ambient glow for Gradient & Image modes
+            Image {
+                visible: Theme.bg-mode == "Image" && root.wallpaper-image-ready;
+                width: 320px;
+                height: 240px;
+                source: root.wallpaper-image;
+                image-fit: fill;
+            }
+
+            // Subtle ambient glow for Gradient mode (Image uses the PNG itself)
             Rectangle {
-                visible: Theme.bg-mode == "Gradient" || Theme.bg-mode == "Image";
+                visible: Theme.bg-mode == "Gradient";
                 x: 165px;
                 y: -35px;
                 width: 180px;
                 height: 180px;
                 border-radius: 90px;
                 background: Theme.accent.transparentize(0.86);
-            }
-
-            // Stylized topographic/mesh wallpaper rings when Image mode is active
-            Rectangle {
-                visible: Theme.bg-mode == "Image";
-                x: -40px;
-                y: 95px;
-                width: 210px;
-                height: 210px;
-                border-radius: 105px;
-                border-width: 1.5px;
-                border-color: Theme.accent.transparentize(0.75);
-                background: transparent;
-            }
-            Rectangle {
-                visible: Theme.bg-mode == "Image";
-                x: 110px;
-                y: 120px;
-                width: 240px;
-                height: 160px;
-                border-radius: 80px;
-                border-width: 1px;
-                border-color: Theme.accent.transparentize(0.82);
-                background: transparent;
             }
         }
 
@@ -908,11 +893,6 @@ export component MetisMeshWindow inherits Window {
                 kb-light-label: root.kb-light-label;
                 battery-saver <=> root.battery-saver;
                 battery-raw-pct: root.battery-raw-pct;
-                battery-full-mv <=> root.battery-full-mv;
-                battery-resting-mv: root.battery-resting-mv;
-                battery-cal-ready: root.battery-cal-ready;
-                battery-cal-status: root.battery-cal-status;
-                battery-cal-hint: root.battery-cal-hint;
                 battery-graph-img: root.battery-graph-img;
                 battery-has-data: root.battery-has-data;
                 battery-awake-cycles: root.battery-awake-cycles;
@@ -939,6 +919,10 @@ export component MetisMeshWindow inherits Window {
                 theme-pack <=> root.theme-pack;
                 installed-theme-packs: root.installed-theme-packs;
                 installed-lang-packs: root.installed-lang-packs;
+                installed-wallpaper-labels: root.installed-wallpaper-labels;
+                installed-wallpaper-files: root.installed-wallpaper-files;
+                wallpaper-path-hint: root.wallpaper-path-hint;
+                wallpaper-selected-label: root.wallpaper-selected-label;
                 cycle-theme-pack => { root.cycle-theme-pack(); }
                 distance-miles <=> root.distance-miles;
                 temp-fahrenheit <=> root.temp-fahrenheit;

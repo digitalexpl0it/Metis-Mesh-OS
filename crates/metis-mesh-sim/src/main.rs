@@ -60,7 +60,7 @@ fn initial_sd_nodes() -> Vec<SimSdNode> {
         SimSdNode { id: 1, volume: StorageVolume::Sd, parent_id: None, name: "maps".into(), is_dir: true, size_kb: 0 },
         SimSdNode { id: 2, volume: StorageVolume::Sd, parent_id: None, name: "BACKUPS".into(), is_dir: true, size_kb: 0 },
         SimSdNode { id: 3, volume: StorageVolume::Sd, parent_id: None, name: "DATA".into(), is_dir: true, size_kb: 0 },
-        SimSdNode { id: 4, volume: StorageVolume::Sd, parent_id: None, name: "wallpapers".into(), is_dir: true, size_kb: 0 },
+        SimSdNode { id: 4, volume: StorageVolume::Sd, parent_id: None, name: "wpaper".into(), is_dir: true, size_kb: 0 },
         SimSdNode { id: 5, volume: StorageVolume::Sd, parent_id: None, name: "cities.bin".into(), is_dir: false, size_kb: 3_840 },
         SimSdNode { id: 10, volume: StorageVolume::Sd, parent_id: Some(1), name: "us-west-z14.pack".into(), is_dir: false, size_kb: 2_621_440 },
         SimSdNode { id: 11, volume: StorageVolume::Sd, parent_id: Some(1), name: "sierra-topo.pack".into(), is_dir: false, size_kb: 1_572_864 },
@@ -70,9 +70,89 @@ fn initial_sd_nodes() -> Vec<SimSdNode> {
         SimSdNode { id: 30, volume: StorageVolume::Sd, parent_id: Some(3), name: "contacts.db".into(), is_dir: false, size_kb: 64 },
         SimSdNode { id: 31, volume: StorageVolume::Sd, parent_id: Some(3), name: "messages.log".into(), is_dir: false, size_kb: 512 },
         SimSdNode { id: 32, volume: StorageVolume::Sd, parent_id: Some(3), name: "settings.toml".into(), is_dir: false, size_kb: 8 },
-        SimSdNode { id: 40, volume: StorageVolume::Sd, parent_id: Some(4), name: "topo-night.png".into(), is_dir: false, size_kb: 240 },
-        SimSdNode { id: 41, volume: StorageVolume::Sd, parent_id: Some(4), name: "alpine-grid.png".into(), is_dir: false, size_kb: 195 },
+        SimSdNode { id: 40, volume: StorageVolume::Sd, parent_id: Some(4), name: "TOPO.PNG".into(), is_dir: false, size_kb: 60 },
+        SimSdNode { id: 41, volume: StorageVolume::Sd, parent_id: Some(4), name: "ALPINE.PNG".into(), is_dir: false, size_kb: 48 },
+        SimSdNode { id: 42, volume: StorageVolume::Sd, parent_id: Some(4), name: "ORBIT.PNG".into(), is_dir: false, size_kb: 50 },
+        SimSdNode { id: 43, volume: StorageVolume::Sd, parent_id: Some(4), name: "SIERRA.PNG".into(), is_dir: false, size_kb: 51 },
+        SimSdNode { id: 44, volume: StorageVolume::Sd, parent_id: Some(4), name: "MESHCOL.PNG".into(), is_dir: false, size_kb: 51 },
     ]
+}
+
+fn market_wpaper_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../market/packs/WPAPER")
+}
+
+fn sync_sim_wallpapers(ui: &MetisMeshWindow) {
+    use metis_mesh_core::wallpaper::{self, WALLPAPER_H, WALLPAPER_W};
+    use metis_mesh_ui::Theme;
+    use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
+
+    let dir = market_wpaper_dir();
+    let mut labels = Vec::new();
+    let mut files = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        let mut names: Vec<String> = rd
+            .filter_map(|e| e.ok())
+            .filter_map(|e| {
+                let n = e.file_name().to_string_lossy().to_string();
+                if n.to_ascii_lowercase().ends_with(".png") {
+                    Some(n.to_ascii_uppercase())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        names.sort();
+        for name in names {
+            labels.push(SharedString::from(
+                wallpaper::pretty_label(&name).as_str(),
+            ));
+            files.push(SharedString::from(name.as_str()));
+        }
+    }
+    ui.set_installed_wallpaper_labels(ModelRc::new(VecModel::from(labels)));
+    ui.set_installed_wallpaper_files(ModelRc::new(VecModel::from(files)));
+
+    let theme = ui.global::<Theme>();
+    let selected = wallpaper::migrate_legacy_name(theme.get_bg_image_name().as_str());
+    if selected.as_str() != theme.get_bg_image_name().as_str() {
+        theme.set_bg_image_name(SharedString::from(selected.as_str()));
+    }
+    ui.set_wallpaper_selected_label(SharedString::from(
+        wallpaper::pretty_label(&selected).as_str(),
+    ));
+    let hint = if selected.is_empty() {
+        String::from("/flash/WPAPER/")
+    } else {
+        format!("/sd/wpaper/{selected}")
+    };
+    ui.set_wallpaper_path_hint(SharedString::from(hint.as_str()));
+
+    if theme.get_bg_mode().as_str() != "Image" || selected.is_empty() {
+        ui.set_wallpaper_image_ready(false);
+        return;
+    }
+    let path = dir.join(&selected);
+    let Ok(raw) = std::fs::read(&path) else {
+        ui.set_wallpaper_image_ready(false);
+        return;
+    };
+    let Ok(img) = wallpaper::decode_wallpaper_rgb565(&raw) else {
+        ui.set_wallpaper_image_ready(false);
+        return;
+    };
+    let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(WALLPAPER_W, WALLPAPER_H);
+    let pixels = buf.make_mut_slice();
+    let n = (WALLPAPER_W as usize) * (WALLPAPER_H as usize);
+    for i in 0..n {
+        let px = img.rgb565.get(i).copied().unwrap_or(0);
+        let r = (((px >> 11) & 0x1F) as u8) << 3;
+        let g = (((px >> 5) & 0x3F) as u8) << 2;
+        let b = ((px & 0x1F) as u8) << 3;
+        pixels[i] = Rgba8Pixel { r, g, b, a: 255 };
+    }
+    ui.set_wallpaper_image(Image::from_rgba8(buf));
+    ui.set_wallpaper_image_ready(true);
 }
 
 fn format_size_kb(kb: u64) -> String {
@@ -1230,6 +1310,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     apply_settings(&ui, &loaded_settings);
+    sync_sim_wallpapers(&ui);
 
     // Boot readiness rail: no real HAL — fill the mask shortly after the brand
     // animation reaches stage 4 so the sim still reaches the lock screen.
@@ -1372,11 +1453,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 debouncer.on_saved();
             }
         }
+        let mut last_bg_mode = loaded_settings.bg_mode.clone();
+        let mut last_bg_image =
+            metis_mesh_core::wallpaper::migrate_legacy_name(&loaded_settings.bg_image_name);
         settings_timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
             if let Some(ui) = ui_weak.upgrade() {
                 let kb = state.borrow().kb_mode;
                 let snapshot = read_settings(&ui, kb);
                 let now = started.elapsed().as_millis() as u64;
+                if snapshot.bg_mode != last_bg_mode || snapshot.bg_image_name != last_bg_image {
+                    last_bg_mode = snapshot.bg_mode.clone();
+                    last_bg_image = snapshot.bg_image_name.clone();
+                    sync_sim_wallpapers(&ui);
+                }
                 if let Some(to_save) = debouncer.observe(now, &snapshot) {
                     match settings_file::save(&to_save) {
                         Ok(()) => debouncer.on_saved(),
@@ -2114,7 +2203,6 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
                 ui.set_unread_dms(0);
                 ui.set_unread_mentions(0);
                 ui.set_battery_saver(false);
-                ui.set_battery_full_mv(0);
             }
         });
         // Encrypted backups: the same passphrase overlay and rules as the device. The work
@@ -3216,7 +3304,7 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
                 SimSdNode { id: 1, volume: StorageVolume::Sd, parent_id: None, name: "maps".into(), is_dir: true, size_kb: 0 },
                 SimSdNode { id: 2, volume: StorageVolume::Sd, parent_id: None, name: "BACKUPS".into(), is_dir: true, size_kb: 0 },
                 SimSdNode { id: 3, volume: StorageVolume::Sd, parent_id: None, name: "DATA".into(), is_dir: true, size_kb: 0 },
-                SimSdNode { id: 4, volume: StorageVolume::Sd, parent_id: None, name: "wallpapers".into(), is_dir: true, size_kb: 0 },
+                SimSdNode { id: 4, volume: StorageVolume::Sd, parent_id: None, name: "wpaper".into(), is_dir: true, size_kb: 0 },
             ]);
             if st.sd_cur_volume == StorageVolume::Sd {
                 st.sd_cur_dir = None;

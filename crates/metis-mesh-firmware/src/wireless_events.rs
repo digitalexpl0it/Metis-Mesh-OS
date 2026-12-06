@@ -183,6 +183,11 @@ fn handle_market_event(
                             ui.get_language().as_str(),
                             ui.get_theme_pack().as_str(),
                         );
+                        crate::loop_storage_hotplug::refresh_wallpapers_after_install(
+                            ui,
+                            flash_fs,
+                            sd.as_mut(),
+                        );
                     }
                     if from_queue {
                         market_rt.updates_applied = market_rt.updates_applied.saturating_add(1);

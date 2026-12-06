@@ -98,7 +98,9 @@ pub fn apply_theme_pack(ui: &MetisMeshWindow, pack: Option<&ThemePack>) {
         theme.set_bg_mode(SharedString::from(s.as_str()));
     }
     if let Some(ref s) = p.bg_image_name {
-        theme.set_bg_image_name(SharedString::from(s.as_str()));
+        theme.set_bg_image_name(SharedString::from(
+            metis_mesh_core::wallpaper::migrate_legacy_name(s.as_str()).as_str(),
+        ));
     }
     if let Some(c) = p.bg_solid {
         theme.set_bg_solid_color(Color::from_argb_encoded(c));

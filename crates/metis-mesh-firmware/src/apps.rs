@@ -810,7 +810,13 @@ impl MarketRuntime {
                         }
                     }
                 };
-                let icon = if entry.is_lang() { "lang" } else { "theme" };
+                let icon = if entry.is_lang() {
+                    "lang"
+                } else if entry.is_wallpaper() {
+                    "files"
+                } else {
+                    "theme"
+                };
                 online_items.push(metis_mesh_ui::MarketAppItem {
                     id: SharedString::from(entry.id.as_str()),
                     name: SharedString::from(entry.name.as_str()),

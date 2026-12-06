@@ -72,6 +72,10 @@ export component SettingsView inherits Rectangle {
     in-out property <string> theme-pack: "";
     in property <[string]> installed-theme-packs: [];
     in property <[string]> installed-lang-packs: [];
+    in property <[string]> installed-wallpaper-labels: [];
+    in property <[string]> installed-wallpaper-files: [];
+    in property <string> wallpaper-path-hint: "/flash/WPAPER/";
+    in property <string> wallpaper-selected-label: "";
     callback cycle-theme-pack();
     in-out property <int> screen-timeout-idx: 1; // 0=30s, 1=60s, 2=2m, 3=5m, 4=10m, 5=Never
     in-out property <string> text-size: "Large"; // Normal, Large, Huge
@@ -153,11 +157,6 @@ export component SettingsView inherits Rectangle {
     in property <string> kb-light-label: "AUTO";
     in-out property <bool> battery-saver: false;
     in property <int> battery-raw-pct: 0;
-    in property <int> battery-resting-mv: 0;
-    in property <bool> battery-cal-ready: false;
-    in property <string> battery-cal-status: "Not set";
-    in property <string> battery-cal-hint: "";
-    in-out property <int> battery-full-mv: 0;
     in property <image> battery-graph-img;
     in property <bool> battery-has-data: false;
     in property <int> battery-awake-cycles: 0;
@@ -874,12 +873,12 @@ export component SettingsView inherits Rectangle {
                             HorizontalLayout {
                                 spacing: 4px; height: 18px;
                                 for bm in [
-                                    { mode: "Gradient", label: "Gradient", show: true },
-                                    { mode: "Color",    label: "Color",    show: true },
-                                    { mode: "Image",    label: "Image",    show: root.sd-card-mounted },
-                                    { mode: "Black",    label: "None",     show: true },
+                                    { mode: "Gradient", label: "Gradient" },
+                                    { mode: "Color",    label: "Color" },
+                                    { mode: "Image",    label: "Image" },
+                                    { mode: "Black",    label: "None" },
                                 ] : Rectangle {
-                                    visible: bm.show; horizontal-stretch: 1; border-radius: 4px;
+                                    horizontal-stretch: 1; border-radius: 4px;
                                     background: Theme.bg-mode == bm.mode ? Theme.accent-soft : Theme.bg-mid;
                                     border-width: 1px; border-color: Theme.bg-mode == bm.mode ? Theme.accent : Theme.card-border;
                                     TouchArea {
@@ -914,13 +913,26 @@ export component SettingsView inherits Rectangle {
                                     TouchArea { clicked => { Theme.bg-solid-color = c; root.theme-accent = "Custom"; } }
                                 }
                             }
-                            if Theme.bg-mode == "Image" && root.sd-card-mounted : Rectangle {
+                            if Theme.bg-mode == "Image" : Rectangle {
                                 height: 18px; border-radius: 4px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
                                 TouchArea { clicked => { root.bg-image-picker-open = true; } }
                                 HorizontalLayout {
                                     padding-left: 6px; padding-right: 6px; alignment: space-between;
-                                    MarqueeText { horizontal-stretch: 1; text: "/sd/wallpapers/" + Theme.bg-image-name; text-color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
-                                    Text { text: "Browse SD ▾"; color: Theme.accent; font-size: 10px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
+                                    MarqueeText {
+                                        horizontal-stretch: 1;
+                                        text: root.installed-wallpaper-labels.length == 0
+                                            ? "Install from Market or /sd/wpaper"
+                                            : root.wallpaper-path-hint;
+                                        text-color: Theme.text-secondary;
+                                        font-size: 10px * Theme.font-scale;
+                                    }
+                                    Text {
+                                        text: root.installed-wallpaper-labels.length == 0 ? "Empty" : "Browse ▾";
+                                        color: Theme.accent;
+                                        font-size: 10px * Theme.font-scale;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
                                 }
                             }
                         }
@@ -1155,42 +1167,6 @@ export component SettingsView inherits Rectangle {
                         subtitle: "On: 80 MHz + duty RX; Off: 240 MHz (toggle reboots once)";
                         checked: root.battery-saver;
                         toggled => { root.battery-saver = !root.battery-saver; }
-                    }
-
-                    // Calibrate Battery as Full
-                    Rectangle {
-                        height: 46px; border-radius: 7px;
-                        background: root.battery-full-mv > 0 ? Theme.accent-soft : Theme.card-bg;
-                        border-width: 1px;
-                        border-color: root.battery-full-mv > 0 ? Theme.good-green : (root.battery-cal-ready ? Theme.accent : Theme.card-border);
-                        TouchArea {
-                            clicked => {
-                                if (root.battery-cal-ready && root.battery-resting-mv >= 3900 && root.battery-resting-mv <= 4400) {
-                                    root.battery-full-mv = root.battery-resting-mv;
-                                }
-                            }
-                        }
-                        HorizontalLayout {
-                            padding-left: 8px; padding-right: 8px; spacing: 6px; alignment: space-between;
-                            VerticalLayout {
-                                horizontal-stretch: 1; alignment: center; spacing: 1px;
-                                MarqueeText { text: "Calibrate as Full (100%)"; text-color: Theme.text-primary; font-size: 11px * Theme.font-scale; font-weight: 600; }
-                                MarqueeText { text: root.battery-cal-hint; text-color: root.battery-cal-ready ? Theme.good-green : Theme.text-secondary; font-size: 9.5px * Theme.font-scale; }
-                            }
-                            HorizontalLayout {
-                                spacing: 5px; alignment: end;
-                                if root.battery-full-mv > 0 : Rectangle {
-                                    width: 38px; height: 18px; y: 14px; border-radius: 5px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
-                                    TouchArea { clicked => { root.battery-full-mv = 0; } }
-                                    Text { text: "Reset"; color: Theme.text-secondary; font-size: 9.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                                }
-                                Text {
-                                    text: root.battery-full-mv > 0 ? ("✓ " + root.battery-cal-status) : (root.battery-cal-ready ? "Calibrate" : "Not ready");
-                                    color: root.battery-full-mv > 0 ? Theme.good-green : (root.battery-cal-ready ? Theme.accent : Theme.text-muted);
-                                    font-size: 10px * Theme.font-scale; font-weight: 700; vertical-alignment: center;
-                                }
-                            }
-                        }
                     }
 
                     SettingActionRow {
@@ -1777,15 +1753,66 @@ export component SettingsView inherits Rectangle {
         }
     }
 
-    if root.bg-image-picker-open : ListPickerModal {
-        title: "Select Wallpaper (/sd/wallpapers/)";
-        items: ["Topo Ridge", "Alpine Mesh", "Deep Orbit", "Sierra Dusk"];
-        selected: Theme.bg-image-name;
-        picked(wp) => {
-            Theme.bg-mode = "Image";
-            Theme.bg-image-name = wp;
-        }
+    if root.bg-image-picker-open : ModalShell {
+        title: "Select Wallpaper";
+        card-width: 272px;
+        card-height: 168px;
         closed => { root.bg-image-picker-open = false; }
+
+        Text {
+            visible: root.installed-wallpaper-labels.length == 0;
+            text: "No wallpapers yet. Install from Metis Market (Wallpapers) or copy a 320x240 PNG to /sd/wpaper/.";
+            color: Theme.text-secondary;
+            font-size: 10px * Theme.font-scale;
+            wrap: word-wrap;
+        }
+
+        Flickable {
+            visible: root.installed-wallpaper-labels.length > 0;
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: wp-list.preferred-height;
+
+            wp-list := VerticalLayout {
+                spacing: 5px;
+                padding-bottom: 4px;
+                for label[idx] in root.installed-wallpaper-labels : Rectangle {
+                    height: 34px;
+                    border-radius: 6px;
+                    background: Theme.bg-image-name == root.installed-wallpaper-files[idx] ? Theme.accent-soft : Theme.card-bg;
+                    border-width: 1px;
+                    border-color: Theme.bg-image-name == root.installed-wallpaper-files[idx] ? Theme.accent : Theme.card-border;
+                    TouchArea {
+                        clicked => {
+                            Theme.bg-mode = "Image";
+                            Theme.bg-image-name = root.installed-wallpaper-files[idx];
+                            root.bg-image-picker-open = false;
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 9px;
+                        padding-right: 9px;
+                        spacing: 6px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: label;
+                            color: Theme.bg-image-name == root.installed-wallpaper-files[idx] ? Theme.accent : Theme.text-primary;
+                            font-size: 11px * Theme.font-scale;
+                            font-weight: Theme.bg-image-name == root.installed-wallpaper-files[idx] ? 700 : 500;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: Theme.bg-image-name == root.installed-wallpaper-files[idx] ? "✓" : "";
+                            color: Theme.accent;
+                            font-size: 12px * Theme.font-scale;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if root.pin-setup-open : ModalShell {
@@ -1956,7 +1983,6 @@ export component SettingsView inherits Rectangle {
             root.keep-chat-history = "Forever";
             root.save-to-sd = false;
             root.sd-storage-notice = "";
-            root.battery-full-mv = 0;
             root.factory-reset-requested();
         }
         closed => { root.factory-reset-open = false; }

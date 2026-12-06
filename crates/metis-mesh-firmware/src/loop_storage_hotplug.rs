@@ -82,10 +82,13 @@ pub fn on_sd_mounted(
     // Auto-cache any valid language (.lpk) and theme (.the/.theme) packs from
     // microSD (/LANG/ and /THEMES/) into internal /flash/ so they persist even
     // when the SD card is removed.
-    let (lang_imp, theme_imp) = packs::import_from_sd(service, flash_fs);
+    let (lang_imp, theme_imp, _wallpaper_imp) = packs::import_from_sd(service, flash_fs);
     if lang_imp > 0 || theme_imp > 0 {
         refresh_installed_packs(ui, flash_fs, last_language, last_theme_pack);
     }
+    // Always refresh discovery on SD mount so /sd/wpaper sideloads appear.
+    crate::wallpapers::publish_wallpaper_models(ui, flash_fs, Some(&mut *service));
+    crate::wallpapers::refresh_wallpaper_image(ui, flash_fs, Some(&mut *service));
     // Refresh Metis Market & App Drawer so SD-hosted apps, Move to SD/Flash
     // buttons, and /sd/MARKET/ sideloads appear immediately on SD mount.
     market_rt.rescan_and_sync(ui, launcher_apps, flash_fs, Some(service));
@@ -267,4 +270,14 @@ pub(crate) fn refresh_installed_packs(
     apply_lang_pack(ui, active_lang.as_ref());
     let active_theme = packs::load_theme_pack(flash_fs, last_theme_pack);
     apply_theme_pack(ui, active_theme.as_ref());
+}
+
+/// Refresh wallpaper picker + image after Market wallpaper install (no SD required).
+pub(crate) fn refresh_wallpapers_after_install(
+    ui: &MetisMeshWindow,
+    flash_fs: &mut FlashFs,
+    mut sd: Option<&mut SdService<'_, '_>>,
+) {
+    crate::wallpapers::publish_wallpaper_models(ui, flash_fs, sd.as_deref_mut());
+    crate::wallpapers::refresh_wallpaper_image(ui, flash_fs, sd.as_deref_mut());
 }

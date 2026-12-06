@@ -33,6 +33,7 @@ mod loop_time_gps;
 mod maps;
 mod net_market;
 mod packs;
+mod wallpapers;
 mod pending;
 mod power;
 mod radio;
@@ -58,7 +59,7 @@ use contacts::{
     stored_contact_to_item, sync_contacts_to_ui,
 };
 use board::{enable_peripheral_power, Aw9364Backlight, BatteryMonitor};
-use loop_power::{battery_full_mv, publish_calibration, read_battery_adc_mv};
+use loop_power::{publish_resting_mv, read_battery_adc_mv};
 use loop_time_gps::apply_clock_to_ui;
 use core::cell::{Cell, RefCell};
 use discover::DiscoverState;
@@ -476,6 +477,8 @@ async fn main(spawner: Spawner) {
         apply_lang_pack(&ui, active_lang.as_ref());
         let active_theme = packs::load_theme_pack(&mut flash_fs, &loaded.theme_pack);
         apply_theme_pack(&ui, active_theme.as_ref());
+        wallpapers::publish_wallpaper_models(&ui, &mut flash_fs, None);
+        wallpapers::refresh_wallpaper_image(&ui, &mut flash_fs, None);
     }
     {
         let ui_weak = ui.as_weak();
@@ -512,6 +515,9 @@ async fn main(spawner: Spawner) {
     }
     let mut last_language = loaded.language.clone();
     let mut last_theme_pack = loaded.theme_pack.clone();
+    let mut last_bg_mode = loaded.bg_mode.clone();
+    let mut last_bg_image_name =
+        metis_mesh_core::wallpaper::migrate_legacy_name(&loaded.bg_image_name);
     let launcher_apps = apps::populate_app_shortcuts(&ui, &loaded.pinned_apps);
     set_backlight_mode(loaded.kb_backlight.into());
 
@@ -1317,8 +1323,7 @@ async fn main(spawner: Spawner) {
     let mut last_bat_poll = Instant::now();
     let mut charge_anchor: Option<(u8, Instant)> = None;
     let mut discharge_ratchet = metis_mesh_core::battery::DischargeRatchet::new();
-    let mut last_cal_full_mv = battery_full_mv(&ui);
-    // When the charging state last changed (boot counts as a change, so calibration waits).
+    // When the charging state last changed (used for USB unplug snap timing).
     let mut last_charge_edge = Instant::now();
     let mut battery_samples: alloc::vec::Vec<metis_mesh_core::battery::BatterySample> =
         match history::load_from(&mut flash_fs) {
@@ -1332,7 +1337,7 @@ async fn main(spawner: Spawner) {
             }
         };
     if let Some(adc_mv) = read_battery_adc_mv(&mut adc1, &mut bat_pin) {
-        let (bat_mv, pct) = battery.update(adc_mv, last_cal_full_mv);
+        let (bat_mv, pct) = battery.update(adc_mv, 0);
         // Detector uses the raw reading: the EMA would blunt the fast plug/unplug step.
         let charging = charge_detector.update(adc_mv.saturating_mul(2));
         let shown_pct = discharge_ratchet.update(pct, charging);
@@ -1343,7 +1348,7 @@ async fn main(spawner: Spawner) {
             bat_mv / 1000,
             (bat_mv % 1000) / 10
         )));
-        publish_calibration(&ui, bat_mv, charging, 0);
+        publish_resting_mv(&ui, bat_mv);
         battery_samples.push(metis_mesh_core::battery::BatterySample {
             pct: ui.get_battery_pct().clamp(0, 100) as u8,
             charging,
@@ -1363,11 +1368,10 @@ async fn main(spawner: Spawner) {
         ui.set_battery_screen_on_pct(i32::from(summary.stats.screen_on_pct));
         ui.set_battery_sleep_pct(i32::from(summary.stats.sleep_pct));
         println!(
-            "Metis Mesh OS: battery initial = {}.{:02} V ({}% shown, cal_full={} mV, chg={}, adc={} mV)",
+            "Metis Mesh OS: battery initial = {}.{:02} V ({}% shown, chg={}, adc={} mV)",
             bat_mv / 1000,
             (bat_mv % 1000) / 10,
             pct,
-            battery_full_mv(&ui),
             charging,
             adc_mv
         );
@@ -1578,7 +1582,6 @@ async fn main(spawner: Spawner) {
             &mut charge_detector,
             &mut discharge_ratchet,
             &mut last_bat_poll,
-            &mut last_cal_full_mv,
             &mut charge_anchor,
             &mut last_charge_edge,
             &extra_channels.borrow(),
@@ -1916,6 +1919,24 @@ async fn main(spawner: Spawner) {
             last_theme_pack = alloc::string::String::from(cur_theme_pack.as_str());
             let pack = packs::load_theme_pack(&mut flash_fs, &last_theme_pack);
             apply_theme_pack(&ui, pack.as_ref());
+        }
+        {
+            use metis_mesh_ui::Theme;
+            use slint::ComponentHandle;
+            let theme = ui.global::<Theme>();
+            let cur_bg_mode = alloc::string::String::from(theme.get_bg_mode().as_str());
+            let cur_bg_image = metis_mesh_core::wallpaper::migrate_legacy_name(
+                theme.get_bg_image_name().as_str(),
+            );
+            if cur_bg_image.as_str() != theme.get_bg_image_name().as_str() {
+                theme.set_bg_image_name(SharedString::from(cur_bg_image.as_str()));
+            }
+            if cur_bg_mode != last_bg_mode || cur_bg_image != last_bg_image_name {
+                last_bg_mode = cur_bg_mode;
+                last_bg_image_name = cur_bg_image;
+                wallpapers::publish_wallpaper_models(&ui, &mut flash_fs, sd.as_mut());
+                wallpapers::refresh_wallpaper_image(&ui, &mut flash_fs, sd.as_mut());
+            }
         }
         let cur_bt_pin = wireless::parse_bt_pin(ui.get_bt_pin().as_str());
         if cur_bt_pin != last_bt_pin {
