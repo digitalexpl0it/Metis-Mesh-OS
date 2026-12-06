@@ -1404,6 +1404,28 @@ impl ProgramBuilder {
     }
 }
 
+/// Non-seeded `LISTDEMO.MAP` bytecode (API v2 smoke: store, Discover, list).
+pub fn list_demo_bytecode() -> Vec<u8> {
+    let mut x = ProgramBuilder::new();
+    x.emit_section("API V2");
+    x.push_str("OS API");
+    x.sys_i32(sys::API_VERSION);
+    x.fmt_int("", "");
+    x.push_str("Nodes");
+    x.sys_i32(sys::DISC_COUNT);
+    x.fmt_int("", "");
+    x.emit_kpi();
+    x.push_str("ok");
+    x.push_str("demo");
+    x.sys_act_at(sys::STORE_PUT);
+    x.sys_act(sys::DISC_SCAN_NOW);
+    x.emit_list_row(1, "Tap Scan", "host fills", "DISC_*", true);
+    x.emit_list_row(2, "Store", "demo=ok", "STORAGE", false);
+    x.emit_list("List Demo");
+    x.halt();
+    x.finish()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1628,34 +1650,12 @@ mod tests {
         assert_eq!(state.regs[1], -70);
     }
 
-    /// Builds the non-seeded `LISTDEMO.MAP` sample (also used by tools).
-    fn list_demo_payload() -> Vec<u8> {
-        let mut x = ProgramBuilder::new();
-        x.emit_section("API V2");
-        x.push_str("OS API");
-        x.sys_i32(sys::API_VERSION);
-        x.fmt_int("", "");
-        x.push_str("Nodes");
-        x.sys_i32(sys::DISC_COUNT);
-        x.fmt_int("", "");
-        x.emit_kpi();
-        x.push_str("ok");
-        x.push_str("demo");
-        x.sys_act_at(sys::STORE_PUT);
-        x.sys_act(sys::DISC_SCAN_NOW);
-        x.emit_list_row(1, "Tap Scan", "host fills", "DISC_*", true);
-        x.emit_list_row(2, "Store", "demo=ok", "STORAGE", false);
-        x.emit_list("List Demo");
-        x.halt();
-        x.finish()
-    }
-
     #[test]
     fn api_v2_list_demo_bundle_encodes_under_2kib() {
         extern crate std;
         use crate::mapp::{self, MappManifest, RuntimeKind, CURRENT_OS_API};
 
-        let payload = list_demo_payload();
+        let payload = list_demo_bytecode();
         let mut host = mock_host();
         let mut state = VmState::new(perm::STORAGE | perm::RADIO_RX | perm::RADIO_TX);
         let widgets = run_tick(&payload, &mut state, 0, &mut host).unwrap();

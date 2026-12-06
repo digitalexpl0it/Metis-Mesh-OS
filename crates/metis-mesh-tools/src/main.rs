@@ -1035,38 +1035,18 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
         min_os_api: CURRENT_OS_API,
         signed: signing_seed.is_some(),
     };
-    let demo_bytes = mapp::encode(&demo_manifest, &list_demo_payload(), signing_seed.as_ref())
-        .map_err(|e| format!("encode list_demo: {e:?}"))?;
+    let demo_bytes = mapp::encode(
+        &demo_manifest,
+        &metis_mesh_core::mapp_vm::list_demo_bytecode(),
+        signing_seed.as_ref(),
+    )
+    .map_err(|e| format!("encode list_demo: {e:?}"))?;
     let demo_path = apps_dir.join("LISTDEMO.MAP");
     fs::write(&demo_path, &demo_bytes)
         .map_err(|e| format!("write {}: {e}", demo_path.display()))?;
     println!("wrote {} ({} bytes)", demo_path.display(), demo_bytes.len());
 
     Ok(())
-}
-
-fn list_demo_payload() -> Vec<u8> {
-    use metis_mesh_core::mapp_vm::{sys, ProgramBuilder};
-
-    let mut x = ProgramBuilder::new();
-    x.emit_section("API V2");
-    x.push_str("OS API");
-    x.sys_i32(sys::API_VERSION);
-    x.fmt_int("", "");
-    x.push_str("Nodes");
-    x.sys_i32(sys::DISC_COUNT);
-    x.fmt_int("", "");
-    x.emit_kpi();
-    // STORE_PUT: stack [val, key] — key is the ACT_AT argument (top).
-    x.push_str("ok");
-    x.push_str("demo");
-    x.sys_act_at(sys::STORE_PUT);
-    x.sys_act(sys::DISC_SCAN_NOW);
-    x.emit_list_row(1, "Tap Scan", "host fills", "DISC_*", true);
-    x.emit_list_row(2, "Store", "demo=ok", "STORAGE", false);
-    x.emit_list("List Demo");
-    x.halt();
-    x.finish()
 }
 
 /// Thin Terminal stub. The real console/input UI is the Market host shell

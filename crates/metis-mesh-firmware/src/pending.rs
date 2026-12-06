@@ -1,0 +1,48 @@
+//! Shared pending-intent cells raised by Slint callbacks and drained in the render loop.
+
+use alloc::rc::Rc;
+use alloc::string::String;
+use core::cell::{Cell, RefCell};
+
+use crate::apps::MarketAction;
+
+/// Files-app actions queued by explorer callbacks (drained in the main loop).
+#[derive(Clone, Debug)]
+pub enum FileAction {
+    OpenPath(String),
+    NavigateUp,
+    OpenDir(i32),
+    DeleteEntry(i32),
+    RenameEntry(i32, String),
+    FormatCard,
+    FormatFlash,
+}
+
+/// Common Market / Files / Discover / chat pendings constructed early in boot.
+pub struct Pending {
+    pub market: Rc<RefCell<Option<MarketAction>>>,
+    pub files: Rc<RefCell<Option<FileAction>>>,
+    pub discover_scan: Rc<Cell<bool>>,
+    pub discover_add: Rc<Cell<Option<i32>>>,
+    pub discover_fav: Rc<Cell<Option<i32>>>,
+    pub discover_filter: Rc<Cell<Option<bool>>>,
+    pub delete_contact: Rc<Cell<Option<i32>>>,
+    pub add_contact: Rc<RefCell<Option<(String, String)>>>,
+    pub wifi_pass: Rc<RefCell<Option<String>>>,
+}
+
+impl Pending {
+    pub fn new() -> Self {
+        Self {
+            market: Rc::new(RefCell::new(None)),
+            files: Rc::new(RefCell::new(None)),
+            discover_scan: Rc::new(Cell::new(false)),
+            discover_add: Rc::new(Cell::new(None)),
+            discover_fav: Rc::new(Cell::new(None)),
+            discover_filter: Rc::new(Cell::new(None)),
+            delete_contact: Rc::new(Cell::new(None)),
+            add_contact: Rc::new(RefCell::new(None)),
+            wifi_pass: Rc::new(RefCell::new(None)),
+        }
+    }
+}

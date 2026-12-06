@@ -9,8 +9,9 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::mem;
 use esp_println::println;
-use metis_mesh_core::mapp::{self, MappBundle, MappManifest};
+use metis_mesh_core::mapp::{self, perm, MappBundle, MappManifest};
 
 use crate::flash_fs::FlashFs;
 use crate::sd::SdService;
@@ -1106,6 +1107,75 @@ impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
 const APPS_DATA_DIR: &str = "APPS_DATA";
 const LOGS_DIR: &str = "LOGS";
 
+/// True when the upcoming Market action will run bytecode that may read Discover.
+pub fn market_action_needs_disc(action: &MarketAction, rt: &MarketRuntime) -> bool {
+    match action {
+        MarketAction::Launch(id) => rt
+            .installed
+            .iter()
+            .find(|a| a.manifest.id == *id)
+            .is_some_and(|a| a.manifest.permissions & perm::RADIO_RX != 0),
+        MarketAction::AppEvent(_) => rt
+            .running
+            .as_ref()
+            .is_some_and(|(b, _, _)| b.manifest.permissions & perm::RADIO_RX != 0),
+        _ => false,
+    }
+}
+
+/// Copy DiscoverView rows into host syscall arrays (same data as the UI model).
+#[inline(never)]
+pub fn fill_disc_snapshot(host: &mut HostTelemetry, ui: &metis_mesh_ui::MetisMeshWindow) {
+    let model = ui.get_discovered_nodes();
+    let n = slint::Model::row_count(&model);
+    host.disc_count = n as i32;
+    host.disc_rssi.clear();
+    host.disc_snr_x10.clear();
+    host.disc_role.clear();
+    host.disc_favorite.clear();
+    host.disc_saved.clear();
+    host.disc_name.clear();
+    host.disc_route.clear();
+    host.disc_pubkey8.clear();
+    host.disc_role_label.clear();
+    for i in 0..n {
+        let Some(node) = slint::Model::row_data(&model, i) else {
+            continue;
+        };
+        host.disc_rssi.push(node.rssi_dbm);
+        host.disc_snr_x10.push(0);
+        host.disc_role.push(match node.role.as_str() {
+            "Repeater" => 1,
+            "Room" => 2,
+            _ => 0,
+        });
+        host.disc_favorite.push(i32::from(node.favorite));
+        host.disc_saved.push(i32::from(node.saved));
+        host.disc_name.push(String::from(node.name.as_str()));
+        host.disc_route.push(String::from(node.route.as_str()));
+        host.disc_pubkey8
+            .push(String::from(node.pubkey_short.as_str()));
+        host.disc_role_label
+            .push(String::from(node.role.as_str()));
+    }
+}
+
+fn lend_app_session(rt: &mut MarketRuntime, host: &mut HostTelemetry) {
+    host.store_kv = mem::take(&mut rt.app_store_kv);
+    host.log_path = mem::take(&mut rt.app_log_path);
+    host.log_lines = rt.app_log_lines;
+    host.last_error = rt.app_last_error;
+    host.last_error_str = mem::take(&mut rt.app_last_error_str);
+}
+
+fn reclaim_app_session(rt: &mut MarketRuntime, host: &mut HostTelemetry) {
+    rt.app_store_kv = mem::take(&mut host.store_kv);
+    rt.app_log_path = mem::take(&mut host.log_path);
+    rt.app_log_lines = host.log_lines;
+    rt.app_last_error = host.last_error;
+    rt.app_last_error_str = mem::take(&mut host.last_error_str);
+}
+
 fn store_key_safe(key: &str) -> bool {
     !key.is_empty()
         && key.len() <= 32
@@ -1589,7 +1659,6 @@ pub fn handle_action(
                             ));
                             ui.set_market_status_is_error(true);
                         } else {
-                            // Fresh store session per app launch (reload CRC files from flash).
                             if rt.app_store_id != bundle.manifest.id {
                                 rt.app_store_id = bundle.manifest.id.clone();
                                 rt.app_store_kv = load_app_store(fs, &rt.app_store_id);
@@ -1598,11 +1667,7 @@ pub fn handle_action(
                                 rt.app_last_error = 0;
                                 rt.app_last_error_str.clear();
                             }
-                            host.store_kv = rt.app_store_kv.clone();
-                            host.log_path = rt.app_log_path.clone();
-                            host.log_lines = rt.app_log_lines;
-                            host.last_error = rt.app_last_error;
-                            host.last_error_str = rt.app_last_error_str.clone();
+                            lend_app_session(rt, host);
                             let mut vm_state =
                                 metis_mesh_core::mapp_vm::VmState::new(bundle.manifest.permissions);
                             match metis_mesh_core::mapp_vm::run_tick(&bundle.payload, &mut vm_state, 0, host) {
@@ -1615,11 +1680,7 @@ pub fn handle_action(
                                         sd.as_deref_mut(),
                                         save_to_sd,
                                     );
-                                    rt.app_store_kv = host.store_kv.clone();
-                                    rt.app_log_path = host.log_path.clone();
-                                    rt.app_log_lines = host.log_lines;
-                                    rt.app_last_error = host.last_error;
-                                    rt.app_last_error_str = host.last_error_str.clone();
+                                    reclaim_app_session(rt, host);
                                     ui.set_market_active_app_id(SharedString::from(bundle.manifest.id.as_str()));
                                     ui.set_market_active_app_name(SharedString::from(bundle.manifest.name.as_str()));
                                     ui.set_market_active_app_version(SharedString::from(bundle.manifest.version.as_str()));
@@ -1631,6 +1692,7 @@ pub fn handle_action(
                                     rt.running = Some((bundle, vm_state, app.location));
                                 }
                                 Err(err) => {
+                                    reclaim_app_session(rt, host);
                                     ui.set_market_status_banner(SharedString::from(format!("App error: {err:?}").as_str()));
                                     ui.set_market_status_is_error(true);
                                 }
@@ -1653,28 +1715,29 @@ pub fn handle_action(
             ui.set_market_status_is_error(false);
         }
         MarketAction::AppEvent(act_id) => {
-            if let Some((bundle, vm_state, _loc)) = rt.running.as_mut() {
-                host.store_kv = rt.app_store_kv.clone();
-                host.log_path = rt.app_log_path.clone();
-                host.log_lines = rt.app_log_lines;
-                host.last_error = rt.app_last_error;
-                host.last_error_str = rt.app_last_error_str.clone();
-                let app_id = bundle.manifest.id.clone();
-                match metis_mesh_core::mapp_vm::run_tick(&bundle.payload, vm_state, act_id, host) {
+            if rt.running.is_some() {
+                lend_app_session(rt, host);
+                let app_id = rt
+                    .running
+                    .as_ref()
+                    .map(|(b, _, _)| b.manifest.id.clone())
+                    .unwrap_or_default();
+                let tick = {
+                    let (bundle, vm_state, _) = rt.running.as_mut().unwrap();
+                    metis_mesh_core::mapp_vm::run_tick(&bundle.payload, vm_state, act_id, host)
+                };
+                match tick {
                     Ok(widgets) => {
                         let save_to_sd = ui.get_save_to_sd();
                         drain_v2_local_intents(host, &app_id, fs, sd.as_deref_mut(), save_to_sd);
-                        rt.app_store_kv = host.store_kv.clone();
-                        rt.app_log_path = host.log_path.clone();
-                        rt.app_log_lines = host.log_lines;
-                        rt.app_last_error = host.last_error;
-                        rt.app_last_error_str = host.last_error_str.clone();
+                        reclaim_app_session(rt, host);
                         ui.set_market_host_widgets(metis_mesh_ui::mapp_bridge::widgets_to_model_with_waterfall(&widgets, host.spec_waterfall_img.clone()));
                         ui.set_market_host_list_rows(metis_mesh_ui::mapp_bridge::list_rows_to_model(&widgets));
                         ui.set_market_status_banner(SharedString::new());
                         ui.set_market_status_is_error(false);
                     }
                     Err(err) => {
+                        reclaim_app_session(rt, host);
                         ui.set_market_status_banner(SharedString::from(format!("VM trap: {err:?}").as_str()));
                         ui.set_market_status_is_error(true);
                     }
