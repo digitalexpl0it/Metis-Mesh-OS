@@ -172,12 +172,15 @@ impl EmojiRegistry {
 
     /// Splits `input` into plain display text and full-color `slint::Image` bitmaps.
     /// If `fallback_on_missing` is true and an emoji-only message had no matching artwork,
-    /// preserves a visible `[emoji]` marker instead of rendering a blank bubble.
+    /// substitutes the built-in 😊 glyph so the bubble is not blank (and avoids a raw
+    /// `[emoji]` label when `emoji.pack` is missing).
     pub fn resolve_text(
         &self,
         input: &str,
         fallback_on_missing: bool,
     ) -> (alloc::string::String, ModelRc<slint::Image>) {
+        // U+1F60A SMILING FACE WITH SMILING EYES — always in `builtin-emojis`.
+        const HAPPY_FACE_KEY: u32 = 0x1F_60A;
         let split = metis_mesh_core::emoji::split_emoji_keys(input);
         let mut imgs: alloc::vec::Vec<slint::Image> = alloc::vec::Vec::new();
         let mut missing = 0usize;
@@ -188,9 +191,11 @@ impl EmojiRegistry {
                 missing += 1;
             }
         }
-        let mut text = split.text;
+        let text = split.text;
         if fallback_on_missing && text.is_empty() && imgs.is_empty() && missing > 0 {
-            text.push_str("[emoji]");
+            if let Some(img) = self.lookup_image(HAPPY_FACE_KEY) {
+                imgs.push(img);
+            }
         }
         let images = if imgs.is_empty() {
             self.cached_empty_images()

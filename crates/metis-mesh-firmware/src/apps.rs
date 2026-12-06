@@ -1965,7 +1965,7 @@ pub(crate) fn populate_app_shortcuts(
 ) -> alloc::rc::Rc<core::cell::RefCell<Vec<metis_mesh_ui::AppShortcut>>> {
     use alloc::rc::Rc;
     use core::cell::RefCell;
-    use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
+    use slint::{Color, ComponentHandle, ModelRc, VecModel};
 
     const MAX_PINNED_APPS: usize = 8;
     let rgb = |hex: u32| {

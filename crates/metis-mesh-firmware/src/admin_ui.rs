@@ -14,7 +14,7 @@ use metis_mesh_core::meshcore::DedupCache;
 use metis_mesh_core::records::StoredContact;
 use metis_mesh_ui::passphrase::{self as passphrase_ui, EntrySlot, Purpose};
 use metis_mesh_ui::{ContactItem, MetisMeshWindow};
-use slint::{ComponentHandle, SharedString};
+use slint::SharedString;
 
 use crate::admin;
 use crate::contacts::{persist_learned_contact, pubkey_is_full};

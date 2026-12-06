@@ -88,8 +88,7 @@ use esp_hal::{
 };
 use esp_println::println;
 use metis_mesh_ui::{
-    focus::FocusController, screen_timeout::ScreenTimeout, unlock::UnlockController,
-    AppShortcut, BleDeviceItem, MetisMeshWindow, WifiNetworkItem,
+    focus::FocusController, screen_timeout::ScreenTimeout, unlock::UnlockController, MetisMeshWindow,
 };
 use mipidsi::{
     interface::SpiInterface,

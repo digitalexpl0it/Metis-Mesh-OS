@@ -17,7 +17,6 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::apps::MarketAction;
 use crate::display::EmojiRegistry;
-use crate::intent;
 use crate::pending::{FileAction, Pending};
 
 /// Registers a Slint callback that clones an `Rc` pending cell per closure.

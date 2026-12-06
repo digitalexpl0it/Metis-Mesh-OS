@@ -138,14 +138,29 @@ pub(crate) fn run_market_action(
             let lon_hemi = if f.lon_deg >= 0.0 { "E" } else { "W" };
             let lat_e4 = (f.lat_deg.abs() * 10_000.0) as u32;
             let lon_e4 = (f.lon_deg.abs() * 10_000.0) as u32;
-            let spd_x10 = (f.speed_kmh * 10.0) as i32;
+            // Honor Settings → Units distance toggle (default miles). GNSS altitude is
+            // always meters MSL from NMEA; converting here avoids showing ~1000 m when
+            // the user expects ~3280 ft.
+            let imperial = ui.get_distance_miles();
+            let alt_str = if imperial {
+                format!("{} ft", (f.altitude_m * 3.28084) as i32)
+            } else {
+                format!("{} m", f.altitude_m as i32)
+            };
+            let spd_str = if imperial {
+                let mph_x10 = (f.speed_kmh * 6.213_711) as i32; // km/h → mph * 10
+                format!("{}.{} mph", mph_x10 / 10, (mph_x10 % 10).abs())
+            } else {
+                let spd_x10 = (f.speed_kmh * 10.0) as i32;
+                format!("{}.{} km/h", spd_x10 / 10, (spd_x10 % 10).abs())
+            };
             (
                 String::from(if f.fix_quality >= 2 { "DGPS Fix" } else { "3D Fix" }),
                 format!("{}.{}", hdop_x10 / 10, (hdop_x10 % 10).abs()),
                 format!("{}.{:04}° {}", lat_e4 / 10_000, lat_e4 % 10_000, lat_hemi),
                 format!("{}.{:04}° {}", lon_e4 / 10_000, lon_e4 % 10_000, lon_hemi),
-                format!("{} m", f.altitude_m as i32),
-                format!("{}.{} km/h", spd_x10 / 10, (spd_x10 % 10).abs()),
+                alt_str,
+                spd_str,
                 format!("{:03}°", (f.course_deg as i32).rem_euclid(360)),
             )
         } else {
