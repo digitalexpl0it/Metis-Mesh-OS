@@ -66,23 +66,27 @@ export component TerminalView inherits Rectangle {
                 border-width: 1px;
                 border-color: root.target-local ? Theme.accent : Theme.mention-gold;
                 TouchArea { clicked => { root.target-picker-open = true; } }
-                HorizontalLayout {
-                    padding-left: 7px;
-                    padding-right: 7px;
-                    alignment: space-between;
-                    MarqueeText {
-                        horizontal-stretch: 1;
-                        text: ">_ " + (root.target-local ? (root.self-name == "" ? "This T-Deck" : root.self-name) : root.target-name);
-                        text-color: root.target-local ? Theme.accent : Theme.mention-gold;
-                        font-size: 11.5px * Theme.font-scale;
-                        font-weight: 700;
-                    }
-                    Text {
-                        text: "▼";
-                        color: Theme.text-muted;
-                        font-size: 10px * Theme.font-scale;
-                        vertical-alignment: center;
-                    }
+                // Explicit widths: MarqueeText prefers 0px so space-between
+                // layouts would otherwise collapse the name to blank.
+                MarqueeText {
+                    x: 7px;
+                    y: 3px;
+                    width: parent.width - 28px;
+                    text: ">_ " + (root.target-local ? (root.self-name == "" ? "This T-Deck" : root.self-name) : root.target-name);
+                    text-color: root.target-local ? Theme.accent : Theme.mention-gold;
+                    font-size: 11.5px * Theme.font-scale;
+                    font-weight: 700;
+                }
+                Text {
+                    x: parent.width - 16px;
+                    y: 0px;
+                    width: 12px;
+                    height: parent.height;
+                    text: "▼";
+                    color: Theme.text-muted;
+                    font-size: 10px * Theme.font-scale;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
                 }
             }
 
@@ -368,6 +372,7 @@ export component TerminalView inherits Rectangle {
 
                         // This device (always available)
                         Rectangle {
+                            width: 256px;
                             height: 28px;
                             border-radius: 6px;
                             background: root.target-local ? Theme.accent-soft : Theme.card-bg;
@@ -381,21 +386,31 @@ export component TerminalView inherits Rectangle {
                                     root.select-target(0);
                                 }
                             }
-                            HorizontalLayout {
-                                padding-left: 8px; padding-right: 8px; alignment: space-between;
-                                MarqueeText {
-                                    horizontal-stretch: 1;
-                                    text: root.self-name == "" ? "This T-Deck" : root.self-name;
-                                    text-color: Theme.text-primary;
-                                    font-size: 11.5px * Theme.font-scale;
-                                    font-weight: 700;
-                                }
-                                Text { text: "This T-Deck"; color: Theme.accent; font-size: 10px * Theme.font-scale; vertical-alignment: center; }
+                            MarqueeText {
+                                x: 8px;
+                                y: 6px;
+                                width: 150px;
+                                text: root.self-name == "" ? "This T-Deck" : root.self-name;
+                                text-color: Theme.text-primary;
+                                font-size: 11.5px * Theme.font-scale;
+                                font-weight: 700;
+                            }
+                            Text {
+                                x: 162px;
+                                y: 0px;
+                                width: 86px;
+                                height: parent.height;
+                                text: "This T-Deck";
+                                color: Theme.accent;
+                                font-size: 10px * Theme.font-scale;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
                             }
                         }
 
                         // Claimed devices only
                         for tgt in root.targets : Rectangle {
+                            width: 256px;
                             height: 28px;
                             border-radius: 6px;
                             background: !root.target-local && root.target-name == tgt.name ? Theme.accent-soft : Theme.card-bg;
@@ -409,16 +424,26 @@ export component TerminalView inherits Rectangle {
                                     root.select-target(tgt.node-id);
                                 }
                             }
-                            HorizontalLayout {
-                                padding-left: 8px; padding-right: 8px; alignment: space-between;
-                                MarqueeText {
-                                    horizontal-stretch: 1;
-                                    text: tgt.name;
-                                    text-color: Theme.text-primary;
-                                    font-size: 11.5px * Theme.font-scale;
-                                    font-weight: 700;
-                                }
-                                Text { text: tgt.role-label; color: Theme.accent; font-size: 10px * Theme.font-scale; vertical-alignment: center; }
+                            MarqueeText {
+                                x: 8px;
+                                y: 6px;
+                                width: 150px;
+                                text: tgt.name;
+                                text-color: Theme.text-primary;
+                                font-size: 11.5px * Theme.font-scale;
+                                font-weight: 700;
+                            }
+                            Text {
+                                x: 162px;
+                                y: 0px;
+                                width: 86px;
+                                height: parent.height;
+                                text: tgt.role-label;
+                                color: Theme.accent;
+                                font-size: 10px * Theme.font-scale;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                                overflow: elide;
                             }
                         }
 
