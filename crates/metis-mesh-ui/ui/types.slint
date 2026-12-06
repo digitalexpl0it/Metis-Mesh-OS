@@ -208,6 +208,15 @@ export struct HostWidgetItem {
     buttons: [MarketRowButton],
 }
 
+/// Rows for a v2 `List` host widget (`market-host-list-rows`).
+export struct MarketListRow {
+    primary: string,
+    secondary: string,
+    meta: string,
+    accent: bool,
+    action-id: int,
+}
+
 export struct AdminClaimedNode {
     node-id: int,
     name: string,

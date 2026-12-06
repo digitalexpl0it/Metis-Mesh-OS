@@ -17,6 +17,18 @@ pub const MAX_STACK: usize = 64;
 pub const NUM_REGS: usize = 16;
 pub const MAX_STRINGS: usize = 64;
 pub const MAX_WIDGETS: usize = 24;
+pub const MAX_LIST_ROWS: usize = 32;
+pub const STORE_QUOTA_BYTES: i32 = 8 * 1024;
+
+/// One row in a v2 `List` widget (does not consume a `MAX_WIDGETS` slot by itself).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostListRow {
+    pub primary: String,
+    pub secondary: String,
+    pub meta: String,
+    pub accent: bool,
+    pub action_id: i32,
+}
 
 /// Native Slint host widgets emitted by a `.mapp` program on each render pass.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,6 +96,11 @@ pub enum HostWidget {
         message: String,
         button: String,
         accent: bool,
+    },
+    /// Scrollable data list (v2). Rows are carried here so they do not burn widget slots.
+    List {
+        title: String,
+        rows: Vec<HostListRow>,
     },
 }
 
@@ -159,6 +176,22 @@ pub trait HostContext {
     fn air_status_str(&self) -> &str { "Healthy" }
     fn air_split_str(&self) -> &str { "RX 0% · TX 0%" }
     fn air_graph_path(&self) -> &str { "M 0 44 L 264 44" }
+    // API v2 — errors / store / log / discover / GPS numerics / geo.
+    fn last_error(&self) -> i32 { 0 }
+    fn last_error_str(&self) -> &str { "" }
+    fn store_used(&self) -> i32 { 0 }
+    fn store_quota(&self) -> i32 { STORE_QUOTA_BYTES }
+    fn store_get(&self, _key: &str) -> &str { "" }
+    fn log_lines(&self) -> i32 { 0 }
+    fn log_path(&self) -> &str { "" }
+    fn disc_count(&self) -> i32 { 0 }
+    fn disc_scanning(&self) -> bool { false }
+    fn disc_secs_left(&self) -> i32 { 0 }
+    fn disc_i32_at(&self, _packed: i32) -> i32 { 0 }
+    fn disc_str_at(&self, _packed: i32) -> &str { "" }
+    fn gps_alt_m(&self) -> i32 { 0 }
+    fn gps_speed_x10(&self) -> i32 { 0 }
+    fn gps_heading_deg(&self) -> i32 { -1 }
     /// Optional side-effect actions (permission-checked by the VM before calling).
     fn on_play_chime(&mut self) {}
     fn on_send_advert(&mut self) {}
@@ -173,6 +206,14 @@ pub trait HostContext {
     fn on_spec_scan_toggle(&mut self) {}
     fn on_spec_set_width(&mut self, _width: i32) {}
     fn on_spec_set_view(&mut self, _view: i32) {}
+    fn on_store_put(&mut self, _key: &str, _val: &str) {}
+    fn on_store_del(&mut self, _key: &str) {}
+    fn on_log_open(&mut self, _path: &str) {}
+    fn on_log_append(&mut self, _line: &str) {}
+    fn on_log_close(&mut self) {}
+    fn on_disc_scan_now(&mut self) {}
+    fn on_disc_set_filter(&mut self, _repeaters_only: bool) {}
+    fn on_send_advert_mode(&mut self, _zero_hop: bool) {}
 }
 
 /// Host syscall IDs for `SysI32`, `SysStr`, and `SysAct`.
@@ -212,6 +253,24 @@ pub mod sys {
     // Airtime / duty-cycle (host AirtimeTracker; read-only screen).
     pub const AIR_HIGH_LOAD: u8 = 30;
     pub const AIR_HAS_ERRORS: u8 = 31;
+    // API v2 integer queries.
+    pub const API_VERSION: u8 = 40;
+    pub const LAST_ERROR: u8 = 41;
+    pub const STORE_USED: u8 = 42;
+    pub const STORE_QUOTA: u8 = 43;
+    pub const LOG_LINES: u8 = 44;
+    pub const DISC_COUNT: u8 = 45;
+    pub const DISC_SCANNING: u8 = 46;
+    pub const DISC_SECS_LEFT: u8 = 47;
+    /// Pops packed `(field<<16)|index`, pushes i32 field value.
+    pub const DISC_I32_AT: u8 = 48;
+    pub const GPS_ALT_M: u8 = 49;
+    pub const GPS_SPEED_X10: u8 = 50;
+    pub const GPS_HEADING_DEG: u8 = 51;
+    /// Reads R0..R3 as lat1,lon1,lat2,lon2 (e6); pushes metres.
+    pub const GEO_DISTANCE_M: u8 = 52;
+    /// Reads R0..R3; pushes bearing degrees 0..359.
+    pub const GEO_BEARING_DEG: u8 = 53;
 
     // String queries (`SysStr`)
     pub const NODE_NAME: u8 = 1;
@@ -251,6 +310,12 @@ pub mod sys {
     pub const AIR_STATUS_STR: u8 = 33;
     pub const AIR_SPLIT_STR: u8 = 34;
     pub const AIR_GRAPH_PATH: u8 = 35;
+    // API v2 string queries.
+    pub const LAST_ERROR_STR: u8 = 40;
+    pub const LOG_PATH: u8 = 41;
+    // Indexed: STORE_GET / DISC_STR_AT use SYS_STR_AT.
+    pub const STORE_GET: u8 = 40;
+    pub const DISC_STR_AT: u8 = 42;
 
     // Side-effect actions (`SysAct`)
     pub const PLAY_CHIME: u8 = 1;
@@ -269,6 +334,15 @@ pub mod sys {
     // Parameterised (continued): spectrum span width / view anchor indices.
     pub const SPEC_SET_WIDTH: u8 = 12;
     pub const SPEC_SET_VIEW: u8 = 13;
+    // API v2 actions.
+    pub const STORE_PUT: u8 = 20;
+    pub const STORE_DEL: u8 = 21;
+    pub const LOG_OPEN: u8 = 22;
+    pub const LOG_APPEND: u8 = 23;
+    pub const LOG_CLOSE: u8 = 24;
+    pub const DISC_SCAN_NOW: u8 = 25;
+    pub const DISC_SET_FILTER: u8 = 26;
+    pub const SEND_ADVERT_MODE: u8 = 27;
 }
 
 /// Bytecode opcodes for `RuntimeKind::MetisBytecodeV1`.
@@ -313,6 +387,8 @@ pub mod op {
     pub const EMIT_WATERFALL: u8 = 0x49; // pops right str, center str, left str, title str
     pub const EMIT_BUTTON_ROW: u8 = 0x4A; // u8 count; per button i32 action_id, u16 label; accents popped (reverse order)
     pub const EMIT_BANNER: u8 = 0x4B; // i32 action_id, u16 message, u16 button, u8 accent
+    pub const EMIT_LIST: u8 = 0x4C; // u16 title; consumes pending list rows
+    pub const EMIT_LIST_ROW: u8 = 0x4D; // i32 action_id, u8 accent; pops meta, secondary, primary str
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -381,6 +457,7 @@ pub fn run_tick(
     let mut steps = 0usize;
     let mut stack: Vec<i32> = Vec::with_capacity(16);
     let mut widgets: Vec<HostWidget> = Vec::with_capacity(8);
+    let mut pending_list_rows: Vec<HostListRow> = Vec::new();
 
     while pc < code.len() {
         steps += 1;
@@ -559,6 +636,67 @@ pub fn run_tick(
                         require_perm(state.permissions, perm::RADIO_RX)?;
                         i32::from(host.air_has_errors())
                     }
+                    sys::API_VERSION => i32::from(crate::mapp::CURRENT_OS_API),
+                    sys::LAST_ERROR => host.last_error(),
+                    sys::STORE_USED => {
+                        require_perm(state.permissions, perm::STORAGE)?;
+                        host.store_used()
+                    }
+                    sys::STORE_QUOTA => {
+                        require_perm(state.permissions, perm::STORAGE)?;
+                        host.store_quota()
+                    }
+                    sys::LOG_LINES => {
+                        require_perm(state.permissions, perm::STORAGE)?;
+                        host.log_lines()
+                    }
+                    sys::DISC_COUNT => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        host.disc_count()
+                    }
+                    sys::DISC_SCANNING => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        i32::from(host.disc_scanning())
+                    }
+                    sys::DISC_SECS_LEFT => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        host.disc_secs_left()
+                    }
+                    sys::DISC_I32_AT => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        let packed = pop(&mut stack)?;
+                        host.disc_i32_at(packed)
+                    }
+                    sys::GPS_ALT_M => {
+                        require_perm(state.permissions, perm::GPS)?;
+                        host.gps_alt_m()
+                    }
+                    sys::GPS_SPEED_X10 => {
+                        require_perm(state.permissions, perm::GPS)?;
+                        host.gps_speed_x10()
+                    }
+                    sys::GPS_HEADING_DEG => {
+                        require_perm(state.permissions, perm::GPS)?;
+                        host.gps_heading_deg()
+                    }
+                    sys::GEO_DISTANCE_M => {
+                        require_perm(state.permissions, perm::GPS)?;
+                        geo_distance_m(
+                            state.regs[0],
+                            state.regs[1],
+                            state.regs[2],
+                            state.regs[3],
+                        )
+                    }
+                    sys::GEO_BEARING_DEG => {
+                        require_perm(state.permissions, perm::GPS)?;
+                        geo_bearing_deg(
+                            state.regs[0],
+                            state.regs[1],
+                            state.regs[2],
+                            state.regs[3],
+                        )
+                    }
                     _ => 0,
                 };
                 push(&mut stack, v)?;
@@ -689,6 +827,11 @@ pub fn run_tick(
                         require_perm(state.permissions, perm::RADIO_RX)?;
                         String::from(host.air_graph_path())
                     }
+                    sys::LAST_ERROR_STR => String::from(host.last_error_str()),
+                    sys::LOG_PATH => {
+                        require_perm(state.permissions, perm::STORAGE)?;
+                        String::from(host.log_path())
+                    }
                     _ => String::new(),
                 };
                 let idx = push_string(&mut strings, s)?;
@@ -721,16 +864,38 @@ pub fn run_tick(
                         require_perm(state.permissions, perm::RADIO_RX)?;
                         host.on_spec_scan_toggle();
                     }
+                    sys::LOG_CLOSE => {
+                        require_perm(state.permissions, perm::STORAGE)?;
+                        host.on_log_close();
+                    }
+                    sys::DISC_SCAN_NOW => {
+                        require_perm(state.permissions, perm::RADIO_TX)?;
+                        host.on_disc_scan_now();
+                    }
                     _ => {}
                 }
             }
             op::SYS_STR_AT => {
                 let id = read_u8(code, &mut pc)?;
                 let idx = pop(&mut stack)?;
-                require_perm(state.permissions, perm::BLE)?;
                 let s = match id {
-                    sys::XFER_PEER_NAME => String::from(host.xfer_peer_name(idx)),
-                    sys::XFER_PEER_DETAIL => String::from(host.xfer_peer_detail(idx)),
+                    sys::XFER_PEER_NAME => {
+                        require_perm(state.permissions, perm::BLE)?;
+                        String::from(host.xfer_peer_name(idx))
+                    }
+                    sys::XFER_PEER_DETAIL => {
+                        require_perm(state.permissions, perm::BLE)?;
+                        String::from(host.xfer_peer_detail(idx))
+                    }
+                    sys::STORE_GET => {
+                        require_perm(state.permissions, perm::STORAGE)?;
+                        let key = get_string(&strings, idx)?;
+                        String::from(host.store_get(&key))
+                    }
+                    sys::DISC_STR_AT => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        String::from(host.disc_str_at(idx))
+                    }
                     _ => String::new(),
                 };
                 let handle = push_string(&mut strings, s)?;
@@ -767,6 +932,35 @@ pub fn run_tick(
                     sys::SPEC_SET_VIEW => {
                         require_perm(state.permissions, perm::RADIO_RX)?;
                         host.on_spec_set_view(arg);
+                    }
+                    sys::STORE_PUT => {
+                        require_perm(state.permissions, perm::STORAGE)?;
+                        let val = get_string(&strings, pop(&mut stack)?)?;
+                        let key = get_string(&strings, arg)?;
+                        host.on_store_put(&key, &val);
+                    }
+                    sys::STORE_DEL => {
+                        require_perm(state.permissions, perm::STORAGE)?;
+                        let key = get_string(&strings, arg)?;
+                        host.on_store_del(&key);
+                    }
+                    sys::LOG_OPEN => {
+                        require_perm(state.permissions, perm::STORAGE)?;
+                        let path = get_string(&strings, arg)?;
+                        host.on_log_open(&path);
+                    }
+                    sys::LOG_APPEND => {
+                        require_perm(state.permissions, perm::STORAGE)?;
+                        let line = get_string(&strings, arg)?;
+                        host.on_log_append(&line);
+                    }
+                    sys::DISC_SET_FILTER => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        host.on_disc_set_filter(arg != 0);
+                    }
+                    sys::SEND_ADVERT_MODE => {
+                        require_perm(state.permissions, perm::RADIO_TX)?;
+                        host.on_send_advert_mode(arg != 0);
                     }
                     _ => {}
                 }
@@ -890,11 +1084,63 @@ pub fn run_tick(
                     HostWidget::Banner { action_id, message, button, accent },
                 )?;
             }
+            op::EMIT_LIST_ROW => {
+                let action_id = read_i32(code, &mut pc)?;
+                let accent = read_u8(code, &mut pc)? != 0;
+                let meta = get_string(&strings, pop(&mut stack)?)?;
+                let secondary = get_string(&strings, pop(&mut stack)?)?;
+                let primary = get_string(&strings, pop(&mut stack)?)?;
+                if pending_list_rows.len() < MAX_LIST_ROWS {
+                    pending_list_rows.push(HostListRow {
+                        primary,
+                        secondary,
+                        meta,
+                        accent,
+                        action_id,
+                    });
+                }
+            }
+            op::EMIT_LIST => {
+                let title = get_string(&strings, i32::from(read_u16(code, &mut pc)?))?;
+                let rows = core::mem::take(&mut pending_list_rows);
+                push_widget(&mut widgets, HostWidget::List { title, rows })?;
+            }
             other => return Err(VmError::UnknownOpcode(other)),
         }
     }
 
     Ok(widgets)
+}
+
+/// Great-circle distance in metres between two WGS84 points (lat/lon × 1e6).
+pub fn geo_distance_m(lat1_e6: i32, lon1_e6: i32, lat2_e6: i32, lon2_e6: i32) -> i32 {
+    let lat1 = (lat1_e6 as f64) * 1e-6 * core::f64::consts::PI / 180.0;
+    let lon1 = (lon1_e6 as f64) * 1e-6 * core::f64::consts::PI / 180.0;
+    let lat2 = (lat2_e6 as f64) * 1e-6 * core::f64::consts::PI / 180.0;
+    let lon2 = (lon2_e6 as f64) * 1e-6 * core::f64::consts::PI / 180.0;
+    let dlat = lat2 - lat1;
+    let dlon = lon2 - lon1;
+    let a = libm::sin(dlat / 2.0) * libm::sin(dlat / 2.0)
+        + libm::cos(lat1) * libm::cos(lat2) * libm::sin(dlon / 2.0) * libm::sin(dlon / 2.0);
+    let c = 2.0 * libm::atan2(libm::sqrt(a), libm::sqrt(1.0 - a));
+    (6_371_000.0 * c) as i32
+}
+
+/// Initial bearing in degrees `[0, 359]` from point 1 to point 2.
+pub fn geo_bearing_deg(lat1_e6: i32, lon1_e6: i32, lat2_e6: i32, lon2_e6: i32) -> i32 {
+    let lat1 = (lat1_e6 as f64) * 1e-6 * core::f64::consts::PI / 180.0;
+    let lon1 = (lon1_e6 as f64) * 1e-6 * core::f64::consts::PI / 180.0;
+    let lat2 = (lat2_e6 as f64) * 1e-6 * core::f64::consts::PI / 180.0;
+    let lon2 = (lon2_e6 as f64) * 1e-6 * core::f64::consts::PI / 180.0;
+    let dlon = lon2 - lon1;
+    let y = libm::sin(dlon) * libm::cos(lat2);
+    let x = libm::cos(lat1) * libm::sin(lat2)
+        - libm::sin(lat1) * libm::cos(lat2) * libm::cos(dlon);
+    let mut deg = libm::atan2(y, x) * 180.0 / core::f64::consts::PI;
+    if deg < 0.0 {
+        deg += 360.0;
+    }
+    deg as i32
 }
 
 fn require_perm(granted: u32, needed: u32) -> Result<(), VmError> {
@@ -1121,6 +1367,29 @@ impl ProgramBuilder {
         self.code.extend_from_slice(&b.to_le_bytes());
         self.code.push(u8::from(accent));
     }
+
+    pub fn emit_list_row(
+        &mut self,
+        action_id: i32,
+        primary: &str,
+        secondary: &str,
+        meta: &str,
+        accent: bool,
+    ) {
+        self.push_str(primary);
+        self.push_str(secondary);
+        self.push_str(meta);
+        self.code.push(op::EMIT_LIST_ROW);
+        self.code.extend_from_slice(&action_id.to_le_bytes());
+        self.code.push(u8::from(accent));
+    }
+
+    pub fn emit_list(&mut self, title: &str) {
+        let t = self.intern(title);
+        self.code.push(op::EMIT_LIST);
+        self.code.extend_from_slice(&t.to_le_bytes());
+    }
+
     pub fn halt(&mut self) { self.code.push(op::HALT); }
 
     pub fn finish(self) -> Vec<u8> {
@@ -1156,6 +1425,10 @@ mod tests {
         scan_toggles: u32,
         set_width: Option<i32>,
         set_view: Option<i32>,
+        store_kv: Vec<(String, String)>,
+        last_get: String,
+        disc_scan: bool,
+        advert_zero: Option<bool>,
     }
 
     fn mock_host() -> MockHost {
@@ -1176,6 +1449,10 @@ mod tests {
             scan_toggles: 0,
             set_width: None,
             set_view: None,
+            store_kv: Vec::new(),
+            last_get: String::new(),
+            disc_scan: false,
+            advert_zero: None,
         }
     }
 
@@ -1245,6 +1522,165 @@ mod tests {
         fn air_status_str(&self) -> &str { "Healthy" }
         fn air_split_str(&self) -> &str { "RX 84% · TX 16%" }
         fn air_graph_path(&self) -> &str { "M 0 44 L 132 22 L 264 30" }
+        fn store_get(&self, key: &str) -> &str {
+            self.store_kv
+                .iter()
+                .find(|(k, _)| k == key)
+                .map_or("", |(_, v)| v.as_str())
+        }
+        fn store_used(&self) -> i32 {
+            self.store_kv.iter().map(|(k, v)| (k.len() + v.len()) as i32).sum()
+        }
+        fn on_store_put(&mut self, key: &str, val: &str) {
+            if let Some((_, slot)) = self.store_kv.iter_mut().find(|(k, _)| k == key) {
+                *slot = String::from(val);
+            } else {
+                self.store_kv.push((String::from(key), String::from(val)));
+            }
+        }
+        fn disc_count(&self) -> i32 { 2 }
+        fn disc_str_at(&self, packed: i32) -> &str {
+            let field = (packed >> 16) & 0xFFFF;
+            let idx = packed & 0xFFFF;
+            match (field, idx) {
+                (0, 0) => "Alpha",
+                (0, 1) => "Bravo",
+                (1, _) => "Direct",
+                _ => "",
+            }
+        }
+        fn disc_i32_at(&self, packed: i32) -> i32 {
+            let field = (packed >> 16) & 0xFFFF;
+            let idx = packed & 0xFFFF;
+            match (field, idx) {
+                (0, 0) => -70,
+                (0, 1) => -90,
+                _ => 0,
+            }
+        }
+        fn on_disc_scan_now(&mut self) { self.disc_scan = true; }
+        fn on_send_advert_mode(&mut self, zero_hop: bool) {
+            self.advert_zero = Some(zero_hop);
+            self.adverts += 1;
+        }
+        fn gps_alt_m(&self) -> i32 { 120 }
+        fn gps_speed_x10(&self) -> i32 { 45 }
+        fn gps_heading_deg(&self) -> i32 { 270 }
+    }
+
+    #[test]
+    fn api_v2_version_store_list_and_geo() {
+        // STORE_PUT: stack [val_h, key_h] (key on top as ACT_AT arg).
+        let mut p = ProgramBuilder::new();
+        p.push_str("world");
+        p.push_str("hello");
+        p.sys_act_at(sys::STORE_PUT);
+        p.push_str("hello");
+        p.sys_str_at(sys::STORE_GET);
+        p.emit_list_row(1, "Alpha", "Direct", "-70", true);
+        p.emit_list("Nearby");
+        p.push_i32(34_052_200);
+        p.store_reg(0);
+        p.push_i32(-118_243_700);
+        p.store_reg(1);
+        p.push_i32(34_052_200);
+        p.store_reg(2);
+        p.push_i32(-118_243_700);
+        p.store_reg(3);
+        p.sys_i32(sys::GEO_DISTANCE_M);
+        p.store_reg(5);
+        p.halt();
+
+        let mut host = mock_host();
+        let mut state = VmState::new(perm::STORAGE | perm::GPS);
+        let w = run_tick(&p.finish(), &mut state, 0, &mut host).unwrap();
+        assert_eq!(host.store_get("hello"), "world");
+        assert!(w.iter().any(|x| matches!(
+            x,
+            HostWidget::List { title, rows } if title == "Nearby" && rows.len() == 1
+        )));
+        assert_eq!(state.regs[5], 0);
+
+        let mut p2 = ProgramBuilder::new();
+        p2.sys_i32(sys::API_VERSION);
+        p2.store_reg(6);
+        p2.halt();
+        let mut st2 = VmState::new(0);
+        run_tick(&p2.finish(), &mut st2, 0, &mut host).unwrap();
+        assert_eq!(st2.regs[6], i32::from(crate::mapp::CURRENT_OS_API));
+    }
+
+    #[test]
+    fn api_v2_disc_and_advert_mode() {
+        let mut p = ProgramBuilder::new();
+        p.sys_act(sys::DISC_SCAN_NOW);
+        p.push_i32(1);
+        p.sys_act_at(sys::SEND_ADVERT_MODE);
+        p.push_i32(0); // field 0 rssi, index 0
+        p.sys_i32(sys::DISC_I32_AT);
+        p.store_reg(1);
+        p.halt();
+        let mut host = mock_host();
+        let mut state = VmState::new(perm::RADIO_TX | perm::RADIO_RX);
+        run_tick(&p.finish(), &mut state, 0, &mut host).unwrap();
+        assert!(host.disc_scan);
+        assert_eq!(host.advert_zero, Some(true));
+        assert_eq!(state.regs[1], -70);
+    }
+
+    /// Builds the non-seeded `LISTDEMO.MAP` sample (also used by tools).
+    fn list_demo_payload() -> Vec<u8> {
+        let mut x = ProgramBuilder::new();
+        x.emit_section("API V2");
+        x.push_str("OS API");
+        x.sys_i32(sys::API_VERSION);
+        x.fmt_int("", "");
+        x.push_str("Nodes");
+        x.sys_i32(sys::DISC_COUNT);
+        x.fmt_int("", "");
+        x.emit_kpi();
+        x.push_str("ok");
+        x.push_str("demo");
+        x.sys_act_at(sys::STORE_PUT);
+        x.sys_act(sys::DISC_SCAN_NOW);
+        x.emit_list_row(1, "Tap Scan", "host fills", "DISC_*", true);
+        x.emit_list_row(2, "Store", "demo=ok", "STORAGE", false);
+        x.emit_list("List Demo");
+        x.halt();
+        x.finish()
+    }
+
+    #[test]
+    fn api_v2_list_demo_bundle_encodes_under_2kib() {
+        extern crate std;
+        use crate::mapp::{self, MappManifest, RuntimeKind, CURRENT_OS_API};
+
+        let payload = list_demo_payload();
+        let mut host = mock_host();
+        let mut state = VmState::new(perm::STORAGE | perm::RADIO_RX | perm::RADIO_TX);
+        let widgets = run_tick(&payload, &mut state, 0, &mut host).unwrap();
+        assert!(host.disc_scan);
+        assert_eq!(host.store_get("demo"), "ok");
+        assert!(widgets.iter().any(|w| matches!(w, HostWidget::List { .. })));
+
+        let manifest = MappManifest {
+            id: String::from("list_demo"),
+            name: String::from("List Demo"),
+            version: String::from("1.0.0"),
+            author: String::from("Metis"),
+            description: String::from("API v2 smoke: store, Discover scan, EMIT_LIST."),
+            icon: String::from("discover"),
+            runtime: RuntimeKind::MetisBytecodeV1,
+            permissions: perm::STORAGE | perm::RADIO_RX | perm::RADIO_TX,
+            min_os_api: CURRENT_OS_API,
+            signed: false,
+        };
+        let bytes = mapp::encode(&manifest, &payload, None).expect("encode");
+        assert!(bytes.len() < 2048, "LISTDEMO must stay tiny (got {} B)", bytes.len());
+
+        if let Ok(path) = std::env::var("METIS_WRITE_LISTDEMO") {
+            std::fs::write(&path, &bytes).unwrap_or_else(|e| panic!("write {path}: {e}"));
+        }
     }
 
     #[test]

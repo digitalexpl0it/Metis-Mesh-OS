@@ -309,6 +309,13 @@ pub fn install_sideload(
         .map_err(|e| format!("SD read failed: {e:?}"))?
         .ok_or_else(|| String::from("bundle not found in /sd/MARKET/"))?;
     let bundle = mapp::decode(&raw).map_err(|e| format!("invalid .mapp bundle: {e:?}"))?;
+    if bundle.manifest.min_os_api > mapp::CURRENT_OS_API {
+        return Err(format!(
+            "Needs OS API {} (device has {})",
+            bundle.manifest.min_os_api,
+            mapp::CURRENT_OS_API
+        ));
+    }
 
     if save_to_sd {
         let dst = format!("{APPS_DIR}/{filename}");
@@ -515,6 +522,13 @@ pub struct MarketRuntime {
     pub update_inflight: Option<String>,
     pub updates_applied: u32,
     pub updates_failed: u32,
+    /// API v2 per-session app store (survives Market ticks while an app runs).
+    pub app_store_kv: Vec<(String, String)>,
+    pub app_store_id: String,
+    pub app_log_path: String,
+    pub app_log_lines: i32,
+    pub app_last_error: i32,
+    pub app_last_error_str: String,
 }
 
 impl MarketRuntime {
@@ -534,6 +548,12 @@ impl MarketRuntime {
             update_inflight: None,
             updates_applied: 0,
             updates_failed: 0,
+            app_store_kv: Vec::new(),
+            app_store_id: String::new(),
+            app_log_path: String::new(),
+            app_log_lines: 0,
+            app_last_error: 0,
+            app_last_error_str: String::new(),
         }
     }
 
@@ -887,6 +907,36 @@ pub struct HostTelemetry {
     pub air_status_str: String,
     pub air_split_str: String,
     pub air_graph_path: String,
+    // API v2 host state / intents.
+    pub last_error: i32,
+    pub last_error_str: String,
+    pub store_kv: Vec<(String, String)>,
+    pub store_put: Option<(String, String)>,
+    pub store_del: Option<String>,
+    pub log_path: String,
+    pub log_lines: i32,
+    pub log_open: Option<String>,
+    pub log_append: Option<String>,
+    pub log_close: bool,
+    pub disc_count: i32,
+    pub disc_scanning: bool,
+    pub disc_secs_left: i32,
+    /// Packed field lookups answered from these parallel arrays (index-aligned).
+    pub disc_rssi: Vec<i32>,
+    pub disc_snr_x10: Vec<i32>,
+    pub disc_role: Vec<i32>,
+    pub disc_favorite: Vec<i32>,
+    pub disc_saved: Vec<i32>,
+    pub disc_name: Vec<String>,
+    pub disc_route: Vec<String>,
+    pub disc_pubkey8: Vec<String>,
+    pub disc_role_label: Vec<String>,
+    pub disc_scan_now: bool,
+    pub disc_set_filter: Option<bool>,
+    pub advert_mode_zero_hop: Option<bool>,
+    pub gps_alt_m: i32,
+    pub gps_speed_x10: i32,
+    pub gps_heading_deg: i32,
 }
 
 impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
@@ -982,6 +1032,321 @@ impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
     }
     fn on_send_advert(&mut self) {
         self.requested_advert = true;
+    }
+    fn last_error(&self) -> i32 { self.last_error }
+    fn last_error_str(&self) -> &str { &self.last_error_str }
+    fn store_used(&self) -> i32 {
+        self.store_kv.iter().map(|(k, v)| (k.len() + v.len()) as i32).sum()
+    }
+    fn store_quota(&self) -> i32 { metis_mesh_core::mapp_vm::STORE_QUOTA_BYTES }
+    fn store_get(&self, key: &str) -> &str {
+        self.store_kv
+            .iter()
+            .find(|(k, _)| k == key)
+            .map_or("", |(_, v)| v.as_str())
+    }
+    fn log_lines(&self) -> i32 { self.log_lines }
+    fn log_path(&self) -> &str { &self.log_path }
+    fn disc_count(&self) -> i32 { self.disc_count }
+    fn disc_scanning(&self) -> bool { self.disc_scanning }
+    fn disc_secs_left(&self) -> i32 { self.disc_secs_left }
+    fn disc_i32_at(&self, packed: i32) -> i32 {
+        let field = (packed >> 16) & 0xFFFF;
+        let idx = (packed & 0xFFFF) as usize;
+        match field {
+            0 => self.disc_rssi.get(idx).copied().unwrap_or(0),
+            1 => self.disc_snr_x10.get(idx).copied().unwrap_or(0),
+            2 => self.disc_role.get(idx).copied().unwrap_or(0),
+            3 => self.disc_favorite.get(idx).copied().unwrap_or(0),
+            4 => self.disc_saved.get(idx).copied().unwrap_or(0),
+            _ => 0,
+        }
+    }
+    fn disc_str_at(&self, packed: i32) -> &str {
+        let field = (packed >> 16) & 0xFFFF;
+        let idx = (packed & 0xFFFF) as usize;
+        match field {
+            0 => self.disc_name.get(idx).map_or("", |s| s.as_str()),
+            1 => self.disc_route.get(idx).map_or("", |s| s.as_str()),
+            2 => self.disc_pubkey8.get(idx).map_or("", |s| s.as_str()),
+            3 => self.disc_role_label.get(idx).map_or("", |s| s.as_str()),
+            _ => "",
+        }
+    }
+    fn gps_alt_m(&self) -> i32 { self.gps_alt_m }
+    fn gps_speed_x10(&self) -> i32 { self.gps_speed_x10 }
+    fn gps_heading_deg(&self) -> i32 { self.gps_heading_deg }
+    fn on_store_put(&mut self, key: &str, val: &str) {
+        self.store_put = Some((String::from(key), String::from(val)));
+    }
+    fn on_store_del(&mut self, key: &str) {
+        self.store_del = Some(String::from(key));
+    }
+    fn on_log_open(&mut self, path: &str) {
+        self.log_open = Some(String::from(path));
+    }
+    fn on_log_append(&mut self, line: &str) {
+        self.log_append = Some(String::from(line));
+    }
+    fn on_log_close(&mut self) {
+        self.log_close = true;
+    }
+    fn on_disc_scan_now(&mut self) {
+        self.disc_scan_now = true;
+    }
+    fn on_disc_set_filter(&mut self, repeaters_only: bool) {
+        self.disc_set_filter = Some(repeaters_only);
+    }
+    fn on_send_advert_mode(&mut self, zero_hop: bool) {
+        self.advert_mode_zero_hop = Some(zero_hop);
+        self.requested_advert = true;
+    }
+}
+
+const APPS_DATA_DIR: &str = "APPS_DATA";
+const LOGS_DIR: &str = "LOGS";
+
+fn store_key_safe(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 32
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.')
+}
+
+fn store_file_path(app_id: &str, key: &str) -> String {
+    format!("{APPS_DATA_DIR}/{app_id}/{key}")
+}
+
+fn encode_store_value(val: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(val.len() + 4);
+    out.extend_from_slice(val.as_bytes());
+    out.extend_from_slice(&metis_mesh_core::crc::crc32(val.as_bytes()).to_le_bytes());
+    out
+}
+
+fn decode_store_value(raw: &[u8]) -> Option<String> {
+    if raw.len() < 4 {
+        return None;
+    }
+    let (body, crc_bytes) = raw.split_at(raw.len() - 4);
+    let expect = u32::from_le_bytes([crc_bytes[0], crc_bytes[1], crc_bytes[2], crc_bytes[3]]);
+    if metis_mesh_core::crc::crc32(body) != expect {
+        return None;
+    }
+    core::str::from_utf8(body).ok().map(String::from)
+}
+
+/// Loads CRC-checked key files from `/flash/APPS_DATA/<app_id>/`.
+pub fn load_app_store(fs: &mut FlashFs, app_id: &str) -> Vec<(String, String)> {
+    let dir = format!("{APPS_DATA_DIR}/{app_id}");
+    let Ok(entries) = fs.list(&dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut used = 0i32;
+    for entry in entries {
+        if entry.is_dir || !store_key_safe(&entry.name) {
+            continue;
+        }
+        let path = format!("{dir}/{}", entry.name);
+        let Ok(Some(raw)) = fs.read(&path) else {
+            continue;
+        };
+        let Some(val) = decode_store_value(&raw) else {
+            continue;
+        };
+        let add = (entry.name.len() + val.len()) as i32;
+        if used + add > metis_mesh_core::mapp_vm::STORE_QUOTA_BYTES {
+            break;
+        }
+        used += add;
+        out.push((entry.name, val));
+    }
+    out
+}
+
+fn persist_store_put(
+    fs: &mut FlashFs,
+    sd: Option<&mut SdService<'_, '_>>,
+    save_to_sd: bool,
+    app_id: &str,
+    key: &str,
+    val: &str,
+) -> Result<(), i32> {
+    let path = store_file_path(app_id, key);
+    let raw = encode_store_value(val);
+    fs.write(&path, &raw).map_err(|_| 4)?;
+    if save_to_sd {
+        if let Some(sd) = sd {
+            if sd.is_mounted() {
+                let _ = sd.write_file(&path, &raw);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn persist_store_del(
+    fs: &mut FlashFs,
+    sd: Option<&mut SdService<'_, '_>>,
+    save_to_sd: bool,
+    app_id: &str,
+    key: &str,
+) {
+    let path = store_file_path(app_id, key);
+    let _ = fs.remove(&path);
+    if save_to_sd {
+        if let Some(sd) = sd {
+            if sd.is_mounted() {
+                let _ = sd.remove_file(&path);
+            }
+        }
+    }
+}
+
+fn resolve_log_abs(app_id: &str, rel: &str) -> Result<String, i32> {
+    let rel = rel.trim_start_matches('/');
+    if rel.is_empty() || rel.contains("..") || rel.len() > 96 {
+        return Err(5);
+    }
+    if !rel
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.' || b == b'/')
+    {
+        return Err(5);
+    }
+    if let Some(rest) = rel.strip_prefix("LOGS/") {
+        if rest.is_empty() {
+            return Err(5);
+        }
+        Ok(format!("{LOGS_DIR}/{app_id}/{rest}"))
+    } else {
+        Ok(format!("{APPS_DATA_DIR}/{app_id}/{rel}"))
+    }
+}
+
+fn apply_store_put_mem(host: &mut HostTelemetry, key: String, val: String) -> bool {
+    if key.is_empty() || key.len() > 32 || val.len() > 256 || !store_key_safe(&key) {
+        host.last_error = 5;
+        host.last_error_str = String::from("bad store arg");
+        return false;
+    }
+    let new_len = (key.len() + val.len()) as i32;
+    let old_len = host
+        .store_kv
+        .iter()
+        .find(|(k, _)| k == &key)
+        .map_or(0, |(k, v)| (k.len() + v.len()) as i32);
+    let used_now: i32 = host
+        .store_kv
+        .iter()
+        .map(|(k, v)| (k.len() + v.len()) as i32)
+        .sum();
+    let used = used_now - old_len + new_len;
+    if used > metis_mesh_core::mapp_vm::STORE_QUOTA_BYTES {
+        host.last_error = 3;
+        host.last_error_str = String::from("store quota");
+        return false;
+    }
+    if let Some((_, slot)) = host.store_kv.iter_mut().find(|(k, _)| k == &key) {
+        *slot = val;
+    } else {
+        host.store_kv.push((key, val));
+    }
+    true
+}
+
+/// Apply in-tick store/log intents (RAM + LittleFS / SD).
+pub fn drain_v2_local_intents(
+    host: &mut HostTelemetry,
+    app_id: &str,
+    fs: &mut FlashFs,
+    mut sd: Option<&mut SdService<'_, '_>>,
+    save_to_sd: bool,
+) {
+    if let Some((k, v)) = host.store_put.take() {
+        if apply_store_put_mem(host, k.clone(), v.clone()) {
+            match persist_store_put(fs, sd.as_deref_mut(), save_to_sd, app_id, &k, &v) {
+                Ok(()) => {
+                    host.last_error = 0;
+                    host.last_error_str.clear();
+                }
+                Err(code) => {
+                    host.last_error = code;
+                    host.last_error_str = String::from("store io");
+                }
+            }
+        }
+    }
+    if let Some(k) = host.store_del.take() {
+        host.store_kv.retain(|(key, _)| key != &k);
+        persist_store_del(fs, sd.as_deref_mut(), save_to_sd, app_id, &k);
+        host.last_error = 0;
+        host.last_error_str.clear();
+    }
+    if let Some(rel) = host.log_open.take() {
+        match resolve_log_abs(app_id, &rel) {
+            Ok(abs) => {
+                let sd_ok = sd.as_ref().is_some_and(|s| s.is_mounted());
+                if !sd_ok {
+                    host.last_error = 7;
+                    host.last_error_str = String::from("no SD");
+                    host.log_path.clear();
+                } else {
+                    host.log_path = format!("/sd/{abs}");
+                    host.log_lines = 0;
+                    host.last_error = 0;
+                    host.last_error_str.clear();
+                }
+            }
+            Err(code) => {
+                host.last_error = code;
+                host.last_error_str = String::from("bad log path");
+                host.log_path.clear();
+            }
+        }
+    }
+    if let Some(line) = host.log_append.take() {
+        if host.log_path.is_empty() {
+            host.last_error = 4;
+            host.last_error_str = String::from("log not open");
+        } else if line.len() > 512 {
+            host.last_error = 5;
+            host.last_error_str = String::from("line too long");
+        } else {
+            let Some(sd) = sd.as_deref_mut() else {
+                host.last_error = 7;
+                host.last_error_str = String::from("no SD");
+                return;
+            };
+            if !sd.is_mounted() {
+                host.last_error = 7;
+                host.last_error_str = String::from("no SD");
+            } else {
+                let rel = host.log_path.strip_prefix("/sd/").unwrap_or(host.log_path.as_str());
+                let mut buf = Vec::with_capacity(line.len() + 1);
+                buf.extend_from_slice(line.as_bytes());
+                buf.push(b'\n');
+                match sd.append_file(rel, &buf) {
+                    Ok(()) => {
+                        host.log_lines = host.log_lines.saturating_add(1);
+                        host.last_error = 0;
+                        host.last_error_str.clear();
+                    }
+                    Err(_) => {
+                        host.last_error = 4;
+                        host.last_error_str = String::from("log io");
+                    }
+                }
+            }
+        }
+    }
+    if host.log_close {
+        host.log_close = false;
+        host.log_path.clear();
+        host.last_error = 0;
+        host.last_error_str.clear();
     }
 }
 
@@ -1213,22 +1578,62 @@ pub fn handle_action(
             if let Some(app) = rt.installed.iter().find(|a| a.manifest.id == app_id).cloned() {
                 match load_bundle(&app, fs, sd.as_deref_mut()) {
                     Ok(bundle) => {
-                        let mut vm_state =
-                            metis_mesh_core::mapp_vm::VmState::new(bundle.manifest.permissions);
-                        match metis_mesh_core::mapp_vm::run_tick(&bundle.payload, &mut vm_state, 0, host) {
-                            Ok(widgets) => {
-                                ui.set_market_active_app_id(SharedString::from(bundle.manifest.id.as_str()));
-                                ui.set_market_active_app_name(SharedString::from(bundle.manifest.name.as_str()));
-                                ui.set_market_active_app_version(SharedString::from(bundle.manifest.version.as_str()));
-                                ui.set_market_active_app_storage(SharedString::from(app.location.label()));
-                                ui.set_market_host_widgets(metis_mesh_ui::mapp_bridge::widgets_to_model_with_waterfall(&widgets, host.spec_waterfall_img.clone()));
-                                ui.set_market_status_banner(SharedString::new());
-                                ui.set_market_status_is_error(false);
-                                rt.running = Some((bundle, vm_state, app.location));
+                        if bundle.manifest.min_os_api > mapp::CURRENT_OS_API {
+                            ui.set_market_status_banner(SharedString::from(
+                                format!(
+                                    "Needs OS API {} (device has {})",
+                                    bundle.manifest.min_os_api,
+                                    mapp::CURRENT_OS_API
+                                )
+                                .as_str(),
+                            ));
+                            ui.set_market_status_is_error(true);
+                        } else {
+                            // Fresh store session per app launch (reload CRC files from flash).
+                            if rt.app_store_id != bundle.manifest.id {
+                                rt.app_store_id = bundle.manifest.id.clone();
+                                rt.app_store_kv = load_app_store(fs, &rt.app_store_id);
+                                rt.app_log_path.clear();
+                                rt.app_log_lines = 0;
+                                rt.app_last_error = 0;
+                                rt.app_last_error_str.clear();
                             }
-                            Err(err) => {
-                                ui.set_market_status_banner(SharedString::from(format!("App error: {err:?}").as_str()));
-                                ui.set_market_status_is_error(true);
+                            host.store_kv = rt.app_store_kv.clone();
+                            host.log_path = rt.app_log_path.clone();
+                            host.log_lines = rt.app_log_lines;
+                            host.last_error = rt.app_last_error;
+                            host.last_error_str = rt.app_last_error_str.clone();
+                            let mut vm_state =
+                                metis_mesh_core::mapp_vm::VmState::new(bundle.manifest.permissions);
+                            match metis_mesh_core::mapp_vm::run_tick(&bundle.payload, &mut vm_state, 0, host) {
+                                Ok(widgets) => {
+                                    let save_to_sd = ui.get_save_to_sd();
+                                    drain_v2_local_intents(
+                                        host,
+                                        &bundle.manifest.id,
+                                        fs,
+                                        sd.as_deref_mut(),
+                                        save_to_sd,
+                                    );
+                                    rt.app_store_kv = host.store_kv.clone();
+                                    rt.app_log_path = host.log_path.clone();
+                                    rt.app_log_lines = host.log_lines;
+                                    rt.app_last_error = host.last_error;
+                                    rt.app_last_error_str = host.last_error_str.clone();
+                                    ui.set_market_active_app_id(SharedString::from(bundle.manifest.id.as_str()));
+                                    ui.set_market_active_app_name(SharedString::from(bundle.manifest.name.as_str()));
+                                    ui.set_market_active_app_version(SharedString::from(bundle.manifest.version.as_str()));
+                                    ui.set_market_active_app_storage(SharedString::from(app.location.label()));
+                                    ui.set_market_host_widgets(metis_mesh_ui::mapp_bridge::widgets_to_model_with_waterfall(&widgets, host.spec_waterfall_img.clone()));
+                                    ui.set_market_host_list_rows(metis_mesh_ui::mapp_bridge::list_rows_to_model(&widgets));
+                                    ui.set_market_status_banner(SharedString::new());
+                                    ui.set_market_status_is_error(false);
+                                    rt.running = Some((bundle, vm_state, app.location));
+                                }
+                                Err(err) => {
+                                    ui.set_market_status_banner(SharedString::from(format!("App error: {err:?}").as_str()));
+                                    ui.set_market_status_is_error(true);
+                                }
                             }
                         }
                     }
@@ -1243,14 +1648,29 @@ pub fn handle_action(
             rt.running = None;
             ui.set_market_active_app_id(SharedString::new());
             ui.set_market_host_widgets(ModelRc::new(VecModel::<metis_mesh_ui::HostWidgetItem>::default()));
+            ui.set_market_host_list_rows(ModelRc::new(VecModel::<metis_mesh_ui::MarketListRow>::default()));
             ui.set_market_status_banner(SharedString::new());
             ui.set_market_status_is_error(false);
         }
         MarketAction::AppEvent(act_id) => {
             if let Some((bundle, vm_state, _loc)) = rt.running.as_mut() {
+                host.store_kv = rt.app_store_kv.clone();
+                host.log_path = rt.app_log_path.clone();
+                host.log_lines = rt.app_log_lines;
+                host.last_error = rt.app_last_error;
+                host.last_error_str = rt.app_last_error_str.clone();
+                let app_id = bundle.manifest.id.clone();
                 match metis_mesh_core::mapp_vm::run_tick(&bundle.payload, vm_state, act_id, host) {
                     Ok(widgets) => {
+                        let save_to_sd = ui.get_save_to_sd();
+                        drain_v2_local_intents(host, &app_id, fs, sd.as_deref_mut(), save_to_sd);
+                        rt.app_store_kv = host.store_kv.clone();
+                        rt.app_log_path = host.log_path.clone();
+                        rt.app_log_lines = host.log_lines;
+                        rt.app_last_error = host.last_error;
+                        rt.app_last_error_str = host.last_error_str.clone();
                         ui.set_market_host_widgets(metis_mesh_ui::mapp_bridge::widgets_to_model_with_waterfall(&widgets, host.spec_waterfall_img.clone()));
+                        ui.set_market_host_list_rows(metis_mesh_ui::mapp_bridge::list_rows_to_model(&widgets));
                         ui.set_market_status_banner(SharedString::new());
                         ui.set_market_status_is_error(false);
                     }

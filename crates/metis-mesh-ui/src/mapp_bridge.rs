@@ -5,7 +5,7 @@ use metis_mesh_core::mapp_vm::HostWidget;
 use slint::{Image, ModelRc, SharedString, VecModel};
 
 use crate::graph_img::{render_polyline_image, ACCENT_CYAN};
-use crate::{HostWidgetItem, MarketRowButton};
+use crate::{HostWidgetItem, MarketListRow, MarketRowButton};
 
 fn empty_buttons() -> ModelRc<MarketRowButton> {
     ModelRc::new(VecModel::<MarketRowButton>::default())
@@ -170,5 +170,38 @@ pub fn widget_to_item(w: &HostWidget) -> HostWidgetItem {
                     .collect::<Vec<_>>(),
             )),
         },
+        HostWidget::List { title, rows: _ } => HostWidgetItem {
+            kind: SharedString::from("list"),
+            action_id: 0,
+            a: SharedString::from(title.as_str()),
+            b: SharedString::new(),
+            c: SharedString::new(),
+            d: SharedString::new(),
+            flag: false,
+            img: Image::default(),
+            buttons: empty_buttons(),
+        },
     }
+}
+
+/// Extract list rows from the first `HostWidget::List` in `widgets` (empty if none).
+pub fn list_rows_to_model(widgets: &[HostWidget]) -> ModelRc<MarketListRow> {
+    let rows: Vec<MarketListRow> = widgets
+        .iter()
+        .find_map(|w| match w {
+            HostWidget::List { rows, .. } => Some(
+                rows.iter()
+                    .map(|r| MarketListRow {
+                        primary: SharedString::from(r.primary.as_str()),
+                        secondary: SharedString::from(r.secondary.as_str()),
+                        meta: SharedString::from(r.meta.as_str()),
+                        accent: r.accent,
+                        action_id: r.action_id,
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        })
+        .unwrap_or_default();
+    ModelRc::new(VecModel::from(rows))
 }

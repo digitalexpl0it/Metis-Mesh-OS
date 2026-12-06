@@ -7861,9 +7861,73 @@ fn run_market_action(
         air_status_str,
         air_split_str,
         air_graph_path,
+        last_error: 0,
+        last_error_str: alloc::string::String::new(),
+        store_kv: alloc::vec::Vec::new(),
+        store_put: None,
+        store_del: None,
+        log_path: alloc::string::String::new(),
+        log_lines: 0,
+        log_open: None,
+        log_append: None,
+        log_close: false,
+        disc_count: 0,
+        disc_scanning: ui.get_discover_scanning(),
+        disc_secs_left: ui.get_discover_refresh_secs(),
+        disc_rssi: alloc::vec::Vec::new(),
+        disc_snr_x10: alloc::vec::Vec::new(),
+        disc_role: alloc::vec::Vec::new(),
+        disc_favorite: alloc::vec::Vec::new(),
+        disc_saved: alloc::vec::Vec::new(),
+        disc_name: alloc::vec::Vec::new(),
+        disc_route: alloc::vec::Vec::new(),
+        disc_pubkey8: alloc::vec::Vec::new(),
+        disc_role_label: alloc::vec::Vec::new(),
+        disc_scan_now: false,
+        disc_set_filter: None,
+        advert_mode_zero_hop: None,
+        gps_alt_m: fix.filter(|f| f.has_fix).map_or(0, |f| f.altitude_m as i32),
+        gps_speed_x10: fix
+            .filter(|f| f.has_fix)
+            .map_or(0, |f| (f.speed_kmh * 10.0) as i32),
+        gps_heading_deg: fix
+            .filter(|f| f.has_fix)
+            .map_or(-1, |f| (f.course_deg as i32).rem_euclid(360)),
     };
+    // Snapshot Discover list from the UI model (same rows as DiscoverView).
+    {
+        let model = ui.get_discovered_nodes();
+        let n = slint::Model::row_count(&model);
+        host.disc_count = n as i32;
+        for i in 0..n {
+            if let Some(node) = slint::Model::row_data(&model, i) {
+                host.disc_rssi.push(node.rssi_dbm);
+                host.disc_snr_x10.push(0);
+                let role = match node.role.as_str() {
+                    "Repeater" => 1,
+                    "Room" => 2,
+                    _ => 0,
+                };
+                host.disc_role.push(role);
+                host.disc_favorite.push(i32::from(node.favorite));
+                host.disc_saved.push(i32::from(node.saved));
+                host.disc_name.push(alloc::string::String::from(node.name.as_str()));
+                host.disc_route.push(alloc::string::String::from(node.route.as_str()));
+                host.disc_pubkey8
+                    .push(alloc::string::String::from(node.pubkey_short.as_str()));
+                host.disc_role_label
+                    .push(alloc::string::String::from(node.role.as_str()));
+            }
+        }
+    }
     let (rescanned, want_advert) =
         apps::handle_action(market_rt, action, ui, flash_fs, sd.as_mut(), &mut host);
+    // Residual drain for any leftover intents (Launch/AppEvent already drained).
+    if !market_rt.app_store_id.is_empty() {
+        let save_to_sd = ui.get_save_to_sd();
+        let app_id = market_rt.app_store_id.clone();
+        apps::drain_v2_local_intents(&mut host, &app_id, flash_fs, sd.as_mut(), save_to_sd);
+    }
     // Drain Contact Exchange intents raised by the running `.mapp`.
     if host.xfer_scan {
         transfer_events.scan.set(true);
@@ -7915,8 +7979,21 @@ fn run_market_action(
         apps::sync_drawer_apps(ui, launcher_apps, &market_rt.installed);
         publish_flash_usage(ui, flash_fs);
     }
+    if host.disc_scan_now {
+        // Reuse the same pending flag as the Discover host shell / Signal probe path.
+        // `pending_discover_scan` is wired in the main loop; set via UI callback cell when present.
+        ui.invoke_discover_scan_now();
+    }
+    if let Some(ro) = host.disc_set_filter {
+        ui.set_discover_repeaters_only(ro);
+    }
     if want_advert {
-        *pending_advert.borrow_mut() = Some(alloc::string::String::from("flood"));
+        let mode = if host.advert_mode_zero_hop == Some(true) {
+            "zero_hop"
+        } else {
+            "flood"
+        };
+        *pending_advert.borrow_mut() = Some(alloc::string::String::from(mode));
     }
 }
 

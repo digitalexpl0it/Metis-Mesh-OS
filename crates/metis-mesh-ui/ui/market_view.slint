@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { MarketAppItem, HostWidgetItem, SatDot, AdminClaimedNode, DiscoveredNode } from "types.slint";
+import { MarketAppItem, HostWidgetItem, MarketListRow, SatDot, AdminClaimedNode, DiscoveredNode } from "types.slint";
 import { MarqueeText } from "components.slint";
 import { AppSvgIcon } from "dock_drawer.slint";
 import { TerminalView } from "terminal_view.slint";
@@ -16,6 +16,7 @@ export component MarketView inherits Rectangle {
     in property <string> active-app-version: "";
     in property <string> active-app-storage: "";
     in property <[HostWidgetItem]> host-widgets: [];
+    in property <[MarketListRow]> host-list-rows: [];
     in property <[SatDot]> host-satellites: [];
     in property <string> status-banner: "";
     in property <bool> status-is-error: false;
@@ -922,7 +923,8 @@ export component MarketView inherits Rectangle {
                         w.kind == "graph"   ? 58px :
                         w.kind == "kpi"     ? 48px :
                         w.kind == "badge"   ? 34px :
-                        w.kind == "card"    ? 52px : 48px;
+                        w.kind == "card"    ? 52px :
+                        w.kind == "list"    ? (22px + 36px * root.host-list-rows.length) : 48px;
 
                 // Short static labels use Text+elide (no marquee timers) so
                 // Flickable scrolling stays smooth on the software renderer.
@@ -990,6 +992,56 @@ export component MarketView inherits Rectangle {
                     MarqueeText { x: 10px; y: 5px; width: parent.width - 20px; text: w.a; text-color: w.flag ? Theme.bg-deep : Theme.text-primary; font-size: 12.5px * Theme.font-scale; font-weight: 700; }
                     Text { x: 10px; y: 26px; width: parent.width - 20px; text: w.b; color: w.flag ? Theme.bg-deep : Theme.text-secondary; font-size: 10px * Theme.font-scale; overflow: elide; }
                     TouchArea { clicked => { root.app-action(w.action-id); } }
+                }
+
+                // API v2 List — Theme cards, elided text, ≥28 px rows (no marquees).
+                VerticalLayout {
+                    visible: w.kind == "list";
+                    spacing: 4px;
+                    Text {
+                        text: w.a;
+                        color: Theme.accent;
+                        font-size: 10.5px * Theme.font-scale;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    for row in root.host-list-rows : Rectangle {
+                        height: 32px;
+                        border-radius: 7px;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: row.accent ? Theme.accent : Theme.card-border;
+                        TouchArea { clicked => { root.app-action(row.action-id); } }
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 6px;
+                            Text {
+                                horizontal-stretch: 1;
+                                text: row.primary;
+                                color: Theme.text-primary;
+                                font-size: 11.5px * Theme.font-scale;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: row.secondary;
+                                color: Theme.text-secondary;
+                                font-size: 10.5px * Theme.font-scale;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: row.meta;
+                                color: row.accent ? Theme.accent : Theme.text-muted;
+                                font-size: 10.5px * Theme.font-scale;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
                 }
 
                 // Compact segmented button row (span/view selectors etc.)

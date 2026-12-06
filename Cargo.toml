@@ -18,7 +18,7 @@ license = "GPL-3.0-or-later"
 [workspace.dependencies]
 slint = { version = "1.19", default-features = false, features = ["compat-1-18"] }
 slint-build = "1.19"
-metis-mesh-core = { path = "crates/metis-mesh-core" }
+metis-mesh-core = { path = "crates/metis-mesh-core", default-features = false }
 metis-mesh-ui = { path = "crates/metis-mesh-ui" }
 
 [profile.release]

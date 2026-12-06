@@ -1,7 +1,7 @@
 // import "../assets/fonts/NotoEmoji-Subset.ttf";
 import { Theme } from "theme.slint";
 import { I18n } from "i18n.slint";
-import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, EmojiPickerEntry, ComposerRun, PktGraphPoint, WifiNetworkItem, BleDeviceItem, MarketAppItem, HostWidgetItem, SatDot, AdminClaimedNode, AdminNeighbor, AdminAclEntry, AdminRegion, MapPin } from "types.slint";
+import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, EmojiPickerEntry, ComposerRun, PktGraphPoint, WifiNetworkItem, BleDeviceItem, MarketAppItem, HostWidgetItem, MarketListRow, SatDot, AdminClaimedNode, AdminNeighbor, AdminAclEntry, AdminRegion, MapPin } from "types.slint";
 import { LockScreen } from "lock_screen.slint";
 import { TopActionBar, QuickSettingsShade } from "top_bar.slint";
 import { HomeKpiView } from "home_kpi.slint";
@@ -496,6 +496,7 @@ export component MetisMeshWindow inherits Window {
     in property <string> market-active-app-version: "";
     in property <string> market-active-app-storage: "";
     in property <[HostWidgetItem]> market-host-widgets;
+    in property <[MarketListRow]> market-host-list-rows;
     in property <[SatDot]> market-host-satellites;
     in property <string> market-status-banner: "";
     in property <bool> market-status-is-error: false;
@@ -994,6 +995,7 @@ export component MetisMeshWindow inherits Window {
                 active-app-version: root.market-active-app-version;
                 active-app-storage: root.market-active-app-storage;
                 host-widgets: root.market-host-widgets;
+                host-list-rows: root.market-host-list-rows;
                 host-satellites: root.market-host-satellites;
                 status-banner: root.market-status-banner;
                 status-is-error: root.market-status-is-error;
