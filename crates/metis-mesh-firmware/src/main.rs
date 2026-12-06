@@ -4546,9 +4546,9 @@ fn populate_app_shortcuts(
         AppShortcut { id: "mentions".into(), label: "Mentions".into(), glyph: "@".into(), accent: rgb(0xF59E0B), badge: 0, pinned: is_pinned("mentions") },
         AppShortcut { id: "advertise".into(), label: "Advertise".into(), glyph: "▲".into(), accent: rgb(0xF97316), badge: 0, pinned: is_pinned("advertise") },
         AppShortcut { id: "discover".into(), label: "Discover".into(), glyph: "◉".into(), accent: rgb(0x2DD4BF), badge: 0, pinned: is_pinned("discover") },
-        AppShortcut { id: "terminal".into(), label: "Terminal".into(), glyph: ">".into(), accent: rgb(0x38BDF8), badge: 0, pinned: is_pinned("terminal") },
         AppShortcut { id: "admin".into(), label: "Admin".into(), glyph: "#".into(), accent: rgb(0xFACC15), badge: 0, pinned: is_pinned("admin") },
-        // Airtime is a seeded `.mapp` (`AIR.MAP`); sync_drawer_apps merges it.
+        // Terminal / Airtime are seeded `.mapp` apps (`TERM.MAP` / `AIR.MAP`);
+        // sync_drawer_apps merges them from `/flash/APPS/`.
         AppShortcut { id: "files".into(), label: "SD Files".into(), glyph: "▤".into(), accent: rgb(0xFBBF24), badge: 0, pinned: is_pinned("files") },
         AppShortcut { id: "market".into(), label: "Market".into(), glyph: "⊞".into(), accent: rgb(0x38BDF8), badge: 0, pinned: is_pinned("market") },
         AppShortcut { id: "settings".into(), label: "Settings".into(), glyph: "⚙".into(), accent: rgb(0x94A3B8), badge: 0, pinned: is_pinned("settings") },

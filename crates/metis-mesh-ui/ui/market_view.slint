@@ -1,7 +1,8 @@
 import { Theme } from "theme.slint";
-import { MarketAppItem, HostWidgetItem, SatDot } from "types.slint";
+import { MarketAppItem, HostWidgetItem, SatDot, AdminClaimedNode } from "types.slint";
 import { MarqueeText } from "components.slint";
 import { AppSvgIcon } from "dock_drawer.slint";
+import { TerminalView } from "terminal_view.slint";
 
 export component MarketView inherits Rectangle {
     in property <[MarketAppItem]> installed-apps: [];
@@ -20,6 +21,15 @@ export component MarketView inherits Rectangle {
     in property <string> category: "All";
     in property <bool> sd-mounted: false;
     in property <bool> save-to-sd: false;
+
+    // Terminal host shell (TERM.MAP) — same props as the old builtin screen.
+    in property <[string]> terminal-lines;
+    in property <[AdminClaimedNode]> terminal-targets;
+    in property <string> terminal-self-name: "";
+    in-out property <string> terminal-target-name: "Local (Self)";
+    callback terminal-run-cmd(string);
+    callback terminal-clear();
+    callback terminal-select-target(int);
 
     callback back-home();
     callback refresh-market();
@@ -40,8 +50,9 @@ export component MarketView inherits Rectangle {
     height: 240px - Theme.top-bar-h;
     background: Theme.bg-deep;
 
-    // ── Header Bar ────────────────────────────────────────────────────────
+    // ── Header Bar (hidden for Terminal host shell — TerminalView has its own) ─
     Rectangle {
+        visible: root.active-app-id != "terminal";
         x: 0px;
         y: 0px;
         width: 320px;
@@ -796,8 +807,24 @@ export component MarketView inherits Rectangle {
         }
     }
 
+    // ── Terminal host shell (TERM.MAP) — full viewport, own chrome ────────
+    if root.active-app-id == "terminal" : TerminalView {
+        x: 0px;
+        y: 0px;
+        width: 320px;
+        height: parent.height;
+        lines: root.terminal-lines;
+        targets: root.terminal-targets;
+        self-name: root.terminal-self-name;
+        target-name <=> root.terminal-target-name;
+        back-home => { root.close-app(); }
+        run-command(cmd) => { root.terminal-run-cmd(cmd); }
+        clear-log => { root.terminal-clear(); }
+        select-target(id) => { root.terminal-select-target(id); }
+    }
+
     // ── Sandboxed .mapp Runtime Host Mode ─────────────────────────────────
-    if root.active-app-id != "" : Flickable {
+    if root.active-app-id != "" && root.active-app-id != "terminal" : Flickable {
         x: 0px;
         y: 28px;
         width: 320px;

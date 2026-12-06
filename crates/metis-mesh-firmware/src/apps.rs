@@ -27,6 +27,7 @@ const BUILTIN_APPS: &[(&str, &[u8])] = &[
     ("XFER.MAP", include_bytes!("../assets/packs/APPS/XFER.MAP")),
     ("SIGNAL.MAP", include_bytes!("../assets/packs/APPS/SIGNAL.MAP")),
     ("AIR.MAP", include_bytes!("../assets/packs/APPS/AIR.MAP")),
+    ("TERM.MAP", include_bytes!("../assets/packs/APPS/TERM.MAP")),
 ];
 
 /// Migrated system apps added in seed v2 (seeded once on upgrade from v1 without re-adding v1 apps).
@@ -51,6 +52,12 @@ const V4_MIGRATED_APPS: &[(&str, &[u8])] = &[
 /// screen; AirtimeTracker stays in firmware, the screen is this app).
 const V5_MIGRATED_APPS: &[(&str, &[u8])] = &[
     ("AIR.MAP", include_bytes!("../assets/packs/APPS/AIR.MAP")),
+];
+
+/// Migrated system apps added in seed v8: Terminal (was the built-in Terminal
+/// screen; handle_terminal stays in firmware, Market mounts TerminalView).
+const V6_MIGRATED_APPS: &[(&str, &[u8])] = &[
+    ("TERM.MAP", include_bytes!("../assets/packs/APPS/TERM.MAP")),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,11 +92,11 @@ pub struct SideloadApp {
 
 /// Seeds built-in starter `.mapp` bundles into `/flash/APPS/` once on first boot.
 /// After `APPS/.SEEDED` is written, moving a starter app to `/sd/APPS/` or removing it
-/// is preserved across reboots and firmware updates. Seed v7 adds Airtime; v6 still
+/// is preserved across reboots and firmware updates. Seed v8 adds Terminal; v6 still
 /// refreshes an already-installed Spectrum bundle in place (a removed copy stays removed).
 pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
     let marker = fs.read(SEEDED_MARKER).ok().flatten();
-    if marker.as_deref() == Some(b"v7") {
+    if marker.as_deref() == Some(b"v8") {
         return 0;
     }
     // Cumulative seeding: devices only receive the migrations they missed, so
@@ -101,17 +108,24 @@ pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
             to_seed.extend_from_slice(V3_MIGRATED_APPS);
             to_seed.extend_from_slice(V4_MIGRATED_APPS);
             to_seed.extend_from_slice(V5_MIGRATED_APPS);
+            to_seed.extend_from_slice(V6_MIGRATED_APPS);
         }
         Some(b"v3") => {
             to_seed.extend_from_slice(V3_MIGRATED_APPS);
             to_seed.extend_from_slice(V4_MIGRATED_APPS);
             to_seed.extend_from_slice(V5_MIGRATED_APPS);
+            to_seed.extend_from_slice(V6_MIGRATED_APPS);
         }
         Some(b"v4") => {
             to_seed.extend_from_slice(V4_MIGRATED_APPS);
             to_seed.extend_from_slice(V5_MIGRATED_APPS);
+            to_seed.extend_from_slice(V6_MIGRATED_APPS);
         }
-        Some(b"v5") | Some(b"v6") => to_seed.extend_from_slice(V5_MIGRATED_APPS),
+        Some(b"v5") | Some(b"v6") => {
+            to_seed.extend_from_slice(V5_MIGRATED_APPS);
+            to_seed.extend_from_slice(V6_MIGRATED_APPS);
+        }
+        Some(b"v7") => to_seed.extend_from_slice(V6_MIGRATED_APPS),
         _ => to_seed.extend_from_slice(BUILTIN_APPS),
     }
     let mut written = 0usize;
@@ -145,7 +159,7 @@ pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
             }
         }
     }
-    let _ = fs.write(SEEDED_MARKER, b"v7");
+    let _ = fs.write(SEEDED_MARKER, b"v8");
     written
 }
 
@@ -713,7 +727,7 @@ pub fn update_queue_summary(rt: &MarketRuntime) -> String {
 
 const BUILTIN_APP_IDS: &[&str] = &[
     "chat", "contacts", "map", "mentions", "advertise", "discover",
-    "terminal", "admin", "files", "market", "settings",
+    "admin", "files", "market", "settings",
 ];
 
 /// Merges installed `.mapp` apps into the App Drawer (and preserves Dock pins).
@@ -744,6 +758,7 @@ pub fn sync_drawer_apps(
             "discover" => Color::from_rgb_u8(0x2D, 0xD4, 0xBF),
             "spectrum" => Color::from_rgb_u8(0xEC, 0x48, 0x99),
             "airtime" => Color::from_rgb_u8(0x81, 0x8C, 0xF8),
+            "terminal" => Color::from_rgb_u8(0x38, 0xBD, 0xF8),
             _ => Color::from_rgb_u8(0x38, 0xBD, 0xF8),
         };
         let pinned = prev_pinned.iter().any(|p| p == &app.manifest.id);

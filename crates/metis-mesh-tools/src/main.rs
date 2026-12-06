@@ -958,7 +958,44 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
         .map_err(|e| format!("write {}: {e}", air_path.display()))?;
     println!("wrote {} ({} bytes)", air_path.display(), air_bytes.len());
 
+    // 8. Terminal (`TERM.MAP`) — host-shell console; firmware keeps
+    // handle_terminal / admin.terminal_command. Bytecode is a no-op stub so
+    // Market can launch the app id; MarketView mounts TerminalView instead.
+    let term_manifest = MappManifest {
+        id: "terminal".into(),
+        name: "Terminal".into(),
+        version: "1.0.0".into(),
+        author: "Metis".into(),
+        description: "Local companion CLI and remote repeater admin over the mesh.".into(),
+        icon: "terminal".into(),
+        runtime: RuntimeKind::MetisBytecodeV1,
+        permissions: perm::RADIO_TX,
+        min_os_api: CURRENT_OS_API,
+        signed: signing_seed.is_some(),
+    };
+    let term_bytes = mapp::encode(&term_manifest, &terminal_payload(), signing_seed.as_ref())
+        .map_err(|e| format!("encode terminal: {e:?}"))?;
+    let term_path = apps_dir.join("TERM.MAP");
+    fs::write(&term_path, &term_bytes)
+        .map_err(|e| format!("write {}: {e}", term_path.display()))?;
+    println!("wrote {} ({} bytes)", term_path.display(), term_bytes.len());
+
     Ok(())
+}
+
+/// Thin Terminal stub. The real console/input UI is the Market host shell
+/// (`TerminalView`); this program only needs to load so Market can set
+/// `active-app-id == "terminal"`.
+fn terminal_payload() -> Vec<u8> {
+    use metis_mesh_core::mapp_vm::ProgramBuilder;
+
+    let mut x = ProgramBuilder::new();
+    x.emit_section("TERMINAL");
+    x.push_str("Host Shell");
+    x.push_str("Console UI is provided by the OS host.");
+    x.emit_card();
+    x.halt();
+    x.finish()
 }
 
 /// Bytecode for the Airtime app. The firmware keeps `AirtimeTracker`; this
@@ -1727,6 +1764,53 @@ mod tests {
         let raw = metis_mesh_core::mapp::encode(&manifest, &payload, None).unwrap();
         let decoded = metis_mesh_core::mapp::decode(&raw).unwrap();
         assert_eq!(decoded.manifest.permissions, perm::RADIO_RX);
+        assert_eq!(decoded.payload, payload);
+    }
+
+    struct TermHost;
+    impl HostContext for TermHost {
+        fn node_name(&self) -> &str { "Metis-01" }
+        fn public_key_short(&self) -> &str { "8F9188D1" }
+        fn battery_pct(&self) -> i32 { 87 }
+        fn battery_mv(&self) -> i32 { 4080 }
+        fn uptime_secs(&self) -> i32 { 320 }
+        fn lora_freq_mhz(&self) -> &str { "910.525 MHz" }
+        fn lora_rssi(&self) -> i32 { -62 }
+        fn lora_snr_x10(&self) -> i32 { 85 }
+        fn contacts_count(&self) -> i32 { 14 }
+        fn messages_count(&self) -> i32 { 42 }
+        fn gps_has_fix(&self) -> bool { false }
+        fn gps_sats(&self) -> i32 { 0 }
+        fn gps_lat_e6(&self) -> i32 { 0 }
+        fn gps_lon_e6(&self) -> i32 { 0 }
+    }
+
+    #[test]
+    fn terminal_program_is_thin_host_shell_stub() {
+        let payload = terminal_payload();
+        let mut host = TermHost;
+        let mut state = VmState::new(perm::RADIO_TX);
+        let w = run_tick(&payload, &mut state, 0, &mut host).unwrap();
+        assert!(w.iter().any(|x| matches!(x, HostWidget::SectionHeader { text } if text == "TERMINAL")));
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::InfoCard { title, body }
+            if title == "Host Shell" && body.contains("OS host"))));
+
+        let manifest = MappManifest {
+            id: "terminal".into(),
+            name: "Terminal".into(),
+            version: "1.0.0".into(),
+            author: "Metis".into(),
+            description: "Local companion CLI and remote repeater admin.".into(),
+            icon: "terminal".into(),
+            runtime: RuntimeKind::MetisBytecodeV1,
+            permissions: perm::RADIO_TX,
+            min_os_api: CURRENT_OS_API,
+            signed: false,
+        };
+        let raw = metis_mesh_core::mapp::encode(&manifest, &payload, None).unwrap();
+        let decoded = metis_mesh_core::mapp::decode(&raw).unwrap();
+        assert_eq!(decoded.manifest.permissions, perm::RADIO_TX);
         assert_eq!(decoded.payload, payload);
     }
 

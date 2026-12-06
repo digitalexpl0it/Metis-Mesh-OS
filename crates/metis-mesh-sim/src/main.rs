@@ -937,14 +937,6 @@ fn build_app_shortcuts(chat_unread: i32, pinned_ids: &[String]) -> Vec<AppShortc
             pinned: is_pinned("spectrum"),
         },
         AppShortcut {
-            id: "terminal".into(),
-            label: "Terminal".into(),
-            glyph: ">".into(),
-            accent: rgb_to_color(0x38BDF8),
-            badge: 0,
-            pinned: is_pinned("terminal"),
-        },
-        AppShortcut {
             id: "admin".into(),
             label: "Admin".into(),
             glyph: "#".into(),
@@ -952,8 +944,8 @@ fn build_app_shortcuts(chat_unread: i32, pinned_ids: &[String]) -> Vec<AppShortc
             badge: 0,
             pinned: is_pinned("admin"),
         },
-        // Airtime / GPS / Signal / Spectrum / Contact Exchange are `.mapp`
-        // apps; the simulator has no Market runtime host for them.
+        // Terminal / Airtime / GPS / Signal / Spectrum / Contact Exchange are
+        // `.mapp` apps; the simulator has no Market runtime host for them.
         AppShortcut {
             id: "gps".into(),
             label: "GPS".into(),
@@ -2304,79 +2296,13 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
 
     // Contact Exchange is now a standalone `.mapp` bundle (`market/apps/XFER.MAP`).
 
-    // Terminal app: Local Companion CLI & Remote Repeater Admin
-    let term_lines: Rc<RefCell<Vec<SharedString>>> = Rc::new(RefCell::new(vec![
-        SharedString::from("Metis Mesh OS CLI v0.1.0 (Local Companion)"),
-        SharedString::from("Tap '+' for quick commands or type 'help'."),
-    ]));
-    ui.set_terminal_lines(ModelRc::new(VecModel::from(term_lines.borrow().clone())));
-    {
-        let ui_weak = ui.as_weak();
-        let term_lines = term_lines.clone();
-        ui.on_terminal_clear(move || {
-            term_lines.borrow_mut().clear();
-            if let Some(ui) = ui_weak.upgrade() {
-                ui.set_terminal_lines(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
-            }
-        });
-    }
-    {
-        let ui_weak = ui.as_weak();
-        let term_lines = term_lines.clone();
-        let state = state.clone();
-        ui.on_terminal_select_target(move |target_id| {
-            // 0 = this T-Deck; anything else is a claimed device's node-id.
-            let label = if target_id == 0 {
-                "Local (Self)".to_string()
-            } else {
-                state
-                    .borrow()
-                    .contacts
-                    .iter()
-                    .find(|c| c.node_id as i32 == target_id)
-                    .map(|c| c.name.clone())
-                    .unwrap_or_else(|| format!("Node-{target_id:08X}"))
-            };
-            let mut lines = term_lines.borrow_mut();
-            lines.push(SharedString::from(format!("--- Connected to {label} ---")));
-            if let Some(ui) = ui_weak.upgrade() {
-                ui.set_terminal_lines(ModelRc::new(VecModel::from(lines.clone())));
-            }
-        });
-    }
-    {
-        let ui_weak = ui.as_weak();
-        let term_lines = term_lines.clone();
-        ui.on_terminal_run_cmd(move |cmd| {
-            let c = cmd.as_str().trim();
-            let mut lines = term_lines.borrow_mut();
-            lines.push(SharedString::from(format!("> {c}")));
-            let target = ui_weak
-                .upgrade()
-                .map(|u| u.get_terminal_target().to_string())
-                .unwrap_or_else(|| "Local (Self)".to_string());
-            let reply: String = match c.to_lowercase().as_str() {
-                "help" => "Commands: status, ver, neighbors, get radio, stats, clock, advert, reboot".into(),
-                "ver" => format!("{target}: Metis Mesh OS v0.1.0 • ESP32-S3 • SX1262 TCXO"),
-                "status" => format!("{target}: Batt 4.04V (84%) • Up 14h 22m • RSSI -82dBm • SNR +7.2dB"),
-                "neighbors" => "3 direct: PineRidge (-55dBm), FolsomRpt (-68dBm), RosevilleNet (-72dBm)".into(),
-                "get radio" => "910.525 MHz • BW 62.5 kHz • SF7 • CR5 • TX 22 dBm".into(),
-                "stats" => "TX: 42 flood / 19 direct • RX: 186 flood / 34 direct • Airtime 4%".into(),
-                "clock" => "2026-11-27 09:42:18 UTC-8 (GNSS locked)".into(),
-                "advert" => format!("{target}: Node advert broadcast queued."),
-                "reboot" => format!("{target}: Rebooting node…"),
-                _ => format!("Unknown command '{c}'. Type 'help' or tap '+'."),
-            };
-            lines.push(SharedString::from(reply));
-            if lines.len() > 60 {
-                let drain = lines.len() - 60;
-                lines.drain(0..drain);
-            }
-            if let Some(ui) = ui_weak.upgrade() {
-                ui.set_terminal_lines(ModelRc::new(VecModel::from(lines.clone())));
-            }
-        });
-    }
+    // Terminal is a seeded `.mapp` (`TERM.MAP`) with a Market host shell on
+    // device. The simulator has no `.mapp` runtime, so there is no Terminal
+    // screen here; keep empty props so Slint bindings stay valid.
+    ui.set_terminal_lines(ModelRc::new(VecModel::<SharedString>::default()));
+    ui.on_terminal_clear(|| {});
+    ui.on_terminal_select_target(|_| {});
+    ui.on_terminal_run_cmd(|_| {});
 
     // Spectrum Analyzer is now a standalone `.mapp` bundle (`market/apps/SPECTRUM.MAP`).
 

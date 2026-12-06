@@ -15,7 +15,6 @@ import { MarketView } from "market_view.slint";
 import { AdvertiseView } from "advertise_view.slint";
 import { MentionsView } from "mentions_view.slint";
 import { DiscoverView } from "discover_view.slint";
-import { TerminalView } from "terminal_view.slint";
 import { AdminView } from "admin_view.slint";
 import { DeviceInfoOverlay } from "device_info_overlay.slint";
 import { BootScreen } from "boot_screen.slint";
@@ -1020,6 +1019,14 @@ export component MetisMeshWindow inherits Window {
                 install-online(id) => { root.market-install-online(id); }
                 remove-app(id) => { root.market-remove-app(id); }
                 move-app(id) => { root.market-move-app(id); }
+                // Terminal host shell (TERM.MAP)
+                terminal-lines: root.terminal-lines;
+                terminal-targets: root.admin-claimed-nodes;
+                terminal-self-name: root.node-name;
+                terminal-target-name <=> root.terminal-target;
+                terminal-run-cmd(cmd) => { root.terminal-run-cmd(cmd); }
+                terminal-clear => { root.terminal-clear(); }
+                terminal-select-target(id) => { root.terminal-select-target(id); }
             }
 
             // Advertise app
@@ -1131,21 +1138,10 @@ export component MetisMeshWindow inherits Window {
             }
 
             // Terminal app (this T-Deck or a claimed device — nothing else)
-            if root.active-app == "terminal" : TerminalView {
-                x: 0px;
-                y: Theme.top-bar-h;
-                lines: root.terminal-lines;
-                targets: root.admin-claimed-nodes;
-                self-name: root.node-name;
-                target-name <=> root.terminal-target;
-                back-home => { root.active-app = "home"; }
-                run-command(cmd) => { root.terminal-run-cmd(cmd); }
-                clear-log => { root.terminal-clear(); }
-                select-target(id) => { root.terminal-select-target(id); }
-            }
+            // Terminal is the seeded TERM.MAP host shell inside MarketView.
 
             // Secondary tool screen placeholder
-            if root.active-app != "home" && root.active-app != "chat" && root.active-app != "contacts" && root.active-app != "map" && root.active-app != "settings" && root.active-app != "files" && root.active-app != "market" && root.active-app != "advertise" && root.active-app != "mentions" && root.active-app != "discover" && root.active-app != "admin" && root.active-app != "spectrum" && root.active-app != "terminal" && root.active-app != "gps" : Rectangle {
+            if root.active-app != "home" && root.active-app != "chat" && root.active-app != "contacts" && root.active-app != "map" && root.active-app != "settings" && root.active-app != "files" && root.active-app != "market" && root.active-app != "advertise" && root.active-app != "mentions" && root.active-app != "discover" && root.active-app != "admin" && root.active-app != "spectrum" && root.active-app != "gps" : Rectangle {
                 x: 0px;
                 y: Theme.top-bar-h;
                 width: 320px;
@@ -1201,7 +1197,7 @@ export component MetisMeshWindow inherits Window {
                 active-app: root.active-app;
                 select-app(id) => {
                     root.drawer-open = false;
-                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "discover" || id == "admin" || id == "terminal") {
+                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "discover" || id == "admin") {
                         root.active-app = id;
                     } else {
                         // Launched straight from the launcher: Back returns Home, not the Market list.
@@ -1221,7 +1217,7 @@ export component MetisMeshWindow inherits Window {
                 pinned-count: root.pinned-count;
                 select-app(id) => {
                     root.drawer-open = false;
-                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "discover" || id == "admin" || id == "terminal") {
+                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "discover" || id == "admin") {
                         root.active-app = id;
                     } else {
                         // Launched straight from the launcher: Back returns Home, not the Market list.

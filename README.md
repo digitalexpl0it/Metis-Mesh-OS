@@ -14,14 +14,14 @@ Built around a shared `no_std` core and `320×240` Slint UI so the firmware runs
 - **Metis Market & Sandboxed `.mapp` App Runtime:**
   - Self-contained `MAPP` v1 bundles with CRC32 integrity + optional Ed25519 signature verification (`metis-mesh-core/src/mapp.rs`).
   - Sandboxed `no_std` bytecode VM (`mapp_vm.rs`) with hard instruction budget, permission-gated OS syscalls, and native `Theme`-styled Slint host widgets that automatically inherit font size, theme, and language.
-  - Starter `.mapp` apps (`NODEDIAG.MAP`, `PINGTOOL.MAP`, `GPS.MAP`, `SPECTRUM.MAP`) seed once into `/flash/APPS/`, appear directly in the App Drawer, and can be moved between internal `/flash` and `/sd` or sideloaded from `/sd/MARKET/`. With Wi-Fi up, opening Market refreshes the catalog and overwrites each installed app in place — on whichever volume it already lives — when the catalog version is newer.
+  - Starter `.mapp` apps (`NODEDIAG.MAP`, `PINGTOOL.MAP`, `GPS.MAP`, `SPECTRUM.MAP`, `XFER.MAP`, `SIGNAL.MAP`, `AIR.MAP`, `TERM.MAP`) seed once into `/flash/APPS/`, appear directly in the App Drawer, and can be moved between internal `/flash` and `/sd` or sideloaded from `/sd/MARKET/`. With Wi-Fi up, opening Market refreshes the catalog and overwrites each installed app in place — on whichever volume it already lives — when the catalog version is newer. `TERM.MAP` opens a host-owned Terminal console (same Slint UI as before) rather than a bytecode widget tree.
 - **External Language & Theme Packs:** Built-in English + flash-seeded `.LPK` language packs (`Español`, `Deutsch`, `Français`) and `.THE` theme packs (`Solar`, `Nordic`, `Emerald`) with live switching and no reboot required.
 - **GNSS, Wireless & Audio:**
   - `UART1` NMEA parser (`GGA`/`RMC`/`GSV`/`GSA`) for live fix, satellite skyplot, wall-clock sync, and regional LoRa preset auto-detection.
   - BLE MeshCore companion bridge (`trouble-host`, NUS GATT + persistent bonds), Wi-Fi scanning/connection, and a custom Xfer GATT service for **Contact Exchange** (below).
   - `I2S0` + DMA software synth (`MAX98357A`) for notification chimes, key clicks, and DND mute.
 - **Contact Exchange (BLE card swap):** Two MetisMesh devices swap contact cards over BLE — Receive advertises the Xfer service, Send auto-detects nearby devices, and one **Exchange** tap sends this device's card (identity public key + Settings node name) in a CRC32-checked envelope. The receiver confirms before saving, then automatically sends its own card back, so both devices end up in each other's Contacts, DM-ready. Nothing is saved without confirmation on first contact; unanswered cards decline after 30 s and both screens time out after 60 s.
-- **Device Info, Claim & Repeater Admin:** Claim repeaters with an admin password verified over MeshCore AnonReq (ECDH), stored encrypted in internal flash. The Admin app manages claimed repeaters (Device / Status / Radio / Position / Reboot) through a per-section job engine with Direct-path learning; the **Terminal** targets only this T-Deck or claimed devices and runs remote CLI after logging in with the saved admin password.
+- **Device Info, Claim & Repeater Admin:** Claim repeaters with an admin password verified over MeshCore AnonReq (ECDH), stored encrypted in internal flash. The Admin app manages claimed repeaters (Device / Status / Radio / Position / Reboot) through a per-section job engine with Direct-path learning; the seeded **Terminal** (`TERM.MAP`) targets only this T-Deck or claimed devices and runs remote CLI after logging in with the saved admin password.
 - **Security & OTA:** Power-cut-safe `flash_kv` settings, PBKDF2 + ChaCha20-Poly1305 encrypted backups, and Ed25519-signed dual-slot (`ota_0`/`ota_1`) firmware installer with automatic rollback.
 
 ## Building & Flashing Firmware (T-Deck Plus)
@@ -37,7 +37,7 @@ espflash flash --flash-size 16mb --flash-mode qio --flash-freq 80mhz \
   target/xtensa-esp32s3-none-elf/release/metis-mesh-firmware --monitor
 ```
 
-After every release build, run the size gate from the workspace root: `./scripts/check-firmware-size.sh`. The ceiling is the 5 MiB OTA slot minus a 128 KiB reserve (**5,111,808 bytes**). Current image (2026-12-03): **5,084,112 bytes** (27,696 bytes under the cap).
+After every release build, run the size gate from the workspace root: `./scripts/check-firmware-size.sh`. The ceiling is the 5 MiB OTA slot minus a 128 KiB reserve (**5,111,808 bytes**). Current image (2026-12-05): **5,059,584 bytes** (52,224 bytes / ~51 KiB under the cap).
 
 See [`crates/metis-mesh-firmware/README.md`](crates/metis-mesh-firmware/README.md) for prerequisites, partition layout, storage paths, and Ed25519 firmware signing.
 

@@ -78,6 +78,17 @@
       "category": "Radio",
       "file": "apps/AIR.MAP",
       "size": 384
+    },
+    {
+      "id": "terminal",
+      "name": "Terminal",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "Local companion CLI and remote repeater admin over the mesh.",
+      "icon": "terminal",
+      "category": "Utilities",
+      "file": "apps/TERM.MAP",
+      "size": 205
     }
   ]
 }
