@@ -8,18 +8,87 @@ export component BootScreen inherits Rectangle {
     // 1: Center cyan dot appears
     // 2: Horizontal line expands outward from center
     // 3: Line splits vertically, curtain-revealing "METIS MESH OS"
-    // 4: Lines fade out; bottom 3-dot throbber fades in
+    // 4: Top line fades; bottom line stays as a title divider; service rail runs
     in-out property <int> stage: 0;
-    in-out property <int> pulse-idx: 0;
+    /// Kept for firmware/sim bindings; unused on-screen (icons own the progress story).
     in property <string> status-text: "";
-    // Explicit float properties updated on stage transitions (avoids an Xtensa
-    // LLVM backend crash on `cond ? 1.0 : 0.0` constant-pool lookup tables).
+    /// Bitmask from firmware: bit0 storage, bit1 input, bit2 SD, bit3 LoRa, bit4 GNSS.
+    in property <int> svc-mask: 0;
+    private property <int> slot-count: 5;
+
     private property <float> dot-opacity: 0.0;
-    private property <float> line-opacity: 0.0;
-    private property <float> throbber-opacity: 0.0;
+    private property <float> top-line-opacity: 0.0;
+    private property <float> bottom-line-opacity: 0.0;
+    private property <float> rail-opacity: 0.0;
+
+    // Rail: sequential underline → rise dim → wait solid → next.
+    private property <int> rail-slot: 0;
+    private property <int> rail-phase: 0; // 0 underline, 1 rise, 2 wait-solid, 3 dwell
+    private property <int> rail-ticks: 0;
+    /// How many slots have gone solid (0..5). Slot i is solid when solid-count > i.
+    private property <int> solid-count: 0;
+    private property <bool> timed-out: false;
+    private property <bool> finished: false;
+
     callback boot-sequence-finished();
 
-    // Master choreography timer
+    // Slint's `/` on ints yields a float, so `mod(mask / N, 2)` silently fails
+    // for most bits (rail stuck after ~2 icons). Test with integer-only mod.
+    pure function slot-ready(mask: int, slot: int) -> bool {
+        if (slot == 0) {
+            return mod(mask, 2) == 1;
+        }
+        if (slot == 1) {
+            return mod(mask, 4) >= 2;
+        }
+        if (slot == 2) {
+            return mod(mask, 8) >= 4;
+        }
+        if (slot == 3) {
+            return mod(mask, 16) >= 8;
+        }
+        return mask >= 16;
+    }
+
+    pure function mask-complete(mask: int) -> bool {
+        return root.slot-ready(mask, 0)
+            && root.slot-ready(mask, 1)
+            && root.slot-ready(mask, 2)
+            && root.slot-ready(mask, 3)
+            && root.slot-ready(mask, 4);
+    }
+
+    // Shared look for one rail icon (unrolled — for+@image-url was flaky on device).
+    pure function slot-visible(i: int) -> bool {
+        return root.solid-count > i || root.rail-slot > i || (root.rail-slot == i && root.rail-phase >= 1);
+    }
+
+    pure function slot-y(i: int) -> length {
+        return root.slot-visible(i) ? 2px : 12px;
+    }
+
+    pure function slot-opacity(i: int) -> float {
+        if (root.solid-count > i) {
+            return 1.0;
+        }
+        if (root.slot-visible(i)) {
+            return 0.4;
+        }
+        return 0.0;
+    }
+
+    pure function slot-color(i: int) -> color {
+        return root.solid-count > i ? #00E5FF : #94A3B8;
+    }
+
+    function finish-boot() {
+        if (!root.finished) {
+            root.finished = true;
+            root.boot-sequence-finished();
+        }
+    }
+
+    // Brand stages 0–4
     Timer {
         interval: 350ms;
         running: root.stage < 4;
@@ -31,37 +100,86 @@ export component BootScreen inherits Rectangle {
             } else if (root.stage == 2) {
                 self.interval = 550ms;
                 root.dot-opacity = 0.0;
-                root.line-opacity = 1.0;
+                root.top-line-opacity = 1.0;
+                root.bottom-line-opacity = 1.0;
             } else if (root.stage == 3) {
                 self.interval = 750ms;
             } else if (root.stage == 4) {
-                self.interval = 1200ms;
-                root.line-opacity = 0.0;
-                root.throbber-opacity = 1.0;
+                // Keep the lower curtain line as a divider under the title.
+                root.top-line-opacity = 0.0;
+                root.rail-opacity = 1.0;
+                root.rail-slot = 0;
+                root.rail-phase = 0;
+                root.rail-ticks = 0;
             }
         }
     }
 
-    // Throbber dot animation timer
+    // Hard timeout: 12 s after the rail starts
     Timer {
-        interval: 220ms;
-        running: root.stage >= 4;
-        triggered => {
-            root.pulse-idx = mod(root.pulse-idx + 1, 3);
-        }
-    }
-
-    // Hold final screen briefly then transition to Lock Screen
-    Timer {
-        interval: 1500ms;
-        running: root.stage == 4;
+        interval: 12000ms;
+        running: root.stage >= 4 && !root.finished;
         triggered => {
             self.running = false;
-            root.boot-sequence-finished();
+            root.timed-out = true;
+            root.solid-count = root.slot-count;
+            root.finish-boot();
         }
     }
 
-    // 1. Center Dot (Stage 1)
+    // Rail animation / readiness poll
+    Timer {
+        interval: 80ms;
+        running: root.stage >= 4 && !root.finished;
+        triggered => {
+            if (root.timed-out) {
+                return;
+            }
+            if (root.solid-count >= root.slot-count && root.rail-slot >= root.slot-count) {
+                root.finish-boot();
+                return;
+            }
+            if (root.rail-slot >= root.slot-count) {
+                if (root.mask-complete(root.svc-mask)) {
+                    root.solid-count = root.slot-count;
+                    root.finish-boot();
+                }
+                return;
+            }
+
+            root.rail-ticks += 1;
+            if (root.rail-phase == 0) {
+                if (root.rail-ticks >= 2) {
+                    root.rail-ticks = 0;
+                    root.rail-phase = 1;
+                }
+            } else if (root.rail-phase == 1) {
+                if (root.rail-ticks >= 4) {
+                    root.rail-ticks = 0;
+                    root.rail-phase = 2;
+                }
+            } else if (root.rail-phase == 2) {
+                if (root.slot-ready(root.svc-mask, root.rail-slot)) {
+                    if (root.solid-count <= root.rail-slot) {
+                        root.solid-count = root.rail-slot + 1;
+                    }
+                    root.rail-ticks = 0;
+                    root.rail-phase = 3;
+                }
+            } else {
+                if (root.rail-ticks >= 2) {
+                    root.rail-ticks = 0;
+                    root.rail-slot += 1;
+                    root.rail-phase = 0;
+                    if (root.rail-slot >= root.slot-count && root.mask-complete(root.svc-mask)) {
+                        root.solid-count = root.slot-count;
+                        root.finish-boot();
+                    }
+                }
+            }
+        }
+    }
+
     Rectangle {
         width: 5px;
         height: 5px;
@@ -73,15 +191,18 @@ export component BootScreen inherits Rectangle {
         animate opacity { duration: 150ms; }
     }
 
-    // 2. Curtain-Masked Text Reveal ("METIS MESH OS")
+    // Title sits a bit above center so the divider + rail have room below.
+    private property <length> title-y: root.stage >= 4 ? 78px : (root.height - 34px) / 2;
+
     Rectangle {
         width: 248px;
         height: root.stage >= 3 ? 34px : 0px;
         x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
+        y: root.title-y;
         clip: true;
 
         animate height { duration: 450ms; easing: ease-out; }
+        animate y { duration: 450ms; easing: ease-out; }
 
         Text {
             text: "METIS MESH OS";
@@ -97,74 +218,123 @@ export component BootScreen inherits Rectangle {
         }
     }
 
-    // 3A. Top Splitting Line
+    // Top curtain line — fades away at stage 4
     Rectangle {
         width: root.stage >= 2 ? 230px : 0px;
         height: 2px;
         background: #00E5FF;
         x: (parent.width - self.width) / 2;
-        y: root.stage >= 3 ? (parent.height / 2) - 20px : (parent.height / 2) - 1px;
-        opacity: root.line-opacity;
+        y: root.stage >= 3 ? root.title-y - 6px : (parent.height / 2) - 1px;
+        opacity: root.top-line-opacity;
 
         animate width { duration: 400ms; easing: ease-out; }
         animate y { duration: 450ms; easing: ease-out; }
         animate opacity { duration: 350ms; easing: ease-in-out; }
     }
 
-    // 3B. Bottom Splitting Line
+    // Bottom curtain line — stays as the divider under the title
     Rectangle {
         width: root.stage >= 2 ? 230px : 0px;
         height: 2px;
         background: #00E5FF;
         x: (parent.width - self.width) / 2;
-        y: root.stage >= 3 ? (parent.height / 2) + 18px : (parent.height / 2) - 1px;
-        opacity: root.line-opacity;
+        y: root.stage >= 3 ? root.title-y + 38px : (parent.height / 2) - 1px;
+        opacity: root.bottom-line-opacity;
 
         animate width { duration: 400ms; easing: ease-out; }
         animate y { duration: 450ms; easing: ease-out; }
         animate opacity { duration: 350ms; easing: ease-in-out; }
     }
 
-    // 4. Zero-Bloat Procedural 3-Dot Throbber (Stage 4)
-    HorizontalLayout {
-        x: (parent.width - 36px) / 2;
-        y: parent.height - 40px;
-        width: 36px;
-        height: 8px;
-        spacing: 6px;
-        opacity: root.throbber-opacity;
+    // Service readiness rail — 5 explicit icons (storage, input, SD, LoRa, GNSS)
+    private property <length> rail-w: 180px;
+    private property <length> slot-w: 36px;
+    private property <length> rail-x: (320px - 180px) / 2;
+    private property <length> rail-y: 148px;
+
+    Rectangle {
+        visible: root.stage >= 4;
+        x: root.rail-x;
+        y: root.rail-y;
+        width: root.rail-w;
+        height: 28px;
+        background: transparent;
+        opacity: root.rail-opacity;
         animate opacity { duration: 400ms; }
 
+        // Active-slot underline
         Rectangle {
-            width: 8px; height: 8px; border-radius: 4px;
-            background: root.pulse-idx == 0 ? #00E5FF : #1E293B;
-            animate background { duration: 180ms; }
+            x: root.rail-slot * root.slot-w + 8px;
+            y: 24px;
+            width: 20px;
+            height: 2px;
+            border-radius: 1px;
+            background: #00E5FF;
+            opacity: root.rail-slot < root.slot-count && root.rail-phase == 0 ? 1.0 : 0.0;
+            animate opacity { duration: 120ms; }
+            animate x { duration: 180ms; easing: ease-out; }
         }
-        Rectangle {
-            width: 8px; height: 8px; border-radius: 4px;
-            background: root.pulse-idx == 1 ? #00E5FF : #1E293B;
-            animate background { duration: 180ms; }
+
+        // 0 — storage / OS
+        Image {
+            x: 0 * root.slot-w + (root.slot-w - 16px) / 2;
+            y: root.slot-y(0);
+            width: 16px;
+            height: 16px;
+            source: @image-url("../assets/icons/home.svg");
+            colorize: root.slot-color(0);
+            opacity: root.slot-opacity(0);
+            animate y { duration: 280ms; easing: ease-out; }
+            animate opacity { duration: 220ms; }
         }
-        Rectangle {
-            width: 8px; height: 8px; border-radius: 4px;
-            background: root.pulse-idx == 2 ? #00E5FF : #1E293B;
-            animate background { duration: 180ms; }
+        // 1 — input (touch / keyboard)
+        Image {
+            x: 1 * root.slot-w + (root.slot-w - 16px) / 2;
+            y: root.slot-y(1);
+            width: 16px;
+            height: 16px;
+            source: @image-url("../assets/icons/contacts.svg");
+            colorize: root.slot-color(1);
+            opacity: root.slot-opacity(1);
+            animate y { duration: 280ms; easing: ease-out; }
+            animate opacity { duration: 220ms; }
+        }
+        // 2 — microSD
+        Image {
+            x: 2 * root.slot-w + (root.slot-w - 16px) / 2;
+            y: root.slot-y(2);
+            width: 16px;
+            height: 16px;
+            source: @image-url("../assets/icons/files.svg");
+            colorize: root.slot-color(2);
+            opacity: root.slot-opacity(2);
+            animate y { duration: 280ms; easing: ease-out; }
+            animate opacity { duration: 220ms; }
+        }
+        // 3 — LoRa
+        Image {
+            x: 3 * root.slot-w + (root.slot-w - 16px) / 2;
+            y: root.slot-y(3);
+            width: 16px;
+            height: 16px;
+            source: @image-url("../assets/icons/radio.svg");
+            colorize: root.slot-color(3);
+            opacity: root.slot-opacity(3);
+            animate y { duration: 280ms; easing: ease-out; }
+            animate opacity { duration: 220ms; }
+        }
+        // 4 — GNSS
+        Image {
+            x: 4 * root.slot-w + (root.slot-w - 16px) / 2;
+            y: root.slot-y(4);
+            width: 16px;
+            height: 16px;
+            source: @image-url("../assets/icons/satellite.svg");
+            colorize: root.slot-color(4);
+            opacity: root.slot-opacity(4);
+            animate y { duration: 280ms; easing: ease-out; }
+            animate opacity { duration: 220ms; }
         }
     }
 
-    // 5. Live boot stage status caption (driver / storage init progress)
-    if root.status-text != "" : Text {
-        x: 16px;
-        y: parent.height - 22px;
-        width: parent.width - 32px;
-        height: 14px;
-        text: root.status-text;
-        color: #64748B;
-        font-size: 13px;
-        font-weight: 500;
-        letter-spacing: 0.6px;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        overflow: elide;
-    }
 }

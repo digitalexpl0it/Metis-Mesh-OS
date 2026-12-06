@@ -106,7 +106,29 @@ use storage::{
     save_channels, save_emoji_pack_flash, save_identity, save_settings, ContactStore,
     InternalFlash, MessageStore, SettingsLoad,
 };
-use touch::{prepare_i2c_pins, touch_task, TouchEvent, TOUCH_EVENTS};
+use touch::{
+    prepare_i2c_pins, touch_task, TouchEvent, INPUT_BRINGUP_DONE, TOUCH_EVENTS,
+};
+
+/// Boot readiness rail bits (`boot-svc-mask` on the Slint root).
+const BOOT_SVC_STORAGE: i32 = 1 << 0;
+const BOOT_SVC_INPUT: i32 = 1 << 1;
+const BOOT_SVC_SD: i32 = 1 << 2;
+const BOOT_SVC_LORA: i32 = 1 << 3;
+const BOOT_SVC_GNSS: i32 = 1 << 4;
+
+#[inline]
+fn boot_svc_mark(ui: &MetisMeshWindow, bit: i32, status: &str) {
+    let prev = ui.get_boot_svc_mask();
+    let next = prev | bit;
+    if next != prev {
+        ui.set_boot_svc_mask(next);
+        println!("Metis Mesh OS: boot rail mask {:#04x} → {:#04x} ({status})", prev, next);
+    }
+    if !status.is_empty() {
+        ui.set_boot_status(SharedString::from(status));
+    }
+}
 use trackball::{axis_task, click_task, Dir, TrackballEvent, TRACKBALL_EVENTS};
 
 /// Translates a trackball event into Slint key events, which the UI's root key scope
@@ -430,7 +452,8 @@ async fn main(spawner: Spawner) {
     set_backlight_mode(loaded.kb_backlight.into());
 
     // Push the first opaque boot frame into ST7789 GRAM, then light the panel once.
-    ui.set_boot_status(SharedString::from("Checking firmware..."));
+    // Storage (LittleFS + settings) is already up — first rail bit can light immediately.
+    boot_svc_mark(&ui, BOOT_SVC_STORAGE, "Checking firmware...");
     slint::platform::update_timers_and_animations();
     window.draw_if_needed(|renderer| {
         frame_buffer.render_and_flush(renderer);
@@ -613,7 +636,11 @@ async fn main(spawner: Spawner) {
             let i2c = i2c.with_sda(i2c_sda).with_scl(i2c_scl).into_async();
             spawn_logged(&spawner, touch_task(i2c), "GT911 touch");
         }
-        Err(e) => println!("Metis Mesh OS: I2C0 init failed: {:?}", e),
+        Err(e) => {
+            println!("Metis Mesh OS: I2C0 init failed: {:?}", e);
+            // No bus → input probes cannot run; settle the rail bit.
+            INPUT_BRINGUP_DONE.store(true, core::sync::atomic::Ordering::Release);
+        }
     }
 
     // Speaker: I2S0 on the MAX98357A (WS = GPIO5, BCK = GPIO7, DOUT = GPIO6), 16 kHz stereo
@@ -963,10 +990,13 @@ async fn main(spawner: Spawner) {
                 ),
                 Err(e) => println!("Metis Mesh OS: SX1262 start_rx failed ({e:?})"),
             }
+            // Settled either way so a failed radio cannot block the lock screen.
+            boot_svc_mark(&ui, BOOT_SVC_LORA, "LoRa ready");
             Some(r)
         }
         Err(e) => {
             println!("Metis Mesh OS: SX1262 init failed ({e:?}), radio offline");
+            boot_svc_mark(&ui, BOOT_SVC_LORA, "LoRa offline");
             None
         }
     };
@@ -1943,6 +1973,10 @@ async fn main(spawner: Spawner) {
             .into_async();
         spawn_logged(&spawner, gps::gps_task(gnss_uart), "GNSS");
         println!("Metis Mesh OS: GNSS UART1 started (GPIO43/44 @ 38400 baud, 9600 fallback)");
+        boot_svc_mark(&ui, BOOT_SVC_GNSS, "GNSS started");
+    } else {
+        println!("Metis Mesh OS: GNSS UART1 init failed");
+        boot_svc_mark(&ui, BOOT_SVC_GNSS, "GNSS offline");
     }
 
     // GPS auto-detect preset state (runs once on first valid fix if !lora_preset_locked,
@@ -1986,7 +2020,6 @@ async fn main(spawner: Spawner) {
     }
     let mut installer_job: Option<Install> = None;
     let mut confirm_retry_at_ms: u64 = 0;
-    let mut last_sd_poll = Instant::now();
     // Tracks `save_to_sd` so turning it on live catches the SD archives up.
     let mut sd_archive_enabled = false;
     let mut last_history_write = Instant::now();
@@ -2053,12 +2086,59 @@ async fn main(spawner: Spawner) {
     let mut clicks_total: u32 = 0;
     let mut last_tb_report = Instant::now();
     let mut screen_timeout = ScreenTimeout::new(Instant::now().as_millis());
-    ui.set_boot_status(SharedString::from("Ready"));
+
+    // First microSD poll so the boot rail does not wait on the 3 s heartbeat.
+    // A missing card still counts as settled (Files will show “not inserted”).
+    ui.set_boot_status(SharedString::from("Checking microSD..."));
+    if let Some(service) = sd.as_mut() {
+        match service.poll() {
+            sd::SdEvent::Mounted => {
+                println!(
+                    "Metis Mesh OS: microSD mounted ({} MB)",
+                    service.capacity_bytes() / (1024 * 1024)
+                );
+                ui.set_sd_card_mounted(true);
+                ui.set_sd_needs_format(false);
+                publish_sd_usage(&ui, Some(service));
+            }
+            sd::SdEvent::Unreadable => {
+                ui.set_sd_card_mounted(false);
+                ui.set_sd_needs_format(true);
+            }
+            sd::SdEvent::Removed | sd::SdEvent::NoChange => {
+                ui.set_sd_card_mounted(false);
+            }
+        }
+    }
+    boot_svc_mark(&ui, BOOT_SVC_SD, "Storage ready");
+    let mut last_sd_poll = Instant::now();
+
+    if INPUT_BRINGUP_DONE.load(core::sync::atomic::Ordering::Acquire) {
+        boot_svc_mark(&ui, BOOT_SVC_INPUT, "Input ready");
+    } else {
+        ui.set_boot_status(SharedString::from("Probing input..."));
+    }
 
     println!("Metis Mesh OS: Slint UI mounted, entering render loop");
 
     loop {
         let now_ms = Instant::now().as_millis();
+
+        // Boot rail: OR in input once GT911 or Q10 (or both failed) settles.
+        if (ui.get_boot_svc_mask() & BOOT_SVC_INPUT) == 0
+            && INPUT_BRINGUP_DONE.load(core::sync::atomic::Ordering::Acquire)
+        {
+            boot_svc_mark(&ui, BOOT_SVC_INPUT, "Input ready");
+        }
+        if ui.get_boot_svc_mask() == (BOOT_SVC_STORAGE
+            | BOOT_SVC_INPUT
+            | BOOT_SVC_SD
+            | BOOT_SVC_LORA
+            | BOOT_SVC_GNSS)
+            && ui.get_boot_status().as_str() != "Ready"
+        {
+            ui.set_boot_status(SharedString::from("Ready"));
+        }
 
         // Drain GT911 touch events into the Slint window, coalescing consecutive
         // `Move` frames so slow software-rendered views (e.g. Flickable) never jump

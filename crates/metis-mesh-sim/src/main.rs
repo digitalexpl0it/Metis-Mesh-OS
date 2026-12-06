@@ -1250,6 +1250,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     apply_settings(&ui, &loaded_settings);
 
+    // Boot readiness rail: no real HAL — fill the mask shortly after the brand
+    // animation reaches stage 4 so the sim still reaches the lock screen.
+    ui.set_boot_status(SharedString::from("Starting services..."));
+    {
+        let ui_weak = ui.as_weak();
+        Timer::single_shot(Duration::from_millis(500), move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                // bit0..bit4 = storage|input|SD|LoRa|GNSS
+                ui.set_boot_svc_mask(31);
+                ui.set_boot_status(SharedString::from("Ready"));
+            }
+        });
+    }
+
     // Trackball spatial focus. Arrow keys drive it on the desktop exactly like the
     // T-Deck trackball steps; Enter taps the focused control while unlocked. The
     // timer runs the same per-frame tick and pointer flush the firmware loop uses.

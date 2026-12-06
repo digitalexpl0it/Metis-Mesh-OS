@@ -10,6 +10,9 @@ runner = "espflash flash --monitor --flash-size 16mb --flash-mode qio --flash-fr
 rustflags = [
   "-C", "link-arg=-Tlinkall.x",
   "-C", "link-arg=-nostartfiles",
+  # esp-hal's linkall.x places IRAM sections that ld reports as RWX; normal for
+  # ESP32-S3 (MMU/IRAM), not a real W^X hole on device. Silence the BFD noise.
+  "-C", "link-arg=-Wl,--no-warn-rwx-segments",
 ]
 
 [build]

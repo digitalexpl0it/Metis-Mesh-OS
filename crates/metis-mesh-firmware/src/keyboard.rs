@@ -195,6 +195,15 @@ pub struct KeyboardPoller {
 }
 
 impl KeyboardPoller {
+    pub fn is_present(&self) -> bool {
+        self.present
+    }
+
+    /// True once probe retries have been exhausted without finding the C3.
+    pub fn probe_exhausted(&self) -> bool {
+        !self.present && self.probe_attempts >= KB_MAX_PROBE_ATTEMPTS
+    }
+
     pub fn new() -> Self {
         Self {
             present: false,

@@ -16,7 +16,7 @@
 //!   - Missed-lift watchdog (250 ms without a frame or 8 I2C errors -> release).
 //!   - Frozen-frame phantom-press watchdog (10 s bit-exact point -> release & ignore).
 
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use embassy_time::{Duration, Instant, Timer};
@@ -57,6 +57,14 @@ pub static TOUCH_EVENTS: Channel<CriticalSectionRawMutex, TouchEvent, 32> = Chan
 
 /// Events dropped because the channel was full. Diagnostic counter.
 pub static DROPPED_TOUCH_EVENTS: AtomicU32 = AtomicU32::new(0);
+
+/// Set once GT911 **or** the Q10 keyboard has been probed (success), or both
+/// probes have finished failing. Consumed by the boot readiness rail.
+pub static INPUT_BRINGUP_DONE: AtomicBool = AtomicBool::new(false);
+
+fn mark_input_bringup_done() {
+    INPUT_BRINGUP_DONE.store(true, Ordering::Release);
+}
 
 fn send(event: TouchEvent) {
     if TOUCH_EVENTS.try_send(event).is_err() {
@@ -145,9 +153,18 @@ async fn probe_gt911(i2c: &mut I2c<'static, Async>) -> Option<u8> {
 #[embassy_executor::task]
 pub async fn touch_task(mut i2c: I2c<'static, Async>) {
     let gt_addr = probe_gt911(&mut i2c).await;
+    if gt_addr.is_some() {
+        mark_input_bringup_done();
+    }
 
     let mut kb = KeyboardPoller::new();
     kb.try_probe(&mut i2c).await;
+    if kb.is_present() {
+        mark_input_bringup_done();
+    } else if gt_addr.is_none() && kb.probe_exhausted() {
+        // Neither device answered — settle so boot cannot hang on input.
+        mark_input_bringup_done();
+    }
     kb.flush_backlight(&mut i2c).await;
 
     let mut pressed = false;
@@ -166,6 +183,11 @@ pub async fn touch_task(mut i2c: I2c<'static, Async>) {
         // Keyboard: keep retrying probe while its ESP32-C3 finishes booting,
         // flush backlight every tick (~12 ms), poll key every 3rd tick (~36 ms).
         kb.try_probe(&mut i2c).await;
+        if kb.is_present() {
+            mark_input_bringup_done();
+        } else if gt_addr.is_none() && kb.probe_exhausted() {
+            mark_input_bringup_done();
+        }
         kb.flush_backlight(&mut i2c).await;
         kb_div = kb_div.wrapping_add(1);
         if kb_div >= 3 {

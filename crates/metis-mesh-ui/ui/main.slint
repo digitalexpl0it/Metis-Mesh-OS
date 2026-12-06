@@ -47,6 +47,10 @@ export component MetisMeshWindow inherits Window {
     // Shell state
     in-out property <bool> booting: true;
     in-out property <string> boot-status: "";
+    /// Boot service readiness bitmask (firmware): bit0 storage, bit1 input,
+    /// bit2 SD, bit3 LoRa, bit4 GNSS. BootScreen holds the lock until all are set
+    /// (or a 12 s timeout). Wi-Fi / Bluetooth are not gated.
+    in-out property <int> boot-svc-mask: 0;
     in-out property <bool> locked: true;
     in-out property <bool> unlock-holding: false;
     in-out property <int> unlock-secs-left: 3;
@@ -1457,6 +1461,7 @@ export component MetisMeshWindow inherits Window {
             x: 0px;
             y: 0px;
             status-text: root.boot-status;
+            svc-mask: root.boot-svc-mask;
             boot-sequence-finished => {
                 root.booting = false;
             }
