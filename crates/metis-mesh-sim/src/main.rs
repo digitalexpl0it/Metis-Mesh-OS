@@ -913,30 +913,6 @@ fn build_app_shortcuts(chat_unread: i32, pinned_ids: &[String]) -> Vec<AppShortc
             pinned: is_pinned("mentions"),
         },
         AppShortcut {
-            id: "advertise".into(),
-            label: "Advertise".into(),
-            glyph: "▲".into(),
-            accent: rgb_to_color(0xF97316),
-            badge: 0,
-            pinned: is_pinned("advertise"),
-        },
-        AppShortcut {
-            id: "discover".into(),
-            label: "Discover".into(),
-            glyph: "◉".into(),
-            accent: rgb_to_color(0x2DD4BF),
-            badge: 0,
-            pinned: is_pinned("discover"),
-        },
-        AppShortcut {
-            id: "spectrum".into(),
-            label: "Spectrum".into(),
-            glyph: "≋".into(),
-            accent: rgb_to_color(0xEC4899),
-            badge: 0,
-            pinned: is_pinned("spectrum"),
-        },
-        AppShortcut {
             id: "admin".into(),
             label: "Admin".into(),
             glyph: "#".into(),
@@ -944,8 +920,8 @@ fn build_app_shortcuts(chat_unread: i32, pinned_ids: &[String]) -> Vec<AppShortc
             badge: 0,
             pinned: is_pinned("admin"),
         },
-        // Terminal / Airtime / GPS / Signal / Spectrum / Contact Exchange are
-        // `.mapp` apps; the simulator has no Market runtime host for them.
+        // Advertise / Discover / Terminal / Airtime / GPS / Signal / Spectrum /
+        // Contact Exchange are `.mapp` apps; the simulator has no Market runtime.
         AppShortcut {
             id: "gps".into(),
             label: "GPS".into(),
@@ -2310,9 +2286,9 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
 
     // Contact Exchange is now a standalone `.mapp` bundle (`market/apps/XFER.MAP`).
 
-    // Terminal is a seeded `.mapp` (`TERM.MAP`) with a Market host shell on
-    // device. The simulator has no `.mapp` runtime, so there is no Terminal
-    // screen here; keep empty props so Slint bindings stay valid.
+    // Advertise / Discover / Terminal are seeded `.mapp` host shells on device
+    // (`ADV.MAP` / `DISC.MAP` / `TERM.MAP`). The simulator has no `.mapp` runtime,
+    // so those screens are unavailable; keep empty Terminal props for Slint.
     ui.set_terminal_lines(ModelRc::new(VecModel::<SharedString>::default()));
     ui.on_terminal_clear(|| {});
     ui.on_terminal_select_target(|_| {});
@@ -2320,7 +2296,8 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
 
     // Spectrum Analyzer is now a standalone `.mapp` bundle (`market/apps/SPECTRUM.MAP`).
 
-    // Discover app: continuous 1s countdown & 5s scan refresh
+    // Discover callbacks remain for Contacts / Device Info; the Discover screen
+    // itself is a Market host shell on firmware only.
     sync_discovered_nodes(&ui, &state.borrow());
     sync_admin_claimed(&ui, &state.borrow());
     let discover_timer = Timer::default();
@@ -2445,7 +2422,8 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
         ui.on_open_device_info(move |id| {
             if let Some(ui) = ui_weak.upgrade() {
                 let mut st = state.borrow_mut();
-                let from_discover = ui.get_active_app().as_str() == "discover";
+                let from_discover = ui.get_active_app().as_str() == "market"
+                    && ui.get_market_active_app_id().as_str() == "discover";
                 if fill_device_info_sim(&ui, &st, id, from_discover) {
                     st.device_info_node = Some(id);
                     ui.set_device_info_open(true);
@@ -3073,7 +3051,9 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
         let state = state.clone();
         discover_timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
             if let Some(ui) = ui_weak.upgrade() {
-                if ui.get_active_app().as_str() != "discover" {
+                if !(ui.get_active_app().as_str() == "market"
+                    && ui.get_market_active_app_id().as_str() == "discover")
+                {
                     return;
                 }
                 let mut st = state.borrow_mut();

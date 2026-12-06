@@ -28,6 +28,8 @@ const BUILTIN_APPS: &[(&str, &[u8])] = &[
     ("SIGNAL.MAP", include_bytes!("../assets/packs/APPS/SIGNAL.MAP")),
     ("AIR.MAP", include_bytes!("../assets/packs/APPS/AIR.MAP")),
     ("TERM.MAP", include_bytes!("../assets/packs/APPS/TERM.MAP")),
+    ("ADV.MAP", include_bytes!("../assets/packs/APPS/ADV.MAP")),
+    ("DISC.MAP", include_bytes!("../assets/packs/APPS/DISC.MAP")),
 ];
 
 /// Migrated system apps added in seed v2 (seeded once on upgrade from v1 without re-adding v1 apps).
@@ -58,6 +60,13 @@ const V5_MIGRATED_APPS: &[(&str, &[u8])] = &[
 /// screen; handle_terminal stays in firmware, Market mounts TerminalView).
 const V6_MIGRATED_APPS: &[(&str, &[u8])] = &[
     ("TERM.MAP", include_bytes!("../assets/packs/APPS/TERM.MAP")),
+];
+
+/// Migrated system apps added in seed v9: Advertise + Discover (were built-in
+/// screens; engines stay in firmware, Market mounts AdvertiseView / DiscoverView).
+const V7_MIGRATED_APPS: &[(&str, &[u8])] = &[
+    ("ADV.MAP", include_bytes!("../assets/packs/APPS/ADV.MAP")),
+    ("DISC.MAP", include_bytes!("../assets/packs/APPS/DISC.MAP")),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,11 +101,11 @@ pub struct SideloadApp {
 
 /// Seeds built-in starter `.mapp` bundles into `/flash/APPS/` once on first boot.
 /// After `APPS/.SEEDED` is written, moving a starter app to `/sd/APPS/` or removing it
-/// is preserved across reboots and firmware updates. Seed v8 adds Terminal; v6 still
-/// refreshes an already-installed Spectrum bundle in place (a removed copy stays removed).
+/// is preserved across reboots and firmware updates. Seed v9 adds Advertise + Discover;
+/// v6 still refreshes an already-installed Spectrum bundle in place (a removed copy stays removed).
 pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
     let marker = fs.read(SEEDED_MARKER).ok().flatten();
-    if marker.as_deref() == Some(b"v8") {
+    if marker.as_deref() == Some(b"v9") {
         return 0;
     }
     // Cumulative seeding: devices only receive the migrations they missed, so
@@ -109,23 +118,31 @@ pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
             to_seed.extend_from_slice(V4_MIGRATED_APPS);
             to_seed.extend_from_slice(V5_MIGRATED_APPS);
             to_seed.extend_from_slice(V6_MIGRATED_APPS);
+            to_seed.extend_from_slice(V7_MIGRATED_APPS);
         }
         Some(b"v3") => {
             to_seed.extend_from_slice(V3_MIGRATED_APPS);
             to_seed.extend_from_slice(V4_MIGRATED_APPS);
             to_seed.extend_from_slice(V5_MIGRATED_APPS);
             to_seed.extend_from_slice(V6_MIGRATED_APPS);
+            to_seed.extend_from_slice(V7_MIGRATED_APPS);
         }
         Some(b"v4") => {
             to_seed.extend_from_slice(V4_MIGRATED_APPS);
             to_seed.extend_from_slice(V5_MIGRATED_APPS);
             to_seed.extend_from_slice(V6_MIGRATED_APPS);
+            to_seed.extend_from_slice(V7_MIGRATED_APPS);
         }
         Some(b"v5") | Some(b"v6") => {
             to_seed.extend_from_slice(V5_MIGRATED_APPS);
             to_seed.extend_from_slice(V6_MIGRATED_APPS);
+            to_seed.extend_from_slice(V7_MIGRATED_APPS);
         }
-        Some(b"v7") => to_seed.extend_from_slice(V6_MIGRATED_APPS),
+        Some(b"v7") => {
+            to_seed.extend_from_slice(V6_MIGRATED_APPS);
+            to_seed.extend_from_slice(V7_MIGRATED_APPS);
+        }
+        Some(b"v8") => to_seed.extend_from_slice(V7_MIGRATED_APPS),
         _ => to_seed.extend_from_slice(BUILTIN_APPS),
     }
     let mut written = 0usize;
@@ -159,7 +176,7 @@ pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
             }
         }
     }
-    let _ = fs.write(SEEDED_MARKER, b"v8");
+    let _ = fs.write(SEEDED_MARKER, b"v9");
     written
 }
 
@@ -726,7 +743,7 @@ pub fn update_queue_summary(rt: &MarketRuntime) -> String {
 }
 
 const BUILTIN_APP_IDS: &[&str] = &[
-    "chat", "contacts", "map", "mentions", "advertise", "discover",
+    "chat", "contacts", "map", "mentions",
     "admin", "files", "market", "settings",
 ];
 

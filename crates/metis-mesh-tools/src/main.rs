@@ -980,6 +980,48 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
         .map_err(|e| format!("write {}: {e}", term_path.display()))?;
     println!("wrote {} ({} bytes)", term_path.display(), term_bytes.len());
 
+    // 9. Advertise (`ADV.MAP`) — host-shell Flood / Zero-Hop screen; firmware
+    // keeps pending_advert + settings TLV. Stub so Market can launch the id.
+    let adv_manifest = MappManifest {
+        id: "advertise".into(),
+        name: "Advertise".into(),
+        version: "1.0.0".into(),
+        author: "Metis".into(),
+        description: "Flood and zero-hop node adverts with automatic advert settings.".into(),
+        icon: "advertise".into(),
+        runtime: RuntimeKind::MetisBytecodeV1,
+        permissions: perm::RADIO_TX,
+        min_os_api: CURRENT_OS_API,
+        signed: signing_seed.is_some(),
+    };
+    let adv_bytes = mapp::encode(&adv_manifest, &advertise_payload(), signing_seed.as_ref())
+        .map_err(|e| format!("encode advertise: {e:?}"))?;
+    let adv_path = apps_dir.join("ADV.MAP");
+    fs::write(&adv_path, &adv_bytes)
+        .map_err(|e| format!("write {}: {e}", adv_path.display()))?;
+    println!("wrote {} ({} bytes)", adv_path.display(), adv_bytes.len());
+
+    // 10. Discover (`DISC.MAP`) — host-shell nearby node scanner; firmware keeps
+    // NODE_DISCOVER_REQ/RESP + ContactStore Add/Favorite. Stub for Market launch.
+    let disc_manifest = MappManifest {
+        id: "discover".into(),
+        name: "Discover".into(),
+        version: "1.0.0".into(),
+        author: "Metis".into(),
+        description: "Scan nearby Direct and one-hop mesh nodes; add and favorite contacts.".into(),
+        icon: "discover".into(),
+        runtime: RuntimeKind::MetisBytecodeV1,
+        permissions: perm::RADIO_TX,
+        min_os_api: CURRENT_OS_API,
+        signed: signing_seed.is_some(),
+    };
+    let disc_bytes = mapp::encode(&disc_manifest, &discover_payload(), signing_seed.as_ref())
+        .map_err(|e| format!("encode discover: {e:?}"))?;
+    let disc_path = apps_dir.join("DISC.MAP");
+    fs::write(&disc_path, &disc_bytes)
+        .map_err(|e| format!("write {}: {e}", disc_path.display()))?;
+    println!("wrote {} ({} bytes)", disc_path.display(), disc_bytes.len());
+
     Ok(())
 }
 
@@ -993,6 +1035,32 @@ fn terminal_payload() -> Vec<u8> {
     x.emit_section("TERMINAL");
     x.push_str("Host Shell");
     x.push_str("Console UI is provided by the OS host.");
+    x.emit_card();
+    x.halt();
+    x.finish()
+}
+
+/// Thin Advertise stub. Real UI is the Market host shell (`AdvertiseView`).
+fn advertise_payload() -> Vec<u8> {
+    use metis_mesh_core::mapp_vm::ProgramBuilder;
+
+    let mut x = ProgramBuilder::new();
+    x.emit_section("ADVERTISE");
+    x.push_str("Host Shell");
+    x.push_str("Advert UI is provided by the OS host.");
+    x.emit_card();
+    x.halt();
+    x.finish()
+}
+
+/// Thin Discover stub. Real UI is the Market host shell (`DiscoverView`).
+fn discover_payload() -> Vec<u8> {
+    use metis_mesh_core::mapp_vm::ProgramBuilder;
+
+    let mut x = ProgramBuilder::new();
+    x.emit_section("DISCOVER");
+    x.push_str("Host Shell");
+    x.push_str("Discover UI is provided by the OS host.");
     x.emit_card();
     x.halt();
     x.finish()
@@ -1803,6 +1871,64 @@ mod tests {
             author: "Metis".into(),
             description: "Local companion CLI and remote repeater admin.".into(),
             icon: "terminal".into(),
+            runtime: RuntimeKind::MetisBytecodeV1,
+            permissions: perm::RADIO_TX,
+            min_os_api: CURRENT_OS_API,
+            signed: false,
+        };
+        let raw = metis_mesh_core::mapp::encode(&manifest, &payload, None).unwrap();
+        let decoded = metis_mesh_core::mapp::decode(&raw).unwrap();
+        assert_eq!(decoded.manifest.permissions, perm::RADIO_TX);
+        assert_eq!(decoded.payload, payload);
+    }
+
+    #[test]
+    fn advertise_program_is_thin_host_shell_stub() {
+        let payload = advertise_payload();
+        let mut host = TermHost;
+        let mut state = VmState::new(perm::RADIO_TX);
+        let w = run_tick(&payload, &mut state, 0, &mut host).unwrap();
+        assert!(w.iter().any(|x| matches!(x, HostWidget::SectionHeader { text } if text == "ADVERTISE")));
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::InfoCard { title, body }
+            if title == "Host Shell" && body.contains("OS host"))));
+
+        let manifest = MappManifest {
+            id: "advertise".into(),
+            name: "Advertise".into(),
+            version: "1.0.0".into(),
+            author: "Metis".into(),
+            description: "Flood and zero-hop node adverts.".into(),
+            icon: "advertise".into(),
+            runtime: RuntimeKind::MetisBytecodeV1,
+            permissions: perm::RADIO_TX,
+            min_os_api: CURRENT_OS_API,
+            signed: false,
+        };
+        let raw = metis_mesh_core::mapp::encode(&manifest, &payload, None).unwrap();
+        let decoded = metis_mesh_core::mapp::decode(&raw).unwrap();
+        assert_eq!(decoded.manifest.permissions, perm::RADIO_TX);
+        assert_eq!(decoded.payload, payload);
+    }
+
+    #[test]
+    fn discover_program_is_thin_host_shell_stub() {
+        let payload = discover_payload();
+        let mut host = TermHost;
+        let mut state = VmState::new(perm::RADIO_TX);
+        let w = run_tick(&payload, &mut state, 0, &mut host).unwrap();
+        assert!(w.iter().any(|x| matches!(x, HostWidget::SectionHeader { text } if text == "DISCOVER")));
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::InfoCard { title, body }
+            if title == "Host Shell" && body.contains("OS host"))));
+
+        let manifest = MappManifest {
+            id: "discover".into(),
+            name: "Discover".into(),
+            version: "1.0.0".into(),
+            author: "Metis".into(),
+            description: "Scan nearby mesh nodes.".into(),
+            icon: "discover".into(),
             runtime: RuntimeKind::MetisBytecodeV1,
             permissions: perm::RADIO_TX,
             min_os_api: CURRENT_OS_API,

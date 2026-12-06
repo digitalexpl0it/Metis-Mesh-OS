@@ -89,6 +89,28 @@
       "category": "Utilities",
       "file": "apps/TERM.MAP",
       "size": 205
+    },
+    {
+      "id": "advertise",
+      "name": "Advertise",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "Flood and zero-hop node adverts with automatic advert settings.",
+      "icon": "advertise",
+      "category": "Radio",
+      "file": "apps/ADV.MAP",
+      "size": 211
+    },
+    {
+      "id": "discover",
+      "name": "Discover",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "Scan nearby Direct and one-hop mesh nodes; add and favorite contacts.",
+      "icon": "discover",
+      "category": "Radio",
+      "file": "apps/DISC.MAP",
+      "size": 215
     }
   ]
 }

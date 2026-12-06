@@ -1,8 +1,10 @@
 import { Theme } from "theme.slint";
-import { MarketAppItem, HostWidgetItem, SatDot, AdminClaimedNode } from "types.slint";
+import { MarketAppItem, HostWidgetItem, SatDot, AdminClaimedNode, DiscoveredNode } from "types.slint";
 import { MarqueeText } from "components.slint";
 import { AppSvgIcon } from "dock_drawer.slint";
 import { TerminalView } from "terminal_view.slint";
+import { AdvertiseView } from "advertise_view.slint";
+import { DiscoverView } from "discover_view.slint";
 
 export component MarketView inherits Rectangle {
     in property <[MarketAppItem]> installed-apps: [];
@@ -31,6 +33,24 @@ export component MarketView inherits Rectangle {
     callback terminal-clear();
     callback terminal-select-target(int);
 
+    // Advertise host shell (ADV.MAP)
+    in property <string> advert-node-name: "";
+    in-out property <bool> advert-on-boot: false;
+    in-out property <string> advert-flood-interval: "1 day";
+    in-out property <string> advert-zero-hop-interval: "1 day";
+    callback send-advert(string);
+
+    // Discover host shell (DISC.MAP)
+    in property <[DiscoveredNode]> discovered-nodes;
+    in property <int> discover-refresh-secs: 0;
+    in property <bool> discover-scanning: false;
+    in-out property <bool> discover-repeaters-only: true;
+    callback discover-scan-now();
+    callback discover-add-contact(int);
+    callback discover-toggle-favorite(int);
+    callback discover-filter-changed(bool);
+    callback open-device-info(int);
+
     callback back-home();
     callback refresh-market();
     callback category-selected(string);
@@ -45,14 +65,16 @@ export component MarketView inherits Rectangle {
     // Market-mode navigation state (session-only): 0 = Market, 1 = Installed.
     property <int> tab: 0;
     property <bool> cat-open: false;
+    // Parity host shells mount their own chrome (no Market header / widget Flickable).
+    private property <bool> host-shell: root.active-app-id == "terminal" || root.active-app-id == "advertise" || root.active-app-id == "discover";
 
     width: 320px;
     height: 240px - Theme.top-bar-h;
     background: Theme.bg-deep;
 
-    // ── Header Bar (hidden for Terminal host shell — TerminalView has its own) ─
+    // ── Header Bar (hidden for host shells — each view has its own) ─
     Rectangle {
-        visible: root.active-app-id != "terminal";
+        visible: !root.host-shell;
         x: 0px;
         y: 0px;
         width: 320px;
@@ -823,8 +845,40 @@ export component MarketView inherits Rectangle {
         select-target(id) => { root.terminal-select-target(id); }
     }
 
+    // ── Advertise host shell (ADV.MAP) ────────────────────────────────────
+    if root.active-app-id == "advertise" : AdvertiseView {
+        x: 0px;
+        y: 0px;
+        width: 320px;
+        height: parent.height;
+        node-name: root.advert-node-name;
+        advert-on-boot <=> root.advert-on-boot;
+        flood-interval <=> root.advert-flood-interval;
+        zero-hop-interval <=> root.advert-zero-hop-interval;
+        back-home => { root.close-app(); }
+        send-advert(mode) => { root.send-advert(mode); }
+    }
+
+    // ── Discover host shell (DISC.MAP) ────────────────────────────────────
+    if root.active-app-id == "discover" : DiscoverView {
+        x: 0px;
+        y: 0px;
+        width: 320px;
+        height: parent.height;
+        nodes: root.discovered-nodes;
+        refresh-secs: root.discover-refresh-secs;
+        scanning: root.discover-scanning;
+        repeaters-only <=> root.discover-repeaters-only;
+        back-home => { root.close-app(); }
+        scan-now => { root.discover-scan-now(); }
+        add-contact(id) => { root.discover-add-contact(id); }
+        toggle-favorite(id) => { root.discover-toggle-favorite(id); }
+        filter-changed(ro) => { root.discover-filter-changed(ro); }
+        open-device-info(id) => { root.open-device-info(id); }
+    }
+
     // ── Sandboxed .mapp Runtime Host Mode ─────────────────────────────────
-    if root.active-app-id != "" && root.active-app-id != "terminal" : Flickable {
+    if root.active-app-id != "" && !root.host-shell : Flickable {
         x: 0px;
         y: 28px;
         width: 320px;

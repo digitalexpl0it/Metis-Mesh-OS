@@ -3296,8 +3296,10 @@ async fn main(spawner: Spawner) {
             );
         }
 
-        // Active Discover app: empty until Scan Now, live NODE_DISCOVER_RESP collection, Add & Favorite persistence.
-        let discover_open_now = ui.get_active_app().as_str() == "discover";
+        // Active Discover app (DISC.MAP host shell under Market): empty until Scan Now,
+        // live NODE_DISCOVER_RESP collection, Add & Favorite persistence.
+        let discover_open_now = ui.get_active_app().as_str() == "market"
+            && ui.get_market_active_app_id().as_str() == "discover";
         if let Some(ro) = pending_discover_filter.take() {
             discover_repeaters_only = ro;
             sync_discover_to_ui(
@@ -4624,11 +4626,10 @@ fn populate_app_shortcuts(
         AppShortcut { id: "contacts".into(), label: "Contacts".into(), glyph: "☺".into(), accent: rgb(0xA78BFA), badge: 0, pinned: is_pinned("contacts") },
         AppShortcut { id: "map".into(), label: "Map".into(), glyph: "◎".into(), accent: rgb(0xFBBF24), badge: 0, pinned: is_pinned("map") },
         AppShortcut { id: "mentions".into(), label: "Mentions".into(), glyph: "@".into(), accent: rgb(0xF59E0B), badge: 0, pinned: is_pinned("mentions") },
-        AppShortcut { id: "advertise".into(), label: "Advertise".into(), glyph: "▲".into(), accent: rgb(0xF97316), badge: 0, pinned: is_pinned("advertise") },
-        AppShortcut { id: "discover".into(), label: "Discover".into(), glyph: "◉".into(), accent: rgb(0x2DD4BF), badge: 0, pinned: is_pinned("discover") },
         AppShortcut { id: "admin".into(), label: "Admin".into(), glyph: "#".into(), accent: rgb(0xFACC15), badge: 0, pinned: is_pinned("admin") },
-        // Terminal / Airtime are seeded `.mapp` apps (`TERM.MAP` / `AIR.MAP`);
-        // sync_drawer_apps merges them from `/flash/APPS/`.
+        // Advertise / Discover / Terminal / Airtime are seeded `.mapp` apps
+        // (`ADV.MAP` / `DISC.MAP` / `TERM.MAP` / `AIR.MAP`); sync_drawer_apps
+        // merges them from `/flash/APPS/`.
         AppShortcut { id: "files".into(), label: "SD Files".into(), glyph: "▤".into(), accent: rgb(0xFBBF24), badge: 0, pinned: is_pinned("files") },
         AppShortcut { id: "market".into(), label: "Market".into(), glyph: "⊞".into(), accent: rgb(0x38BDF8), badge: 0, pinned: is_pinned("market") },
         AppShortcut { id: "settings".into(), label: "Settings".into(), glyph: "⚙".into(), accent: rgb(0x94A3B8), badge: 0, pinned: is_pinned("settings") },
@@ -5477,7 +5478,8 @@ fn pump_device_info_and_admin(
 ) -> bool {
     let mut claims_dirty = false;
     if let Some(id) = pending_info_open.take() {
-        let from_discover = ui.get_active_app().as_str() == "discover";
+        let from_discover = ui.get_active_app().as_str() == "market"
+            && ui.get_market_active_app_id().as_str() == "discover";
         if fill_device_info(ui, heard_contacts, discover_results, id, from_discover) {
             *device_info_node = Some(id);
             ui.set_device_info_open(true);
@@ -7334,7 +7336,8 @@ fn refresh_claim_views(
     admin::sync_claimed_list(ui, heard, claims);
     if ui.get_device_info_open() {
         if let Some(id) = info_node {
-            let from_discover = ui.get_active_app().as_str() == "discover";
+            let from_discover = ui.get_active_app().as_str() == "market"
+                && ui.get_market_active_app_id().as_str() == "discover";
             fill_device_info(ui, heard, discover, id, from_discover);
         }
     }
