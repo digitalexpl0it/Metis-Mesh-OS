@@ -131,12 +131,19 @@ pub struct Settings {
     /// Lock screen: require the unlock PIN to open the device.
     pub pin_lock_enabled: bool,
     /// Hex SHA-256 of the unlock PIN (empty = no PIN configured). The PIN itself is
-    /// never persisted; hash candidates with [`unlock_pin_hash`] and compare.
+    /// never persisted; hash candidates with [`unlock_pin_hash`] / [`unlock_pin_hash_v2`]
+    /// and compare.
     pub unlock_pin_hash: String,
     /// Character count of the unlock PIN (4–8), or 0 when no PIN is set. Stored so
     /// the lock screen can auto-submit once the typed length matches — it is not a
     /// secret (the range is already public) and never includes the PIN itself.
     pub unlock_pin_len: u8,
+    /// 16-byte TRNG salt as 32 lowercase hex chars (empty = legacy unsalted hash).
+    pub unlock_pin_salt: String,
+    /// Persisted wrong-PIN counter (survives reboot).
+    pub unlock_pin_fails: u8,
+    /// Unix time when PIN entry lockout ends (0 = none).
+    pub unlock_pin_lockout_until: u32,
 }
 
 /// Unlock passcode length bounds (characters), shared by Settings setup and
@@ -156,15 +163,27 @@ pub fn is_valid_unlock_pin(pin: &str) -> bool {
         && !pin.trim().is_empty()
 }
 
-/// Hashes an unlock PIN for storage/comparison: hex SHA-256 over a domain-separated
-/// encoding of the PIN. The plaintext PIN is never stored anywhere. (A short
-/// passcode is inherently low-entropy — the hash keeps it from being read straight
-/// out of a flash dump; it does not make it brute-force-proof.)
+/// Legacy unsalted unlock PIN hash (domain `metismesh-unlock-pin:`). Prefer
+/// [`unlock_pin_hash_v2`] for new PINs.
 pub fn unlock_pin_hash(pin: &str) -> String {
+    pin_hash_hex(b"metismesh-unlock-pin:", b"", pin.as_bytes())
+}
+
+/// Salted unlock PIN hash (domain `metismesh-unlock-pin-v2:` || salt || pin).
+/// `salt_hex` must be 32 lowercase hex chars (16 bytes); empty salt falls back to legacy.
+pub fn unlock_pin_hash_v2(salt_hex: &str, pin: &str) -> String {
+    if salt_hex.is_empty() {
+        return unlock_pin_hash(pin);
+    }
+    pin_hash_hex(b"metismesh-unlock-pin-v2:", salt_hex.as_bytes(), pin.as_bytes())
+}
+
+fn pin_hash_hex(domain: &[u8], salt: &[u8], pin: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
-    h.update(b"metismesh-unlock-pin:");
-    h.update(pin.as_bytes());
+    h.update(domain);
+    h.update(salt);
+    h.update(pin);
     let digest = h.finalize();
     let mut out = String::with_capacity(64);
     for byte in digest {
@@ -172,6 +191,17 @@ pub fn unlock_pin_hash(pin: &str) -> String {
         out.push(char::from_digit(u32::from(byte & 0x0F), 16).unwrap_or('0'));
     }
     out
+}
+
+/// True when `candidate` matches the stored hash, trying v2(salt) then legacy.
+pub fn unlock_pin_matches(stored_hash: &str, salt_hex: &str, pin: &str) -> bool {
+    if stored_hash.is_empty() {
+        return false;
+    }
+    if !salt_hex.is_empty() && unlock_pin_hash_v2(salt_hex, pin) == stored_hash {
+        return true;
+    }
+    unlock_pin_hash(pin) == stored_hash
 }
 
 /// Returns `true` if `csv` (comma-separated decimal IDs) contains `id`.
@@ -279,6 +309,9 @@ impl Default for Settings {
             pin_lock_enabled: false,
             unlock_pin_hash: String::new(),
             unlock_pin_len: 0,
+            unlock_pin_salt: String::new(),
+            unlock_pin_fails: 0,
+            unlock_pin_lockout_until: 0,
         }
     }
 }
@@ -422,6 +455,9 @@ mod tag {
     pub const PIN_LOCK_ENABLED: u8 = 68;
     pub const UNLOCK_PIN_HASH: u8 = 69;
     pub const UNLOCK_PIN_LEN: u8 = 70;
+    pub const UNLOCK_PIN_SALT: u8 = 71;
+    pub const UNLOCK_PIN_FAILS: u8 = 72;
+    pub const UNLOCK_PIN_LOCKOUT_UNTIL: u8 = 73;
 }
 
 impl Settings {
@@ -501,6 +537,9 @@ impl Settings {
         put_bool(&mut out, tag::PIN_LOCK_ENABLED, self.pin_lock_enabled);
         put_str(&mut out, tag::UNLOCK_PIN_HASH, &self.unlock_pin_hash, MAX_PIN_HASH);
         put_u8(&mut out, tag::UNLOCK_PIN_LEN, self.unlock_pin_len);
+        put_str(&mut out, tag::UNLOCK_PIN_SALT, &self.unlock_pin_salt, 32);
+        put_u8(&mut out, tag::UNLOCK_PIN_FAILS, self.unlock_pin_fails);
+        put_u32(&mut out, tag::UNLOCK_PIN_LOCKOUT_UNTIL, self.unlock_pin_lockout_until);
 
         let crc = crc32(&out);
         out.extend_from_slice(&crc.to_le_bytes());
@@ -657,6 +696,13 @@ impl Settings {
                     };
                 }
             }
+            tag::UNLOCK_PIN_SALT => set_str(&mut self.unlock_pin_salt, v, 32),
+            tag::UNLOCK_PIN_FAILS => {
+                if let Some(b) = one_byte(v) {
+                    self.unlock_pin_fails = b;
+                }
+            }
+            tag::UNLOCK_PIN_LOCKOUT_UNTIL => set_u32(&mut self.unlock_pin_lockout_until, v),
             tag::SIGNAL_AUTO_DISCOVER => set_bool(&mut self.signal_auto_discover, v),
             tag::SIGNAL_POLL_MINS => {
                 if let Some(b) = one_byte(v) {

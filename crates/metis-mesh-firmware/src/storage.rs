@@ -507,9 +507,10 @@ impl ContactStore {
         }
     }
 
-    /// True when keys are identical or share an 8-byte MeshCore prefix (prefix→full upgrade).
+    /// Exact match, or prefix-only placeholder upgrading to a full key.
+    /// Never treats two distinct full keys that share `[..8]` as the same.
     fn same_key(a: &[u8; 32], b: &[u8; 32]) -> bool {
-        a == b || a[..8] == b[..8]
+        metis_mesh_core::contact_keys::keys_match_storage(a, b)
     }
 
     /// True for fallback labels like `Node-AD412ECC` (no real name heard yet).

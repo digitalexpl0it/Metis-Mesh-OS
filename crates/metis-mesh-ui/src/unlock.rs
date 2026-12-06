@@ -29,8 +29,10 @@ const PIN_MIN_LEN: usize = metis_mesh_core::settings::UNLOCK_PIN_MIN_LEN;
 const PIN_MAX_LEN: usize = metis_mesh_core::settings::UNLOCK_PIN_MAX_LEN;
 /// Wrong entries tolerated before the lockout starts.
 const PIN_MAX_FAILS: u32 = 5;
-/// How long PIN entry is refused after too many wrong tries.
-const PIN_LOCKOUT_MS: u64 = 30_000;
+/// Base lockout after the first trip of the fail counter (grows exponentially).
+const PIN_LOCKOUT_BASE_MS: u64 = 30_000;
+/// Cap for exponential lockout backoff.
+const PIN_LOCKOUT_MAX_MS: u64 = 8 * 60_000;
 
 #[derive(Default)]
 struct Inner {
@@ -39,6 +41,7 @@ struct Inner {
     // PIN state (fed from Settings by the host).
     pin_enabled: bool,
     pin_hash: String,
+    pin_salt: String,
     /// Expected passcode length (4–8). 0 means unknown (legacy flash) — then
     /// auto-submit only at [`PIN_MAX_LEN`]; Enter still submits earlier.
     pin_len: usize,
@@ -98,7 +101,11 @@ fn verify_pin(inner: &Rc<RefCell<Inner>>, ui: &MetisMeshWindow) {
             return;
         }
         let ok = state.pin_buffer.len() >= PIN_MIN_LEN
-            && metis_mesh_core::settings::unlock_pin_hash(&state.pin_buffer) == state.pin_hash;
+            && metis_mesh_core::settings::unlock_pin_matches(
+                &state.pin_hash,
+                &state.pin_salt,
+                &state.pin_buffer,
+            );
         state.pin_buffer.clear();
         if ok {
             state.pin_fails = 0;
@@ -106,9 +113,16 @@ fn verify_pin(inner: &Rc<RefCell<Inner>>, ui: &MetisMeshWindow) {
             state.last_lockout_secs = 0;
             state.pin_entry_active = false;
         } else {
-            state.pin_fails += 1;
+            state.pin_fails = state.pin_fails.saturating_add(1);
             if state.pin_fails >= PIN_MAX_FAILS {
-                state.pin_lockout_until_ms = state.now_ms + PIN_LOCKOUT_MS;
+                // Exponential backoff: 30s → 2m → 8m cap, based on how many
+                // lockout trips have occurred (fails / MAX).
+                let trips = (state.pin_fails / PIN_MAX_FAILS).saturating_sub(1).min(4);
+                let mut lock_ms = PIN_LOCKOUT_BASE_MS;
+                for _ in 0..trips {
+                    lock_ms = (lock_ms.saturating_mul(4)).min(PIN_LOCKOUT_MAX_MS);
+                }
+                state.pin_lockout_until_ms = state.now_ms.saturating_add(lock_ms);
             }
         }
         ok
@@ -261,10 +275,21 @@ impl UnlockController {
     /// lock-step with the Slint `pin-entry-active` prop (keyboard routing uses
     /// the prop; input handling uses Inner). Closing the stage is owned by
     /// [`set_pin_entry`] / tick when the PIN is cleared or the device unlocks.
-    pub fn set_pin_lock(&self, ui: &MetisMeshWindow, enabled: bool, pin_hash_hex: &str, pin_len: usize) {
+    pub fn set_pin_lock(
+        &self,
+        ui: &MetisMeshWindow,
+        enabled: bool,
+        pin_hash_hex: &str,
+        pin_len: usize,
+        pin_salt_hex: &str,
+        persisted_fails: u32,
+        lockout_until_unix: u32,
+        now_unix: u32,
+    ) {
         let clear_dots = {
             let mut state = self.inner.borrow_mut();
             state.pin_enabled = enabled;
+            state.pin_salt = pin_salt_hex.into();
             let len = if (PIN_MIN_LEN..=PIN_MAX_LEN).contains(&pin_len) {
                 pin_len
             } else {
@@ -274,15 +299,18 @@ impl UnlockController {
             if state.pin_hash != pin_hash_hex {
                 state.pin_hash = pin_hash_hex.into();
                 state.pin_buffer.clear();
-                state.pin_fails = 0;
-                state.pin_lockout_until_ms = 0;
-                state.last_lockout_secs = 0;
                 cleared = true;
+            }
+            // Restore persisted fail/lockout across reboot (unix-based lockout).
+            state.pin_fails = persisted_fails;
+            if lockout_until_unix > now_unix {
+                let remain_s = u64::from(lockout_until_unix - now_unix);
+                state.pin_lockout_until_ms = state.now_ms.saturating_add(remain_s.saturating_mul(1_000));
+            } else if state.pin_hash == pin_hash_hex {
+                // Keep in-session lockout; only clear when hash changed above.
             }
             if state.pin_len != len {
                 state.pin_len = len;
-                // New expected length: drop a partial buffer so auto-submit cannot
-                // fire against the old target mid-entry.
                 state.pin_buffer.clear();
                 cleared = true;
             }
@@ -291,6 +319,18 @@ impl UnlockController {
         if clear_dots {
             ui.set_pin_dots(SharedString::new());
         }
+    }
+
+    /// Snapshot fail counter / lockout for Settings persistence after a verify attempt.
+    pub fn pin_security_snapshot(&self, now_unix: u32) -> (u8, u32) {
+        let state = self.inner.borrow();
+        let lockout_until = if state.pin_lockout_until_ms > state.now_ms {
+            let remain_ms = state.pin_lockout_until_ms - state.now_ms;
+            now_unix.saturating_add((remain_ms / 1_000) as u32)
+        } else {
+            0
+        };
+        (state.pin_fails.min(u32::from(u8::MAX)) as u8, lockout_until)
     }
 
     /// Advances the hold countdown and the PIN lockout timer. Call once per

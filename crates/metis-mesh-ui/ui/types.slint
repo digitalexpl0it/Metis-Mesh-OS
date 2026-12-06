@@ -73,6 +73,8 @@ export struct ComposerRun {
 
 export struct ContactItem {
     node-id: int,
+    /// Lowercase hex of the first 8 pubkey bytes (disambiguates `node-id` collisions).
+    pubkey-prefix: string,
     name: string,
     avatar: string,
     accent: color,
@@ -138,6 +140,8 @@ export struct DiscoveredNode {
     favorite: bool,
     claimed: bool,
     pubkey-short: string,
+    /// Lowercase hex of the 8-byte MeshCore prefix (action key).
+    pubkey-prefix: string,
 }
 
 export struct PktGraphPoint {

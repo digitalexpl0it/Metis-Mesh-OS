@@ -23,10 +23,11 @@ pub struct Pending {
     pub market: Rc<RefCell<Option<MarketAction>>>,
     pub files: Rc<RefCell<Option<FileAction>>>,
     pub discover_scan: Rc<Cell<bool>>,
-    pub discover_add: Rc<Cell<Option<i32>>>,
-    pub discover_fav: Rc<Cell<Option<i32>>>,
+    /// Lowercase 16-char pubkey prefix hex.
+    pub discover_add: Rc<RefCell<Option<String>>>,
+    pub discover_fav: Rc<RefCell<Option<String>>>,
     pub discover_filter: Rc<Cell<Option<bool>>>,
-    pub delete_contact: Rc<Cell<Option<i32>>>,
+    pub delete_contact: Rc<RefCell<Option<String>>>,
     pub add_contact: Rc<RefCell<Option<(String, String)>>>,
     pub wifi_pass: Rc<RefCell<Option<String>>>,
 }
@@ -37,10 +38,10 @@ impl Pending {
             market: Rc::new(RefCell::new(None)),
             files: Rc::new(RefCell::new(None)),
             discover_scan: Rc::new(Cell::new(false)),
-            discover_add: Rc::new(Cell::new(None)),
-            discover_fav: Rc::new(Cell::new(None)),
+            discover_add: Rc::new(RefCell::new(None)),
+            discover_fav: Rc::new(RefCell::new(None)),
             discover_filter: Rc::new(Cell::new(None)),
-            delete_contact: Rc::new(Cell::new(None)),
+            delete_contact: Rc::new(RefCell::new(None)),
             add_contact: Rc::new(RefCell::new(None)),
             wifi_pass: Rc::new(RefCell::new(None)),
         }

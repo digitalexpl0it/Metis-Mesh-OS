@@ -20,6 +20,32 @@ pub const APPS_DIR: &str = "APPS";
 pub const MARKET_DIR: &str = "MARKET";
 const SEEDED_MARKER: &str = "APPS/.SEEDED";
 
+/// Ed25519 public key that Market / sideload `.mapp` installs must verify against.
+/// Generate with `sign-firmware keygen` and rebuild sample apps with
+/// `sign-firmware build-sample-apps --secret <FILE>`. Public half lives in
+/// `keys/market_publisher.public`.
+pub const MARKET_PUBLISHER_PUBLIC_KEY: Option<[u8; 32]> = Some([
+    0xd5, 0x08, 0x9b, 0x39, 0x5b, 0xb7, 0x10, 0xf5, 0x07, 0xdc, 0xce, 0x72, 0x75, 0x06, 0x15,
+    0x5c, 0x2b, 0x36, 0xfa, 0x34, 0x0b, 0x2b, 0x21, 0x35, 0xfa, 0x74, 0x4b, 0x3d, 0x81, 0xbe,
+    0x38, 0x67,
+]);
+
+/// Decode + require a valid publisher signature when [`MARKET_PUBLISHER_PUBLIC_KEY`] is set.
+fn trusted_bundle(raw: &[u8]) -> Result<MappBundle, String> {
+    let Some(pk) = MARKET_PUBLISHER_PUBLIC_KEY else {
+        return Err(String::from(
+            "Market signing key not configured — installs refused",
+        ));
+    };
+    mapp::verify_signature(raw, &pk).map_err(|e| format!("Untrusted .mapp ({e:?})"))?;
+    mapp::decode(raw).map_err(|e| format!("Invalid .mapp bundle: {e:?}"))
+}
+
+/// True when `new_perms` sets any bit that `old_perms` does not (capability raise).
+fn permissions_raise(old_perms: u32, new_perms: u32) -> bool {
+    (new_perms & !old_perms) != 0
+}
+
 const BUILTIN_APPS: &[(&str, &[u8])] = &[
     ("NODEDIAG.MAP", include_bytes!("../assets/packs/APPS/NODEDIAG.MAP")),
     ("PINGTOOL.MAP", include_bytes!("../assets/packs/APPS/PINGTOOL.MAP")),
@@ -289,7 +315,7 @@ pub fn load_bundle(
                 .ok_or_else(|| String::from("app file missing on /sd"))?
         }
     };
-    mapp::decode(&raw).map_err(|e| format!("bundle verify failed: {e:?}"))
+    trusted_bundle(&raw)
 }
 
 /// Installs a verified `.mapp` bundle from `/sd/MARKET/<filename>` into `/flash/APPS/`
@@ -309,7 +335,7 @@ pub fn install_sideload(
         .read_file(&src_path)
         .map_err(|e| format!("SD read failed: {e:?}"))?
         .ok_or_else(|| String::from("bundle not found in /sd/MARKET/"))?;
-    let bundle = mapp::decode(&raw).map_err(|e| format!("invalid .mapp bundle: {e:?}"))?;
+    let bundle = trusted_bundle(&raw)?;
     if bundle.manifest.min_os_api > mapp::CURRENT_OS_API {
         return Err(format!(
             "Needs OS API {} (device has {})",
@@ -338,14 +364,13 @@ pub fn install_sideload(
 
 fn dispatch_market_download(
     entry: &mapp::CatalogEntry,
-    base_url: &str,
+    _base_url: &str,
     ui: &metis_mesh_ui::MetisMeshWindow,
     verb: &str,
 ) {
     use slint::SharedString;
-    let base = base_url.trim_end_matches('/');
-    let rel = entry.file.trim_start_matches('/');
-    let url = format!("{base}/{rel}");
+    // Always use the baked catalog origin — never trust JSON `base_url`.
+    let url = mapp::market_download_url(&entry.file);
     ui.set_market_syncing(true);
     ui.set_market_status_banner(SharedString::from(
         format!("{verb} {}…", entry.name).as_str(),
@@ -389,13 +414,20 @@ pub fn install_downloaded_bundle(
     mut sd: Option<&mut SdService<'_, '_>>,
     installed: &[InstalledApp],
 ) -> Result<String, String> {
-    let bundle = mapp::decode(raw).map_err(|e| format!("Invalid .mapp bundle: {e:?}"))?;
+    let bundle = trusted_bundle(raw)?;
     let base = file.rsplit('/').next().unwrap_or(file).trim();
     if base.is_empty() || base.contains("..") {
         return Err(String::from("Invalid bundle filename"));
     }
 
     if let Some(existing) = installed.iter().find(|a| a.manifest.id == bundle.manifest.id) {
+        // Silent auto-updates must not raise capabilities without consent UI.
+        if permissions_raise(existing.manifest.permissions, bundle.manifest.permissions) {
+            return Err(format!(
+                "Update of {} raises permissions — install manually to confirm",
+                bundle.manifest.name
+            ));
+        }
         let filename = existing.filename.as_str();
         return match existing.location {
             AppLocation::Flash => {

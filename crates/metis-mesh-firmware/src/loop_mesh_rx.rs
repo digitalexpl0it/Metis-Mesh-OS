@@ -562,13 +562,23 @@ impl MeshRx<'_, '_, '_> {
         }
         // Group texts are authenticated by channel secret only — sender name is
         // spoofable. Clock votes come solely from cryptographically verified NodeAdverts.
-        let msg_ts = if grp.timestamp >= MIN_VALID_UNIX {
+        // Clamp stored timestamps to wall-clock ±1 day when we have a trusted clock.
+        const GRPTXT_SKEW_SECS: u32 = 86_400;
+        let mut msg_ts = if grp.timestamp >= MIN_VALID_UNIX {
             grp.timestamp
         } else if let Some((base_unix, synced_at, _)) = *self.wall_clock {
             base_unix.saturating_add(synced_at.elapsed().as_secs() as u32)
         } else {
             grp.timestamp
         };
+        if let Some((base_unix, synced_at, _)) = *self.wall_clock {
+            let now = base_unix.saturating_add(synced_at.elapsed().as_secs() as u32);
+            let lo = now.saturating_sub(GRPTXT_SKEW_SECS);
+            let hi = now.saturating_add(GRPTXT_SKEW_SECS);
+            if msg_ts < lo || msg_ts > hi {
+                msg_ts = now;
+            }
+        }
         let time_label = self.time_label(msg_ts);
         let ui = self.ui;
         let local_name = ui.get_node_name();

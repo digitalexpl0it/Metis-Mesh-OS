@@ -61,6 +61,11 @@ export component MetisMeshWindow inherits Window {
     in-out property <bool> pin-lock-enabled: false;
     in-out property <string> unlock-pin-hash: "";
     in-out property <int> unlock-pin-len: 0;
+    /// 32 hex chars (16-byte salt) for v2 PIN hash; empty = legacy unsalted.
+    in-out property <string> unlock-pin-salt: "";
+    in-out property <int> unlock-pin-fails: 0;
+    /// Unix seconds when PIN lockout ends (0 = none).
+    in-out property <int> unlock-pin-lockout-until: 0;
     out property <bool> pin-required: root.pin-lock-enabled && root.unlock-pin-hash != "";
     // PIN entry stage: true while the Enter-PIN overlay is open (it opens on
     // the unlock gesture, never on the idle lock screen).
@@ -296,8 +301,8 @@ export component MetisMeshWindow inherits Window {
     callback contacts-prev-page();
     callback contacts-next-page();
     callback add-contact(string, string);
-    callback delete-contact(int);
-    callback block-contact(int);
+    callback delete-contact(string);
+    callback block-contact(string);
     callback unblock-user(string);
     callback clock-format-changed(bool);
     callback factory-reset-requested();
@@ -390,10 +395,10 @@ export component MetisMeshWindow inherits Window {
     in property <bool> discover-scanning: false;
     in-out property <bool> discover-repeaters-only: true;
     callback discover-scan-now();
-    callback discover-add-contact(int);
-    callback discover-toggle-favorite(int);
+    callback discover-add-contact(string);
+    callback discover-toggle-favorite(string);
     callback discover-filter-changed(bool);
-    callback open-device-info(int);
+    callback open-device-info(string);
 
     // Device Info overlay (Discover + Contacts)
     in-out property <bool> device-info-open: false;
@@ -527,7 +532,7 @@ export component MetisMeshWindow inherits Window {
     callback refresh-map-tiles();
     callback pan-map(float, float);
     callback filter-map-contacts(string);
-    callback open-contact-dm(int);
+    callback open-contact-dm(string);
     pure callback tz-matches(string, string) -> bool;
 
     // Hardware key handling (Trackball steps / Click / Enter / Esc)
@@ -821,10 +826,10 @@ export component MetisMeshWindow inherits Window {
                 prev-page => { root.contacts-prev-page(); }
                 next-page => { root.contacts-next-page(); }
                 add-contact(name, key) => { root.add-contact(name, key); }
-                delete-contact(node-id) => { root.delete-contact(node-id); }
-                block-contact(node-id) => { root.block-contact(node-id); }
-                open-dm(node-id) => { root.open-contact-dm(node-id); }
-                open-device-info(node-id) => { root.open-device-info(node-id); }
+                delete-contact(prefix) => { root.delete-contact(prefix); }
+                block-contact(prefix) => { root.block-contact(prefix); }
+                open-dm(prefix) => { root.open-contact-dm(prefix); }
+                open-device-info(prefix) => { root.open-device-info(prefix); }
                 locate-on-map(lat, lon, name) => { root.open-gps-pin(lat, lon, name); }
                 back-home => { root.active-app = "home"; }
             }

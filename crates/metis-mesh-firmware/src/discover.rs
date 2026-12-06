@@ -214,13 +214,10 @@ pub(crate) fn upsert_discover_entry(
         existing.seen_at = seen_at;
         return;
     }
-    let id = i32::from_le_bytes([
-        pubkey_prefix[0],
-        pubkey_prefix[1],
-        pubkey_prefix[2],
-        pubkey_prefix[3] & 0x7F,
-    ])
-    .max(1);
+    // Match StoredContact::node_id / contact_keys::node_id_from_pubkey.
+    let mut id_pk = [0u8; 32];
+    id_pk[..8].copy_from_slice(&pubkey_prefix);
+    let id = metis_mesh_core::contact_keys::node_id_from_pubkey(&id_pk).max(1);
     let fallback_name = format!(
         "Node-{:02X}{:02X}{:02X}{:02X}",
         pubkey_prefix[0], pubkey_prefix[1], pubkey_prefix[2], pubkey_prefix[3]
@@ -254,7 +251,7 @@ pub(crate) fn sync_discover_to_ui(
         .map(|e| {
             let known = heard_contacts
                 .iter()
-                .find(|(c, _, _)| c.public_key[..8] == e.pubkey_prefix);
+                .find(|(c, _, _)| !c.deleted && c.public_key[..8] == e.pubkey_prefix);
             let role_str = match e.role {
                 1 => "Repeater",
                 2 => "Room",
@@ -305,6 +302,13 @@ pub(crate) fn sync_discover_to_ui(
                 favorite: known.map(|(c, _, _)| c.favorite).unwrap_or(false),
                 claimed: known.map(|(c, _, _)| c.claimed).unwrap_or(false),
                 pubkey_short: SharedString::from(bytes_to_hex_upper(&e.pubkey_prefix[..4]).as_str()),
+                pubkey_prefix: {
+                    let mut pk = [0u8; 32];
+                    pk[..8].copy_from_slice(&e.pubkey_prefix);
+                    SharedString::from(
+                        metis_mesh_core::contact_keys::pubkey_prefix_hex(&pk).as_str(),
+                    )
+                },
             }
         })
         .collect();
@@ -327,7 +331,7 @@ pub(crate) fn sync_discover_to_ui(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn handle_discover_add_or_fav(
     ui: &MetisMeshWindow,
-    node_id: i32,
+    prefix_hex: &str,
     toggle_fav: bool,
     discover_results: &[DiscoverEntry],
     heard_contacts: &mut Vec<(StoredContact, ContactItem, Option<Instant>)>,
@@ -343,9 +347,28 @@ pub(crate) fn handle_discover_add_or_fav(
     discover_scanning: bool,
     discover_countdown: i32,
 ) {
-    let outcome = if let Some(slot) =
-        heard_contacts.iter_mut().find(|(_, item, _)| item.node_id == node_id)
-    {
+    let Some(prefix) = metis_mesh_core::contact_keys::parse_pubkey_prefix_hex(prefix_hex) else {
+        show_toast(ui, "warn", "Discover", "Invalid node key");
+        return;
+    };
+    let heard_matches: alloc::vec::Vec<usize> = heard_contacts
+        .iter()
+        .enumerate()
+        .filter(|(_, (c, _, _))| !c.deleted && c.public_key[..8] == prefix)
+        .map(|(i, _)| i)
+        .collect();
+    if heard_matches.len() > 1 {
+        let full = heard_matches
+            .iter()
+            .filter(|&&i| crate::pubkey_is_full(&heard_contacts[i].0.public_key))
+            .count();
+        if full > 1 {
+            show_toast(ui, "warn", "Discover", "Ambiguous contact key");
+            return;
+        }
+    }
+    let outcome = if let Some(&idx) = heard_matches.first() {
+        let slot = &mut heard_contacts[idx];
         if toggle_fav {
             let next_fav = !slot.0.favorite;
             slot.0.favorite = next_fav;
@@ -368,7 +391,7 @@ pub(crate) fn handle_discover_add_or_fav(
             archive_contact_if_enabled(ui, sd, sd_contact_archive, &slot.0);
             Some(("success", "Contact Saved", slot.0.name.clone()))
         }
-    } else if let Some(entry) = discover_results.iter().find(|e| e.id == node_id) {
+    } else if let Some(entry) = discover_results.iter().find(|e| e.pubkey_prefix == prefix) {
         let mut pk = [0u8; 32];
         if let Some(full) = entry.full_pubkey {
             pk = full;

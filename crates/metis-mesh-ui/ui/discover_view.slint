@@ -10,10 +10,10 @@ export component DiscoverView inherits Rectangle {
 
     callback back-home();
     callback scan-now();
-    callback add-contact(int);
-    callback toggle-favorite(int);
+    callback add-contact(string);
+    callback toggle-favorite(string);
     callback filter-changed(bool);
-    callback open-device-info(int);
+    callback open-device-info(string);
 
     width: 320px;
     height: Theme.full-viewport-h;
@@ -193,7 +193,7 @@ export component DiscoverView inherits Rectangle {
                         border-color: node.claimed ? Theme.mention-gold : Theme.card-border;
 
                         row-touch := TouchArea {
-                            clicked => { root.open-device-info(node.id); }
+                            clicked => { root.open-device-info(node.pubkey-prefix); }
                         }
 
                         VerticalLayout {
@@ -289,7 +289,7 @@ export component DiscoverView inherits Rectangle {
                                     border-width: 1px;
                                     border-color: node.favorite ? Theme.mention-gold : Theme.card-border;
                                     TouchArea {
-                                        clicked => { root.toggle-favorite(node.id); }
+                                        clicked => { root.toggle-favorite(node.pubkey-prefix); }
                                     }
                                     Text {
                                         text: "★";
@@ -310,7 +310,7 @@ export component DiscoverView inherits Rectangle {
                                     TouchArea {
                                         clicked => {
                                             if (!node.saved) {
-                                                root.add-contact(node.id);
+                                                root.add-contact(node.pubkey-prefix);
                                             }
                                         }
                                     }

@@ -100,6 +100,9 @@ pub fn read_settings(ui: &MetisMeshWindow, kb_backlight: KeyboardBacklightMode) 
         pin_lock_enabled: ui.get_pin_lock_enabled(),
         unlock_pin_hash: ui.get_unlock_pin_hash().to_string(),
         unlock_pin_len: ui.get_unlock_pin_len().clamp(0, 8) as u8,
+        unlock_pin_salt: ui.get_unlock_pin_salt().to_string(),
+        unlock_pin_fails: ui.get_unlock_pin_fails().clamp(0, 255) as u8,
+        unlock_pin_lockout_until: ui.get_unlock_pin_lockout_until().max(0) as u32,
     }
 }
 
@@ -201,4 +204,7 @@ pub fn apply_settings(ui: &MetisMeshWindow, s: &Settings) {
     ui.set_pin_lock_enabled(s.pin_lock_enabled);
     ui.set_unlock_pin_hash(SharedString::from(s.unlock_pin_hash.as_str()));
     ui.set_unlock_pin_len(i32::from(s.unlock_pin_len));
+    ui.set_unlock_pin_salt(SharedString::from(s.unlock_pin_salt.as_str()));
+    ui.set_unlock_pin_fails(i32::from(s.unlock_pin_fails));
+    ui.set_unlock_pin_lockout_until(s.unlock_pin_lockout_until as i32);
 }

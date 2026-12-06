@@ -6,7 +6,6 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 
-use esp_hal::rng::Rng;
 use metis_mesh_core::avatar::{accent_rgb_for_name, avatar_glyph};
 use metis_mesh_core::meshcore::ChannelSecret;
 use metis_mesh_core::settings::{csv_contains_id, csv_set_id};
@@ -136,8 +135,8 @@ pub fn wire_market(
 pub fn wire_discover(
     ui: &MetisMeshWindow,
     scan: &Rc<Cell<bool>>,
-    add: &Rc<Cell<Option<i32>>>,
-    fav: &Rc<Cell<Option<i32>>>,
+    add: &Rc<RefCell<Option<String>>>,
+    fav: &Rc<RefCell<Option<String>>>,
     filter: &Rc<Cell<Option<bool>>>,
 ) {
     {
@@ -148,14 +147,14 @@ pub fn wire_discover(
     }
     {
         let pending = add.clone();
-        ui.on_discover_add_contact(move |node_id| {
-            pending.set(Some(node_id));
+        ui.on_discover_add_contact(move |prefix| {
+            *pending.borrow_mut() = Some(String::from(prefix.as_str()));
         });
     }
     {
         let pending = fav.clone();
-        ui.on_discover_toggle_favorite(move |node_id| {
-            pending.set(Some(node_id));
+        ui.on_discover_toggle_favorite(move |prefix| {
+            *pending.borrow_mut() = Some(String::from(prefix.as_str()));
         });
     }
     {
@@ -169,13 +168,13 @@ pub fn wire_discover(
 #[inline(never)]
 pub fn wire_contacts_crud(
     ui: &MetisMeshWindow,
-    delete: &Rc<Cell<Option<i32>>>,
+    delete: &Rc<RefCell<Option<String>>>,
     add: &Rc<RefCell<Option<(String, String)>>>,
 ) {
     {
         let pending = delete.clone();
-        ui.on_delete_contact(move |node_id| {
-            pending.set(Some(node_id));
+        ui.on_delete_contact(move |prefix| {
+            *pending.borrow_mut() = Some(String::from(prefix.as_str()));
         });
     }
     {
@@ -352,6 +351,9 @@ pub fn wire_unlock_pin(ui: &MetisMeshWindow) {
         if pin.is_empty() {
             ui.set_unlock_pin_hash(SharedString::new());
             ui.set_unlock_pin_len(0);
+            ui.set_unlock_pin_salt(SharedString::new());
+            ui.set_unlock_pin_fails(0);
+            ui.set_unlock_pin_lockout_until(0);
             show_toast(&ui, "info", "Unlock PIN", "PIN cleared.");
             return;
         }
@@ -365,10 +367,24 @@ pub fn wire_unlock_pin(ui: &MetisMeshWindow) {
             ui.set_pin_lock_enabled(false);
             return;
         }
+        let mut salt = [0u8; 16];
+        crate::hw_rng::fill_bytes(&mut salt);
+        let salt_hex = {
+            const DIGITS: &[u8; 16] = b"0123456789abcdef";
+            let mut s = alloc::string::String::with_capacity(32);
+            for &b in &salt {
+                s.push(DIGITS[(b >> 4) as usize] as char);
+                s.push(DIGITS[(b & 0x0f) as usize] as char);
+            }
+            s
+        };
+        ui.set_unlock_pin_salt(SharedString::from(salt_hex.as_str()));
         ui.set_unlock_pin_hash(SharedString::from(
-            metis_mesh_core::settings::unlock_pin_hash(pin).as_str(),
+            metis_mesh_core::settings::unlock_pin_hash_v2(&salt_hex, pin).as_str(),
         ));
         ui.set_unlock_pin_len(pin.chars().count() as i32);
+        ui.set_unlock_pin_fails(0);
+        ui.set_unlock_pin_lockout_until(0);
         show_toast(&ui, "success", "Unlock PIN", "PIN saved — required to unlock.");
     });
 }
@@ -758,9 +774,9 @@ fn wire_join_channel(ui: &MetisMeshWindow, chat: &ChatCells) {
         let secret = if !is_private {
             ChannelSecret::from_hashtag(&name)
         } else if inline_hex.is_empty() {
-            // Fresh private channel: 128-bit TRNG key (not a predictable tick seed).
+            // Fresh private channel: 128-bit HW RNG (ADC-backed; see hw_rng).
             let mut raw = [0u8; 16];
-            Rng::new().read(&mut raw);
+            crate::hw_rng::fill_bytes(&mut raw);
             ChannelSecret(raw)
         } else {
             match ChannelSecret::from_hex(inline_hex) {

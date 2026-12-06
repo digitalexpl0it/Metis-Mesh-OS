@@ -1360,8 +1360,15 @@ async fn handle_gatt_event<'stack, 'server>(
                 reply.send().await;
             }
 
+            // Only EncryptedAuthenticated (bonded + MITM) may receive PIN / private secrets.
+            let authenticated = gatt
+                .raw()
+                .security_level()
+                .map(|lvl| lvl.authenticated())
+                .unwrap_or(false);
+
             let response = match &cfg.snapshot {
-                Some(snapshot) => companion::respond(&frame, snapshot, cfg.pin),
+                Some(snapshot) => companion::respond(&frame, snapshot, cfg.pin, authenticated),
                 None => companion::encode_error(companion::err::BAD_STATE),
             };
             if server

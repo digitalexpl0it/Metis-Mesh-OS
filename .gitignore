@@ -20,3 +20,4 @@ secrets/
 # Editor / IDE caches and Cursor workspace metadata
 .cache/
 .cursor/
+keys/*.secret

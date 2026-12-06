@@ -18,8 +18,8 @@ use crate::history::SdAppendCursor;
 use crate::sd::SdService;
 use crate::storage::{ContactStore, InternalFlash};
 use crate::{
-    archive_contact_if_enabled, evict_stalest_disposable, pubkey_is_full, show_toast,
-    stored_contact_to_item, sync_contacts_to_ui, wireless,
+    archive_contact_if_enabled, evict_stalest_disposable, show_toast, stored_contact_to_item,
+    sync_contacts_to_ui, wireless,
 };
 
 /// Transfer screen intent flags (Slint callbacks only set these; the main
@@ -32,6 +32,15 @@ pub struct TransferEvents {
     pub(crate) enable_bt: Cell<bool>,
     /// Mode switch from the app: Some(true) = Send, Some(false) = Receive.
     pub(crate) mode: Cell<Option<bool>>,
+}
+
+/// Bound wait for the peer's return card after a successful outbound send.
+#[derive(Clone, Debug)]
+pub(crate) struct ExpectReturn {
+    pub(crate) deadline: Instant,
+    pub(crate) peer_addr: [u8; 6],
+    pub(crate) peer_random: bool,
+    pub(crate) session_nonce: [u8; 8],
 }
 
 /// Firmware-side Contact Exchange screen state, owned by the main loop.
@@ -47,13 +56,14 @@ pub struct TransferState {
     pub(crate) timed_out: bool,
     pub(crate) peers: alloc::vec::Vec<wireless::XferPeer>,
     /// Contact awaiting the user's Save/Decline: (contact, arrival, sender
-    /// BLE addr, sender addr is random). The address targets the return card.
-    pub(crate) pending: Option<(StoredContact, Instant, [u8; 6], bool)>,
-    /// Peer we last sent our card to: (addr, random, display name).
-    pub(crate) last_sent: Option<([u8; 6], bool, alloc::string::String)>,
-    /// Deadline while we wait for the other device's card to come back
-    /// after a successful send (mutual exchange, auto-saved on arrival).
-    pub(crate) expect_return: Option<Instant>,
+    /// BLE addr, sender addr is random, session nonce). The address + nonce
+    /// bind the return card.
+    pub(crate) pending: Option<(StoredContact, Instant, [u8; 6], bool, [u8; 8])>,
+    /// Peer we last sent our card to: (addr, random, display name, session nonce).
+    pub(crate) last_sent: Option<([u8; 6], bool, alloc::string::String, [u8; 8])>,
+    /// Deadline + peer + nonce while we wait for the other device's card
+    /// after a successful send (mutual exchange, auto-saved only when bound).
+    pub(crate) expect_return: Option<ExpectReturn>,
     /// We are advertising (Xfer) purely to receive the return card.
     pub(crate) return_listening: bool,
     /// We queued our card back to a device whose card we just saved; the
@@ -93,6 +103,7 @@ pub(crate) fn my_card_contact(ui: &MetisMeshWindow, identity: &NodeIdentity) -> 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn save_received_contact(
     ui: &MetisMeshWindow,
+    identity: &NodeIdentity,
     kv: &mut InternalFlash,
     contact_store: &mut ContactStore,
     sd: &mut Option<SdService>,
@@ -105,13 +116,19 @@ pub(crate) fn save_received_contact(
     contacts_page: &mut usize,
 ) {
     stored.saved = true;
+    // Refuse own identity and zero-tail (prefix-only) cards from untrusted peers.
+    if stored.public_key == identity.public_key_bytes()
+        || !metis_mesh_core::contact_keys::pubkey_is_full(&stored.public_key)
+    {
+        show_toast(ui, "warn", "Contact Exchange", "Rejected invalid contact key");
+        return;
+    }
     // Exact key or prefix-only placeholder; never inherit claimed/favorite from a
     // different full key that only shares the 8-byte MeshCore node-id prefix.
     if let Some(entry) = heard_contacts.iter_mut().find(|(c, _, _)| {
         !c.deleted
-            && (c.public_key == stored.public_key
-                || (!pubkey_is_full(&c.public_key)
-                    && c.public_key[..8] == stored.public_key[..8]))
+            && metis_mesh_core::contact_keys::keys_match_secure(&c.public_key, &stored.public_key)
+                .is_some()
     }) {
         stored.claimed = entry.0.claimed;
         stored.favorite = entry.0.favorite;
@@ -239,7 +256,7 @@ pub(crate) fn pump_transfer(
         }
     }
     // Return-card wait expired: our card landed, theirs never arrived.
-    if let Some(deadline) = state.expect_return {
+    if let Some(ExpectReturn { deadline, .. }) = state.expect_return {
         if Instant::now() >= deadline {
             state.expect_return = None;
             if state.return_listening {
@@ -275,9 +292,13 @@ pub(crate) fn pump_transfer(
             } else {
                 peer.name.clone()
             };
-            let payload =
-                metis_mesh_core::transfer::encode_contact_envelope(&my_card_contact(ui, identity));
-            state.last_sent = Some((addr, random, peer_name.clone()));
+            let mut session_nonce = [0u8; 8];
+            crate::hw_rng::fill_bytes(&mut session_nonce);
+            let payload = metis_mesh_core::transfer::encode_contact_envelope(
+                &my_card_contact(ui, identity),
+                &session_nonce,
+            );
+            state.last_sent = Some((addr, random, peer_name.clone(), session_nonce));
             wireless::send_cmd(wireless::WirelessCmd::XferSendContact {
                 addr,
                 random,
@@ -287,7 +308,7 @@ pub(crate) fn pump_transfer(
         }
     }
     if let Some(ok) = ev.decide.take() {
-        if let Some((contact, _, from_addr, from_random)) = state.pending.take() {
+        if let Some((contact, _, from_addr, from_random, session_nonce)) = state.pending.take() {
             if ok {
                 let name = if contact.name.trim().is_empty() {
                     alloc::string::String::from("contact")
@@ -296,6 +317,7 @@ pub(crate) fn pump_transfer(
                 };
                 save_received_contact(
                     ui,
+                    identity,
                     kv,
                     contact_store,
                     sd,
@@ -308,10 +330,11 @@ pub(crate) fn pump_transfer(
                     contacts_page,
                 );
                 wireless::send_cmd(wireless::WirelessCmd::XferDecision(true));
-                // Complete the exchange: send our card back to the sender so
-                // both devices end up in each other's Contacts (DM-ready).
+                // Complete the exchange: send our card back with the same
+                // session nonce so the peer's auto-save stays bound.
                 let payload = metis_mesh_core::transfer::encode_contact_envelope(
                     &my_card_contact(ui, identity),
+                    &session_nonce,
                 );
                 state.return_in_flight = true;
                 wireless::send_cmd(wireless::WirelessCmd::XferSendContact {
@@ -330,7 +353,7 @@ pub(crate) fn pump_transfer(
     }
     // Unanswered incoming contact: decline after 30 s so the sender's
     // screen resolves instead of hanging until its own timeout.
-    if let Some((_, at, _, _)) = &state.pending {
+    if let Some((_, at, _, _, _)) = &state.pending {
         if at.elapsed() >= Duration::from_secs(30) {
             state.pending = None;
             wireless::send_cmd(wireless::WirelessCmd::XferDecision(false));

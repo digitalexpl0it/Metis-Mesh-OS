@@ -330,9 +330,18 @@ pub struct CompanionSnapshot {
 
 /// Answers one inbound companion frame with exactly one outbound frame.
 ///
+/// When `authenticated` is false (link not encrypted+MITM), the BT PIN is never returned
+/// (`DEVICE_QUERY` sends `0`) and private channel secrets are zeroed. The well-known
+/// `#Public` channel secret may still be returned because it is public knowledge.
+///
 /// Commands that the bridge does not implement yet get `ERROR UNSUPPORTED_CMD`, so the app
 /// always receives a well-formed reply and never waits for a timeout.
-pub fn respond(frame: &[u8], snapshot: &CompanionSnapshot, ble_pin: u32) -> Vec<u8> {
+pub fn respond(
+    frame: &[u8],
+    snapshot: &CompanionSnapshot,
+    ble_pin: u32,
+    authenticated: bool,
+) -> Vec<u8> {
     let command = match parse_command(frame) {
         Ok(command) => command,
         Err(_) => return encode_error(err::ILLEGAL_ARG),
@@ -358,7 +367,7 @@ pub fn respond(frame: &[u8], snapshot: &CompanionSnapshot, ble_pin: u32) -> Vec<
         Command::DeviceQuery { .. } => encode_device_info(&DeviceInfo {
             max_contacts: snapshot.max_contacts,
             max_channels: u8::try_from(snapshot.channels.len()).unwrap_or(u8::MAX),
-            ble_pin,
+            ble_pin: if authenticated { ble_pin } else { 0 },
             firmware_build: DEVICE_BUILD,
             model: DEVICE_MODEL,
             version: DEVICE_VERSION,
@@ -371,7 +380,16 @@ pub fn respond(frame: &[u8], snapshot: &CompanionSnapshot, ble_pin: u32) -> Vec<
         // No offline message queue is bridged yet, so the app is told there is nothing pending.
         Command::SyncNextMessage => encode_no_more_msgs(),
         Command::GetChannel { index } => match snapshot.channels.get(usize::from(index)) {
-            Some(slot) => encode_channel_info(index, &slot.name, &slot.secret),
+            Some(slot) => {
+                let secret = if authenticated
+                    || slot.secret == crate::meshcore::PUBLIC_CHANNEL_KEY
+                {
+                    slot.secret
+                } else {
+                    [0u8; 16]
+                };
+                encode_channel_info(index, &slot.name, &secret)
+            }
             None => encode_error(err::NOT_FOUND),
         },
         Command::Unknown { .. } => encode_error(err::UNSUPPORTED_CMD),
@@ -549,7 +567,12 @@ mod respond_tests {
 
     #[test]
     fn app_start_returns_self_info() {
-        let reply = respond(&[cmd::APP_START, 0, 0, 0, 0, 0, 0, 0, b'a'], &snapshot(), 123456);
+        let reply = respond(
+            &[cmd::APP_START, 0, 0, 0, 0, 0, 0, 0, b'a'],
+            &snapshot(),
+            123456,
+            true,
+        );
         assert_eq!(reply[0], rsp::SELF_INFO);
         assert_eq!(&reply[1 + 3 + 32..1 + 3 + 32 + 4], &0i32.to_le_bytes());
         assert_eq!(&reply[reply.len() - 8..], b"Metis-01");
@@ -557,29 +580,66 @@ mod respond_tests {
 
     #[test]
     fn device_query_carries_the_pin_and_model() {
-        let reply = respond(&[cmd::DEVICE_QUERY, 3], &snapshot(), 654321);
+        let reply = respond(&[cmd::DEVICE_QUERY, 3], &snapshot(), 654321, true);
         assert_eq!(reply[0], rsp::DEVICE_INFO);
         assert_eq!(&reply[4..8], &654321u32.to_le_bytes());
         assert_eq!(&reply[20..20 + 18], b"LILYGO T-Deck Plus");
     }
 
     #[test]
+    fn device_query_hides_pin_when_unauthenticated() {
+        let reply = respond(&[cmd::DEVICE_QUERY, 3], &snapshot(), 654321, false);
+        assert_eq!(reply[0], rsp::DEVICE_INFO);
+        assert_eq!(&reply[4..8], &0u32.to_le_bytes());
+    }
+
+    #[test]
     fn channel_lookup_and_missing_slots() {
         let snap = snapshot();
-        let ok = respond(&[cmd::GET_CHANNEL, 0], &snap, 0);
+        let ok = respond(&[cmd::GET_CHANNEL, 0], &snap, 0, true);
         assert_eq!(ok[0], rsp::CHANNEL_INFO);
         assert_eq!(ok[1], 0);
         assert_eq!(&ok[2..8], b"Public");
-        assert_eq!(respond(&[cmd::GET_CHANNEL, 9], &snap, 0), encode_error(err::NOT_FOUND));
+        assert_eq!(
+            respond(&[cmd::GET_CHANNEL, 9], &snap, 0, true),
+            encode_error(err::NOT_FOUND)
+        );
+    }
+
+    #[test]
+    fn get_channel_zeros_private_secret_when_unauthenticated() {
+        let mut snap = snapshot();
+        snap.channels.push(ChannelSlot {
+            name: String::from("Secret"),
+            secret: [0xAB; 16],
+        });
+        let reply = respond(&[cmd::GET_CHANNEL, 1], &snap, 0, false);
+        assert_eq!(reply[0], rsp::CHANNEL_INFO);
+        assert_eq!(&reply[reply.len() - 16..], &[0u8; 16]);
+
+        // Well-known Public key may still be disclosed.
+        let mut public = snapshot();
+        public.channels[0].secret = crate::meshcore::PUBLIC_CHANNEL_KEY;
+        let pub_reply = respond(&[cmd::GET_CHANNEL, 0], &public, 0, false);
+        assert_eq!(&pub_reply[pub_reply.len() - 16..], &crate::meshcore::PUBLIC_CHANNEL_KEY);
     }
 
     #[test]
     fn sync_battery_and_unknown_commands_always_reply() {
         let snap = snapshot();
-        assert_eq!(respond(&[cmd::SYNC_NEXT_MESSAGE], &snap, 0), encode_no_more_msgs());
-        assert_eq!(respond(&[cmd::GET_BATTERY], &snap, 0)[0], rsp::BATTERY);
-        assert_eq!(respond(&[0x7E], &snap, 0), encode_error(err::UNSUPPORTED_CMD));
-        assert_eq!(respond(&[], &snap, 0), encode_error(err::ILLEGAL_ARG));
-        assert_eq!(respond(&[cmd::DEVICE_QUERY], &snap, 0), encode_error(err::ILLEGAL_ARG));
+        assert_eq!(
+            respond(&[cmd::SYNC_NEXT_MESSAGE], &snap, 0, true),
+            encode_no_more_msgs()
+        );
+        assert_eq!(respond(&[cmd::GET_BATTERY], &snap, 0, true)[0], rsp::BATTERY);
+        assert_eq!(
+            respond(&[0x7E], &snap, 0, true),
+            encode_error(err::UNSUPPORTED_CMD)
+        );
+        assert_eq!(respond(&[], &snap, 0, true), encode_error(err::ILLEGAL_ARG));
+        assert_eq!(
+            respond(&[cmd::DEVICE_QUERY], &snap, 0, true),
+            encode_error(err::ILLEGAL_ARG)
+        );
     }
 }

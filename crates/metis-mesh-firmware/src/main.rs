@@ -17,6 +17,7 @@ mod files;
 mod flash_fs;
 mod gps;
 mod history;
+mod hw_rng;
 mod installer;
 mod keyboard;
 mod loop_chat_tx;
@@ -315,6 +316,8 @@ async fn main(spawner: Spawner) {
             Attenuation::_11dB,
         );
     let mut adc1 = Adc::new(peripherals.ADC1, adc1_config);
+    // ESP32-S3 RNG mixes the SAR ADC while ADC1 is enabled — mark before any keygen.
+    hw_rng::mark_adc_ready();
     let mut battery = BatteryMonitor::new();
     // Charging is inferred from the battery voltage trend (no charger status pin on this board).
     let mut charge_detector = metis_mesh_core::battery::ChargeDetector::new();
@@ -672,7 +675,7 @@ async fn main(spawner: Spawner) {
     market_rt.sync_models(&ui, sd.as_ref().is_some_and(|s| s.is_mounted()));
     apps::sync_drawer_apps(&ui, &launcher_apps, &market_rt.installed);
     ui_wiring::wire_common(&ui, &pending);
-    // Salt and nonce source for backups and first-boot Ed25519 identity generation.
+    // Salt and nonce source for backups (ADC already enabled — see hw_rng).
     let mut rng = Rng::new();
 
     // Spawn the 2.4 GHz radio tasks. Both are lazy: no radio is brought up until Wi-Fi or
@@ -695,7 +698,11 @@ async fn main(spawner: Spawner) {
         });
     }
 
+    // Discard one ADC sample so the SAR has mixed into the RNG pool before keygen.
+    let _ = read_battery_adc_mv(&mut adc1, &mut bat_pin);
+
     // Persistent Ed25519 node identity in internal flash (`kv` partition, no SD needed).
+    // Drawn only after ADC enable + discard sample (Wi-Fi/BT may still be off).
     let identity = match load_identity(&mut kv) {
         Some(id) => {
             println!("Metis Mesh OS: node identity loaded ({})", id.public_key_short_hex());
@@ -703,7 +710,7 @@ async fn main(spawner: Spawner) {
         }
         None => {
             let mut seed = [0u8; 32];
-            rng.read(&mut seed);
+            hw_rng::fill_bytes(&mut seed);
             let id = NodeIdentity::from_seed(seed);
             match save_identity(&mut kv, &id) {
                 Ok(()) => println!(
@@ -720,6 +727,16 @@ async fn main(spawner: Spawner) {
 
     // Bluetooth bring-up order matters: PIN and saved bonds are queued before the BLE session
     // starts, so the first session already has the right passkey and bond table.
+    // Replace the factory default `123456` with a random 6-digit PIN on first boot.
+    let mut loaded = loaded;
+    if loaded.bt_pin.trim().is_empty() || loaded.bt_pin.trim() == "123456" {
+        let mut raw = [0u8; 4];
+        hw_rng::fill_bytes(&mut raw);
+        let pin = 100_000 + (u32::from_le_bytes(raw) % 900_000);
+        loaded.bt_pin = alloc::format!("{pin:06}");
+        ui.set_bt_pin(SharedString::from(loaded.bt_pin.as_str()));
+        println!("Metis Mesh OS: randomized BT PIN (was default 123456)");
+    }
     let mut last_bt_pin = parse_bt_pin(&loaded.bt_pin);
     wireless::send_cmd(wireless::WirelessCmd::SetBtPin { pin: last_bt_pin });
     let saved_bonds = storage::load_ble_bonds(&mut kv);
@@ -980,13 +997,9 @@ async fn main(spawner: Spawner) {
         if let Some((preview, time_lbl, _sender, _body)) = last_preview {
             refresh_public_conv(&ui, &preview, time_lbl.as_str(), 0);
         }
-        // Cold-boot fallback: if RTC RAM was cleared (full power-off), seed the clock from
-        // the newest persisted message timestamp so the Lock Screen shows time immediately
-        // until GPS UTC or a newer mesh packet arrives.
-        if wall_clock.is_none() && max_ts >= 1_700_000_000 {
-            wall_clock = Some((max_ts, Instant::now(), 0));
-            apply_clock_to_ui(&ui, max_ts);
-        }
+        // Do not seed wall_clock from stored #Public history — forged GrpTxt
+        // timestamps could set a false clock. RTC / GNSS / verified advert votes only.
+        let _ = max_ts;
     }
 
     // Contacts filter, sort, search & pagination state (16 rows/page to keep Slint fast).
@@ -1123,9 +1136,9 @@ async fn main(spawner: Spawner) {
     }
 
     // Device Info overlay + Admin app callbacks only record intent; the loop below acts on it.
-    let pending_info_open: Rc<Cell<Option<i32>>> = Rc::new(Cell::new(None));
+    let pending_info_open: Rc<RefCell<Option<alloc::string::String>>> = Rc::new(RefCell::new(None));
     let pending_info_action: Rc<Cell<Option<InfoAction>>> = Rc::new(Cell::new(None));
-    let mut device_info_node: Option<i32> = None;
+    let mut device_info_node: Option<alloc::string::String> = None;
     let mut claims_dirty = false;
     let mut admin_was_open = false;
     // Claim tapped before the node's advert (full key) was heard; the advert
@@ -1818,6 +1831,7 @@ async fn main(spawner: Spawner) {
         }
         drain_wireless_events(
             &ui,
+            &identity,
             &mut kv,
             &pending.wifi_pass,
             &mut wifi_connected_toast_sent,
@@ -2135,9 +2149,9 @@ async fn main(spawner: Spawner) {
         }
 
         // Persistent contact deletion (tombstone written to internal flash + optional SD).
-        if let Some(del_node_id) = pending_delete_contact.take() {
+        if let Some(del_prefix) = pending_delete_contact.borrow_mut().take() {
             claims_dirty |= delete_contact(
-                &ui, del_node_id, &mut heard_contacts, &mut heard_nodes, &mut contact_store,
+                &ui, &del_prefix, &mut heard_contacts, &mut heard_nodes, &mut contact_store,
                 &mut kv, &mut sd, &mut sd_contact_archive, &mut admin, &identity, &mut rng,
                 contacts_filter, contacts_sort, &contacts_search, &mut contacts_page,
             );
@@ -2199,10 +2213,10 @@ async fn main(spawner: Spawner) {
                 discover_countdown,
             );
         }
-        if let Some(node_id) = pending_discover_add.take() {
+        if let Some(prefix) = pending_discover_add.borrow_mut().take() {
             discover::handle_discover_add_or_fav(
                 &ui,
-                node_id,
+                &prefix,
                 false,
                 &discover_results,
                 &mut heard_contacts,
@@ -2219,10 +2233,10 @@ async fn main(spawner: Spawner) {
                 discover_countdown,
             );
         }
-        if let Some(node_id) = pending_discover_fav.take() {
+        if let Some(prefix) = pending_discover_fav.borrow_mut().take() {
             discover::handle_discover_add_or_fav(
                 &ui,
-                node_id,
+                &prefix,
                 true,
                 &discover_results,
                 &mut heard_contacts,
@@ -2613,13 +2627,27 @@ async fn main(spawner: Spawner) {
         let now_ms = Instant::now().as_millis();
         // Keep the unlock controller in sync with the bridged PIN settings props
         // (covers boot apply, Settings toggles, and PIN setup/clear alike).
+        let now_unix = wall_clock
+            .map(|(base, at, _)| base.saturating_add(at.elapsed().as_secs() as u32))
+            .unwrap_or(0);
         unlock.set_pin_lock(
             &ui,
             ui.get_pin_lock_enabled(),
             ui.get_unlock_pin_hash().as_str(),
             ui.get_unlock_pin_len().max(0) as usize,
+            ui.get_unlock_pin_salt().as_str(),
+            ui.get_unlock_pin_fails().max(0) as u32,
+            ui.get_unlock_pin_lockout_until().max(0) as u32,
+            now_unix,
         );
         unlock.tick(&ui, now_ms);
+        let (fails, lockout_until) = unlock.pin_security_snapshot(now_unix);
+        if i32::from(fails) != ui.get_unlock_pin_fails()
+            || lockout_until as i32 != ui.get_unlock_pin_lockout_until()
+        {
+            ui.set_unlock_pin_fails(i32::from(fails));
+            ui.set_unlock_pin_lockout_until(lockout_until as i32);
+        }
         focus.tick(&ui, now_ms);
 
         slint::platform::update_timers_and_animations();
@@ -2727,7 +2755,7 @@ async fn main(spawner: Spawner) {
                 &heard_contacts,
                 &discover_results,
                 &admin.claims,
-                device_info_node,
+                device_info_node.as_deref(),
                 discover_repeaters_only,
                 discover_scanning,
                 discover_countdown,
@@ -3521,11 +3549,11 @@ fn pump_device_info_and_admin(
     our_loc: Option<(i32, i32)>,
     admin: &mut admin::AdminState,
     admin_events: &admin::AdminEvents,
-    pending_info_open: &Cell<Option<i32>>,
+    pending_info_open: &RefCell<Option<alloc::string::String>>,
     pending_info_action: &Cell<Option<InfoAction>>,
     claim_target: &Cell<Option<[u8; 32]>>,
     passphrase: &EntrySlot,
-    device_info_node: &mut Option<i32>,
+    device_info_node: &mut Option<alloc::string::String>,
     heard_contacts: &mut alloc::vec::Vec<(StoredContact, ContactItem, Option<Instant>)>,
     discover_results: &[DiscoverEntry],
     contact_store: &mut ContactStore,
@@ -3544,25 +3572,25 @@ fn pump_device_info_and_admin(
     terminal_state: &mut TerminalState,
 ) -> bool {
     let mut claims_dirty = false;
-    if let Some(id) = pending_info_open.take() {
+    if let Some(prefix) = pending_info_open.borrow_mut().take() {
         let from_discover = ui.get_active_app().as_str() == "market"
             && ui.get_market_active_app_id().as_str() == "discover";
-        if fill_device_info(ui, heard_contacts, discover_results, id, from_discover) {
-            *device_info_node = Some(id);
+        if fill_device_info(ui, heard_contacts, discover_results, &prefix, from_discover) {
+            *device_info_node = Some(prefix);
             ui.set_device_info_open(true);
         } else {
             show_toast(ui, "warn", "Device Info", "Node is no longer available");
         }
     }
     let mut info_add_fav: Option<bool> = None;
-    let info_id = *device_info_node;
-    if let (Some(action), Some(id)) = (pending_info_action.take(), info_id) {
+    let info_id = device_info_node.clone();
+    if let (Some(action), Some(prefix)) = (pending_info_action.take(), info_id.clone()) {
         match action {
             InfoAction::Add => info_add_fav = Some(false),
             InfoAction::Favorite => info_add_fav = Some(true),
             InfoAction::Claim => {
                 if let Some((pk, needs_add)) =
-                    begin_claim(ui, heard_contacts, discover_results, id, pending_claim_prefix)
+                    begin_claim(ui, heard_contacts, discover_results, &prefix, pending_claim_prefix)
                 {
                     if needs_add {
                         info_add_fav = Some(false);
@@ -3574,10 +3602,13 @@ fn pump_device_info_and_admin(
                 }
             }
             InfoAction::Unclaim => {
-                let pk = heard_contacts
-                    .iter()
-                    .find(|(_, i, _)| i.node_id == id)
-                    .map(|(c, _, _)| c.public_key);
+                let parsed = metis_mesh_core::contact_keys::parse_pubkey_prefix_hex(&prefix);
+                let pk = parsed.and_then(|p| {
+                    heard_contacts
+                        .iter()
+                        .find(|(c, _, _)| !c.deleted && c.public_key[..8] == p)
+                        .map(|(c, _, _)| c.public_key)
+                });
                 if let Some(pk) = pk {
                     match set_claim_state(
                         admin, ui, identity, kv, rng, heard_contacts, contact_store, &pk, None,
@@ -3590,10 +3621,10 @@ fn pump_device_info_and_admin(
             }
         }
     }
-    if let (Some(fav), Some(id)) = (info_add_fav, info_id) {
+    if let (Some(fav), Some(prefix)) = (info_add_fav, info_id) {
         discover::handle_discover_add_or_fav(
             ui,
-            id,
+            &prefix,
             fav,
             discover_results,
             heard_contacts,
@@ -3736,7 +3767,7 @@ fn add_manual_contact(
 #[allow(clippy::too_many_arguments)]
 fn delete_contact(
     ui: &MetisMeshWindow,
-    node_id: i32,
+    prefix_hex: &str,
     heard_contacts: &mut alloc::vec::Vec<(StoredContact, ContactItem, Option<Instant>)>,
     heard_nodes: &mut alloc::vec::Vec<([u8; 32], NodeRole)>,
     contact_store: &mut ContactStore,
@@ -3751,7 +3782,27 @@ fn delete_contact(
     contacts_search: &str,
     contacts_page: &mut usize,
 ) -> bool {
-    let Some(pos) = heard_contacts.iter().position(|(_, item, _)| item.node_id == node_id) else {
+    let Some(prefix) = metis_mesh_core::contact_keys::parse_pubkey_prefix_hex(prefix_hex) else {
+        show_toast(ui, "warn", "Contact", "Invalid contact key");
+        return false;
+    };
+    let matches: alloc::vec::Vec<usize> = heard_contacts
+        .iter()
+        .enumerate()
+        .filter(|(_, (c, _, _))| !c.deleted && c.public_key[..8] == prefix)
+        .map(|(i, _)| i)
+        .collect();
+    if matches.len() > 1 {
+        let full = matches
+            .iter()
+            .filter(|&&i| pubkey_is_full(&heard_contacts[i].0.public_key))
+            .count();
+        if full > 1 || (full == 0 && matches.len() > 1) {
+            show_toast(ui, "warn", "Contact", "Ambiguous contact — open Device Info");
+            return false;
+        }
+    }
+    let Some(pos) = matches.first().copied() else {
         return false;
     };
     let (removed, _, _) = heard_contacts.remove(pos);
@@ -3778,12 +3829,14 @@ fn delete_contact(
 #[inline(never)]
 fn wire_info_admin_callbacks(
     ui: &MetisMeshWindow,
-    info_open: &Rc<Cell<Option<i32>>>,
+    info_open: &Rc<RefCell<Option<alloc::string::String>>>,
     info_action: &Rc<Cell<Option<InfoAction>>>,
     ev: &Rc<admin::AdminEvents>,
 ) {
     let c = info_open.clone();
-    ui.on_open_device_info(move |id| c.set(Some(id)));
+    ui.on_open_device_info(move |prefix| {
+        *c.borrow_mut() = Some(alloc::string::String::from(prefix.as_str()));
+    });
     let c = info_action.clone();
     ui.on_device_info_add(move || c.set(Some(InfoAction::Add)));
     let c = info_action.clone();
@@ -4217,6 +4270,7 @@ fn term_push(state: &mut TerminalState, ui: &MetisMeshWindow, text: &str) {
 #[inline(never)]
 fn drain_wireless_events(
     ui: &MetisMeshWindow,
+    identity: &NodeIdentity,
     kv: &mut InternalFlash,
     pending_wifi_pass: &Rc<RefCell<Option<alloc::string::String>>>,
     wifi_connected_toast_sent: &mut bool,
@@ -4408,10 +4462,15 @@ while let Ok(ev) = wireless::WIRELESS_EVENTS.try_receive() {
         wireless::WirelessEvent::XferIncoming(bytes, from_addr, from_random) => {
             let xfer_open = ui.get_market_active_app_id().as_str() == "contact_exchange";
             match metis_mesh_core::transfer::decode_contact_envelope(&bytes) {
-                // Return leg of an exchange we started: we already chose
-                // this device, so save its card without a second prompt.
-                Some(mut contact)
-                    if xfer_open && transfer_state.expect_return.is_some() =>
+                // Return leg of an exchange we started: peer addr + session
+                // nonce must match or we fall through to a user prompt.
+                Some((mut contact, nonce))
+                    if xfer_open
+                        && transfer_state.expect_return.as_ref().is_some_and(|er| {
+                            er.peer_addr == from_addr
+                                && er.peer_random == from_random
+                                && er.session_nonce == nonce
+                        }) =>
                 {
                     // MeshCore names are ≤32 chars; clamp unauthenticated BLE peers.
                     contact.name = contact.name.chars().take(32).collect();
@@ -4422,6 +4481,7 @@ while let Ok(ev) = wireless::WIRELESS_EVENTS.try_receive() {
                     };
                     transfer::save_received_contact(
                         ui,
+                        identity,
                         kv,
                         contact_store,
                         sd,
@@ -4446,7 +4506,7 @@ while let Ok(ev) = wireless::WIRELESS_EVENTS.try_receive() {
                         &format!("{name} is in your Contacts"),
                     );
                 }
-                Some(mut contact)
+                Some((mut contact, nonce))
                     if xfer_open && transfer_state.pending.is_none() =>
                 {
                     contact.name = contact.name.chars().take(32).collect();
@@ -4471,8 +4531,15 @@ while let Ok(ev) = wireless::WIRELESS_EVENTS.try_receive() {
                     transfer_state.incoming_detail = detail;
                     transfer_state.status =
                         alloc::string::String::from("Incoming contact…");
+                    // Bound mismatch while expecting a return: clear the wait
+                    // and treat this as a first-contact prompt instead.
+                    if transfer_state.expect_return.is_some() {
+                        transfer_state.expect_return = None;
+                        transfer_state.return_listening = false;
+                        wireless::send_cmd(wireless::WirelessCmd::XferReceiveStop);
+                    }
                     transfer_state.pending =
-                        Some((contact, Instant::now(), from_addr, from_random));
+                        Some((contact, Instant::now(), from_addr, from_random, nonce));
                 }
                 Some(_) => {
                     // Not on the Contact Exchange screen (or already deciding):
@@ -4510,14 +4577,20 @@ while let Ok(ev) = wireless::WIRELESS_EVENTS.try_receive() {
             } else if ok {
                 // Our card was saved by the other device. Now listen
                 // briefly for their card coming back so the exchange
-                // completes both ways.
-                let peer_name = transfer_state
-                    .last_sent
-                    .take()
-                    .map(|(_, _, n)| n)
-                    .unwrap_or_else(|| alloc::string::String::from("device"));
-                transfer_state.expect_return =
-                    Some(Instant::now() + Duration::from_secs(25));
+                // completes both ways — bound to that peer + nonce.
+                let (peer_addr, peer_random, peer_name, session_nonce) =
+                    transfer_state.last_sent.take().unwrap_or((
+                        [0u8; 6],
+                        false,
+                        alloc::string::String::from("device"),
+                        [0u8; 8],
+                    ));
+                transfer_state.expect_return = Some(transfer::ExpectReturn {
+                    deadline: Instant::now() + Duration::from_secs(25),
+                    peer_addr,
+                    peer_random,
+                    session_nonce,
+                });
                 transfer_state.return_listening = true;
                 wireless::send_cmd(wireless::WirelessCmd::XferReceiveStart);
                 transfer_state.status =
@@ -4652,7 +4725,7 @@ fn persist_learned_contact(
 }
 
 pub(crate) fn pubkey_is_full(pk: &[u8; 32]) -> bool {
-    pk[8..].iter().any(|&b| b != 0)
+    metis_mesh_core::contact_keys::pubkey_is_full(pk)
 }
 
 /// Resolves the full public key for a claim. `Some((pk, needs_add))` when claimable.
@@ -4667,15 +4740,16 @@ fn begin_claim(
     ui: &MetisMeshWindow,
     heard: &[(StoredContact, ContactItem, Option<Instant>)],
     discover: &[DiscoverEntry],
-    node_id: i32,
+    prefix_hex: &str,
     pending_prefix: &mut Option<[u8; 8]>,
 ) -> Option<([u8; 32], bool)> {
+    let prefix = metis_mesh_core::contact_keys::parse_pubkey_prefix_hex(prefix_hex)?;
     let known = heard
         .iter()
-        .find(|(_, i, _)| i.node_id == node_id)
+        .find(|(c, _, _)| !c.deleted && c.public_key[..8] == prefix)
         .map(|(c, _, _)| c.public_key);
     let disc = discover.iter().find(|e| {
-        e.id == node_id
+        e.pubkey_prefix == prefix
             || known
                 .as_ref()
                 .is_some_and(|k| k[..8] == e.pubkey_prefix)
@@ -4717,11 +4791,14 @@ fn find_contact_mut<'a>(
     heard: &'a mut [(StoredContact, ContactItem, Option<Instant>)],
     full_pk: &[u8; 32],
 ) -> Option<&'a mut (StoredContact, ContactItem, Option<Instant>)> {
-    if let Some(i) = heard.iter().position(|(c, _, _)| c.public_key == *full_pk) {
+    use metis_mesh_core::contact_keys::{keys_match_secure, KeyMatch};
+    if let Some(i) = heard.iter().position(|(c, _, _)| {
+        keys_match_secure(&c.public_key, full_pk) == Some(KeyMatch::Exact)
+    }) {
         return heard.get_mut(i);
     }
     let i = heard.iter().position(|(c, _, _)| {
-        !pubkey_is_full(&c.public_key) && c.public_key[..8] == full_pk[..8]
+        keys_match_secure(&c.public_key, full_pk) == Some(KeyMatch::PrefixUpgrade)
     })?;
     let slot = heard.get_mut(i)?;
     slot.0.public_key = *full_pk;
@@ -4792,7 +4869,7 @@ fn refresh_claim_views(
     heard: &[(StoredContact, ContactItem, Option<Instant>)],
     discover: &[DiscoverEntry],
     claims: &[metis_mesh_core::claim_store::ClaimEntry],
-    info_node: Option<i32>,
+    info_node: Option<&str>,
     repeaters_only: bool,
     scanning: bool,
     countdown: i32,
@@ -4800,10 +4877,10 @@ fn refresh_claim_views(
     discover::sync_discover_to_ui(ui, discover, heard, repeaters_only, scanning, countdown);
     admin::sync_claimed_list(ui, heard, claims);
     if ui.get_device_info_open() {
-        if let Some(id) = info_node {
+        if let Some(prefix) = info_node {
             let from_discover = ui.get_active_app().as_str() == "market"
                 && ui.get_market_active_app_id().as_str() == "discover";
-            fill_device_info(ui, heard, discover, id, from_discover);
+            fill_device_info(ui, heard, discover, prefix, from_discover);
         }
     }
 }
@@ -4843,9 +4920,12 @@ fn fill_device_info(
     ui: &MetisMeshWindow,
     heard: &[(StoredContact, ContactItem, Option<Instant>)],
     discover: &[DiscoverEntry],
-    node_id: i32,
+    prefix_hex: &str,
     from_discover: bool,
 ) -> bool {
+    let Some(prefix) = metis_mesh_core::contact_keys::parse_pubkey_prefix_hex(prefix_hex) else {
+        return false;
+    };
     let key_hex = |pk: &[u8; 32]| {
         if pk[8..].iter().all(|&b| b == 0) {
             format!("{}...", bytes_to_hex_upper(&pk[..8]))
@@ -4853,7 +4933,7 @@ fn fill_device_info(
             bytes_to_hex_upper(pk)
         }
     };
-    if let Some((c, item, _)) = heard.iter().find(|(_, i, _)| i.node_id == node_id) {
+    if let Some((c, item, _)) = heard.iter().find(|(c, _, _)| !c.deleted && c.public_key[..8] == prefix) {
         ui.set_device_info_name(item.name.clone());
         ui.set_device_info_role(item.kind_label.clone());
         ui.set_device_info_pubkey_short(SharedString::from(bytes_to_hex_upper(&c.public_key[..4]).as_str()));
@@ -4877,7 +4957,7 @@ fn fill_device_info(
         ui.set_device_info_saved(c.saved);
         ui.set_device_info_avatar(item.avatar.clone());
         ui.set_device_info_accent(item.accent);
-    } else if let Some(e) = discover.iter().find(|e| e.id == node_id) {
+    } else if let Some(e) = discover.iter().find(|e| e.pubkey_prefix == prefix) {
         let mut pk = [0u8; 32];
         match e.full_pubkey {
             Some(full) => pk = full,
@@ -4904,7 +4984,9 @@ fn fill_device_info(
         ui.set_device_info_favorite(false);
         ui.set_device_info_saved(false);
         ui.set_device_info_avatar(SharedString::from(avatar_glyph(&e.name).as_str()));
-        ui.set_device_info_accent(rgb_color_u32(accent_rgb(node_id as u32)));
+        ui.set_device_info_accent(rgb_color_u32(accent_rgb(
+            metis_mesh_core::contact_keys::node_id_from_pubkey(&pk) as u32,
+        )));
     } else {
         return false;
     }
@@ -4930,6 +5012,9 @@ pub(crate) fn stored_contact_to_item(c: &StoredContact) -> ContactItem {
     };
     ContactItem {
         node_id,
+        pubkey_prefix: SharedString::from(
+            metis_mesh_core::contact_keys::pubkey_prefix_hex(&c.public_key).as_str(),
+        ),
         name: SharedString::from(c.name.as_str()),
         avatar: SharedString::from(avatar_glyph(&c.name).as_str()),
         accent: rgb_color_u32(accent_rgb(node_id as u32)),

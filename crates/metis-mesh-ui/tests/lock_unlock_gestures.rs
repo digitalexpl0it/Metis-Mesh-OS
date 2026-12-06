@@ -94,7 +94,7 @@ fn tap_never_unlocks_but_swipe_up_does() {
     ui.set_pin_lock_enabled(true);
     ui.set_unlock_pin_hash(SharedString::from(hash.as_str()));
     ui.set_unlock_pin_len(5);
-    unlock.set_pin_lock(&ui, true, &hash, 5);
+    unlock.set_pin_lock(&ui, true, &hash, 5, "", 0, 0, 0);
     ui.set_locked(true);
     let _ = i_slint_backend_testing::ElementQuery::from_root(&ui).find_all().len();
 

@@ -398,6 +398,10 @@ mod tests {
         let cat = parse_catalog_json(json).expect("valid catalog");
         assert_eq!(cat.schema, 1);
         assert!(cat.base_url.ends_with("/market/"));
+        assert_eq!(
+            market_download_url("clock.MAP"),
+            "https://raw.githubusercontent.com/digitalexpl0it/Metis-Mesh-OS/main/market/clock.MAP"
+        );
         assert_eq!(cat.apps.len(), 2);
         assert_eq!(cat.apps[0].id, "gps");
         assert_eq!(cat.apps[0].file, "apps/GPS.MAP");
@@ -458,6 +462,19 @@ mod tests {
 /// Default public Metis Market catalog URL.
 pub const DEFAULT_MARKET_CATALOG_URL: &str =
     "https://raw.githubusercontent.com/digitalexpl0it/Metis-Mesh-OS/main/market/catalog.json";
+
+/// Builds a Market download URL under the trusted catalog origin.
+///
+/// Ignores any `base_url` from catalog JSON so a forged catalog cannot redirect
+/// downloads to a different host (TLS pin + signed `.mapp` then apply).
+pub fn market_download_url(file: &str) -> alloc::string::String {
+    let dir = DEFAULT_MARKET_CATALOG_URL
+        .rsplit_once('/')
+        .map(|(d, _)| d)
+        .unwrap_or("https://raw.githubusercontent.com/digitalexpl0it/Metis-Mesh-OS/main/market");
+    let file = file.trim_start_matches('/');
+    alloc::format!("{dir}/{file}")
+}
 
 /// One downloadable `.mapp` entry from `market/catalog.json`.
 #[derive(Debug, Clone, PartialEq, Eq)]

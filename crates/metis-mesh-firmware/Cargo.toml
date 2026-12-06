@@ -59,6 +59,8 @@ esp-radio = { version = "=1.0.0-beta.1", features = ["esp32s3", "wifi", "ble", "
 embassy-net = { version = "0.9", default-features = false, features = ["proto-ipv4", "medium-ethernet", "dhcpv4", "dns", "tcp"] }
 embedded-tls = { version = "0.19", default-features = false, features = ["alloc"] }
 rand_core = { version = "0.6", default-features = false }
+# SHA-256 for TLS certificate pin checks (Market / map-tile HTTPS).
+sha2 = { version = "0.10", default-features = false }
 # BLE host (GATT server, SMP pairing, scanning). Matches bt-hci 0.9 used by esp-radio.
 # The vendored copy in third_party/trouble-host adds `set_fixed_passkey` so the Settings BLE PIN
 # is the pairing passkey (upstream 0.7 always generates a random one).

@@ -280,6 +280,7 @@ fn sync_discovered_nodes(ui: &MetisMeshWindow, state: &SimState) {
             favorite: state.contacts.iter().any(|c| c.name == n.name && c.favorite),
             claimed: state.contacts.iter().any(|c| c.name == n.name && contact_claimed(state, c.node_id as i32)),
             pubkey_short: SharedString::from(format!("{:08X}", n.node_id)),
+            pubkey_prefix: SharedString::from(format!("{:016x}", n.node_id as u64)),
         })
         .collect();
     // Strongest signal first
@@ -565,6 +566,7 @@ fn to_contact_item(c: &Contact, claimed: bool) -> ContactItem {
     };
     ContactItem {
         node_id: c.node_id as i32,
+        pubkey_prefix: SharedString::from(format!("{:016x}", c.node_id as u64).as_str()),
         name: SharedString::from(c.name.as_str()),
         avatar: SharedString::from(avatar_glyph(&c.name)),
         accent: rgb_to_color(accent_rgb(c.node_id)),
@@ -1262,6 +1264,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ui.get_pin_lock_enabled(),
                     ui.get_unlock_pin_hash().as_str(),
                     ui.get_unlock_pin_len().max(0) as usize,
+                    ui.get_unlock_pin_salt().as_str(),
+                    ui.get_unlock_pin_fails().max(0) as u32,
+                    ui.get_unlock_pin_lockout_until().max(0) as u32,
+                    0,
                 );
                 unlock.tick(&ui, now_ms);
                 focus.tick(&ui, now_ms);
@@ -1799,9 +1805,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let ui_weak = ui.as_weak();
         let state = state.clone();
         let contacts_model = contacts_model.clone();
-        ui.on_delete_contact(move |node_id| {
+        ui.on_delete_contact(move |_prefix| {
             let mut st = state.borrow_mut();
-            st.contacts.retain(|c| c.node_id as i32 != node_id);
+            // Simulator demo: clear all contacts on delete (prefix matching is firmware-side).
+            st.contacts.clear();
             if let Some(ui) = ui_weak.upgrade() {
                 sync_contacts(&ui, &contacts_model, &st);
             }
@@ -1813,20 +1820,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let ui_weak = ui.as_weak();
         let state = state.clone();
         let contacts_model = contacts_model.clone();
-        ui.on_block_contact(move |node_id| {
+        ui.on_block_contact(move |_prefix| {
             let mut st = state.borrow_mut();
-            if let Some(name) = st
-                .contacts
-                .iter()
-                .find(|c| c.node_id as i32 == node_id)
-                .map(|c| c.name.clone())
-            {
+            let names: Vec<String> = st.contacts.iter().map(|c| c.name.clone()).collect();
+            for name in names {
                 if !st.blocked_users.contains(&name) {
                     st.blocked_users.push(name);
                 }
             }
-            st.contacts.retain(|c| c.node_id as i32 != node_id);
-            st.conversations.retain(|cv| cv.node_id as i32 != node_id);
+            st.contacts.clear();
+            st.conversations.clear();
             if let Some(ui) = ui_weak.upgrade() {
                 sync_contacts(&ui, &contacts_model, &st);
                 sync_conversations(&ui, &st);
@@ -2323,12 +2326,11 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
         let state = state.clone();
         let contacts_model = contacts_model.clone();
         let trigger_toast = trigger_toast.clone();
-        ui.on_discover_add_contact(move |disc_id| {
+        ui.on_discover_add_contact(move |_prefix| {
             let mut st = state.borrow_mut();
             let found = st
                 .discovered_nodes
-                .iter()
-                .find(|n| n.id == disc_id)
+                .first()
                 .map(|n| (n.name.clone(), n.node_id, n.rssi_dbm, n.route.clone()));
             if let Some((name, node_id, rssi_dbm, route)) = found {
                 if !st.contacts.iter().any(|c| c.name == name) {
@@ -2364,13 +2366,9 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
         let state = state.clone();
         let contacts_model = contacts_model.clone();
         let trigger_toast = trigger_toast.clone();
-        ui.on_discover_toggle_favorite(move |disc_id| {
+        ui.on_discover_toggle_favorite(move |_prefix| {
             let mut st = state.borrow_mut();
-            let name = st
-                .discovered_nodes
-                .iter()
-                .find(|n| n.id == disc_id)
-                .map(|n| n.name.clone());
+            let name = st.discovered_nodes.first().map(|n| n.name.clone());
             if let Some(name) = name {
                 if let Some(c) = st.contacts.iter_mut().find(|c| c.name == name) {
                     c.favorite = !c.favorite;
@@ -2387,7 +2385,7 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
                     );
                 } else {
                     // Add then favorite
-                    if let Some(n) = st.discovered_nodes.iter().find(|n| n.id == disc_id).cloned() {
+                    if let Some(n) = st.discovered_nodes.first().cloned() {
                         st.contacts.push(Contact {
                             node_id: n.node_id,
                             name: n.name.clone(),
@@ -2419,11 +2417,12 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
     {
         let ui_weak = ui.as_weak();
         let state = state.clone();
-        ui.on_open_device_info(move |id| {
+        ui.on_open_device_info(move |_prefix| {
             if let Some(ui) = ui_weak.upgrade() {
                 let mut st = state.borrow_mut();
                 let from_discover = ui.get_active_app().as_str() == "market"
                     && ui.get_market_active_app_id().as_str() == "discover";
+                let id = st.contacts.first().map(|c| c.node_id as i32).unwrap_or(1);
                 if fill_device_info_sim(&ui, &st, id, from_discover) {
                     st.device_info_node = Some(id);
                     ui.set_device_info_open(true);
@@ -3252,8 +3251,9 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
     {
         let ui_weak = ui.as_weak();
         let state = state.clone();
-        ui.on_open_contact_dm(move |node_id| {
+        ui.on_open_contact_dm(move |_prefix| {
             let mut st = state.borrow_mut();
+            let node_id = st.contacts.first().map(|c| c.node_id as i32).unwrap_or(0);
             let existing_id = st
                 .conversations
                 .iter()

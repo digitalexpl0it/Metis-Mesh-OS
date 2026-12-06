@@ -3,9 +3,18 @@
 All notable changes to **Metis Mesh OS** are documented here.
 The firmware on the device is **v0.1.0**.
 
-## Firmware v0.1.0 — 2026-12-05
+## Firmware v0.1.0 — 2026-12-06
 
-Current release image: **5,102,288 B** (**9,520 B / ~9 KiB under** the OTA budget cap).
+Current release image: **5,102,448 B** (**9,360 B / ~9 KiB under** the OTA budget cap).
+
+### Security (Phase 7b)
+- **Companion BLE:** NUS replies require `EncryptedAuthenticated`; unauthenticated `DEVICE_QUERY` returns PIN `0`; private channel secrets zeroed until bonded/MITM.
+- **Contact Exchange v2:** 8-byte session nonce binds return-leg auto-save to the peer BLE address; first contact still needs user confirm.
+- **Market trust:** HTTPS cert digest pins (GitHub / OSM intermediates+leaves); catalog download origin forced; Ed25519 `MARKET_PUBLISHER_PUBLIC_KEY` required on install/sideload/load; permission-raising silent auto-updates refused.
+- **Contact identity:** UI actions key off 8-byte `pubkey-prefix`; shared `contact_keys` Exact/PrefixUpgrade policy; flash `same_key` no longer merges two full keys on prefix alone.
+- **Clock / PIN / BT:** No boot clock from `#Public` history; GrpTxt clamped ±1 day; salted PIN hash + persisted fail/lockout with exponential backoff; factory BT PIN `123456` randomized on first boot; xfer rejects own-key / prefix-only cards.
+
+## Firmware v0.1.0 — 2026-12-05
 
 ### Fixed
 - **App Drawer missing Market apps until Market was opened:** The early boot microSD poll mounted the card for the readiness rail but never rescanned `/sd/APPS/` into the drawer; later 3 s heartbeats only saw `NoChange`, so SD-hosted installs stayed invisible until a Market Refresh. Boot now runs the same mount path as hotplug (`on_sd_mounted` — drawer/Market rescan, pack import, emoji cache). Opening Market also always local-rescans even without Wi-Fi. (Re-applied 2026-12-05 after a later `main` extract dropped the boot call.)

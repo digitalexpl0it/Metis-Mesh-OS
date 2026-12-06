@@ -47,10 +47,10 @@ export component MarketView inherits Rectangle {
     in property <bool> discover-scanning: false;
     in-out property <bool> discover-repeaters-only: true;
     callback discover-scan-now();
-    callback discover-add-contact(int);
-    callback discover-toggle-favorite(int);
+    callback discover-add-contact(string);
+    callback discover-toggle-favorite(string);
     callback discover-filter-changed(bool);
-    callback open-device-info(int);
+    callback open-device-info(string);
 
     callback back-home();
     callback refresh-market();

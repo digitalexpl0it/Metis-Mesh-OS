@@ -102,6 +102,7 @@ cargo run -p metis-mesh-tools --bin sign-firmware -- keygen --secret ~/keys/meti
 
 - The secret key is mode 0600 and must stay **outside** this repository. The tool refuses to create or use a key inside a git work tree.
 - The printed `FIRMWARE_PUBLIC_KEY` line goes into `src/installer.rs`. Until it is set, every install is refused with a clear message.
+- Market / sideload `.mapp` installs require `MARKET_PUBLISHER_PUBLIC_KEY` in `src/apps.rs` (public half also in `keys/market_publisher.public`). Rebuild sample apps with `sign-firmware build-sample-apps --out <DIR> --secret <FILE>` and copy into `assets/packs/APPS/` + `market/apps/`. HTTPS uses SHA-256 cert pins in `net_market.rs` (rotate when GitHub/OSM intermediates change).
 - Losing the secret key means no further updates can be signed for devices built with that public key.
 
 ## Hardware Checklist (2026-12-02 additions — awaiting verification on T-Deck Plus)

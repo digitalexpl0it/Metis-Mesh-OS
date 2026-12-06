@@ -29,10 +29,10 @@ export component ContactsView inherits Rectangle {
     callback prev-page();
     callback next-page();
     callback add-contact(string, string);
-    callback delete-contact(int);
-    callback block-contact(int);
-    callback open-dm(int);
-    callback open-device-info(int);
+    callback delete-contact(string);
+    callback block-contact(string);
+    callback open-dm(string);
+    callback open-device-info(string);
     callback locate-on-map(float, float, string);
     callback back-home();
 
@@ -261,12 +261,12 @@ export component ContactsView inherits Rectangle {
                                 if (root.swiped-node-id == c.node-id) {
                                     root.swiped-node-id = -1;
                                 } else if (root.action-mode == 1) {
-                                    root.delete-contact(c.node-id);
+                                    root.delete-contact(c.pubkey-prefix);
                                 } else if (root.action-mode == 2) {
-                                    root.block-contact(c.node-id);
+                                    root.block-contact(c.pubkey-prefix);
                                 } else {
                                     root.swiped-node-id = -1;
-                                    root.open-device-info(c.node-id);
+                                    root.open-device-info(c.pubkey-prefix);
                                 }
                             }
                         }
@@ -328,8 +328,8 @@ export component ContactsView inherits Rectangle {
                             border-color: Theme.mention-gold;
                             TouchArea {
                                 clicked => {
-                                    if (root.action-mode == 1) { root.delete-contact(c.node-id); }
-                                    else { root.block-contact(c.node-id); }
+                                    if (root.action-mode == 1) { root.delete-contact(c.pubkey-prefix); }
+                                    else { root.block-contact(c.pubkey-prefix); }
                                 }
                             }
                             Text {
@@ -360,7 +360,7 @@ export component ContactsView inherits Rectangle {
                             TouchArea {
                                 clicked => {
                                     root.swiped-node-id = -1;
-                                    root.block-contact(c.node-id);
+                                    root.block-contact(c.pubkey-prefix);
                                 }
                             }
                             Text {
@@ -380,7 +380,7 @@ export component ContactsView inherits Rectangle {
                             TouchArea {
                                 clicked => {
                                     root.swiped-node-id = -1;
-                                    root.delete-contact(c.node-id);
+                                    root.delete-contact(c.pubkey-prefix);
                                 }
                             }
                             Text {
