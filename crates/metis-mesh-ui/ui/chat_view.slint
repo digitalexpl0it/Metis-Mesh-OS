@@ -84,7 +84,6 @@ component ConversationRow inherits Rectangle {
                         text-color: Theme.text-primary;
                         font-size: 12.5px * Theme.font-scale;
                         font-weight: 700;
-                        active: row-touch.pressed;
                     }
                     if root.item.region-scope != "" : Text {
                         text: "[" + root.item.region-scope + "]";
@@ -107,12 +106,13 @@ component ConversationRow inherits Rectangle {
                 alignment: space-between;
                 spacing: 6px;
 
-                MarqueeText {
+                Text {
                     horizontal-stretch: 1;
                     text: root.item.preview;
-                    text-color: Theme.text-secondary;
+                    color: Theme.text-secondary;
                     font-size: 12px * Theme.font-scale;
-                    active: row-touch.pressed;
+                    overflow: elide;
+                    vertical-alignment: center;
                 }
 
                 if root.item.unread > 0 : Rectangle {

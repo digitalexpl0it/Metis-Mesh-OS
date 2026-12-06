@@ -1288,6 +1288,7 @@ async fn main(spawner: Spawner) {
             let pin = pin.trim();
             if pin.is_empty() {
                 ui.set_unlock_pin_hash(SharedString::new());
+                ui.set_unlock_pin_len(0);
                 show_toast(&ui, "info", "Unlock PIN", "PIN cleared.");
                 return;
             }
@@ -1299,6 +1300,7 @@ async fn main(spawner: Spawner) {
             ui.set_unlock_pin_hash(SharedString::from(
                 metis_mesh_core::settings::unlock_pin_hash(pin).as_str(),
             ));
+            ui.set_unlock_pin_len(pin.chars().count() as i32);
             show_toast(&ui, "success", "Unlock PIN", "PIN saved — required to unlock.");
         });
     }
@@ -1925,7 +1927,6 @@ async fn main(spawner: Spawner) {
     // Airtime app: real session TX/RX airtime accounting (see radio.rs).
     let mut airtime = radio::AirtimeTracker::new();
     let mut last_air_tick = Instant::now();
-    let mut airtime_was_open = false;
     // Signal app auto-probe: last Discover-probe sent for live RF refresh.
     let mut last_signal_probe = Instant::now();
     // Maps app: availability gate, SD tile store, viewport composition.
@@ -2669,6 +2670,7 @@ async fn main(spawner: Spawner) {
                 &mut spec_err_logged,
                 active_radio_cfg,
                 &mut radio,
+                &airtime,
             );
         }
 
@@ -4145,22 +4147,13 @@ async fn main(spawner: Spawner) {
             }
         }
 
-        // Airtime app: close the 1-second utilization bucket, keep the Home
-        // KPI fresh, and repaint the app (graph render included) at 1 Hz
-        // only while it is open — same cadence as the simulator.
-        {
-            let air_open = ui.get_active_app().as_str() == "airtime";
-            if last_air_tick.elapsed() >= Duration::from_secs(1) {
-                last_air_tick = Instant::now();
-                airtime.roll_second();
-                ui.set_airtime_pct(airtime.avg_pct() as i32);
-                if air_open {
-                    sync_airtime_to_ui(&ui, &airtime);
-                }
-            } else if air_open && !airtime_was_open {
-                sync_airtime_to_ui(&ui, &airtime);
-            }
-            airtime_was_open = air_open;
+        // Airtime: close the 1-second utilization bucket and keep the Home KPI
+        // fresh. The AIR.MAP screen refreshes through the 1 Hz Market `.mapp`
+        // tick while `market_active_app_id == "airtime"`.
+        if last_air_tick.elapsed() >= Duration::from_secs(1) {
+            last_air_tick = Instant::now();
+            airtime.roll_second();
+            ui.set_airtime_pct(airtime.avg_pct() as i32);
         }
 
         // Signal & Traffic: Probe Now sends one Discover probe (replies refresh
@@ -4247,7 +4240,12 @@ async fn main(spawner: Spawner) {
         let now_ms = Instant::now().as_millis();
         // Keep the unlock controller in sync with the bridged PIN settings props
         // (covers boot apply, Settings toggles, and PIN setup/clear alike).
-        unlock.set_pin_lock(ui.get_pin_lock_enabled(), ui.get_unlock_pin_hash().as_str());
+        unlock.set_pin_lock(
+            &ui,
+            ui.get_pin_lock_enabled(),
+            ui.get_unlock_pin_hash().as_str(),
+            ui.get_unlock_pin_len().max(0) as usize,
+        );
         unlock.tick(&ui, now_ms);
         focus.tick(&ui, now_ms);
 
@@ -4550,7 +4548,7 @@ fn populate_app_shortcuts(
         AppShortcut { id: "discover".into(), label: "Discover".into(), glyph: "◉".into(), accent: rgb(0x2DD4BF), badge: 0, pinned: is_pinned("discover") },
         AppShortcut { id: "terminal".into(), label: "Terminal".into(), glyph: ">".into(), accent: rgb(0x38BDF8), badge: 0, pinned: is_pinned("terminal") },
         AppShortcut { id: "admin".into(), label: "Admin".into(), glyph: "#".into(), accent: rgb(0xFACC15), badge: 0, pinned: is_pinned("admin") },
-        AppShortcut { id: "airtime".into(), label: "Airtime".into(), glyph: "◷".into(), accent: rgb(0x818CF8), badge: 0, pinned: is_pinned("airtime") },
+        // Airtime is a seeded `.mapp` (`AIR.MAP`); sync_drawer_apps merges it.
         AppShortcut { id: "files".into(), label: "SD Files".into(), glyph: "▤".into(), accent: rgb(0xFBBF24), badge: 0, pinned: is_pinned("files") },
         AppShortcut { id: "market".into(), label: "Market".into(), glyph: "⊞".into(), accent: rgb(0x38BDF8), badge: 0, pinned: is_pinned("market") },
         AppShortcut { id: "settings".into(), label: "Settings".into(), glyph: "⚙".into(), accent: rgb(0x94A3B8), badge: 0, pinned: is_pinned("settings") },
@@ -5142,56 +5140,65 @@ fn apply_pkt_graph_to_ui(ui: &MetisMeshWindow, pkt_slots: &[u32; 48]) {
     ui.set_pkt_points(ModelRc::new(VecModel::from(points)));
 }
 
-/// Pushes real session airtime accounting into the Airtime app (KPIs,
-/// RX/TX split, budget, 60 s utilization graph). Semantics mirror the
-/// simulator: average/peak over the rolling window, budget = 100 − avg,
-/// split by cumulative TX/RX airtime, high-load at avg ≥ 10 %.
+/// Formats `AirtimeTracker` into host-widget strings for `AIR.MAP`
+/// (264×44 polyline, 0–25% Y scale — matches Market `LineGraph`).
+/// Average/peak over the rolling window, budget = 100 − avg, split by
+/// cumulative TX/RX airtime, high-load at avg ≥ 10 %.
 #[inline(never)]
-fn sync_airtime_to_ui(ui: &MetisMeshWindow, t: &radio::AirtimeTracker) {
+fn format_airtime_telemetry(t: &radio::AirtimeTracker) -> (
+    bool,
+    bool,
+    alloc::string::String,
+    alloc::string::String,
+    alloc::string::String,
+    alloc::string::String,
+    alloc::string::String,
+    alloc::string::String,
+    alloc::string::String,
+    alloc::string::String,
+    alloc::string::String,
+    alloc::string::String,
+    alloc::string::String,
+) {
     use core::fmt::Write as _;
     let samples = t.samples();
     let avg = t.avg_pct();
     let tx_s = t.tx_secs();
     let rx_s = t.rx_secs();
     let total_s = (tx_s + rx_s).max(0.1);
-    let rx_split = (((rx_s / total_s) * 100.0) + 0.5) as i32;
-    let rx_split = rx_split.clamp(0, 100);
+    let rx_split = ((((rx_s / total_s) * 100.0) + 0.5) as i32).clamp(0, 100);
+    let tx_split = 100 - rx_split;
     let errs = t.err_pkts();
+    let high_load = avg >= 10.0;
 
     let mut path = alloc::string::String::new();
     if samples.is_empty() {
-        let _ = write!(path, "M 0 42 L 266 42");
+        let _ = write!(path, "M 0 44 L 264 44");
     } else {
         let n = samples.len().max(2);
         for (i, &pct) in samples.iter().enumerate() {
-            let x = (i as f32) * (266.0 / (n - 1) as f32);
-            let y = 42.0 - (pct.clamp(0.0, 25.0) / 25.0) * 42.0;
+            let x = (i as f32) * (264.0 / (n - 1) as f32);
+            let y = 44.0 - (pct.clamp(0.0, 25.0) / 25.0) * 44.0;
             let cmd = if i == 0 { 'M' } else { 'L' };
             let _ = write!(path, "{cmd} {x:.1} {y:.1} ");
         }
     }
 
-    ui.set_air_avg_str(SharedString::from(format!("{avg:.1}%").as_str()));
-    ui.set_air_peak_str(SharedString::from(format!("{:.1}%", t.peak_pct()).as_str()));
-    ui.set_air_tx_str(SharedString::from(format!("{tx_s:.1} s").as_str()));
-    ui.set_air_rx_str(SharedString::from(format!("{rx_s:.0} s").as_str()));
-    ui.set_air_rx_split_pct(rx_split);
-    ui.set_air_tx_split_pct(100 - rx_split);
-    ui.set_air_budget_str(SharedString::from(
-        format!("{:.1}%", (100.0 - avg).clamp(0.0, 100.0)).as_str(),
-    ));
-    ui.set_air_budget_tx_str(SharedString::from(format!("{} pkt", t.tx_pkts()).as_str()));
-    ui.set_air_budget_rx_str(SharedString::from(format!("{} pkt", t.rx_pkts()).as_str()));
-    ui.set_air_budget_err_str(SharedString::from(format!("{errs}").as_str()));
-    ui.set_air_has_errors(errs > 0);
-    ui.set_air_high_load(avg >= 10.0);
-    ui.set_air_graph_img(metis_mesh_ui::graph_img::render_polyline_image(
-        &path,
-        266,
-        42,
-        metis_mesh_ui::graph_img::ACCENT_CYAN,
-        32,
-    ));
+    (
+        high_load,
+        errs > 0,
+        format!("{avg:.1}%"),
+        format!("{:.1}%", t.peak_pct()),
+        format!("{tx_s:.1} s"),
+        format!("{rx_s:.0} s"),
+        format!("{:.1}%", (100.0 - avg).clamp(0.0, 100.0)),
+        format!("{} pkt", t.tx_pkts()),
+        format!("{} pkt", t.rx_pkts()),
+        format!("{errs}"),
+        alloc::string::String::from(if high_load { "Busy" } else { "Healthy" }),
+        format!("RX {rx_split}% · TX {tx_split}%"),
+        path,
+    )
 }
 
 fn contains_mention_ci(body: &str, name: &str) -> bool {
@@ -7612,6 +7619,7 @@ fn run_market_action(
     spec_err_logged: &mut bool,
     active_radio_cfg: RadioConfig,
     radio: &mut Option<Sx1262Radio>,
+    airtime: &radio::AirtimeTracker,
 ) {
     let pk_full = ui.get_public_key();
     let pk_short = if pk_full.len() >= 8 {
@@ -7655,6 +7663,21 @@ fn run_market_action(
     let lora_busy_pct = spec_state.busy_pct();
     let (spec_status, spec_peak_str, spec_axis_l, spec_axis_c, spec_axis_r) =
         apps::spectrum_telemetry_strings(spec_state, spec_open, *spec_scanning);
+    let (
+        air_high_load,
+        air_has_errors,
+        air_avg_str,
+        air_peak_str,
+        air_tx_str,
+        air_rx_str,
+        air_budget_str,
+        air_budget_tx_str,
+        air_budget_rx_str,
+        air_budget_err_str,
+        air_status_str,
+        air_split_str,
+        air_graph_path,
+    ) = format_airtime_telemetry(airtime);
     let mut host = apps::HostTelemetry {
         node_name: alloc::string::String::from(ui.get_node_name().as_str()),
         pubkey_short: pk_short,
@@ -7742,6 +7765,19 @@ fn run_market_action(
         spec_scan_toggle: false,
         spec_set_width: None,
         spec_set_view: None,
+        air_high_load,
+        air_has_errors,
+        air_avg_str,
+        air_peak_str,
+        air_tx_str,
+        air_rx_str,
+        air_budget_str,
+        air_budget_tx_str,
+        air_budget_rx_str,
+        air_budget_err_str,
+        air_status_str,
+        air_split_str,
+        air_graph_path,
     };
     let (rescanned, want_advert) =
         apps::handle_action(market_rt, action, ui, flash_fs, sd.as_mut(), &mut host);

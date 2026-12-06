@@ -1792,7 +1792,12 @@ export component SettingsView inherits Rectangle {
         title: "Setup Unlock PIN";
         card-width: 272px;
         card-height: 180px;
-        closed => { root.pin-setup-open = false; }
+        closed => {
+            root.pin-setup-open = false;
+            root.pin-entry-1 = "";
+            root.pin-entry-2 = "";
+            root.pin-error = "";
+        }
 
         Text { text: "New PIN (4–8 letters, numbers or symbols)"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; font-weight: 600; }
         Rectangle {
@@ -1811,7 +1816,16 @@ export component SettingsView inherits Rectangle {
             height: 24px; spacing: 6px;
             if root.pin-configured : Rectangle {
                 width: 68px; border-radius: 6px; background: #2d141b; border-width: 1px; border-color: Theme.danger-red;
-                TouchArea { clicked => { root.set-unlock-pin(""); root.pin-lock-enabled = false; root.pin-setup-open = false; } }
+                TouchArea {
+                    clicked => {
+                        root.set-unlock-pin("");
+                        root.pin-lock-enabled = false;
+                        root.pin-entry-1 = "";
+                        root.pin-entry-2 = "";
+                        root.pin-error = "";
+                        root.pin-setup-open = false;
+                    }
+                }
                 Text { text: "Clear PIN"; color: Theme.unread-red; font-size: 10px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
             }
             Rectangle {
@@ -1825,6 +1839,8 @@ export component SettingsView inherits Rectangle {
                             root.set-unlock-pin(root.pin-entry-1);
                             root.pin-lock-enabled = true;
                             root.pin-error = "";
+                            root.pin-entry-1 = "";
+                            root.pin-entry-2 = "";
                             root.pin-setup-open = false;
                         }
                     }

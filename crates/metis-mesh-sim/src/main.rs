@@ -952,14 +952,8 @@ fn build_app_shortcuts(chat_unread: i32, pinned_ids: &[String]) -> Vec<AppShortc
             badge: 0,
             pinned: is_pinned("admin"),
         },
-        AppShortcut {
-            id: "airtime".into(),
-            label: "Airtime".into(),
-            glyph: "◷".into(),
-            accent: rgb_to_color(0x818CF8),
-            badge: 0,
-            pinned: is_pinned("airtime"),
-        },
+        // Airtime / GPS / Signal / Spectrum / Contact Exchange are `.mapp`
+        // apps; the simulator has no Market runtime host for them.
         AppShortcut {
             id: "gps".into(),
             label: "GPS".into(),
@@ -1281,7 +1275,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let now_ms = started.elapsed().as_millis() as u64;
                 focus.flush_pointer(ui.window());
                 // Keep the unlock controller in sync with the bridged PIN props.
-                unlock.set_pin_lock(ui.get_pin_lock_enabled(), ui.get_unlock_pin_hash().as_str());
+                unlock.set_pin_lock(
+                    &ui,
+                    ui.get_pin_lock_enabled(),
+                    ui.get_unlock_pin_hash().as_str(),
+                    ui.get_unlock_pin_len().max(0) as usize,
+                );
                 unlock.tick(&ui, now_ms);
                 focus.tick(&ui, now_ms);
             }
@@ -1556,6 +1555,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let pin = pin.trim();
             if pin.is_empty() {
                 ui.set_unlock_pin_hash(SharedString::new());
+                ui.set_unlock_pin_len(0);
                 ui.invoke_show_toast(
                     SharedString::from("Unlock PIN"),
                     SharedString::from("PIN cleared"),
@@ -1575,6 +1575,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ui.set_unlock_pin_hash(SharedString::from(
                 metis_mesh_core::settings::unlock_pin_hash(pin).as_str(),
             ));
+            ui.set_unlock_pin_len(pin.chars().count() as i32);
             ui.invoke_show_toast(
                 SharedString::from("Unlock PIN"),
                 SharedString::from("PIN saved — required to unlock"),
@@ -2295,114 +2296,9 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
         });
     }
 
-    // Airtime app: live 1s rolling utilization history (24 samples) + KPIs
-    let air_samples: Rc<RefCell<Vec<f32>>> = Rc::new(RefCell::new(vec![
-        3.2, 4.0, 3.8, 5.1, 6.4, 4.9, 4.1, 3.5, 4.2, 7.8, 6.2, 4.5,
-        3.9, 4.4, 5.2, 4.8, 3.7, 4.1, 6.0, 5.5, 4.3, 3.8, 4.2, 4.6,
-    ]));
-    let air_tx_secs: Rc<RefCell<f32>> = Rc::new(RefCell::new(18.4));
-    let air_rx_secs: Rc<RefCell<f32>> = Rc::new(RefCell::new(142.0));
-    let air_tx_pkts: Rc<RefCell<u32>> = Rc::new(RefCell::new(142));
-    let air_rx_pkts: Rc<RefCell<u32>> = Rc::new(RefCell::new(618));
-    let air_err_pkts: Rc<RefCell<u32>> = Rc::new(RefCell::new(2));
-    let air_tick: Rc<RefCell<u32>> = Rc::new(RefCell::new(0));
-
-    let sync_airtime = {
-        let air_samples = air_samples.clone();
-        let air_tx_secs = air_tx_secs.clone();
-        let air_rx_secs = air_rx_secs.clone();
-        let air_tx_pkts = air_tx_pkts.clone();
-        let air_rx_pkts = air_rx_pkts.clone();
-        let air_err_pkts = air_err_pkts.clone();
-        move |ui: &MetisMeshWindow| {
-            let samples = air_samples.borrow();
-            let mut path = String::new();
-            let n = samples.len().max(2);
-            let mut sum = 0.0_f32;
-            let mut peak = 0.0_f32;
-            for (i, &pct) in samples.iter().enumerate() {
-                sum += pct;
-                if pct > peak {
-                    peak = pct;
-                }
-                let x = (i as f32) * (266.0 / (n - 1) as f32);
-                let y = 42.0 - (pct.clamp(0.0, 25.0) / 25.0) * 42.0;
-                let cmd = if i == 0 { 'M' } else { 'L' };
-                use std::fmt::Write as _;
-                let _ = write!(path, "{cmd} {x:.1} {y:.1} ");
-            }
-            let avg = if samples.is_empty() { 0.0 } else { sum / samples.len() as f32 };
-            let tx_s = *air_tx_secs.borrow();
-            let rx_s = *air_rx_secs.borrow();
-            let total_s = (tx_s + rx_s).max(0.1);
-            let rx_split = ((rx_s / total_s) * 100.0).round().clamp(0.0, 100.0) as i32;
-            let tx_split = (100 - rx_split).max(0);
-            let budget = (100.0 - avg).clamp(0.0, 100.0);
-            let errs = *air_err_pkts.borrow();
-
-            ui.set_air_avg_str(SharedString::from(format!("{avg:.1}%")));
-            ui.set_air_peak_str(SharedString::from(format!("{peak:.1}%")));
-            ui.set_air_tx_str(SharedString::from(format!("{tx_s:.1} s")));
-            ui.set_air_rx_str(SharedString::from(format!("{rx_s:.0} s")));
-            ui.set_air_rx_split_pct(rx_split);
-            ui.set_air_tx_split_pct(tx_split);
-            ui.set_air_budget_str(SharedString::from(format!("{budget:.1}%")));
-            ui.set_air_budget_tx_str(SharedString::from(format!("{} pkt", *air_tx_pkts.borrow())));
-            ui.set_air_budget_rx_str(SharedString::from(format!("{} pkt", *air_rx_pkts.borrow())));
-            ui.set_air_budget_err_str(SharedString::from(format!("{errs}")));
-            ui.set_air_has_errors(errs > 0);
-            ui.set_air_high_load(avg >= 10.0);
-            ui.set_air_graph_img(metis_mesh_ui::graph_img::render_polyline_image(
-                &path,
-                266,
-                42,
-                metis_mesh_ui::graph_img::ACCENT_CYAN,
-                32,
-            ));
-        }
-    };
-    sync_airtime(&ui);
-    let airtime_timer = Timer::default();
-    {
-        let ui_weak = ui.as_weak();
-        let air_samples = air_samples.clone();
-        let air_tx_secs = air_tx_secs.clone();
-        let air_rx_secs = air_rx_secs.clone();
-        let air_tx_pkts = air_tx_pkts.clone();
-        let air_rx_pkts = air_rx_pkts.clone();
-        let air_err_pkts = air_err_pkts.clone();
-        let air_tick = air_tick.clone();
-        airtime_timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
-            if let Some(ui) = ui_weak.upgrade() {
-                if ui.get_active_app().as_str() != "airtime" {
-                    return;
-                }
-                let mut t = air_tick.borrow_mut();
-                *t = t.wrapping_add(1);
-                let burst = if *t % 5 == 0 { 4.5 } else { 0.0 };
-                let next_val = (3.4 + ((*t * 7) % 5) as f32 * 0.6 + burst).clamp(1.5, 22.0);
-                {
-                    let mut s = air_samples.borrow_mut();
-                    s.remove(0);
-                    s.push(next_val);
-                }
-                if *t % 5 == 0 {
-                    *air_tx_secs.borrow_mut() += 0.4;
-                    *air_tx_pkts.borrow_mut() += 1;
-                } else {
-                    *air_tx_secs.borrow_mut() += 0.1;
-                }
-                *air_rx_secs.borrow_mut() += 0.6;
-                if *t % 2 == 0 {
-                    *air_rx_pkts.borrow_mut() += 1;
-                }
-                if *t % 25 == 0 {
-                    *air_err_pkts.borrow_mut() += 1;
-                }
-                sync_airtime(&ui);
-            }
-        });
-    }
+    // Airtime is a standalone `.mapp` bundle (`market/apps/AIR.MAP`);
+    // the simulator has no `.mapp` runtime, so it has no Airtime screen.
+    // Home KPI still shows `airtime-pct` from demo telemetry.
 
     // GPS & Compass is now a standalone `.mapp` bundle (`market/apps/GPS.MAP`).
 

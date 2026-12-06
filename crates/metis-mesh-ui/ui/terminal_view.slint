@@ -389,7 +389,6 @@ export component TerminalView inherits Rectangle {
                                     text-color: Theme.text-primary;
                                     font-size: 11.5px * Theme.font-scale;
                                     font-weight: 700;
-                                    active: root.target-local;
                                 }
                                 Text { text: "This T-Deck"; color: Theme.accent; font-size: 10px * Theme.font-scale; vertical-alignment: center; }
                             }
@@ -418,7 +417,6 @@ export component TerminalView inherits Rectangle {
                                     text-color: Theme.text-primary;
                                     font-size: 11.5px * Theme.font-scale;
                                     font-weight: 700;
-                                    active: !root.target-local && root.target-name == tgt.name;
                                 }
                                 Text { text: tgt.role-label; color: Theme.accent; font-size: 10px * Theme.font-scale; vertical-alignment: center; }
                             }

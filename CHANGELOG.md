@@ -3,6 +3,11 @@
 All notable changes to **Metis Mesh OS** are documented here.
 The firmware on the device is **v0.1.0**.
 
+## Firmware v0.1.0 — 2026-12-05
+
+### Added
+- **Airtime is now a Market app (`AIR.MAP`) instead of a built-in screen:** Same split as Signal / Spectrum / GPS / XFER — `AirtimeTracker` stays in firmware (all TX/RX/error hooks + Home `airtime-pct`), and the screen is a seeded read-only `.mapp` (seed **v7**, 384 B, also in `market/catalog.json`). New `AIR_*` host queries (Healthy/Busy, utilization strings, RX/TX split, budget packet counts, 264×44 SVG graph path) gated by `RADIO_RX`; the app composes badge + KPI rows + line graph + cards. Removing `AirtimeView` and the `air-*` root props frees Slint flash; the simulator has no `.mapp` runtime so it no longer offers an Airtime screen (Home KPI still shows demo air %). Re-pin Airtime from the drawer after upgrade if a dock pin pointed at the old built-in. Firmware image **5,055,936 B**, **55,872 B (54 KiB) under** the OTA budget cap.
+
 ## Firmware v0.1.0 — 2026-12-04
 
 ### Added
@@ -10,8 +15,10 @@ The firmware on the device is **v0.1.0**.
 - **Spectrum 1.4.0 compact analyzer (`SPECTRUM.MAP`, `market_view.slint`):** Span widths and the view switch share one chip row (**Full**, **±2M**, **125k**, **250k**, **Chan**, **Band**). Scan state is a thin banner with a small Stop/Start button. The sweep plot is shorter and the waterfall sits 1 px under it. Seed v6 replaces an already-installed flash copy of `SPECTRUM.MAP` on boot and does not restore one the user removed.
 
 ### Changed
-- **List-row marquees (`MarqueeText`):** Chat, Contacts, Mentions, Discover, Files, Admin claimed, language/`ListPickerModal`, and Terminal target rows scroll long names instead of `...`. Rows gate with `active: touch.pressed` or the selected picker entry so idle lists do not run per-row 60 ms timers. Market catalog/installed card marquees stay `active: false`.
+- **List-row marquees (`MarqueeText`):** Chat, Contacts, Mentions, Discover, Files, Admin, Market, language picker, and Terminal target rows auto-scroll long names (no press/selection gate). `MarqueeText` prefers width 0 so stretch layouts constrain the box and overflow scrolls. Chat previews stay elided.
 - **Market Installed tab:** Hidden Market-catalog blocks collapse to 0 height so the Installed list starts at the top of the tab instead of below the off-screen catalog.
+- **Lock-screen PIN auto-submit:** Settings now stores the PIN character count (4–8) next to the hash. Enter-PIN unlocks as soon as the typed length matches — no Enter required. Enter still works early; legacy PINs without a stored length keep auto-submit at 8 until the PIN is re-saved.
+- **Lock-screen PIN keyboard after change:** Changing the PIN no longer desyncs the entry stage, and the lock screen reclaims Q10 focus from the Setup PIN TextInput so typing reaches Enter-PIN again.
 
 ## Firmware v0.1.0 — 2026-12-03
 

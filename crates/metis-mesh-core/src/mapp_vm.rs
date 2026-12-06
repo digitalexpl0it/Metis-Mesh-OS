@@ -145,6 +145,20 @@ pub trait HostContext {
     fn spec_axis_l(&self) -> &str { "" }
     fn spec_axis_c(&self) -> &str { "" }
     fn spec_axis_r(&self) -> &str { "" }
+    // Airtime / duty-cycle (host owns AirtimeTracker; the app is its screen).
+    fn air_high_load(&self) -> bool { false }
+    fn air_has_errors(&self) -> bool { false }
+    fn air_avg_str(&self) -> &str { "0.0%" }
+    fn air_peak_str(&self) -> &str { "0.0%" }
+    fn air_tx_str(&self) -> &str { "0.0 s" }
+    fn air_rx_str(&self) -> &str { "0 s" }
+    fn air_budget_str(&self) -> &str { "100.0%" }
+    fn air_budget_tx_str(&self) -> &str { "0 pkt" }
+    fn air_budget_rx_str(&self) -> &str { "0 pkt" }
+    fn air_budget_err_str(&self) -> &str { "0" }
+    fn air_status_str(&self) -> &str { "Healthy" }
+    fn air_split_str(&self) -> &str { "RX 0% · TX 0%" }
+    fn air_graph_path(&self) -> &str { "M 0 44 L 264 44" }
     /// Optional side-effect actions (permission-checked by the VM before calling).
     fn on_play_chime(&mut self) {}
     fn on_send_advert(&mut self) {}
@@ -195,6 +209,9 @@ pub mod sys {
     pub const SPEC_SCANNING: u8 = 27;
     pub const SPEC_WIDTH: u8 = 28;
     pub const SPEC_VIEW: u8 = 29;
+    // Airtime / duty-cycle (host AirtimeTracker; read-only screen).
+    pub const AIR_HIGH_LOAD: u8 = 30;
+    pub const AIR_HAS_ERRORS: u8 = 31;
 
     // String queries (`SysStr`)
     pub const NODE_NAME: u8 = 1;
@@ -222,6 +239,18 @@ pub mod sys {
     pub const SPEC_AXIS_L: u8 = 22;
     pub const SPEC_AXIS_C: u8 = 23;
     pub const SPEC_AXIS_R: u8 = 24;
+    // Airtime / duty-cycle strings.
+    pub const AIR_AVG_STR: u8 = 25;
+    pub const AIR_PEAK_STR: u8 = 26;
+    pub const AIR_TX_STR: u8 = 27;
+    pub const AIR_RX_STR: u8 = 28;
+    pub const AIR_BUDGET_STR: u8 = 29;
+    pub const AIR_BUDGET_TX_STR: u8 = 30;
+    pub const AIR_BUDGET_RX_STR: u8 = 31;
+    pub const AIR_BUDGET_ERR_STR: u8 = 32;
+    pub const AIR_STATUS_STR: u8 = 33;
+    pub const AIR_SPLIT_STR: u8 = 34;
+    pub const AIR_GRAPH_PATH: u8 = 35;
 
     // Side-effect actions (`SysAct`)
     pub const PLAY_CHIME: u8 = 1;
@@ -522,6 +551,14 @@ pub fn run_tick(
                         require_perm(state.permissions, perm::RADIO_RX)?;
                         host.spec_view()
                     }
+                    sys::AIR_HIGH_LOAD => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        i32::from(host.air_high_load())
+                    }
+                    sys::AIR_HAS_ERRORS => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        i32::from(host.air_has_errors())
+                    }
                     _ => 0,
                 };
                 push(&mut stack, v)?;
@@ -607,6 +644,50 @@ pub fn run_tick(
                     sys::SPEC_AXIS_R => {
                         require_perm(state.permissions, perm::RADIO_RX)?;
                         String::from(host.spec_axis_r())
+                    }
+                    sys::AIR_AVG_STR => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        String::from(host.air_avg_str())
+                    }
+                    sys::AIR_PEAK_STR => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        String::from(host.air_peak_str())
+                    }
+                    sys::AIR_TX_STR => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        String::from(host.air_tx_str())
+                    }
+                    sys::AIR_RX_STR => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        String::from(host.air_rx_str())
+                    }
+                    sys::AIR_BUDGET_STR => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        String::from(host.air_budget_str())
+                    }
+                    sys::AIR_BUDGET_TX_STR => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        String::from(host.air_budget_tx_str())
+                    }
+                    sys::AIR_BUDGET_RX_STR => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        String::from(host.air_budget_rx_str())
+                    }
+                    sys::AIR_BUDGET_ERR_STR => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        String::from(host.air_budget_err_str())
+                    }
+                    sys::AIR_STATUS_STR => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        String::from(host.air_status_str())
+                    }
+                    sys::AIR_SPLIT_STR => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        String::from(host.air_split_str())
+                    }
+                    sys::AIR_GRAPH_PATH => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        String::from(host.air_graph_path())
                     }
                     _ => String::new(),
                 };
@@ -1151,6 +1232,19 @@ mod tests {
         fn on_spec_scan_toggle(&mut self) { self.scan_toggles += 1; self.scanning = !self.scanning; }
         fn on_spec_set_width(&mut self, w: i32) { self.set_width = Some(w); self.width = w; }
         fn on_spec_set_view(&mut self, v: i32) { self.set_view = Some(v); self.view = v; }
+        fn air_high_load(&self) -> bool { false }
+        fn air_has_errors(&self) -> bool { true }
+        fn air_avg_str(&self) -> &str { "3.2%" }
+        fn air_peak_str(&self) -> &str { "12.0%" }
+        fn air_tx_str(&self) -> &str { "1.5 s" }
+        fn air_rx_str(&self) -> &str { "8 s" }
+        fn air_budget_str(&self) -> &str { "96.8%" }
+        fn air_budget_tx_str(&self) -> &str { "4 pkt" }
+        fn air_budget_rx_str(&self) -> &str { "19 pkt" }
+        fn air_budget_err_str(&self) -> &str { "2" }
+        fn air_status_str(&self) -> &str { "Healthy" }
+        fn air_split_str(&self) -> &str { "RX 84% · TX 16%" }
+        fn air_graph_path(&self) -> &str { "M 0 44 L 132 22 L 264 30" }
     }
 
     #[test]
@@ -1451,6 +1545,66 @@ mod tests {
         assert_eq!(host.set_view, Some(1));
 
         // Without RADIO_RX the waterfall emit is denied.
+        let mut denied = VmState::new(perm::NONE);
+        assert_eq!(
+            run_tick(&payload, &mut denied, 0, &mut host),
+            Err(VmError::PermissionDenied)
+        );
+    }
+
+    #[test]
+    fn airtime_syscalls_render_badge_kpis_and_graph() {
+        let mut b = ProgramBuilder::new();
+        b.push_str("Load");
+        b.sys_str(sys::AIR_STATUS_STR);
+        b.push_i32(1);
+        b.sys_i32(sys::AIR_HIGH_LOAD);
+        b.sub();
+        b.emit_badge();
+        b.emit_section("UTILIZATION");
+        b.push_str("Average");
+        b.sys_str(sys::AIR_AVG_STR);
+        b.push_str("Peak");
+        b.sys_str(sys::AIR_PEAK_STR);
+        b.emit_kpi();
+        b.push_str("60s");
+        b.sys_str(sys::AIR_GRAPH_PATH);
+        b.push_str("25%");
+        b.push_str("0%");
+        b.emit_line_graph();
+        b.push_str("Air Split");
+        b.sys_str(sys::AIR_SPLIT_STR);
+        b.emit_card();
+        b.push_str("Remaining");
+        b.sys_str(sys::AIR_BUDGET_STR);
+        b.push_str("Errors");
+        b.sys_str(sys::AIR_BUDGET_ERR_STR);
+        b.emit_kpi();
+        b.halt();
+        let payload = b.finish();
+
+        let mut host = mock_host();
+        let mut state = VmState::new(perm::RADIO_RX);
+        let w = run_tick(&payload, &mut state, 0, &mut host).unwrap();
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::StatusBadge { label, value, good: true }
+            if label == "Load" && value == "Healthy")));
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::KpiRow { label1, val1, label2, val2 }
+            if label1 == "Average" && val1 == "3.2%" && label2 == "Peak" && val2 == "12.0%")));
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::LineGraph { title, svg_path, max_label, min_label }
+            if title == "60s"
+                && svg_path == "M 0 44 L 132 22 L 264 30"
+                && max_label == "25%"
+                && min_label == "0%")));
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::InfoCard { title, body }
+            if title == "Air Split" && body == "RX 84% · TX 16%")));
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::KpiRow { label1, val1, label2, val2 }
+            if label1 == "Remaining" && val1 == "96.8%" && label2 == "Errors" && val2 == "2")));
+
         let mut denied = VmState::new(perm::NONE);
         assert_eq!(
             run_tick(&payload, &mut denied, 0, &mut host),

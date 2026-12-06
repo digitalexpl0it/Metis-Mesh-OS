@@ -69,8 +69,10 @@ export component MarqueeText inherits Rectangle {
     in property <bool> active: true;
 
     clip: true;
+    // Prefer 0 so HorizontalLayout stretch / VerticalLayout parents can shrink us
+    // below the full text width; otherwise overflow stays 0 and we never scroll.
     min-width: 0px;
-    preferred-width: lbl.preferred-width;
+    preferred-width: 0px;
     height: lbl.preferred-height;
 
     private property <length> overflow-px: max(0px, lbl.preferred-width - root.width);
@@ -621,7 +623,6 @@ export component ListPickerModal inherits ModalShell {
                         text-color: root.selected == root.first-item ? Theme.accent : Theme.text-primary;
                         font-size: 11px * Theme.font-scale;
                         font-weight: root.selected == root.first-item ? 700 : 500;
-                        active: root.selected == root.first-item;
                     }
                     Text {
                         text: root.selected == root.first-item ? "✓" : "";
@@ -657,7 +658,6 @@ export component ListPickerModal inherits ModalShell {
                         text-color: root.selected == item ? Theme.accent : Theme.text-primary;
                         font-size: 11px * Theme.font-scale;
                         font-weight: root.selected == item ? 700 : 500;
-                        active: root.selected == item;
                     }
                     Text {
                         text: root.selected == item ? "✓" : "";

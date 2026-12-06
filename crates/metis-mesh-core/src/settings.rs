@@ -133,6 +133,10 @@ pub struct Settings {
     /// Hex SHA-256 of the unlock PIN (empty = no PIN configured). The PIN itself is
     /// never persisted; hash candidates with [`unlock_pin_hash`] and compare.
     pub unlock_pin_hash: String,
+    /// Character count of the unlock PIN (4–8), or 0 when no PIN is set. Stored so
+    /// the lock screen can auto-submit once the typed length matches — it is not a
+    /// secret (the range is already public) and never includes the PIN itself.
+    pub unlock_pin_len: u8,
 }
 
 /// Unlock passcode length bounds (characters), shared by Settings setup and
@@ -274,6 +278,7 @@ impl Default for Settings {
             map_topo: false,
             pin_lock_enabled: false,
             unlock_pin_hash: String::new(),
+            unlock_pin_len: 0,
         }
     }
 }
@@ -416,6 +421,7 @@ mod tag {
     pub const MAP_TOPO: u8 = 67;
     pub const PIN_LOCK_ENABLED: u8 = 68;
     pub const UNLOCK_PIN_HASH: u8 = 69;
+    pub const UNLOCK_PIN_LEN: u8 = 70;
 }
 
 impl Settings {
@@ -494,6 +500,7 @@ impl Settings {
         put_bool(&mut out, tag::MAP_TOPO, self.map_topo);
         put_bool(&mut out, tag::PIN_LOCK_ENABLED, self.pin_lock_enabled);
         put_str(&mut out, tag::UNLOCK_PIN_HASH, &self.unlock_pin_hash, MAX_PIN_HASH);
+        put_u8(&mut out, tag::UNLOCK_PIN_LEN, self.unlock_pin_len);
 
         let crc = crc32(&out);
         out.extend_from_slice(&crc.to_le_bytes());
@@ -642,6 +649,14 @@ impl Settings {
             tag::MAP_TOPO => set_bool(&mut self.map_topo, v),
             tag::PIN_LOCK_ENABLED => set_bool(&mut self.pin_lock_enabled, v),
             tag::UNLOCK_PIN_HASH => set_str(&mut self.unlock_pin_hash, v, MAX_PIN_HASH),
+            tag::UNLOCK_PIN_LEN => {
+                if let Some(b) = one_byte(v) {
+                    self.unlock_pin_len = match b {
+                        n if (UNLOCK_PIN_MIN_LEN as u8..=UNLOCK_PIN_MAX_LEN as u8).contains(&n) => n,
+                        _ => 0,
+                    };
+                }
+            }
             tag::SIGNAL_AUTO_DISCOVER => set_bool(&mut self.signal_auto_discover, v),
             tag::SIGNAL_POLL_MINS => {
                 if let Some(b) = one_byte(v) {
@@ -763,6 +778,7 @@ mod tests {
             map_topo: true,
             pin_lock_enabled: true,
             unlock_pin_hash: unlock_pin_hash("246810"),
+            unlock_pin_len: 6,
             ..Settings::default()
         }
     }

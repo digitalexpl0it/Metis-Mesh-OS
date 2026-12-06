@@ -67,6 +67,17 @@
       "category": "Radio",
       "file": "apps/SIGNAL.MAP",
       "size": 834
+    },
+    {
+      "id": "airtime",
+      "name": "Airtime",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "Live LoRa duty-cycle, TX/RX split, budget headroom, and a 60s utilization graph.",
+      "icon": "airtime",
+      "category": "Radio",
+      "file": "apps/AIR.MAP",
+      "size": 384
     }
   ]
 }

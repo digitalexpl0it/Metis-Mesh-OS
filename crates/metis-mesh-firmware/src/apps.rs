@@ -26,6 +26,7 @@ const BUILTIN_APPS: &[(&str, &[u8])] = &[
     ("SPECTRUM.MAP", include_bytes!("../assets/packs/APPS/SPECTRUM.MAP")),
     ("XFER.MAP", include_bytes!("../assets/packs/APPS/XFER.MAP")),
     ("SIGNAL.MAP", include_bytes!("../assets/packs/APPS/SIGNAL.MAP")),
+    ("AIR.MAP", include_bytes!("../assets/packs/APPS/AIR.MAP")),
 ];
 
 /// Migrated system apps added in seed v2 (seeded once on upgrade from v1 without re-adding v1 apps).
@@ -44,6 +45,12 @@ const V3_MIGRATED_APPS: &[(&str, &[u8])] = &[
 /// Signal screen; the counters and probe engine stay in firmware).
 const V4_MIGRATED_APPS: &[(&str, &[u8])] = &[
     ("SIGNAL.MAP", include_bytes!("../assets/packs/APPS/SIGNAL.MAP")),
+];
+
+/// Migrated system apps added in seed v7: Airtime (was the built-in Airtime
+/// screen; AirtimeTracker stays in firmware, the screen is this app).
+const V5_MIGRATED_APPS: &[(&str, &[u8])] = &[
+    ("AIR.MAP", include_bytes!("../assets/packs/APPS/AIR.MAP")),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,11 +85,11 @@ pub struct SideloadApp {
 
 /// Seeds built-in starter `.mapp` bundles into `/flash/APPS/` once on first boot.
 /// After `APPS/.SEEDED` is written, moving a starter app to `/sd/APPS/` or removing it
-/// is preserved across reboots and firmware updates. Seed v6 refreshes an
-/// already-installed Spectrum bundle in place (a removed copy stays removed).
+/// is preserved across reboots and firmware updates. Seed v7 adds Airtime; v6 still
+/// refreshes an already-installed Spectrum bundle in place (a removed copy stays removed).
 pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
     let marker = fs.read(SEEDED_MARKER).ok().flatten();
-    if marker.as_deref() == Some(b"v6") {
+    if marker.as_deref() == Some(b"v7") {
         return 0;
     }
     // Cumulative seeding: devices only receive the migrations they missed, so
@@ -93,13 +100,18 @@ pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
             to_seed.extend_from_slice(V2_MIGRATED_APPS);
             to_seed.extend_from_slice(V3_MIGRATED_APPS);
             to_seed.extend_from_slice(V4_MIGRATED_APPS);
+            to_seed.extend_from_slice(V5_MIGRATED_APPS);
         }
         Some(b"v3") => {
             to_seed.extend_from_slice(V3_MIGRATED_APPS);
             to_seed.extend_from_slice(V4_MIGRATED_APPS);
+            to_seed.extend_from_slice(V5_MIGRATED_APPS);
         }
-        Some(b"v4") => to_seed.extend_from_slice(V4_MIGRATED_APPS),
-        Some(b"v5") => {}
+        Some(b"v4") => {
+            to_seed.extend_from_slice(V4_MIGRATED_APPS);
+            to_seed.extend_from_slice(V5_MIGRATED_APPS);
+        }
+        Some(b"v5") | Some(b"v6") => to_seed.extend_from_slice(V5_MIGRATED_APPS),
         _ => to_seed.extend_from_slice(BUILTIN_APPS),
     }
     let mut written = 0usize;
@@ -133,7 +145,7 @@ pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
             }
         }
     }
-    let _ = fs.write(SEEDED_MARKER, b"v6");
+    let _ = fs.write(SEEDED_MARKER, b"v7");
     written
 }
 
@@ -701,7 +713,7 @@ pub fn update_queue_summary(rt: &MarketRuntime) -> String {
 
 const BUILTIN_APP_IDS: &[&str] = &[
     "chat", "contacts", "map", "mentions", "advertise", "discover",
-    "terminal", "admin", "airtime", "files", "market", "settings",
+    "terminal", "admin", "files", "market", "settings",
 ];
 
 /// Merges installed `.mapp` apps into the App Drawer (and preserves Dock pins).
@@ -829,6 +841,20 @@ pub struct HostTelemetry {
     pub spec_scan_toggle: bool,
     pub spec_set_width: Option<i32>,
     pub spec_set_view: Option<i32>,
+    // Airtime / duty-cycle snapshot (filled from AirtimeTracker each tick).
+    pub air_high_load: bool,
+    pub air_has_errors: bool,
+    pub air_avg_str: String,
+    pub air_peak_str: String,
+    pub air_tx_str: String,
+    pub air_rx_str: String,
+    pub air_budget_str: String,
+    pub air_budget_tx_str: String,
+    pub air_budget_rx_str: String,
+    pub air_budget_err_str: String,
+    pub air_status_str: String,
+    pub air_split_str: String,
+    pub air_graph_path: String,
 }
 
 impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
@@ -906,6 +932,19 @@ impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
     fn on_spec_scan_toggle(&mut self) { self.spec_scan_toggle = true; }
     fn on_spec_set_width(&mut self, width: i32) { self.spec_set_width = Some(width); }
     fn on_spec_set_view(&mut self, view: i32) { self.spec_set_view = Some(view); }
+    fn air_high_load(&self) -> bool { self.air_high_load }
+    fn air_has_errors(&self) -> bool { self.air_has_errors }
+    fn air_avg_str(&self) -> &str { &self.air_avg_str }
+    fn air_peak_str(&self) -> &str { &self.air_peak_str }
+    fn air_tx_str(&self) -> &str { &self.air_tx_str }
+    fn air_rx_str(&self) -> &str { &self.air_rx_str }
+    fn air_budget_str(&self) -> &str { &self.air_budget_str }
+    fn air_budget_tx_str(&self) -> &str { &self.air_budget_tx_str }
+    fn air_budget_rx_str(&self) -> &str { &self.air_budget_rx_str }
+    fn air_budget_err_str(&self) -> &str { &self.air_budget_err_str }
+    fn air_status_str(&self) -> &str { &self.air_status_str }
+    fn air_split_str(&self) -> &str { &self.air_split_str }
+    fn air_graph_path(&self) -> &str { &self.air_graph_path }
     fn on_play_chime(&mut self) {
         crate::audio::play(metis_mesh_core::audio::Cue::ChannelMessage);
     }

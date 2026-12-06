@@ -937,7 +937,82 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
         .map_err(|e| format!("write {}: {e}", sig_path.display()))?;
     println!("wrote {} ({} bytes)", sig_path.display(), sig_bytes.len());
 
+    // 7. Airtime (`AIR.MAP`) — duty-cycle / TX-RX budget dashboard; the firmware
+    // keeps AirtimeTracker and this app is its screen (read-only KPIs + 60s graph).
+    let air_manifest = MappManifest {
+        id: "airtime".into(),
+        name: "Airtime".into(),
+        version: "1.0.0".into(),
+        author: "Metis".into(),
+        description: "Live LoRa duty-cycle, TX/RX split, budget headroom, and a 60s utilization graph.".into(),
+        icon: "airtime".into(),
+        runtime: RuntimeKind::MetisBytecodeV1,
+        permissions: perm::RADIO_RX,
+        min_os_api: CURRENT_OS_API,
+        signed: signing_seed.is_some(),
+    };
+    let air_bytes = mapp::encode(&air_manifest, &airtime_payload(), signing_seed.as_ref())
+        .map_err(|e| format!("encode airtime: {e:?}"))?;
+    let air_path = apps_dir.join("AIR.MAP");
+    fs::write(&air_path, &air_bytes)
+        .map_err(|e| format!("write {}: {e}", air_path.display()))?;
+    println!("wrote {} ({} bytes)", air_path.display(), air_bytes.len());
+
     Ok(())
+}
+
+/// Bytecode for the Airtime app. The firmware keeps `AirtimeTracker`; this
+/// program is a read-only screen: Healthy/Busy badge, utilization KPIs, a
+/// 60s line graph, RX/TX split card, and budget packet counts.
+fn airtime_payload() -> Vec<u8> {
+    use metis_mesh_core::mapp_vm::{sys, ProgramBuilder};
+
+    let mut x = ProgramBuilder::new();
+
+    x.push_str("Load");
+    x.sys_str(sys::AIR_STATUS_STR);
+    x.push_i32(1);
+    x.sys_i32(sys::AIR_HIGH_LOAD);
+    x.sub();
+    x.emit_badge();
+
+    x.emit_section("UTILIZATION");
+    x.push_str("Average");
+    x.sys_str(sys::AIR_AVG_STR);
+    x.push_str("Peak");
+    x.sys_str(sys::AIR_PEAK_STR);
+    x.emit_kpi();
+    x.push_str("TX");
+    x.sys_str(sys::AIR_TX_STR);
+    x.push_str("RX");
+    x.sys_str(sys::AIR_RX_STR);
+    x.emit_kpi();
+
+    x.push_str("60s");
+    x.sys_str(sys::AIR_GRAPH_PATH);
+    x.push_str("25%");
+    x.push_str("0%");
+    x.emit_line_graph();
+
+    x.emit_section("AIR SPLIT");
+    x.push_str("RX / TX");
+    x.sys_str(sys::AIR_SPLIT_STR);
+    x.emit_card();
+
+    x.emit_section("BUDGET");
+    x.push_str("Remaining");
+    x.sys_str(sys::AIR_BUDGET_STR);
+    x.push_str("Errors");
+    x.sys_str(sys::AIR_BUDGET_ERR_STR);
+    x.emit_kpi();
+    x.push_str("TX packets");
+    x.sys_str(sys::AIR_BUDGET_TX_STR);
+    x.push_str("RX packets");
+    x.sys_str(sys::AIR_BUDGET_RX_STR);
+    x.emit_kpi();
+
+    x.halt();
+    x.finish()
 }
 
 /// Bytecode for the Spectrum app. The firmware borrows the SX1262 and runs
@@ -1579,6 +1654,79 @@ mod tests {
         let raw = metis_mesh_core::mapp::encode(&manifest, &payload, None).unwrap();
         let decoded = metis_mesh_core::mapp::decode(&raw).unwrap();
         assert_eq!(decoded.manifest.permissions, perm::RADIO_RX | perm::RADIO_TX);
+        assert_eq!(decoded.payload, payload);
+    }
+
+    struct AirHost;
+
+    impl HostContext for AirHost {
+        fn node_name(&self) -> &str { "Metis-01" }
+        fn public_key_short(&self) -> &str { "8F9188D1" }
+        fn battery_pct(&self) -> i32 { 87 }
+        fn battery_mv(&self) -> i32 { 4080 }
+        fn uptime_secs(&self) -> i32 { 320 }
+        fn lora_freq_mhz(&self) -> &str { "927.875 MHz" }
+        fn lora_rssi(&self) -> i32 { -62 }
+        fn lora_snr_x10(&self) -> i32 { 85 }
+        fn contacts_count(&self) -> i32 { 14 }
+        fn messages_count(&self) -> i32 { 42 }
+        fn gps_has_fix(&self) -> bool { false }
+        fn gps_sats(&self) -> i32 { 0 }
+        fn gps_lat_e6(&self) -> i32 { 0 }
+        fn gps_lon_e6(&self) -> i32 { 0 }
+        fn air_high_load(&self) -> bool { false }
+        fn air_has_errors(&self) -> bool { true }
+        fn air_avg_str(&self) -> &str { "3.2%" }
+        fn air_peak_str(&self) -> &str { "12.0%" }
+        fn air_tx_str(&self) -> &str { "1.5 s" }
+        fn air_rx_str(&self) -> &str { "8 s" }
+        fn air_budget_str(&self) -> &str { "96.8%" }
+        fn air_budget_tx_str(&self) -> &str { "4 pkt" }
+        fn air_budget_rx_str(&self) -> &str { "19 pkt" }
+        fn air_budget_err_str(&self) -> &str { "2" }
+        fn air_status_str(&self) -> &str { "Healthy" }
+        fn air_split_str(&self) -> &str { "RX 84% · TX 16%" }
+        fn air_graph_path(&self) -> &str { "M 0 44 L 132 22 L 264 30" }
+    }
+
+    #[test]
+    fn airtime_program_renders_badge_kpis_graph_and_budget() {
+        let payload = airtime_payload();
+        let mut host = AirHost;
+        let mut state = VmState::new(perm::RADIO_RX);
+
+        let w = run_tick(&payload, &mut state, 0, &mut host).unwrap();
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::StatusBadge { label, value, good: true }
+            if label == "Load" && value == "Healthy")));
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::KpiRow { label1, val1, label2, val2 }
+            if label1 == "Average" && val1 == "3.2%" && label2 == "Peak" && val2 == "12.0%")));
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::LineGraph { title, max_label, min_label, .. }
+            if title == "60s" && max_label == "25%" && min_label == "0%")));
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::InfoCard { title, body }
+            if title == "RX / TX" && body == "RX 84% · TX 16%")));
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::KpiRow { label1, val1, label2, val2 }
+            if label1 == "Remaining" && val1 == "96.8%" && label2 == "Errors" && val2 == "2")));
+
+        let manifest = MappManifest {
+            id: "airtime".into(),
+            name: "Airtime".into(),
+            version: "1.0.0".into(),
+            author: "Metis".into(),
+            description: "Live LoRa duty-cycle dashboard.".into(),
+            icon: "airtime".into(),
+            runtime: RuntimeKind::MetisBytecodeV1,
+            permissions: perm::RADIO_RX,
+            min_os_api: CURRENT_OS_API,
+            signed: false,
+        };
+        let raw = metis_mesh_core::mapp::encode(&manifest, &payload, None).unwrap();
+        let decoded = metis_mesh_core::mapp::decode(&raw).unwrap();
+        assert_eq!(decoded.manifest.permissions, perm::RADIO_RX);
         assert_eq!(decoded.payload, payload);
     }
 

@@ -39,6 +39,9 @@ struct Inner {
     // PIN state (fed from Settings by the host).
     pin_enabled: bool,
     pin_hash: String,
+    /// Expected passcode length (4–8). 0 means unknown (legacy flash) — then
+    /// auto-submit only at [`PIN_MAX_LEN`]; Enter still submits earlier.
+    pin_len: usize,
     /// True while the Enter-PIN overlay (stage 2) is open.
     pin_entry_active: bool,
     pin_buffer: String,
@@ -165,7 +168,7 @@ impl UnlockController {
                 if chs.next().is_some() || !(ch.is_ascii_graphic() || ch == ' ') {
                     return;
                 }
-                let (dots, full) = {
+                let (dots, ready) = {
                     let mut state = inner.borrow_mut();
                     if !state.pin_required()
                         || !state.pin_entry_active
@@ -175,13 +178,18 @@ impl UnlockController {
                         return;
                     }
                     state.pin_buffer.push(ch);
-                    (
-                        dots_string(state.pin_buffer.len()),
-                        state.pin_buffer.len() >= PIN_MAX_LEN,
-                    )
+                    let len = state.pin_buffer.len();
+                    // Auto-submit once the typed length matches the stored PIN
+                    // length (or at the hard max when length is unknown/legacy).
+                    let target = if (PIN_MIN_LEN..=PIN_MAX_LEN).contains(&state.pin_len) {
+                        state.pin_len
+                    } else {
+                        PIN_MAX_LEN
+                    };
+                    (dots_string(len), len >= target)
                 };
                 ui.set_pin_dots(SharedString::from(dots.as_str()));
-                if full {
+                if ready {
                     verify_pin(&inner, &ui);
                 }
             });
@@ -245,17 +253,43 @@ impl UnlockController {
 
     /// Feeds the PIN configuration from Settings. Call on boot and whenever
     /// settings are (re)applied. An empty hash disables PIN unlock even when
-    /// `enabled` is set (no PIN configured yet).
-    pub fn set_pin_lock(&self, enabled: bool, pin_hash_hex: &str) {
-        let mut state = self.inner.borrow_mut();
-        state.pin_enabled = enabled;
-        if state.pin_hash != pin_hash_hex {
-            state.pin_hash = pin_hash_hex.into();
-            state.pin_buffer.clear();
-            state.pin_entry_active = false;
-            state.pin_fails = 0;
-            state.pin_lockout_until_ms = 0;
-            state.last_lockout_secs = 0;
+    /// `enabled` is set (no PIN configured yet). `pin_len` is the stored
+    /// character count (4–8); pass 0 when unknown so entry falls back to
+    /// auto-submit only at the maximum length.
+    ///
+    /// Never silently clears [`Inner::pin_entry_active`]: that flag must stay in
+    /// lock-step with the Slint `pin-entry-active` prop (keyboard routing uses
+    /// the prop; input handling uses Inner). Closing the stage is owned by
+    /// [`set_pin_entry`] / tick when the PIN is cleared or the device unlocks.
+    pub fn set_pin_lock(&self, ui: &MetisMeshWindow, enabled: bool, pin_hash_hex: &str, pin_len: usize) {
+        let clear_dots = {
+            let mut state = self.inner.borrow_mut();
+            state.pin_enabled = enabled;
+            let len = if (PIN_MIN_LEN..=PIN_MAX_LEN).contains(&pin_len) {
+                pin_len
+            } else {
+                0
+            };
+            let mut cleared = false;
+            if state.pin_hash != pin_hash_hex {
+                state.pin_hash = pin_hash_hex.into();
+                state.pin_buffer.clear();
+                state.pin_fails = 0;
+                state.pin_lockout_until_ms = 0;
+                state.last_lockout_secs = 0;
+                cleared = true;
+            }
+            if state.pin_len != len {
+                state.pin_len = len;
+                // New expected length: drop a partial buffer so auto-submit cannot
+                // fire against the old target mid-entry.
+                state.pin_buffer.clear();
+                cleared = true;
+            }
+            cleared && state.pin_entry_active
+        };
+        if clear_dots {
+            ui.set_pin_dots(SharedString::new());
         }
     }
 

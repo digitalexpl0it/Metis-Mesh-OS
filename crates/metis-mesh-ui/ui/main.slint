@@ -18,7 +18,6 @@ import { DiscoverView } from "discover_view.slint";
 import { TerminalView } from "terminal_view.slint";
 import { AdminView } from "admin_view.slint";
 import { DeviceInfoOverlay } from "device_info_overlay.slint";
-import { AirtimeView } from "airtime_view.slint";
 import { BootScreen } from "boot_screen.slint";
 import { ToastOverlay } from "components.slint";
 import { FocusRegistry, FocusTarget } from "focus_target.slint";
@@ -33,6 +32,19 @@ export component MetisMeshWindow inherits Window {
     height: Theme.screen-h;
     background: Theme.bg-deep;
 
+    // After Setup Unlock PIN, the modal TextInput can keep (or orphan) keyboard
+    // focus. Reclaim the Q10 onto key-scope whenever the lock screen needs it.
+    changed locked => {
+        if (root.locked) {
+            key-scope.focus();
+        }
+    }
+    changed pin-entry-active => {
+        if (root.pin-entry-active) {
+            key-scope.focus();
+        }
+    }
+
     // Shell state
     in-out property <bool> booting: true;
     in-out property <string> boot-status: "";
@@ -40,11 +52,14 @@ export component MetisMeshWindow inherits Window {
     in-out property <bool> unlock-holding: false;
     in-out property <int> unlock-secs-left: 3;
     in-out property <float> unlock-progress: 0.0;
-    // Lock-screen PIN (Settings → Display & Lock). The hash lives here so the
-    // settings bridge can persist it; the plaintext PIN is never stored — the
-    // setup modal hands it to the host via `set-unlock-pin` exactly once.
+    // Lock-screen PIN (Settings → Display & Lock). The hash + length live here so
+    // the settings bridge can persist them; the plaintext PIN is never stored —
+    // the setup modal hands it to the host via `set-unlock-pin` exactly once.
+    // `unlock-pin-len` (4–8, or 0 when unset) lets entry auto-submit at the
+    // matching character count without revealing the PIN.
     in-out property <bool> pin-lock-enabled: false;
     in-out property <string> unlock-pin-hash: "";
+    in-out property <int> unlock-pin-len: 0;
     out property <bool> pin-required: root.pin-lock-enabled && root.unlock-pin-hash != "";
     // PIN entry stage: true while the Enter-PIN overlay is open (it opens on
     // the unlock gesture, never on the idle lock screen).
@@ -497,24 +512,8 @@ export component MetisMeshWindow inherits Window {
     callback market-remove-app(string);
     callback market-move-app(string);
 
-    // Airtime app live state (real session radio accounting on firmware;
-    // zero defaults — never demo numbers)
-    in property <string> air-avg-str: "0.0%";
-    in property <string> air-peak-str: "0.0%";
-    in property <string> air-tx-str: "0.0 s";
-    in property <string> air-rx-str: "0 s";
-    in property <int> air-rx-split-pct: 0;
-    in property <int> air-tx-split-pct: 0;
-    in property <string> air-budget-str: "100.0%";
-    in property <string> air-budget-tx-str: "0 pkt";
-    in property <string> air-budget-rx-str: "0 pkt";
-    in property <string> air-budget-err-str: "0";
-    in property <bool> air-has-errors: false;
-    in property <bool> air-high-load: false;
-    in property <image> air-graph-img;
-
-    // GPS & Compass app live state
-    // (Contact Exchange is the seeded XFER.MAP app — no built-in screen state.)
+    // Airtime is the seeded AIR.MAP app (HostTelemetry); Home still uses airtime-pct.
+    // GPS / Spectrum / Signal / Contact Exchange are also `.mapp` screens.
 
     // OS-wide Toast popup framework
     in-out property <bool> toast-visible: false;
@@ -1145,28 +1144,8 @@ export component MetisMeshWindow inherits Window {
                 select-target(id) => { root.terminal-select-target(id); }
             }
 
-            // Airtime & Duty Cycle app
-            if root.active-app == "airtime" : AirtimeView {
-                x: 0px;
-                y: Theme.top-bar-h;
-                avg-str: root.air-avg-str;
-                peak-str: root.air-peak-str;
-                tx-time-str: root.air-tx-str;
-                rx-time-str: root.air-rx-str;
-                rx-split-pct: root.air-rx-split-pct;
-                tx-split-pct: root.air-tx-split-pct;
-                budget-str: root.air-budget-str;
-                budget-tx-str: root.air-budget-tx-str;
-                budget-rx-str: root.air-budget-rx-str;
-                budget-err-str: root.air-budget-err-str;
-                has-errors: root.air-has-errors;
-                high-load: root.air-high-load;
-                airtime-graph-img: root.air-graph-img;
-                back-home => { root.active-app = "home"; }
-            }
-
             // Secondary tool screen placeholder
-            if root.active-app != "home" && root.active-app != "chat" && root.active-app != "contacts" && root.active-app != "map" && root.active-app != "settings" && root.active-app != "files" && root.active-app != "market" && root.active-app != "advertise" && root.active-app != "mentions" && root.active-app != "discover" && root.active-app != "admin" && root.active-app != "spectrum" && root.active-app != "terminal" && root.active-app != "airtime" && root.active-app != "gps" : Rectangle {
+            if root.active-app != "home" && root.active-app != "chat" && root.active-app != "contacts" && root.active-app != "map" && root.active-app != "settings" && root.active-app != "files" && root.active-app != "market" && root.active-app != "advertise" && root.active-app != "mentions" && root.active-app != "discover" && root.active-app != "admin" && root.active-app != "spectrum" && root.active-app != "terminal" && root.active-app != "gps" : Rectangle {
                 x: 0px;
                 y: Theme.top-bar-h;
                 width: 320px;
@@ -1222,7 +1201,7 @@ export component MetisMeshWindow inherits Window {
                 active-app: root.active-app;
                 select-app(id) => {
                     root.drawer-open = false;
-                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "discover" || id == "admin" || id == "terminal" || id == "airtime") {
+                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "discover" || id == "admin" || id == "terminal") {
                         root.active-app = id;
                     } else {
                         // Launched straight from the launcher: Back returns Home, not the Market list.
@@ -1242,7 +1221,7 @@ export component MetisMeshWindow inherits Window {
                 pinned-count: root.pinned-count;
                 select-app(id) => {
                     root.drawer-open = false;
-                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "discover" || id == "admin" || id == "terminal" || id == "airtime") {
+                    if (id == "home" || id == "chat" || id == "contacts" || id == "map" || id == "settings" || id == "files" || id == "market" || id == "advertise" || id == "mentions" || id == "discover" || id == "admin" || id == "terminal") {
                         root.active-app = id;
                     } else {
                         // Launched straight from the launcher: Back returns Home, not the Market list.

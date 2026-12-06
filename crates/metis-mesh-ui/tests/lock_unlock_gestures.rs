@@ -93,7 +93,8 @@ fn tap_never_unlocks_but_swipe_up_does() {
     let hash = metis_mesh_core::settings::unlock_pin_hash("aB3!x");
     ui.set_pin_lock_enabled(true);
     ui.set_unlock_pin_hash(SharedString::from(hash.as_str()));
-    unlock.set_pin_lock(true, &hash);
+    ui.set_unlock_pin_len(5);
+    unlock.set_pin_lock(&ui, true, &hash, 5);
     ui.set_locked(true);
     let _ = i_slint_backend_testing::ElementQuery::from_root(&ui).find_all().len();
 
@@ -130,11 +131,9 @@ fn tap_never_unlocks_but_swipe_up_does() {
     assert_eq!(ui.get_pin_message().as_str(), "Wrong PIN");
     assert!(ui.get_pin_entry_active(), "wrong PIN keeps the entry stage open");
 
-    // Correct mixed passcode: dots track entry, Enter submits, device unlocks
-    // and the entry stage closes with the lock screen.
+    // Correct mixed passcode: once the typed length matches the stored PIN
+    // length, entry auto-submits (no Enter needed) and the device unlocks.
     type_text(&ui, "aB3!x");
-    assert_eq!(ui.get_pin_dots().as_str(), "●●●●●");
-    press_key(&ui, Key::Return);
-    assert!(!ui.get_locked(), "letters/symbols passcode should unlock");
+    assert!(!ui.get_locked(), "matching length should auto-submit and unlock");
     assert!(!ui.get_pin_entry_active(), "unlock closes the PIN entry stage");
 }

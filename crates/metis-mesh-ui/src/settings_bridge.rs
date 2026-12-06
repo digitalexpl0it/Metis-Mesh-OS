@@ -99,6 +99,7 @@ pub fn read_settings(ui: &MetisMeshWindow, kb_backlight: KeyboardBacklightMode) 
         map_topo: ui.get_map_topo(),
         pin_lock_enabled: ui.get_pin_lock_enabled(),
         unlock_pin_hash: ui.get_unlock_pin_hash().to_string(),
+        unlock_pin_len: ui.get_unlock_pin_len().clamp(0, 8) as u8,
     }
 }
 
@@ -199,4 +200,5 @@ pub fn apply_settings(ui: &MetisMeshWindow, s: &Settings) {
     ui.set_map_topo(s.map_topo);
     ui.set_pin_lock_enabled(s.pin_lock_enabled);
     ui.set_unlock_pin_hash(SharedString::from(s.unlock_pin_hash.as_str()));
+    ui.set_unlock_pin_len(i32::from(s.unlock_pin_len));
 }
