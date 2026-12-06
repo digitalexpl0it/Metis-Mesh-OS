@@ -18,7 +18,7 @@ use crate::history::{self, SdAppendCursor};
 use crate::packs;
 use crate::sd::{SdEvent, SdService};
 use crate::storage::{peek_emoji_pack_flash, save_emoji_pack_flash, InternalFlash};
-use crate::EmojiRegistry;
+use crate::display::EmojiRegistry;
 
 /// Battery history samples kept in RAM (one per 10 min → 24 h).
 const HISTORY_KEEP: usize = 144;

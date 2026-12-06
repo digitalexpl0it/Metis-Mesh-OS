@@ -22,6 +22,10 @@ use metis_mesh_ui::passphrase::{self as passphrase_ui, EntrySlot, Purpose};
 use metis_mesh_ui::{ContactItem, MessageItem, MetisMeshWindow, RxHeardEntry};
 use slint::{ModelRc, SharedString, VecModel};
 
+use crate::discover::{
+    handle_discover_control_rx, sync_discover_to_ui, upsert_discover_entry, DiscoverEntry,
+};
+use crate::display::EmojiRegistry;
 use crate::history::SdAppendCursor;
 use crate::loop_time_gps::apply_clock_to_ui;
 use crate::radio::{self, AirtimeTracker, RxMeta, Sx1262Radio};
@@ -29,10 +33,10 @@ use crate::sd::SdService;
 use crate::storage::{ContactStore, InternalFlash, MessageStore};
 use crate::{
     admin, apply_admin_outcomes, apply_pkt_graph_to_ui, audio, contains_mention_ci,
-    format_snr_x10, handle_discover_control_rx, is_placeholder_node_name, node_role_to_u8,
+    format_snr_x10, is_placeholder_node_name, node_role_to_u8,
     record_peer_clock_vote, rtc_save_wall_clock, show_toast, stored_contact_to_item,
-    stored_message_to_item, sync_contacts_to_ui, sync_discover_to_ui, sync_public_messages_to_ui,
-    upsert_discover_entry, DiscoverEntry, EmojiRegistry, ExtraChannel, DEFAULT_VISIBLE_MESSAGES,
+    stored_message_to_item, sync_contacts_to_ui, sync_public_messages_to_ui, ExtraChannel,
+    DEFAULT_VISIBLE_MESSAGES,
 };
 
 /// Earliest plausible wall-clock timestamp (Nov 2023); anything older is an unsynced clock.
@@ -372,13 +376,12 @@ impl MeshRx<'_, '_, '_> {
         }
         if should_persist {
             let _ = self.contact_store.upsert(self.kv, &stored);
-            if self.ui.get_save_to_sd() {
-                if let Some(service) = self.sd.as_mut().filter(|s| s.is_mounted()) {
-                    if let Err(e) = self.sd_contact_archive.append_contact(service, &stored) {
-                        println!("Metis Mesh OS: SD contact archive append failed ({e:?})");
-                    }
-                }
-            }
+            crate::archive_contact_if_enabled(
+                self.ui,
+                self.sd,
+                self.sd_contact_archive,
+                &stored,
+            );
         }
         sync_contacts_to_ui(
             self.ui,

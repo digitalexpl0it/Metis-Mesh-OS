@@ -15,10 +15,10 @@ use metis_mesh_ui::{ConversationItem, MessageItem, MetisMeshWindow, RxHeardEntry
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::apps::MarketAction;
+use crate::display::EmojiRegistry;
 use crate::pending::{FileAction, Pending};
 use crate::{
-    rgb_color_u32, show_toast, sync_public_messages_to_ui, wireless, EmojiRegistry, ExtraChannel,
-    DEFAULT_VISIBLE_MESSAGES,
+    rgb_color_u32, show_toast, sync_public_messages_to_ui, wireless, ExtraChannel, DEFAULT_VISIBLE_MESSAGES,
 };
 
 #[inline(never)]

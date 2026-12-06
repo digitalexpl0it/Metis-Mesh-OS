@@ -15,7 +15,7 @@ Bare-metal `no_std` + `alloc` Rust firmware built on `esp-hal 1.2`, `embassy`, `
 - **Claim & Repeater Admin (`src/admin.rs`):** Encrypted claim table (admin passwords in the `kv` DualSlot), AnonReq/ECDH login, per-section job engine (one outstanding request, echo-timestamp correlation, Direct out-path learning), and the Terminal path — remote commands auto-login with the saved admin password and print raw CliData replies. Contact persistence invariant: a `Node-XXXX` placeholder label can never overwrite a known real contact name in the flash contact ring (`src/storage.rs`).
 - **Audio (`src/audio.rs`):** `I2S0` + DMA (`GPIO5/7/6`, 16 kHz) for MAX98357A speaker chimes, key clicks, and DND mute.
 - **microSD (`src/sd.rs`):** Shared `SPI2` (`CS=GPIO39`) with fast `CMD0` (~1.2 ms) presence probe and `CMD13` (<0.1 ms) hot-unplug check so missing or removed cards never stall the UI.
-- **Metis Market & `.mapp` Runtime (`src/apps.rs`):** Seeds starter `.mapp` bundles once into `/flash/APPS/`, scans `/flash/APPS/` first and `/sd/APPS/` second, auto-rescans on SD mount/removal, and runs sandboxed bytecode apps via `metis_mesh_core::mapp_vm`.
+- **Metis Market & `.mapp` Runtime (`src/apps.rs`, `transfer.rs`, `discover.rs`, `maps.rs`):** Seeds starter `.mapp` bundles once into `/flash/APPS/`, scans `/flash/APPS/` first and `/sd/APPS/` second, auto-rescans on SD mount/removal (including the early boot mount path so drawer apps appear before Market is opened), and runs sandboxed bytecode apps via `metis_mesh_core::mapp_vm`. Contact Exchange / Discover / Maps pumps live in dedicated modules; Spectrum helpers live in `radio.rs`.
 
 ## Prerequisites (One-Time Setup)
 
@@ -50,7 +50,7 @@ cargo +esp build --release
 espflash flash --flash-size 16mb --flash-mode qio --flash-freq 80mhz --partition-table partitions.csv target/xtensa-esp32s3-none-elf/release/metis-mesh-firmware
 ```
 
-The real flash ceiling is the 5 MiB OTA slot (`0x500000` = 5,242,880 bytes in `partitions.csv`; `esp-hal 1.2` maps a 32 MB IROM/DROM window). Dependencies build with `opt-level = "z"` in `Cargo.toml`; the firmware crate stays at `"s"` because of an Xtensa LLVM crash in Slint-generated code. Run `./scripts/check-firmware-size.sh` after each release build to verify the `espflash save-image` output stays under `5,111,808` bytes (5 MiB minus a 128 KiB reserve). Current image (2026-12-03): **5,084,112 bytes** (27,696 bytes under the cap).
+The real flash ceiling is the 5 MiB OTA slot (`0x500000` = 5,242,880 bytes in `partitions.csv`; `esp-hal 1.2` maps a 32 MB IROM/DROM window). Dependencies build with `opt-level = "z"` in `Cargo.toml`; the firmware crate stays at `"s"` because of an Xtensa LLVM crash in Slint-generated code. Run `./scripts/check-firmware-size.sh` after each release build to verify the `espflash save-image` output stays under `5,111,808` bytes (5 MiB minus a 128 KiB reserve). Current image (2026-12-05): **5,102,224 bytes** (9,584 bytes / ~9 KiB under the cap).
 
 ## Storage Layout
 

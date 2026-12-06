@@ -1508,11 +1508,11 @@ pub fn spectrum_telemetry_strings(
     let peak = format!(
         "{} dBm @ {} MHz",
         peak_dbm,
-        crate::fmt_mhz(state.bin_freq_hz(peak_idx))
+        crate::radio::fmt_mhz(state.bin_freq_hz(peak_idx))
     );
-    let axis_l = crate::fmt_mhz(state.start_hz());
-    let axis_c = crate::fmt_mhz((state.start_hz() + state.stop_hz()) / 2);
-    let axis_r = format!("{} MHz", crate::fmt_mhz(state.stop_hz()));
+    let axis_l = crate::radio::fmt_mhz(state.start_hz());
+    let axis_c = crate::radio::fmt_mhz((state.start_hz() + state.stop_hz()) / 2);
+    let axis_r = format!("{} MHz", crate::radio::fmt_mhz(state.stop_hz()));
     (status, peak, axis_l, axis_c, axis_r)
 }
 

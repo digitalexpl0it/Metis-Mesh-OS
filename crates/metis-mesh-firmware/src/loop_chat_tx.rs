@@ -15,12 +15,13 @@ use metis_mesh_core::records::StoredMessage;
 use metis_mesh_ui::{MessageItem, MetisMeshWindow};
 use slint::SharedString;
 
+use crate::display::EmojiRegistry;
 use crate::history::SdAppendCursor;
 use crate::radio::{AirtimeTracker, Sx1262Radio};
 use crate::sd::SdService;
 use crate::storage::{InternalFlash, MessageStore};
 use crate::{
-    show_toast, stored_message_to_item, sync_public_messages_to_ui, EmojiRegistry, ExtraChannel,
+    show_toast, stored_message_to_item, sync_public_messages_to_ui, ExtraChannel,
     DEFAULT_VISIBLE_MESSAGES,
 };
 

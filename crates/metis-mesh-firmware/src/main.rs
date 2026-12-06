@@ -11,6 +11,7 @@ mod audio;
 mod backup;
 mod board;
 mod boot;
+mod discover;
 mod display;
 mod files;
 mod flash_fs;
@@ -32,6 +33,7 @@ mod sd;
 mod storage;
 mod touch;
 mod trackball;
+mod transfer;
 mod ui_wiring;
 mod wireless;
 
@@ -45,7 +47,9 @@ use board::{enable_peripheral_power, Aw9364Backlight, BatteryMonitor};
 use loop_power::{battery_full_mv, publish_calibration, read_battery_adc_mv};
 use loop_time_gps::apply_clock_to_ui;
 use core::cell::{Cell, RefCell};
-use display::{DisplayFrameBuffer, EspSlintPlatform, LCD_HEIGHT, LCD_WIDTH};
+use discover::DiscoverEntry;
+use display::{DisplayFrameBuffer, EmojiRegistry, EspSlintPlatform, LCD_HEIGHT, LCD_WIDTH};
+use transfer::{TransferEvents, TransferState};
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Instant, Timer};
 use embedded_graphics_core::{
@@ -97,9 +101,8 @@ use metis_mesh_core::bonds;
 use metis_mesh_core::companion::{ChannelSlot, CompanionSnapshot};
 use metis_mesh_core::identity::{bytes_to_hex_upper, NodeIdentity};
 use metis_mesh_core::meshcore::{
-    preset_for_location, ChannelSecret, DedupCache, NodeAdvert, NodeDiscoverReq,
-    NodeDiscoverResp, NodeRole, Packet, PayloadType, RadioConfig, RouteType, DISCOVER_TYPE_ALL,
-    DISCOVER_TYPE_REPEATER, MAX_PACKET_LEN,
+    preset_for_location, ChannelSecret, DedupCache, NodeAdvert, NodeRole, Packet, PayloadType,
+    RadioConfig, RouteType, MAX_PACKET_LEN,
 };
 use metis_mesh_core::ota::Notice;
 use metis_mesh_core::records::{StoredChannel, StoredContact, StoredMessage};
@@ -107,7 +110,7 @@ use metis_mesh_core::settings::{Settings, SettingsDebouncer};
 use metis_mesh_ui::pack_bridge::{apply_lang_pack, apply_theme_pack};
 use metis_mesh_ui::passphrase::{self as passphrase_ui, EntrySlot, Purpose, QueueSlot};
 use metis_mesh_ui::settings_bridge::{apply_settings, read_settings};
-use metis_mesh_ui::{ContactItem, DiscoveredNode, MessageItem, PktGraphPoint, SdEntry};
+use metis_mesh_ui::{ContactItem, MessageItem, PktGraphPoint, SdEntry};
 use radio::Sx1262Radio;
 use storage::{
     load_channels, load_emoji_pack_flash, load_identity, load_settings, save_channels,
@@ -882,7 +885,7 @@ async fn main(spawner: Spawner) {
         Rc::new(RefCell::new(alloc::string::String::new()));
     let pending_map_focus: Rc<RefCell<Option<(f64, f64)>>> = Rc::new(RefCell::new(None));
     let pending_map_pan: Rc<RefCell<(f32, f32)>> = Rc::new(RefCell::new((0.0, 0.0)));
-    wire_map_callbacks(
+    maps::wire_map_callbacks(
         &ui,
         &pending_map_download,
         &pending_map_refresh,
@@ -1306,17 +1309,28 @@ async fn main(spawner: Spawner) {
 
     // First microSD poll so the boot rail does not wait on the 3 s heartbeat.
     // A missing card still counts as settled (Files will show “not inserted”).
+    // Must run the full mount path (Market/drawer rescan): MarketRuntime was
+    // created before the card was mounted, and later heartbeats only see NoChange.
     ui.set_boot_status(SharedString::from("Checking microSD..."));
+    sd_archive_enabled = ui.get_save_to_sd();
     if let Some(service) = sd.as_mut() {
         match service.poll() {
             sd::SdEvent::Mounted => {
-                println!(
-                    "Metis Mesh OS: microSD mounted ({} MB)",
-                    service.capacity_bytes() / (1024 * 1024)
+                loop_storage_hotplug::on_sd_mounted(
+                    &ui,
+                    service,
+                    &mut kv,
+                    &mut flash_fs,
+                    &emoji_registry,
+                    &mut market_rt,
+                    &launcher_apps,
+                    &mut battery_samples,
+                    last_language.as_str(),
+                    last_theme_pack.as_str(),
+                    &mut sd_msg_archive,
+                    &mut sd_contact_archive,
+                    sd_archive_enabled,
                 );
-                ui.set_sd_card_mounted(true);
-                ui.set_sd_needs_format(false);
-                publish_sd_usage(&ui, Some(service));
             }
             sd::SdEvent::Unreadable => {
                 ui.set_sd_card_mounted(false);
@@ -1685,7 +1699,7 @@ async fn main(spawner: Spawner) {
         // the mesh configuration and continuous RX.
         let spectrum_running =
             market_open_now && ui.get_market_active_app_id().as_str() == "spectrum";
-        let spec_owns_radio = spectrum_step(
+        let spec_owns_radio = radio::spectrum_step(
             &mut spec_state,
             &mut spec_open,
             &mut spec_scanning,
@@ -2091,11 +2105,7 @@ async fn main(spawner: Spawner) {
                     heard_nodes.push((pk, NodeRole::Chat));
                 }
                 let _ = contact_store.upsert(&mut kv, &stored);
-                if ui.get_save_to_sd() {
-                    if let Some(service) = sd.as_mut().filter(|s| s.is_mounted()) {
-                        let _ = sd_contact_archive.append_contact(service, &stored);
-                    }
-                }
+                archive_contact_if_enabled(&ui, &mut sd, &mut sd_contact_archive, &stored);
                 ui.set_nodes_heard(heard_nodes.len() as i32);
                 sync_contacts_to_ui(
                     &ui,
@@ -2180,7 +2190,7 @@ async fn main(spawner: Spawner) {
             && ui.get_market_active_app_id().as_str() == "discover";
         if let Some(ro) = pending_discover_filter.take() {
             discover_repeaters_only = ro;
-            sync_discover_to_ui(
+            discover::sync_discover_to_ui(
                 &ui,
                 &discover_results,
                 &heard_contacts,
@@ -2190,7 +2200,7 @@ async fn main(spawner: Spawner) {
             );
         }
         if let Some(node_id) = pending_discover_add.take() {
-            handle_discover_add_or_fav(
+            discover::handle_discover_add_or_fav(
                 &ui,
                 node_id,
                 false,
@@ -2210,7 +2220,7 @@ async fn main(spawner: Spawner) {
             );
         }
         if let Some(node_id) = pending_discover_fav.take() {
-            handle_discover_add_or_fav(
+            discover::handle_discover_add_or_fav(
                 &ui,
                 node_id,
                 true,
@@ -2240,7 +2250,7 @@ async fn main(spawner: Spawner) {
                 discover_reprobed = false;
                 discover_countdown = 15;
                 last_discover_tick = Instant::now();
-                send_discover_req(
+                discover::send_discover_req(
                     &ui,
                     &mut radio,
                     &mut dedup,
@@ -2256,7 +2266,7 @@ async fn main(spawner: Spawner) {
             }
         }
         if discover_open_now && !discover_was_open {
-            sync_discover_to_ui(
+            discover::sync_discover_to_ui(
                 &ui,
                 &discover_results,
                 &heard_contacts,
@@ -2282,7 +2292,7 @@ async fn main(spawner: Spawner) {
                 discover_reprobed = true;
                 last_discover_probe = Some(Instant::now());
                 println!("Metis Mesh OS: Discover re-probe (no results yet, same tag)");
-                send_discover_req(
+                discover::send_discover_req(
                     &ui,
                     &mut radio,
                     &mut dedup,
@@ -2297,7 +2307,7 @@ async fn main(spawner: Spawner) {
                 );
             }
             if discover_open_now {
-                sync_discover_to_ui(
+                discover::sync_discover_to_ui(
                     &ui,
                     &discover_results,
                     &heard_contacts,
@@ -2355,7 +2365,7 @@ async fn main(spawner: Spawner) {
         }
 
         // Maps app: availability gate, tile downloads, viewport composition.
-        pump_map(
+        maps::pump_map(
             &ui,
             &mut map_state,
             &mut sd,
@@ -2372,7 +2382,7 @@ async fn main(spawner: Spawner) {
 
         // Transfer (BLE contact exchange) lifecycle: start/stop advertising
         // with the screen, 60 s screen timeout, confirm-before-save decisions.
-        pump_transfer(
+        transfer::pump_transfer(
             &ui,
             &identity,
             &transfer_events,
@@ -2527,7 +2537,7 @@ async fn main(spawner: Spawner) {
             if discover_scanning {
                 show_toast(&ui, "info", "Signal Probe", "Discover scan already running");
             } else {
-                send_discover_req(
+                discover::send_discover_req(
                     &ui,
                     &mut radio,
                     &mut dedup,
@@ -2565,7 +2575,7 @@ async fn main(spawner: Spawner) {
                 // Reuse the live tag once one exists so background probes stay
                 // toast-quiet (send_discover_req only announces fresh scans).
                 let reuse = discover_scan_tag != 0;
-                send_discover_req(
+                discover::send_discover_req(
                     &ui,
                     &mut radio,
                     &mut dedup,
@@ -2955,148 +2965,6 @@ fn populate_app_shortcuts(
     });
 
     all
-}
-
-/// Holds the 9 built-in full-color emojis (flash is nearly full; each embedded
-/// glyph costs ~1.7 KB) plus an optional WADAMESH `emoji.pack` loaded from microSD
-/// into the T-Deck's 8 MB PSRAM, which provides the full Twemoji set.
-struct EmojiRegistry {
-    builtins: alloc::vec::Vec<(u32, metis_mesh_ui::EmojiPickerEntry)>,
-    pack: Option<metis_mesh_core::emoji_pack::EmojiPack>,
-}
-
-impl EmojiRegistry {
-    fn from_ui(ui: &MetisMeshWindow) -> Self {
-        use slint::Model;
-        let model = ui.get_builtin_emojis();
-        let mut builtins = alloc::vec::Vec::with_capacity(model.row_count());
-        for i in 0..model.row_count() {
-            if let Some(entry) = model.row_data(i) {
-                if let Some(key) = metis_mesh_core::emoji_pack::lead_key_for_str(entry.ch.as_str()) {
-                    builtins.push((key, entry));
-                }
-            }
-        }
-        Self {
-            builtins,
-            pack: None,
-        }
-    }
-
-    fn has_pack(&self) -> bool {
-        self.pack.is_some()
-    }
-
-    fn set_pack(&mut self, pack: metis_mesh_core::emoji_pack::EmojiPack) {
-        self.pack = Some(pack);
-    }
-
-    fn lookup_image(&self, key: u32) -> Option<slint::Image> {
-        if let Some(pack) = &self.pack {
-            if let Some((px, rgba)) = pack.decode_rgba8(key) {
-                let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
-                    &rgba,
-                    px as u32,
-                    px as u32,
-                );
-                return Some(slint::Image::from_rgba8(buf));
-            }
-        }
-        self.builtins
-            .iter()
-            .find(|(k, _)| *k == key)
-            .map(|(_, entry)| entry.icon.clone())
-    }
-
-    /// Splits `input` into plain display text and full-color `slint::Image` bitmaps.
-    /// If `fallback_on_missing` is true and an emoji-only message had no matching artwork,
-    /// preserves a visible `[emoji]` marker instead of rendering a blank bubble.
-    fn resolve_text(
-        &self,
-        input: &str,
-        fallback_on_missing: bool,
-    ) -> (alloc::string::String, ModelRc<slint::Image>) {
-        let split = metis_mesh_core::emoji::split_emoji_keys(input);
-        let mut imgs: alloc::vec::Vec<slint::Image> = alloc::vec::Vec::new();
-        let mut missing = 0usize;
-        for &key in &split.keys {
-            if let Some(img) = self.lookup_image(key) {
-                imgs.push(img);
-            } else {
-                missing += 1;
-            }
-        }
-        let mut text = split.text;
-        if fallback_on_missing && text.is_empty() && imgs.is_empty() && missing > 0 {
-            text.push_str("[emoji]");
-        }
-        (text, ModelRc::new(VecModel::from(imgs)))
-    }
-
-    /// Converts `input` into ordered inline [`metis_mesh_ui::ComposerRun`]s so text and
-    /// full-color emojis render strictly inline in exact typing order.
-    fn to_composer_runs(&self, input: &str) -> alloc::vec::Vec<metis_mesh_ui::ComposerRun> {
-        let runs = metis_mesh_core::emoji::split_emoji_runs(input);
-        let mut out = alloc::vec::Vec::with_capacity(runs.len());
-        for r in runs {
-            match r {
-                metis_mesh_core::emoji::EmojiRun::Text(t) => {
-                    // Split out trailing spaces so Slint's Text layout doesn't collapse them
-                    // and every spacebar press visibly advances the cursor caret.
-                    let trimmed_end = t.trim_end_matches(' ');
-                    let trailing_spaces = t.len() - trimmed_end.len();
-                    if !trimmed_end.is_empty() {
-                        out.push(metis_mesh_ui::ComposerRun {
-                            is_emoji: false,
-                            text: SharedString::from(trimmed_end),
-                            icon: slint::Image::default(),
-                        });
-                    }
-                    for _ in 0..trailing_spaces {
-                        out.push(metis_mesh_ui::ComposerRun {
-                            is_emoji: false,
-                            text: SharedString::from(" "),
-                            icon: slint::Image::default(),
-                        });
-                    }
-                }
-                metis_mesh_core::emoji::EmojiRun::Emoji(key) => {
-                    if let Some(icon) = self.lookup_image(key) {
-                        out.push(metis_mesh_ui::ComposerRun {
-                            is_emoji: true,
-                            text: SharedString::new(),
-                            icon,
-                        });
-                    }
-                }
-            }
-        }
-        out
-    }
-
-    /// Returns picker items for `cat` (`-1` = built-in Quick emojis; `0..=10` = `emoji.pack` category).
-    fn picker_entries(&self, cat: i32) -> alloc::vec::Vec<metis_mesh_ui::EmojiPickerEntry> {
-        if cat < 0 {
-            return self.builtins.iter().map(|(_, e)| e.clone()).collect();
-        }
-        let Some(pack) = &self.pack else {
-            return self.builtins.iter().map(|(_, e)| e.clone()).collect();
-        };
-        let items = pack.picker_items(Some(cat as u8), 64);
-        let mut out = alloc::vec::Vec::with_capacity(items.len());
-        for item in items {
-            if let Some(icon) = self.lookup_image(item.key) {
-                out.push(metis_mesh_ui::EmojiPickerEntry {
-                    ch: SharedString::from(item.utf8.as_str()),
-                    icon,
-                });
-            }
-        }
-        if out.is_empty() {
-            return self.builtins.iter().map(|(_, e)| e.clone()).collect();
-        }
-        out
-    }
 }
 
 /// Records a peer's advertised/message timestamp and returns a consensus Unix time once
@@ -3723,7 +3591,7 @@ fn pump_device_info_and_admin(
         }
     }
     if let (Some(fav), Some(id)) = (info_add_fav, info_id) {
-        handle_discover_add_or_fav(
+        discover::handle_discover_add_or_fav(
             ui,
             id,
             fav,
@@ -3857,11 +3725,7 @@ fn add_manual_contact(
         .map(|(c, _, _)| c.clone())
         .unwrap_or(stored);
     let _ = contact_store.upsert(kv, &persisted);
-    if ui.get_save_to_sd() {
-        if let Some(service) = sd.as_mut().filter(|s| s.is_mounted()) {
-            let _ = sd_contact_archive.append_contact(service, &persisted);
-        }
-    }
+    archive_contact_if_enabled(ui, sd, sd_contact_archive, &persisted);
     ui.set_nodes_heard(heard_nodes.len() as i32);
     sync_contacts_to_ui(ui, heard_contacts, contacts_filter, contacts_sort, contacts_search, contacts_page);
     show_toast(ui, "success", "Contact Saved", &display_name);
@@ -3900,13 +3764,9 @@ fn delete_contact(
         );
         claims_changed = true;
     }
-    if ui.get_save_to_sd() {
-        if let Some(service) = sd.as_mut().filter(|s| s.is_mounted()) {
-            let mut tomb = removed.clone();
-            tomb.deleted = true;
-            let _ = sd_contact_archive.append_contact(service, &tomb);
-        }
-    }
+    let mut tomb = removed.clone();
+    tomb.deleted = true;
+    archive_contact_if_enabled(ui, sd, sd_contact_archive, &tomb);
     let repeaters = heard_nodes.iter().filter(|(_, role)| *role == NodeRole::Repeater).count() as i32;
     ui.set_nodes_heard(heard_nodes.len() as i32);
     ui.set_repeaters_heard(repeaters);
@@ -4318,51 +4178,6 @@ fn apply_admin_outcomes(
     changed
 }
 
-/// Transfer screen intent flags (Slint callbacks only set these; the main
-/// loop's `pump_transfer` does the BLE/persistence work).
-#[derive(Default)]
-struct TransferEvents {
-    scan: Cell<bool>,
-    send_to: Cell<Option<i32>>,
-    decide: Cell<Option<bool>>,
-    enable_bt: Cell<bool>,
-    /// Mode switch from the app: Some(true) = Send, Some(false) = Receive.
-    mode: Cell<Option<bool>>,
-}
-
-/// Firmware-side Contact Exchange screen state, owned by the main loop.
-#[derive(Default)]
-struct TransferState {
-    /// Entry initialisation done for the current screen visit.
-    ble_started: bool,
-    /// Mode the current BLE work belongs to (true = receive/advertising).
-    mode_recv: bool,
-    /// Receive advertising actually requested (false while Bluetooth is off).
-    recv_advertising: bool,
-    open_since: Option<Instant>,
-    timed_out: bool,
-    peers: alloc::vec::Vec<wireless::XferPeer>,
-    /// Contact awaiting the user's Save/Decline: (contact, arrival, sender
-    /// BLE addr, sender addr is random). The address targets the return card.
-    pending: Option<(StoredContact, Instant, [u8; 6], bool)>,
-    /// Peer we last sent our card to: (addr, random, display name).
-    last_sent: Option<([u8; 6], bool, alloc::string::String)>,
-    /// Deadline while we wait for the other device's card to come back
-    /// after a successful send (mutual exchange, auto-saved on arrival).
-    expect_return: Option<Instant>,
-    /// We are advertising (Xfer) purely to receive the return card.
-    return_listening: bool,
-    /// We queued our card back to a device whose card we just saved; the
-    /// next send result belongs to that return leg.
-    return_in_flight: bool,
-    /// Presentation snapshot read by the `.mapp` host each tick (the engine
-    /// owns these; nothing is pushed to Slint properties any more).
-    status: alloc::string::String,
-    countdown: i32,
-    incoming_name: alloc::string::String,
-    incoming_detail: alloc::string::String,
-}
-
 /// Terminal screen intent flags (Slint callbacks only set these; the main
 /// loop's `handle_terminal` does the work).
 #[derive(Default)]
@@ -4393,25 +4208,6 @@ fn term_push(state: &mut TerminalState, ui: &MetisMeshWindow, text: &str) {
         state.lines.drain(0..drop);
     }
     ui.set_terminal_lines(ModelRc::new(VecModel::from(state.lines.clone())));
-}
-
-/// The "My Card" contact offered as a send source: our identity key, the
-/// Settings node name and the Chat role. Never carries claim/RF state.
-fn my_card_contact(ui: &MetisMeshWindow, identity: &NodeIdentity) -> StoredContact {
-    StoredContact {
-        public_key: identity.public_key_bytes(),
-        name: alloc::string::String::from(ui.get_node_name().as_str()),
-        role: 0,
-        favorite: false,
-        saved: true,
-        claimed: false,
-        deleted: false,
-        rssi_dbm: 0,
-        snr_x10: 0,
-        hops: 0,
-        last_seen_ts: 0,
-        location_e6: None,
-    }
 }
 
 /// Drain pending wireless-task events (Wi-Fi state/scan, Market, BLE, Xfer,
@@ -4567,10 +4363,10 @@ while let Ok(ev) = wireless::WIRELESS_EVENTS.try_receive() {
             show_toast(&ui, "error", "Metis Market", &msg);
         }
         wireless::WirelessEvent::MapTileFetched { topo, z, x, y, bytes } => {
-            handle_map_tile_fetched(ui, map_state, sd, topo, z, x, y, &bytes);
+            maps::handle_map_tile_fetched(ui, map_state, sd, topo, z, x, y, &bytes);
         }
         wireless::WirelessEvent::MapTilesFetchDone { ok, failed } => {
-            handle_map_tiles_done(ui, map_state, ok, failed);
+            maps::handle_map_tiles_done(ui, map_state, ok, failed);
         }
         wireless::WirelessEvent::BtState { status, connected } => {
             ui.set_bt_status(SharedString::from(status.as_str()));
@@ -4624,7 +4420,7 @@ while let Ok(ev) = wireless::WIRELESS_EVENTS.try_receive() {
                     } else {
                         contact.name.clone()
                     };
-                    save_received_contact(
+                    transfer::save_received_contact(
                         ui,
                         kv,
                         contact_store,
@@ -4740,546 +4536,10 @@ while let Ok(ev) = wireless::WIRELESS_EVENTS.try_receive() {
 }
 }
 
-/// Persist a contact the user accepted on the Receive screen. Mirrors the
-/// learned-contact path: heard-list merge (keeping local claim/favorite),
-/// flash upsert (errors logged, never silent), optional SD archive, UI sync.
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn save_received_contact(
-    ui: &MetisMeshWindow,
-    kv: &mut InternalFlash,
-    contact_store: &mut ContactStore,
-    sd: &mut Option<sd::SdService>,
-    sd_contact_archive: &mut history::SdAppendCursor,
-    heard_contacts: &mut alloc::vec::Vec<(StoredContact, ContactItem, Option<Instant>)>,
-    mut stored: StoredContact,
-    contacts_filter: i32,
-    contacts_sort: i32,
-    contacts_search: &str,
-    contacts_page: &mut usize,
-) {
-    stored.saved = true;
-    // Exact key or prefix-only placeholder; never inherit claimed/favorite from a
-    // different full key that only shares the 8-byte MeshCore node-id prefix.
-    if let Some(entry) = heard_contacts.iter_mut().find(|(c, _, _)| {
-        !c.deleted
-            && (c.public_key == stored.public_key
-                || (!pubkey_is_full(&c.public_key)
-                    && c.public_key[..8] == stored.public_key[..8]))
-    }) {
-        stored.claimed = entry.0.claimed;
-        stored.favorite = entry.0.favorite;
-        entry.0 = stored.clone();
-        entry.1 = stored_contact_to_item(&stored);
-    } else if heard_contacts.len() < 128 || evict_stalest_disposable(heard_contacts) {
-        let item = stored_contact_to_item(&stored);
-        heard_contacts.push((stored.clone(), item, Some(Instant::now())));
-    }
-    match contact_store.upsert(kv, &stored) {
-        Ok(()) => println!("Metis Mesh OS: contact upserted via Transfer: {}", stored.name),
-        Err(e) => println!("Metis Mesh OS: Transfer contact persist failed ({e:?})"),
-    }
-    if ui.get_save_to_sd() {
-        if let Some(service) = sd.as_mut().filter(|s| s.is_mounted()) {
-            if let Err(e) = sd_contact_archive.append_contact(service, &stored) {
-                println!("Metis Mesh OS: Transfer contact SD archive failed ({e:?})");
-            }
-        }
-    }
-    sync_contacts_to_ui(
-        ui,
-        heard_contacts,
-        contacts_filter,
-        contacts_sort,
-        contacts_search,
-        contacts_page,
-    );
-}
-
-/// Transfer screen lifecycle pump: screen/mode entry starts the right BLE
-/// work, leaving stops it, screens time out after 60 s, and an unanswered
-/// Registers the Maps app callbacks (intent flags only). Out of the main
-/// task body for Xtensa L32R literal-range headroom.
-#[inline(never)]
-fn wire_map_callbacks(
-    ui: &MetisMeshWindow,
-    download: &Rc<Cell<bool>>,
-    refresh: &Rc<Cell<bool>>,
-    filter: &Rc<RefCell<alloc::string::String>>,
-    pan: &Rc<RefCell<(f32, f32)>>,
-) {
-    let download = download.clone();
-    ui.on_download_map_tiles(move || download.set(true));
-    let refresh = refresh.clone();
-    ui.on_refresh_map_tiles(move || refresh.set(true));
-    let filter = filter.clone();
-    ui.on_filter_map_contacts(move |q| {
-        *filter.borrow_mut() = alloc::string::String::from(q.as_str());
-    });
-    let pan = pan.clone();
-    ui.on_pan_map(move |dx, dy| {
-        let mut acc = pan.borrow_mut();
-        acc.0 += dx;
-        acc.1 += dy;
-    });
-}
-
-/// One downloaded tile PNG arrived: decode + store on SD, update progress.
-/// Kept out of the main task body for Xtensa L32R literal-range headroom.
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn handle_map_tile_fetched(
-    ui: &MetisMeshWindow,
-    state: &mut maps::MapState,
-    sd: &mut Option<sd::SdService>,
-    topo: bool,
-    z: u8,
-    x: u32,
-    y: i32,
-    bytes: &[u8],
-) {
-    state.download_saved += 1;
-    let saved = state.download_saved;
-    let total = state.download_total;
-    let detail = match sd.as_mut().filter(|s| s.is_mounted()) {
-        Some(service) => match maps::store_tile(service, topo, z, x, y, bytes) {
-            Ok(path) => {
-                state.tiles_dirty = true;
-                println!("map: tile saved to {path}");
-                format!("Saving tiles {saved}/{total}…")
-            }
-            Err(e) => {
-                println!("map: tile z{z} {x}/{y} not saved: {e}");
-                format!("Tile save failed: {e}")
-            }
-        },
-        None => alloc::string::String::from("SD card removed during download"),
-    };
-    ui.set_map_download_detail(SharedString::from(detail.as_str()));
-}
-
-/// A tile batch finished: clear the downloading flag and report the tally.
-#[inline(never)]
-fn handle_map_tiles_done(ui: &MetisMeshWindow, state: &mut maps::MapState, ok: u32, failed: u32) {
-    state.downloading = false;
-    ui.set_map_downloading(false);
-    state.tiles_dirty = true;
-    state.force_compose = true;
-    let detail = if ok == 0 && failed > 0 {
-        format!("Download failed ({failed} tile(s)) — check Wi-Fi")
-    } else if failed > 0 {
-        format!("Saved {ok} tile(s) on SD • {failed} failed")
-    } else {
-        format!("Saved {ok} tile(s) on SD")
-    };
-    ui.set_map_download_detail(SharedString::from(detail.as_str()));
-    // No toast: batches fire automatically on open/pan/zoom, so a popup per
-    // batch is spam. Progress/result lives in the Maps detail line above,
-    // and the serial log keeps the full record.
-    println!("map: download batch done ({detail})");
-}
-
-/// Queues a fetch for the viewport tiles missing from SD around `center`.
-/// Returns true when a fetch was started. Cache-first: tiles already on SD
-/// are never re-fetched. Shared by the Download button and the automatic
-/// on-open download so both paths behave identically.
-#[inline(never)]
-fn start_map_tile_download(
-    ui: &MetisMeshWindow,
-    state: &mut maps::MapState,
-    sd: &mut Option<sd::SdService>,
-    center: (f64, f64),
-    zoom: u32,
-    topo: bool,
-) -> bool {
-    let missing = sd
-        .as_mut()
-        .map(|service| maps::missing_viewport_tiles(service, center, zoom, topo))
-        .unwrap_or_default();
-    if missing.is_empty() {
-        return false;
-    }
-    state.downloading = true;
-    state.download_total = missing.len() as u32;
-    state.download_saved = 0;
-    ui.set_map_downloading(true);
-    ui.set_map_download_detail(SharedString::from(
-        format!("Downloading {} tile(s)…", missing.len()).as_str(),
-    ));
-    println!(
-        "map: downloading {} viewport tile(s) at Z{zoom} ({:.4},{:.4})",
-        missing.len(),
-        center.0,
-        center.1
-    );
-    wireless::send_cmd(wireless::WirelessCmd::MapTilesFetch { tiles: missing });
-    true
-}
-
-/// Maps app pump: keeps the availability gate honest (Wi-Fi connected + SD
-/// tiles), starts viewport tile downloads, and recomposes/pins on change.
-/// Runs cheap checks only while the Map app is open.
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn pump_map(
-    ui: &MetisMeshWindow,
-    state: &mut maps::MapState,
-    sd: &mut Option<sd::SdService>,
-    heard: &[(StoredContact, ContactItem, Option<Instant>)],
-    gps: Option<(f64, f64)>,
-    download_flag: &Cell<bool>,
-    refresh_flag: &Cell<bool>,
-    filter: &RefCell<alloc::string::String>,
-    focus: &RefCell<Option<(f64, f64)>>,
-    pan: &RefCell<(f32, f32)>,
-) {
-    let open = ui.get_active_app().as_str() == "map";
-    let open_edge = open && !state.was_open;
-    state.was_open = open;
-    if !open {
-        let _ = download_flag.replace(false);
-        let _ = refresh_flag.replace(false);
-        let _ = pan.replace((0.0, 0.0));
-        return;
-    }
-
-    let wifi_connected = ui.get_wifi_status().as_str().starts_with("Connected:");
-    let sd_mounted = sd.as_ref().is_some_and(|s| s.is_mounted());
-
-    // Center: explicit focus (GPS chip / Contacts-on-Map) wins, then GPS
-    // follow, then any located contact so the app opens somewhere real.
-    if let Some(f) = focus.borrow_mut().take() {
-        state.center = Some(f);
-        state.force_compose = true;
-        println!("map: center focused at {:.4},{:.4}", f.0, f.1);
-    } else if ui.get_map_auto_follow() {
-        if let Some(g) = gps {
-            if state.center != Some(g) {
-                state.center = Some(g);
-            }
-        }
-    }
-    if state.center.is_none() {
-        state.center = heard.iter().find_map(|(c, _, _)| {
-            c.location_e6
-                .map(|(la, lo)| (f64::from(la) / 1_000_000.0, f64::from(lo) / 1_000_000.0))
-        });
-    }
-
-    if state.tiles_dirty {
-        state.tiles_on_sd = if sd_mounted {
-            sd.as_mut().map(maps::count_tiles_on_sd).unwrap_or(0)
-        } else {
-            0
-        };
-        state.tiles_dirty = false;
-        state.force_compose = true;
-    }
-    let avail = maps::availability_for(
-        wifi_connected,
-        sd_mounted,
-        state.tiles_on_sd,
-        state.center.is_some(),
-    );
-    let prev_avail = state.availability;
-    maps::push_availability(ui, state, avail);
-
-    let zoom = ui.get_map_zoom().clamp(6, 16) as u32;
-    let topo = ui.get_map_topo();
-    let night = ui.get_map_night_mode();
-
-    if download_flag.replace(false) && !state.downloading {
-        if !wifi_connected {
-            ui.set_map_download_detail(SharedString::from("Wi-Fi is not connected"));
-        } else if !sd_mounted {
-            ui.set_map_download_detail(SharedString::from("No microSD card mounted"));
-        } else if let Some(center) = state.center {
-            if !start_map_tile_download(ui, state, sd, center, zoom, topo) {
-                ui.set_map_download_detail(SharedString::from("This view is already saved on SD"));
-                state.force_compose = true;
-            }
-        } else {
-            ui.set_map_download_detail(SharedString::from(
-                "Waiting for GPS fix or a located contact",
-            ));
-        }
-    }
-
-    // Pan: the UI reports each drag's pixel offset; shift the center by it
-    // so the newly exposed area is composed (and auto-downloaded below)
-    // like any other view change. Tiles already on SD are reused — the
-    // compositor reads them fresh each time and RAM only ever holds the
-    // single 320x216 frame, so panning back costs no network at all.
-    let (pan_dx, pan_dy) = pan.replace((0.0, 0.0));
-    if pan_dx.abs() >= 6.0 || pan_dy.abs() >= 6.0 {
-        if let Some(center) = state.center {
-            let shifted = metis_mesh_core::map_tiles::shift_center_px(
-                center.0,
-                center.1,
-                zoom,
-                f64::from(pan_dx),
-                f64::from(pan_dy),
-            );
-            if shifted != center {
-                state.center = Some(shifted);
-                state.force_compose = true;
-                println!("map: panned to {:.4},{:.4}", shifted.0, shifted.1);
-            }
-        }
-    }
-
-    // Auto-download: when Maps opens (or the view/center/style changes, or
-    // the gate newly reaches the no-tiles state) with Wi-Fi connected, an SD
-    // card mounted, and a known center, fetch the missing viewport tiles
-    // right away so the map appears around the current position without a
-    // tap. Each view is auto-fetched at most once — a failed batch is left
-    // for the manual Download button instead of retrying in a loop.
-    let view_key = state.center.map(|(lat, lon)| {
-        (
-            (lat * 10_000.0) as i32,
-            (lon * 10_000.0) as i32,
-            zoom as i32,
-            topo,
-        )
-    });
-    let became_tileless = avail == maps::AVAIL_NO_TILES && prev_avail != maps::AVAIL_NO_TILES;
-    if (open_edge || became_tileless || view_key != state.auto_view_key)
-        && wifi_connected
-        && sd_mounted
-        && !state.downloading
-    {
-        state.auto_view_key = view_key;
-        if let Some(center) = state.center {
-            if start_map_tile_download(ui, state, sd, center, zoom, topo) {
-                println!("map: auto-download started for the current view");
-            }
-        }
-    }
-
-    if refresh_flag.replace(false) {
-        state.force_compose = true;
-    }
-    if let Some((lat, lon)) = state.center {
-        ui.set_map_coords_label(SharedString::from(format!("{lat:.4}, {lon:.4}").as_str()));
-    }
-
-    let query = filter.borrow().clone();
-    let query_changed = query != state.query;
-    if query_changed {
-        state.query = query;
-    }
-
-    let composed = maps::compose_if_needed(ui, state, sd, zoom, topo, night);
-    if open_edge || composed || query_changed {
-        maps::sync_contacts_and_pins(ui, state, heard, gps, zoom);
-    }
-}
-
-/// incoming contact is declined after 30 s so senders never hang.
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn pump_transfer(
-    ui: &MetisMeshWindow,
-    identity: &NodeIdentity,
-    ev: &TransferEvents,
-    state: &mut TransferState,
-    heard_contacts: &mut alloc::vec::Vec<(StoredContact, ContactItem, Option<Instant>)>,
-    contact_store: &mut ContactStore,
-    kv: &mut InternalFlash,
-    sd: &mut Option<sd::SdService>,
-    sd_contact_archive: &mut history::SdAppendCursor,
-    contacts_filter: i32,
-    contacts_sort: i32,
-    contacts_search: &str,
-    contacts_page: &mut usize,
-) {
-    // The Contact Exchange screen is the seeded `XFER.MAP` app in the Market
-    // player; the exchange only lives while that app is on screen.
-    if ui.get_market_active_app_id().as_str() != "contact_exchange" {
-        if state.recv_advertising || state.return_listening {
-            wireless::send_cmd(wireless::WirelessCmd::XferReceiveStop);
-        }
-        if state.pending.take().is_some() {
-            wireless::send_cmd(wireless::WirelessCmd::XferDecision(false));
-        }
-        state.ble_started = false;
-        state.recv_advertising = false;
-        state.return_listening = false;
-        state.expect_return = None;
-        state.last_sent = None;
-        state.open_since = None;
-        state.timed_out = false;
-        // The app restarts in Receive (fresh VM registers), so the engine does too.
-        state.mode_recv = true;
-        return;
-    }
-    // Mode flips from the app restart the new mode's BLE work below.
-    if let Some(send) = ev.mode.take() {
-        state.mode_recv = !send;
-        state.ble_started = false;
-    }
-    let recv = state.mode_recv;
-    let bt_on = ui.get_bt_on();
-    // Screen (re)entry or Receive/Send switch: (re)start this mode's BLE work.
-    if !state.ble_started || state.mode_recv != recv {
-        if state.recv_advertising || state.return_listening {
-            wireless::send_cmd(wireless::WirelessCmd::XferReceiveStop);
-            state.recv_advertising = false;
-            state.return_listening = false;
-        }
-        state.expect_return = None;
-        state.mode_recv = recv;
-        state.ble_started = true;
-        state.timed_out = false;
-        state.open_since = Some(Instant::now());
-        if recv {
-            if bt_on {
-                wireless::send_cmd(wireless::WirelessCmd::XferReceiveStart);
-                state.recv_advertising = true;
-                state.status = alloc::string::String::from("Advertising — waiting for a contact card");
-            } else {
-                state.status = alloc::string::String::from("Bluetooth is off");
-            }
-        } else if bt_on {
-            wireless::send_cmd(wireless::WirelessCmd::XferScanReceivers);
-            state.status = alloc::string::String::from("Scanning for nearby devices…");
-        } else {
-            state.status = alloc::string::String::from("Bluetooth is off");
-        }
-    }
-    // Bluetooth switched on while sitting on the Receive screen.
-    if recv && bt_on && !state.recv_advertising && !state.timed_out {
-        wireless::send_cmd(wireless::WirelessCmd::XferReceiveStart);
-        state.recv_advertising = true;
-        state.status = alloc::string::String::from("Advertising — waiting for a contact card");
-    }
-    if !bt_on {
-        state.recv_advertising = false;
-    }
-    // 60 s screen timeout: stop advertising and require a flip/re-entry.
-    if let Some(since) = state.open_since {
-        let elapsed = since.elapsed().as_secs();
-        state.countdown = if state.timed_out {
-            0
-        } else {
-            (60i64 - elapsed as i64).max(0) as i32
-        };
-        if elapsed >= 60 && !state.timed_out {
-            state.timed_out = true;
-            if state.recv_advertising || state.return_listening {
-                wireless::send_cmd(wireless::WirelessCmd::XferReceiveStop);
-                state.recv_advertising = false;
-                state.return_listening = false;
-            }
-            state.expect_return = None;
-            state.status = alloc::string::String::from("Timed out — flip Receive/Send to restart");
-        }
-    }
-    // Return-card wait expired: our card landed, theirs never arrived.
-    if let Some(deadline) = state.expect_return {
-        if Instant::now() >= deadline {
-            state.expect_return = None;
-            if state.return_listening {
-                wireless::send_cmd(wireless::WirelessCmd::XferReceiveStop);
-                state.return_listening = false;
-            }
-            state.status = alloc::string::String::from(
-                "They saved your card, but theirs didn't arrive — try Exchange again",
-            );
-        }
-    }
-    if ev.enable_bt.take() {
-        // The existing settings-diff watcher sends SetBtEnabled (node name).
-        ui.set_bt_on(true);
-        state.status = alloc::string::String::from("Starting Bluetooth…");
-    }
-    if ev.scan.take() {
-        if !bt_on {
-            show_toast(ui, "warn", "Contact Exchange", "Turn Bluetooth on first");
-        } else if !state.timed_out {
-            wireless::send_cmd(wireless::WirelessCmd::XferScanReceivers);
-            state.status = alloc::string::String::from("Scanning for nearby devices…");
-        }
-    }
-    if let Some(idx) = ev.send_to.take() {
-        if !bt_on {
-            show_toast(ui, "warn", "Contact Exchange", "Turn Bluetooth on first");
-        } else if let Some(peer) = state.peers.get(idx as usize) {
-            // Exchange always sends this device's own card (My Card).
-            let (addr, random) = (peer.addr, peer.random);
-            let peer_name = if peer.name.trim().is_empty() {
-                alloc::string::String::from("Metis T-Deck")
-            } else {
-                peer.name.clone()
-            };
-            let payload =
-                metis_mesh_core::transfer::encode_contact_envelope(&my_card_contact(ui, identity));
-            state.last_sent = Some((addr, random, peer_name.clone()));
-            wireless::send_cmd(wireless::WirelessCmd::XferSendContact {
-                addr,
-                random,
-                payload,
-            });
-            state.status = format!("Sending your card to {peer_name}…");
-        }
-    }
-    if let Some(ok) = ev.decide.take() {
-        if let Some((contact, _, from_addr, from_random)) = state.pending.take() {
-            if ok {
-                let name = if contact.name.trim().is_empty() {
-                    alloc::string::String::from("contact")
-                } else {
-                    contact.name.clone()
-                };
-                save_received_contact(
-                    ui,
-                    kv,
-                    contact_store,
-                    sd,
-                    sd_contact_archive,
-                    heard_contacts,
-                    contact,
-                    contacts_filter,
-                    contacts_sort,
-                    contacts_search,
-                    contacts_page,
-                );
-                wireless::send_cmd(wireless::WirelessCmd::XferDecision(true));
-                // Complete the exchange: send our card back to the sender so
-                // both devices end up in each other's Contacts (DM-ready).
-                let payload = metis_mesh_core::transfer::encode_contact_envelope(
-                    &my_card_contact(ui, identity),
-                );
-                state.return_in_flight = true;
-                wireless::send_cmd(wireless::WirelessCmd::XferSendContact {
-                    addr: from_addr,
-                    random: from_random,
-                    payload,
-                });
-                state.status = alloc::string::String::from("Saved — sending your card back…");
-                show_toast(ui, "success", "Contact Exchange", &format!("Saved {name}"));
-            } else {
-                wireless::send_cmd(wireless::WirelessCmd::XferDecision(false));
-                state.status = alloc::string::String::from("Contact declined");
-                show_toast(ui, "info", "Contact Exchange", "Contact declined");
-            }
-        }
-    }
-    // Unanswered incoming contact: decline after 30 s so the sender's
-    // screen resolves instead of hanging until its own timeout.
-    if let Some((_, at, _, _)) = &state.pending {
-        if at.elapsed() >= Duration::from_secs(30) {
-            state.pending = None;
-            wireless::send_cmd(wireless::WirelessCmd::XferDecision(false));
-            state.status = alloc::string::String::from("Missed a contact (no answer in 30 s)");
-        }
-    }
-}
-
 /// Evicts the stalest heard entry that is safe to drop (not claimed/favorite)
 /// so a claimed or learned contact always fits the 128-row heard window.
 /// Returns false when nothing is disposable.
-fn evict_stalest_disposable(
+pub(crate) fn evict_stalest_disposable(
     heard_contacts: &mut alloc::vec::Vec<(StoredContact, ContactItem, Option<Instant>)>,
 ) -> bool {
     let Some(idx) = heard_contacts
@@ -5378,11 +4638,7 @@ fn persist_learned_contact(
                     ),
                     Err(e) => println!("admin: learned contact flash write failed ({e:?})"),
                 }
-                if ui.get_save_to_sd() {
-                    if let Some(service) = sd.as_mut().filter(|s| s.is_mounted()) {
-                        let _ = sd_contact_archive.append_contact(service, &stored);
-                    }
-                }
+                archive_contact_if_enabled(ui, sd, sd_contact_archive, &stored);
                 sync_contacts_to_ui(
                     ui,
                     heard_contacts,
@@ -5541,7 +4797,7 @@ fn refresh_claim_views(
     scanning: bool,
     countdown: i32,
 ) {
-    sync_discover_to_ui(ui, discover, heard, repeaters_only, scanning, countdown);
+    discover::sync_discover_to_ui(ui, discover, heard, repeaters_only, scanning, countdown);
     admin::sync_claimed_list(ui, heard, claims);
     if ui.get_device_info_open() {
         if let Some(id) = info_node {
@@ -5656,7 +4912,7 @@ fn fill_device_info(
     true
 }
 
-fn stored_contact_to_item(c: &StoredContact) -> ContactItem {
+pub(crate) fn stored_contact_to_item(c: &StoredContact) -> ContactItem {
     let (kind_label, kind_index) = match c.role {
         1 => ("Repeater", 1),
         2 => ("Room", 2),
@@ -5695,7 +4951,7 @@ fn stored_contact_to_item(c: &StoredContact) -> ContactItem {
 /// Filters, sorts, paginates (`CONTACTS_PAGE_SIZE` rows/page), and pushes contacts to Slint.
 const CONTACTS_PAGE_SIZE: usize = 16;
 
-fn sync_contacts_to_ui(
+pub(crate) fn sync_contacts_to_ui(
     ui: &MetisMeshWindow,
     heard_contacts: &[(StoredContact, ContactItem, Option<Instant>)],
     filter_idx: i32,
@@ -5759,119 +5015,6 @@ fn sync_contacts_to_ui(
     ui.set_contacts_page_index(*page as i32);
     ui.set_contacts_page_count(page_count as i32);
     ui.set_contacts(ModelRc::new(VecModel::from(page_items)));
-}
-
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn handle_discover_add_or_fav(
-    ui: &MetisMeshWindow,
-    node_id: i32,
-    toggle_fav: bool,
-    discover_results: &[DiscoverEntry],
-    heard_contacts: &mut alloc::vec::Vec<(StoredContact, ContactItem, Option<Instant>)>,
-    contact_store: &mut ContactStore,
-    kv: &mut InternalFlash,
-    sd: &mut Option<sd::SdService>,
-    sd_contact_archive: &mut history::SdAppendCursor,
-    contacts_filter: i32,
-    contacts_sort: i32,
-    contacts_search: &str,
-    contacts_page: &mut usize,
-    discover_repeaters_only: bool,
-    discover_scanning: bool,
-    discover_countdown: i32,
-) {
-    let outcome = if let Some(slot) =
-        heard_contacts.iter_mut().find(|(_, item, _)| item.node_id == node_id)
-    {
-        if toggle_fav {
-            let next_fav = !slot.0.favorite;
-            slot.0.favorite = next_fav;
-            if next_fav {
-                slot.0.saved = true;
-                slot.1.saved = true;
-            }
-            slot.1.favorite = next_fav;
-            let _ = contact_store.upsert(kv, &slot.0);
-            if ui.get_save_to_sd() {
-                if let Some(service) = sd.as_mut().filter(|s| s.is_mounted()) {
-                    let _ = sd_contact_archive.append_contact(service, &slot.0);
-                }
-            }
-            Some((
-                if next_fav { "success" } else { "info" },
-                if next_fav { "Favorited" } else { "Unfavorited" },
-                slot.0.name.clone(),
-            ))
-        } else {
-            slot.0.saved = true;
-            slot.1.saved = true;
-            let _ = contact_store.upsert(kv, &slot.0);
-            if ui.get_save_to_sd() {
-                if let Some(service) = sd.as_mut().filter(|s| s.is_mounted()) {
-                    let _ = sd_contact_archive.append_contact(service, &slot.0);
-                }
-            }
-            Some(("success", "Contact Saved", slot.0.name.clone()))
-        }
-    } else if let Some(entry) = discover_results.iter().find(|e| e.id == node_id) {
-        let mut pk = [0u8; 32];
-        if let Some(full) = entry.full_pubkey {
-            pk = full;
-        } else {
-            pk[..8].copy_from_slice(&entry.pubkey_prefix);
-        }
-        let stored = StoredContact {
-            public_key: pk,
-            name: entry.name.clone(),
-            role: entry.role,
-            favorite: toggle_fav,
-            saved: true,
-            claimed: false,
-            deleted: false,
-            rssi_dbm: entry.rssi_dbm,
-            snr_x10: entry.local_snr_x10,
-            hops: 0,
-            last_seen_ts: (entry.seen_at.as_secs() & 0xFFFF_FFFF) as u32,
-            location_e6: None,
-        };
-        let item = stored_contact_to_item(&stored);
-        let name = stored.name.clone();
-        let _ = contact_store.upsert(kv, &stored);
-        if ui.get_save_to_sd() {
-            if let Some(service) = sd.as_mut().filter(|s| s.is_mounted()) {
-                let _ = sd_contact_archive.append_contact(service, &stored);
-            }
-        }
-        heard_contacts.push((stored, item, Some(entry.seen_at)));
-        Some((
-            "success",
-            if toggle_fav { "Favorited" } else { "Contact Saved" },
-            name,
-        ))
-    } else {
-        None
-    };
-
-    if let Some((kind, title, body)) = outcome {
-        sync_contacts_to_ui(
-            ui,
-            heard_contacts,
-            contacts_filter,
-            contacts_sort,
-            contacts_search,
-            contacts_page,
-        );
-        sync_discover_to_ui(
-            ui,
-            discover_results,
-            heard_contacts,
-            discover_repeaters_only,
-            discover_scanning,
-            discover_countdown,
-        );
-        show_toast(ui, kind, title, &body);
-    }
 }
 
 /// Runs one queued Metis Market action: builds the live `HostTelemetry`
@@ -6201,7 +5344,7 @@ fn run_market_action(
         }));
     }
     // Drain swept-spectrum intents raised by the running `.mapp`.
-    spectrum_drain_intents(
+    radio::spectrum_drain_intents(
         &host,
         spec_state,
         spec_open,
@@ -6236,244 +5379,8 @@ fn run_market_action(
     }
 }
 
-/// Per-frame spectrum engine step: handles app open/close edges (borrow /
-/// restore the radio) and sweeps a few bins. Returns `true` while the sweep
-/// owns the radio (mesh RX/TX must yield). Kept `#[inline(never)]` so its
-/// literals stay out of the main task's literal pool.
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn spectrum_step(
-    state: &mut metis_mesh_core::spectrum::SpectrumState,
-    open: &mut bool,
-    scanning: &mut bool,
-    width: u8,
-    view: u8,
-    center_hz: &mut u32,
-    pos: &mut usize,
-    err_logged: &mut bool,
-    running: bool,
-    cfg: RadioConfig,
-    radio: &mut Option<Sx1262Radio>,
-) -> bool {
-    use metis_mesh_core::spectrum::{span_range, SPEC_BINS};
-    if running && !*open {
-        *open = true;
-        *center_hz = cfg.freq_hz;
-        let (lo, hi) = span_range(width, view, *center_hz);
-        state.set_span(lo, hi);
-        *pos = 0;
-        *err_logged = false;
-        if let Some(r) = radio.as_mut() {
-            match r.spectrum_prepare() {
-                Ok(()) => *scanning = true,
-                Err(e) => println!("Metis Mesh OS: spectrum prepare failed ({e:?})"),
-            }
-        }
-    } else if !running && *open {
-        *open = false;
-        if *scanning {
-            *scanning = false;
-            spectrum_restore(radio, cfg);
-        }
-    }
-    if *open && *scanning {
-        if let Some(r) = radio.as_mut() {
-            // A few bins per frame (~3 ms each) keeps the UI responsive.
-            for _ in 0..6 {
-                let f = state.bin_freq_hz(*pos);
-                match r.spectrum_measure(f) {
-                    Ok(v) if v > -200 => state.record_bin(*pos, v),
-                    Ok(_) => {}
-                    Err(e) => {
-                        if !*err_logged {
-                            *err_logged = true;
-                            println!("Metis Mesh OS: spectrum measure failed ({e:?})");
-                        }
-                    }
-                }
-                *pos += 1;
-                if *pos >= SPEC_BINS {
-                    *pos = 0;
-                    state.complete_sweep();
-                }
-            }
-        }
-    }
-    *open && *scanning
-}
-
-/// Hands the radio back to the mesh after a spectrum scan.
-#[inline(never)]
-fn spectrum_restore(radio: &mut Option<Sx1262Radio>, cfg: RadioConfig) {
-    if let Some(r) = radio.as_mut() {
-        let restored = match r.apply_config(cfg) {
-            Ok(()) => r.start_rx(),
-            Err(e) => Err(e),
-        };
-        if let Err(e) = restored {
-            println!("Metis Mesh OS: spectrum restore failed ({e:?})");
-        }
-    }
-}
-
-/// Applies Start/Stop + span intents raised by the Spectrum `.mapp`.
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn spectrum_drain_intents(
-    host: &apps::HostTelemetry,
-    state: &mut metis_mesh_core::spectrum::SpectrumState,
-    open: bool,
-    scanning: &mut bool,
-    width: &mut u8,
-    view: &mut u8,
-    center_hz: &mut u32,
-    pos: &mut usize,
-    err_logged: &mut bool,
-    cfg: RadioConfig,
-    radio: &mut Option<Sx1262Radio>,
-) {
-    use metis_mesh_core::spectrum::span_range;
-    // Re-aims the sweep at the current width/view around the active channel.
-    fn retarget(
-        state: &mut metis_mesh_core::spectrum::SpectrumState,
-        width: u8,
-        view: u8,
-        center_hz: &mut u32,
-        pos: &mut usize,
-        cfg: RadioConfig,
-    ) {
-        *center_hz = cfg.freq_hz;
-        let (lo, hi) = span_range(width, view, *center_hz);
-        state.set_span(lo, hi);
-        *pos = 0;
-    }
-    if host.spec_scan_toggle {
-        if *scanning {
-            *scanning = false;
-            spectrum_restore(radio, cfg);
-        } else if open {
-            retarget(state, *width, *view, center_hz, pos, cfg);
-            *err_logged = false;
-            if let Some(r) = radio.as_mut() {
-                match r.spectrum_prepare() {
-                    Ok(()) => *scanning = true,
-                    Err(e) => println!("Metis Mesh OS: spectrum prepare failed ({e:?})"),
-                }
-            }
-        }
-    }
-    if let Some(w) = host.spec_set_width {
-        let w = w.clamp(0, 3) as u8;
-        if open && w != *width {
-            *width = w;
-            retarget(state, w, *view, center_hz, pos, cfg);
-        } else {
-            *width = w;
-        }
-    }
-    if let Some(v) = host.spec_set_view {
-        let v = v.clamp(0, 1) as u8;
-        if open && v != *view {
-            *view = v;
-            retarget(state, *width, v, center_hz, pos, cfg);
-        } else {
-            *view = v;
-        }
-    }
-}
-
-/// Formats a Hz frequency as MHz with up to 3 decimals, trailing zeros
-/// trimmed (`902`, `910.525`, `914.938`) for spectrum axis labels.
-fn fmt_mhz(hz: u32) -> alloc::string::String {
-    let raw = format!("{:.3}", hz as f64 / 1_000_000.0);
-    let trimmed = raw.trim_end_matches('0').trim_end_matches('.');
-    alloc::string::String::from(trimmed)
-}
-
-fn send_discover_req<const N: usize>(
-    ui: &MetisMeshWindow,
-    radio: &mut Option<Sx1262Radio>,
-    dedup: &mut DedupCache<N>,
-    tx_direct_total: &mut i32,
-    airtime: &mut radio::AirtimeTracker,
-    discover_scan_tag: &mut u32,
-    discover_results: &[DiscoverEntry],
-    heard_contacts: &[(StoredContact, ContactItem, Option<Instant>)],
-    discover_repeaters_only: bool,
-    discover_countdown: i32,
-    reuse_tag: bool,
-) {
-    // Mid-scan re-probes reuse the tag so late replies to the first probe still count.
-    if !reuse_tag {
-        let ticks = Instant::now().as_micros() as u32;
-        *discover_scan_tag = discover_scan_tag
-            .wrapping_mul(1_664_525)
-            .wrapping_add(1_013_904_223)
-            ^ ticks
-            ^ 0x5A3C_91E7;
-        if *discover_scan_tag == 0 {
-            *discover_scan_tag = 0x1357_9BDF;
-        }
-    }
-    sync_discover_to_ui(
-        ui,
-        discover_results,
-        heard_contacts,
-        discover_repeaters_only,
-        true,
-        discover_countdown,
-    );
-
-    let req = NodeDiscoverReq {
-        prefix_only: false,
-        type_filter: if discover_repeaters_only {
-            DISCOVER_TYPE_REPEATER
-        } else {
-            DISCOVER_TYPE_ALL
-        },
-        tag: *discover_scan_tag,
-        since: None,
-    };
-    let pkt = Packet::new(RouteType::Direct, PayloadType::Control, req.encode());
-    match (radio.as_mut(), pkt.encode()) {
-        (Some(r), Ok(wire)) => match r.transmit(&wire) {
-            Ok(()) => {
-                dedup.check_and_insert(pkt.dedup_hash());
-                *tx_direct_total += 1;
-                airtime.note_tx(r.config().estimate_airtime_ms(wire.len()));
-                println!(
-                    "Metis Mesh OS: TX NODE_DISCOVER_REQ tag=0x{:08x} filter=0x{:02x} ({} B)",
-                    *discover_scan_tag,
-                    req.type_filter,
-                    wire.len()
-                );
-                if !reuse_tag {
-                    show_toast(
-                        ui,
-                        "info",
-                        "Discover",
-                        if discover_repeaters_only {
-                            "Scanning nearby repeaters..."
-                        } else {
-                            "Scanning nearby nodes..."
-                        },
-                    );
-                }
-            }
-            Err(e) => {
-                airtime.note_err();
-                println!("Metis Mesh OS: NODE_DISCOVER_REQ TX failed: {:?}", e);
-                show_toast(ui, "error", "Discover", "LoRa TX failed");
-            }
-        },
-        _ => {
-            show_toast(ui, "error", "Discover", "LoRa radio unavailable");
-        }
-    }
-}
-
 /// True for Discover fallback labels like `Node-AD412ECC` (no Advert name yet).
-fn is_placeholder_node_name(name: &str) -> bool {
+pub(crate) fn is_placeholder_node_name(name: &str) -> bool {
     let rest = match name.strip_prefix("Node-") {
         Some(r) if !r.is_empty() => r,
         _ => return false,
@@ -6482,7 +5389,7 @@ fn is_placeholder_node_name(name: &str) -> bool {
 }
 
 /// Best known display name for a pubkey prefix / full key from contacts (skip placeholders).
-fn resolve_contact_name(
+pub(crate) fn resolve_contact_name(
     heard: &[(StoredContact, ContactItem, Option<Instant>)],
     prefix: &[u8; 8],
     full: Option<&[u8; 32]>,
@@ -6498,229 +5405,20 @@ fn resolve_contact_name(
         .filter(|n| !n.is_empty() && !is_placeholder_node_name(n))
 }
 
-/// One live result from an active `NODE_DISCOVER_REQ` scan (or zero-hop `Advert` heard during scan).
-struct DiscoverEntry {
-    id: i32,
-    pubkey_prefix: [u8; 8],
-    full_pubkey: Option<[u8; 32]>,
-    name: alloc::string::String,
-    role: u8,
-    rssi_dbm: i16,
-    local_snr_x10: i16,
-    remote_snr_db: Option<i32>,
-    seen_at: Instant,
-}
-
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn handle_discover_control_rx(
-    ui: &MetisMeshWindow,
-    payload: &[u8],
-    discover_scan_tag: u32,
-    rssi_dbm: i16,
-    snr_x10: i16,
-    discover_results: &mut alloc::vec::Vec<DiscoverEntry>,
-    heard_contacts: &[(StoredContact, ContactItem, Option<Instant>)],
-    discover_repeaters_only: bool,
-    discover_countdown: i32,
-) {
-    if let Some(resp) = NodeDiscoverResp::decode(payload) {
-        if resp.tag == discover_scan_tag && resp.pubkey.len() >= 8 {
-            let mut prefix = [0u8; 8];
-            prefix.copy_from_slice(&resp.pubkey[..8]);
-            let full_pk = if resp.pubkey.len() >= 32 {
-                let mut full = [0u8; 32];
-                full.copy_from_slice(&resp.pubkey[..32]);
-                Some(full)
-            } else {
-                None
-            };
-            let role_u8 = match resp.node_type {
-                2 => 1, // Repeater
-                3 => 2, // Room
-                4 => 3, // Sensor
-                _ => 0, // Companion / Chat
-            };
-            // RESP wire format has no name — prefer a known contact / prior Advert name.
-            let known_name = resolve_contact_name(heard_contacts, &prefix, full_pk.as_ref());
-            upsert_discover_entry(
-                discover_results,
-                prefix,
-                full_pk,
-                known_name,
-                role_u8,
-                rssi_dbm,
-                snr_x10,
-                Some(resp.remote_snr_db()),
-                Instant::now(),
-            );
-            sync_discover_to_ui(
-                ui,
-                discover_results,
-                heard_contacts,
-                discover_repeaters_only,
-                true,
-                discover_countdown,
-            );
-            println!(
-                "Metis Mesh OS: RX NODE_DISCOVER_RESP type={} rssi={} remote_snr={}dB key={:02x}{:02x}{:02x}{:02x}",
-                resp.node_type,
-                rssi_dbm,
-                resp.remote_snr_db(),
-                prefix[0], prefix[1], prefix[2], prefix[3]
-            );
-        }
-    }
-}
-
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn upsert_discover_entry(
-    results: &mut alloc::vec::Vec<DiscoverEntry>,
-    pubkey_prefix: [u8; 8],
-    full_pubkey: Option<[u8; 32]>,
-    name_opt: Option<alloc::string::String>,
-    role: u8,
-    rssi_dbm: i16,
-    local_snr_x10: i16,
-    remote_snr_db: Option<i32>,
-    seen_at: Instant,
-) {
-    if let Some(existing) = results.iter_mut().find(|e| e.pubkey_prefix == pubkey_prefix) {
-        if full_pubkey.is_some() {
-            existing.full_pubkey = full_pubkey;
-        }
-        if let Some(n) = name_opt {
-            if !n.is_empty() {
-                existing.name = n;
-            }
-        }
-        existing.role = role;
-        existing.rssi_dbm = rssi_dbm;
-        existing.local_snr_x10 = local_snr_x10;
-        if remote_snr_db.is_some() {
-            existing.remote_snr_db = remote_snr_db;
-        }
-        existing.seen_at = seen_at;
-        return;
-    }
-    let id = i32::from_le_bytes([
-        pubkey_prefix[0],
-        pubkey_prefix[1],
-        pubkey_prefix[2],
-        pubkey_prefix[3] & 0x7F,
-    ])
-    .max(1);
-    let fallback_name = format!(
-        "Node-{:02X}{:02X}{:02X}{:02X}",
-        pubkey_prefix[0], pubkey_prefix[1], pubkey_prefix[2], pubkey_prefix[3]
-    );
-    results.push(DiscoverEntry {
-        id,
-        pubkey_prefix,
-        full_pubkey,
-        name: name_opt.filter(|s| !s.is_empty()).unwrap_or(fallback_name),
-        role,
-        rssi_dbm,
-        local_snr_x10,
-        remote_snr_db,
-        seen_at,
-    });
-}
-
-/// Pushes active scan results (empty until Scan Now) into `DiscoverView`, strongest RSSI first.
-#[inline(never)]
-fn sync_discover_to_ui(
-    ui: &MetisMeshWindow,
-    discover_results: &[DiscoverEntry],
-    heard_contacts: &[(StoredContact, ContactItem, Option<Instant>)],
-    repeaters_only: bool,
-    scanning: bool,
-    countdown: i32,
-) {
-    let mut rows: alloc::vec::Vec<DiscoveredNode> = discover_results
-        .iter()
-        .filter(|e| !repeaters_only || e.role == 1)
-        .map(|e| {
-            let known = heard_contacts
-                .iter()
-                .find(|(c, _, _)| c.public_key[..8] == e.pubkey_prefix);
-            let role_str = match e.role {
-                1 => "Repeater",
-                2 => "Room",
-                3 => "Sensor",
-                _ => "Companion",
-            };
-            let display_name = known
-                .map(|(c, _, _)| c.name.as_str())
-                .filter(|s| !s.is_empty() && !is_placeholder_node_name(s))
-                .unwrap_or(e.name.as_str());
-            let initials: alloc::string::String = display_name
-                .chars()
-                .filter(|ch| ch.is_alphanumeric())
-                .take(2)
-                .collect::<alloc::string::String>()
-                .to_uppercase();
-            let avatar = if initials.is_empty() {
-                SharedString::from("??")
-            } else {
-                SharedString::from(initials.as_str())
-            };
-            let accent = known
-                .map(|(_, item, _)| item.accent)
-                .unwrap_or_else(|| {
-                    if e.role == 1 {
-                        slint::Color::from_rgb_u8(52, 211, 153)
-                    } else {
-                        slint::Color::from_rgb_u8(56, 189, 248)
-                    }
-                });
-            let route = if let Some(rsnr) = e.remote_snr_db {
-                SharedString::from(format!("Direct · SNR {}dB", rsnr).as_str())
-            } else {
-                SharedString::from("Direct")
-            };
-            let seen_secs = e.seen_at.elapsed().as_secs().min(i32::MAX as u64) as i32;
-            DiscoveredNode {
-                id: known.map(|(_, item, _)| item.node_id).unwrap_or(e.id),
-                name: SharedString::from(display_name),
-                avatar,
-                accent,
-                rssi_dbm: i32::from(e.rssi_dbm),
-                distance: SharedString::new(),
-                route,
-                role: SharedString::from(role_str),
-                seen_secs,
-                saved: known.map(|(c, _, _)| c.saved).unwrap_or(false),
-                favorite: known.map(|(c, _, _)| c.favorite).unwrap_or(false),
-                claimed: known.map(|(c, _, _)| c.claimed).unwrap_or(false),
-                pubkey_short: SharedString::from(bytes_to_hex_upper(&e.pubkey_prefix[..4]).as_str()),
-            }
-        })
-        .collect();
-
-    // Favorites first, then strongest RSSI, then most recently seen.
-    rows.sort_by(|a, b| {
-        b.favorite
-            .cmp(&a.favorite)
-            .then_with(|| b.rssi_dbm.cmp(&a.rssi_dbm))
-            .then_with(|| a.seen_secs.cmp(&b.seen_secs))
-    });
-    rows.truncate(24);
-
-    ui.set_discovered_nodes(ModelRc::new(VecModel::from(rows)));
-    ui.set_discover_scanning(scanning);
-    ui.set_discover_refresh_secs(countdown);
-}
-
 /// Parses a 64-hex-character Ed25519 public key, or derives a deterministic 32-byte key from
 /// `raw_key` + `raw_name` if the user entered a short label/prefix.
 fn parse_or_derive_pubkey(raw_key: &str, raw_name: &str) -> [u8; 32] {
-    let hex_chars: alloc::vec::Vec<u8> = raw_key
-        .bytes()
-        .filter(|b| b.is_ascii_hexdigit())
-        .collect();
-    if hex_chars.len() == 64 {
+    // Stack-only hex filter: count every hex digit but keep at most 64 (a
+    // valid key has exactly 64, so longer inputs fall through to the hash).
+    let mut hex_chars = [0u8; 64];
+    let mut hex_count = 0usize;
+    for b in raw_key.bytes().filter(|b| b.is_ascii_hexdigit()) {
+        if hex_count < hex_chars.len() {
+            hex_chars[hex_count] = b;
+        }
+        hex_count += 1;
+    }
+    if hex_count == 64 {
         let mut out = [0u8; 32];
         let hex_val = |b: u8| -> u8 {
             match b {
@@ -6749,7 +5447,26 @@ fn parse_or_derive_pubkey(raw_key: &str, raw_name: &str) -> [u8; 32] {
     out
 }
 
-fn show_toast(ui: &MetisMeshWindow, kind: &str, title: &str, message: &str) {
+/// Appends `contact` to the SD contact archive when `save_to_sd` is on and a
+/// card is mounted. Errors are logged (never silent, never fatal).
+#[inline(never)]
+pub(crate) fn archive_contact_if_enabled(
+    ui: &MetisMeshWindow,
+    sd: &mut Option<sd::SdService>,
+    archive: &mut history::SdAppendCursor,
+    contact: &StoredContact,
+) {
+    if !ui.get_save_to_sd() {
+        return;
+    }
+    if let Some(service) = sd.as_mut().filter(|s| s.is_mounted()) {
+        if let Err(e) = archive.append_contact(service, contact) {
+            println!("Metis Mesh OS: SD contact archive append failed ({e:?})");
+        }
+    }
+}
+
+pub(crate) fn show_toast(ui: &MetisMeshWindow, kind: &str, title: &str, message: &str) {
     ui.set_toast_kind(SharedString::from(kind));
     ui.set_toast_title(SharedString::from(title));
     ui.set_toast_message(SharedString::from(message));

@@ -9,8 +9,12 @@
 //! bus discipline is preserved.
 
 use alloc::format;
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::{Cell, RefCell};
+
+use embassy_time::Instant;
 
 use esp_println::println;
 use metis_mesh_core::map_tiles;
@@ -21,6 +25,7 @@ use slint::{Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecMode
 use metis_mesh_ui::{ContactItem, MapPin, MetisMeshWindow};
 
 use crate::sd::SdService;
+use crate::wireless;
 
 /// Availability codes mirrored in `main.slint` / `map_view.slint`.
 pub const AVAIL_READY: i32 = 0;
@@ -383,4 +388,283 @@ pub fn compose_if_needed(
         center.0, center.1
     );
     true
+}
+
+// ---- Main-loop pumps / wiring (extracted from main.rs) ----
+
+/// Registers the Maps app callbacks (intent flags only). Out of the main
+/// task body for Xtensa L32R literal-range headroom.
+#[inline(never)]
+pub fn wire_map_callbacks(
+    ui: &MetisMeshWindow,
+    download: &Rc<Cell<bool>>,
+    refresh: &Rc<Cell<bool>>,
+    filter: &Rc<RefCell<alloc::string::String>>,
+    pan: &Rc<RefCell<(f32, f32)>>,
+) {
+    let download = download.clone();
+    ui.on_download_map_tiles(move || download.set(true));
+    let refresh = refresh.clone();
+    ui.on_refresh_map_tiles(move || refresh.set(true));
+    let filter = filter.clone();
+    ui.on_filter_map_contacts(move |q| {
+        *filter.borrow_mut() = alloc::string::String::from(q.as_str());
+    });
+    let pan = pan.clone();
+    ui.on_pan_map(move |dx, dy| {
+        let mut acc = pan.borrow_mut();
+        acc.0 += dx;
+        acc.1 += dy;
+    });
+}
+
+/// One downloaded tile PNG arrived: decode + store on SD, update progress.
+/// Kept out of the main task body for Xtensa L32R literal-range headroom.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub fn handle_map_tile_fetched(
+    ui: &MetisMeshWindow,
+    state: &mut MapState,
+    sd: &mut Option<SdService>,
+    topo: bool,
+    z: u8,
+    x: u32,
+    y: i32,
+    bytes: &[u8],
+) {
+    state.download_saved += 1;
+    let saved = state.download_saved;
+    let total = state.download_total;
+    let detail = match sd.as_mut().filter(|s| s.is_mounted()) {
+        Some(service) => match store_tile(service, topo, z, x, y, bytes) {
+            Ok(path) => {
+                state.tiles_dirty = true;
+                println!("map: tile saved to {path}");
+                format!("Saving tiles {saved}/{total}…")
+            }
+            Err(e) => {
+                println!("map: tile z{z} {x}/{y} not saved: {e}");
+                format!("Tile save failed: {e}")
+            }
+        },
+        None => alloc::string::String::from("SD card removed during download"),
+    };
+    ui.set_map_download_detail(SharedString::from(detail.as_str()));
+}
+
+/// A tile batch finished: clear the downloading flag and report the tally.
+#[inline(never)]
+pub fn handle_map_tiles_done(ui: &MetisMeshWindow, state: &mut MapState, ok: u32, failed: u32) {
+    state.downloading = false;
+    ui.set_map_downloading(false);
+    state.tiles_dirty = true;
+    state.force_compose = true;
+    let detail = if ok == 0 && failed > 0 {
+        format!("Download failed ({failed} tile(s)) — check Wi-Fi")
+    } else if failed > 0 {
+        format!("Saved {ok} tile(s) on SD • {failed} failed")
+    } else {
+        format!("Saved {ok} tile(s) on SD")
+    };
+    ui.set_map_download_detail(SharedString::from(detail.as_str()));
+    // No toast: batches fire automatically on open/pan/zoom, so a popup per
+    // batch is spam. Progress/result lives in the Maps detail line above,
+    // and the serial log keeps the full record.
+    println!("map: download batch done ({detail})");
+}
+
+/// Queues a fetch for the viewport tiles missing from SD around `center`.
+/// Returns true when a fetch was started. Cache-first: tiles already on SD
+/// are never re-fetched. Shared by the Download button and the automatic
+/// on-open download so both paths behave identically.
+#[inline(never)]
+pub fn start_map_tile_download(
+    ui: &MetisMeshWindow,
+    state: &mut MapState,
+    sd: &mut Option<SdService>,
+    center: (f64, f64),
+    zoom: u32,
+    topo: bool,
+) -> bool {
+    let missing = sd
+        .as_mut()
+        .map(|service| missing_viewport_tiles(service, center, zoom, topo))
+        .unwrap_or_default();
+    if missing.is_empty() {
+        return false;
+    }
+    state.downloading = true;
+    state.download_total = missing.len() as u32;
+    state.download_saved = 0;
+    ui.set_map_downloading(true);
+    ui.set_map_download_detail(SharedString::from(
+        format!("Downloading {} tile(s)…", missing.len()).as_str(),
+    ));
+    println!(
+        "map: downloading {} viewport tile(s) at Z{zoom} ({:.4},{:.4})",
+        missing.len(),
+        center.0,
+        center.1
+    );
+    wireless::send_cmd(wireless::WirelessCmd::MapTilesFetch { tiles: missing });
+    true
+}
+
+/// Maps app pump: keeps the availability gate honest (Wi-Fi connected + SD
+/// tiles), starts viewport tile downloads, and recomposes/pins on change.
+/// Runs cheap checks only while the Map app is open.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub fn pump_map(
+    ui: &MetisMeshWindow,
+    state: &mut MapState,
+    sd: &mut Option<SdService>,
+    heard: &[(StoredContact, ContactItem, Option<Instant>)],
+    gps: Option<(f64, f64)>,
+    download_flag: &Cell<bool>,
+    refresh_flag: &Cell<bool>,
+    filter: &RefCell<alloc::string::String>,
+    focus: &RefCell<Option<(f64, f64)>>,
+    pan: &RefCell<(f32, f32)>,
+) {
+    let open = ui.get_active_app().as_str() == "map";
+    let open_edge = open && !state.was_open;
+    state.was_open = open;
+    if !open {
+        let _ = download_flag.replace(false);
+        let _ = refresh_flag.replace(false);
+        let _ = pan.replace((0.0, 0.0));
+        return;
+    }
+
+    let wifi_connected = ui.get_wifi_status().as_str().starts_with("Connected:");
+    let sd_mounted = sd.as_ref().is_some_and(|s| s.is_mounted());
+
+    // Center: explicit focus (GPS chip / Contacts-on-Map) wins, then GPS
+    // follow, then any located contact so the app opens somewhere real.
+    if let Some(f) = focus.borrow_mut().take() {
+        state.center = Some(f);
+        state.force_compose = true;
+        println!("map: center focused at {:.4},{:.4}", f.0, f.1);
+    } else if ui.get_map_auto_follow() {
+        if let Some(g) = gps {
+            if state.center != Some(g) {
+                state.center = Some(g);
+            }
+        }
+    }
+    if state.center.is_none() {
+        state.center = heard.iter().find_map(|(c, _, _)| {
+            c.location_e6
+                .map(|(la, lo)| (f64::from(la) / 1_000_000.0, f64::from(lo) / 1_000_000.0))
+        });
+    }
+
+    if state.tiles_dirty {
+        state.tiles_on_sd = if sd_mounted {
+            sd.as_mut().map(count_tiles_on_sd).unwrap_or(0)
+        } else {
+            0
+        };
+        state.tiles_dirty = false;
+        state.force_compose = true;
+    }
+    let avail = availability_for(
+        wifi_connected,
+        sd_mounted,
+        state.tiles_on_sd,
+        state.center.is_some(),
+    );
+    let prev_avail = state.availability;
+    push_availability(ui, state, avail);
+
+    let zoom = ui.get_map_zoom().clamp(6, 16) as u32;
+    let topo = ui.get_map_topo();
+    let night = ui.get_map_night_mode();
+
+    if download_flag.replace(false) && !state.downloading {
+        if !wifi_connected {
+            ui.set_map_download_detail(SharedString::from("Wi-Fi is not connected"));
+        } else if !sd_mounted {
+            ui.set_map_download_detail(SharedString::from("No microSD card mounted"));
+        } else if let Some(center) = state.center {
+            if !start_map_tile_download(ui, state, sd, center, zoom, topo) {
+                ui.set_map_download_detail(SharedString::from("This view is already saved on SD"));
+                state.force_compose = true;
+            }
+        } else {
+            ui.set_map_download_detail(SharedString::from(
+                "Waiting for GPS fix or a located contact",
+            ));
+        }
+    }
+
+    // Pan: the UI reports each drag's pixel offset; shift the center by it
+    // so the newly exposed area is composed (and auto-downloaded below)
+    // like any other view change. Tiles already on SD are reused — the
+    // compositor reads them fresh each time and RAM only ever holds the
+    // single 320x216 frame, so panning back costs no network at all.
+    let (pan_dx, pan_dy) = pan.replace((0.0, 0.0));
+    if pan_dx.abs() >= 6.0 || pan_dy.abs() >= 6.0 {
+        if let Some(center) = state.center {
+            let shifted = metis_mesh_core::map_tiles::shift_center_px(
+                center.0,
+                center.1,
+                zoom,
+                f64::from(pan_dx),
+                f64::from(pan_dy),
+            );
+            if shifted != center {
+                state.center = Some(shifted);
+                state.force_compose = true;
+                println!("map: panned to {:.4},{:.4}", shifted.0, shifted.1);
+            }
+        }
+    }
+
+    // Auto-download: when Maps opens (or the view/center/style changes, or
+    // the gate newly reaches the no-tiles state) with Wi-Fi connected, an SD
+    // card mounted, and a known center, fetch the missing viewport tiles
+    // right away so the map appears around the current position without a
+    // tap. Each view is auto-fetched at most once — a failed batch is left
+    // for the manual Download button instead of retrying in a loop.
+    let view_key = state.center.map(|(lat, lon)| {
+        (
+            (lat * 10_000.0) as i32,
+            (lon * 10_000.0) as i32,
+            zoom as i32,
+            topo,
+        )
+    });
+    let became_tileless = avail == AVAIL_NO_TILES && prev_avail != AVAIL_NO_TILES;
+    if (open_edge || became_tileless || view_key != state.auto_view_key)
+        && wifi_connected
+        && sd_mounted
+        && !state.downloading
+    {
+        state.auto_view_key = view_key;
+        if let Some(center) = state.center {
+            if start_map_tile_download(ui, state, sd, center, zoom, topo) {
+                println!("map: auto-download started for the current view");
+            }
+        }
+    }
+
+    if refresh_flag.replace(false) {
+        state.force_compose = true;
+    }
+    if let Some((lat, lon)) = state.center {
+        ui.set_map_coords_label(SharedString::from(format!("{lat:.4}, {lon:.4}").as_str()));
+    }
+
+    let query = filter.borrow().clone();
+    let query_changed = query != state.query;
+    if query_changed {
+        state.query = query;
+    }
+
+    let composed = compose_if_needed(ui, state, sd, zoom, topo, night);
+    if open_edge || composed || query_changed {
+        sync_contacts_and_pins(ui, state, heard, gps, zoom);
+    }
 }

@@ -18,6 +18,7 @@ use esp_hal::{
     spi::master::Config as SpiConfig,
     time::Rate,
 };
+use esp_println::println;
 use metis_mesh_core::meshcore::RadioConfig;
 
 use crate::sd::SharedSpi;
@@ -568,4 +569,162 @@ fn bw_to_sx1262(bw_hz: u32) -> u8 {
         180_001..=350_000 => 0x05,// 250 kHz
         _ => 0x06,                // 500 kHz
     }
+}
+
+// ---- Spectrum analyzer pumps (extracted from main.rs) ----
+
+/// Per-frame spectrum engine step: handles app open/close edges (borrow /
+/// restore the radio) and sweeps a few bins. Returns `true` while the sweep
+/// owns the radio (mesh RX/TX must yield). Kept `#[inline(never)]` so its
+/// literals stay out of the main task's literal pool.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub fn spectrum_step(
+    state: &mut metis_mesh_core::spectrum::SpectrumState,
+    open: &mut bool,
+    scanning: &mut bool,
+    width: u8,
+    view: u8,
+    center_hz: &mut u32,
+    pos: &mut usize,
+    err_logged: &mut bool,
+    running: bool,
+    cfg: RadioConfig,
+    radio: &mut Option<Sx1262Radio>,
+) -> bool {
+    use metis_mesh_core::spectrum::{span_range, SPEC_BINS};
+    if running && !*open {
+        *open = true;
+        *center_hz = cfg.freq_hz;
+        let (lo, hi) = span_range(width, view, *center_hz);
+        state.set_span(lo, hi);
+        *pos = 0;
+        *err_logged = false;
+        if let Some(r) = radio.as_mut() {
+            match r.spectrum_prepare() {
+                Ok(()) => *scanning = true,
+                Err(e) => println!("Metis Mesh OS: spectrum prepare failed ({e:?})"),
+            }
+        }
+    } else if !running && *open {
+        *open = false;
+        if *scanning {
+            *scanning = false;
+            spectrum_restore(radio, cfg);
+        }
+    }
+    if *open && *scanning {
+        if let Some(r) = radio.as_mut() {
+            // A few bins per frame (~3 ms each) keeps the UI responsive.
+            for _ in 0..6 {
+                let f = state.bin_freq_hz(*pos);
+                match r.spectrum_measure(f) {
+                    Ok(v) if v > -200 => state.record_bin(*pos, v),
+                    Ok(_) => {}
+                    Err(e) => {
+                        if !*err_logged {
+                            *err_logged = true;
+                            println!("Metis Mesh OS: spectrum measure failed ({e:?})");
+                        }
+                    }
+                }
+                *pos += 1;
+                if *pos >= SPEC_BINS {
+                    *pos = 0;
+                    state.complete_sweep();
+                }
+            }
+        }
+    }
+    *open && *scanning
+}
+
+/// Hands the radio back to the mesh after a spectrum scan.
+#[inline(never)]
+pub fn spectrum_restore(radio: &mut Option<Sx1262Radio>, cfg: RadioConfig) {
+    if let Some(r) = radio.as_mut() {
+        let restored = match r.apply_config(cfg) {
+            Ok(()) => r.start_rx(),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = restored {
+            println!("Metis Mesh OS: spectrum restore failed ({e:?})");
+        }
+    }
+}
+
+/// Applies Start/Stop + span intents raised by the Spectrum `.mapp`.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub fn spectrum_drain_intents(
+    host: &crate::apps::HostTelemetry,
+    state: &mut metis_mesh_core::spectrum::SpectrumState,
+    open: bool,
+    scanning: &mut bool,
+    width: &mut u8,
+    view: &mut u8,
+    center_hz: &mut u32,
+    pos: &mut usize,
+    err_logged: &mut bool,
+    cfg: RadioConfig,
+    radio: &mut Option<Sx1262Radio>,
+) {
+    use metis_mesh_core::spectrum::span_range;
+    // Re-aims the sweep at the current width/view around the active channel.
+    fn retarget(
+        state: &mut metis_mesh_core::spectrum::SpectrumState,
+        width: u8,
+        view: u8,
+        center_hz: &mut u32,
+        pos: &mut usize,
+        cfg: RadioConfig,
+    ) {
+        *center_hz = cfg.freq_hz;
+        let (lo, hi) = span_range(width, view, *center_hz);
+        state.set_span(lo, hi);
+        *pos = 0;
+    }
+    if host.spec_scan_toggle {
+        if *scanning {
+            *scanning = false;
+            spectrum_restore(radio, cfg);
+        } else if open {
+            retarget(state, *width, *view, center_hz, pos, cfg);
+            *err_logged = false;
+            if let Some(r) = radio.as_mut() {
+                match r.spectrum_prepare() {
+                    Ok(()) => *scanning = true,
+                    Err(e) => println!("Metis Mesh OS: spectrum prepare failed ({e:?})"),
+                }
+            }
+        }
+    }
+    if let Some(w) = host.spec_set_width {
+        let w = w.clamp(0, 3) as u8;
+        if open && w != *width {
+            *width = w;
+            retarget(state, w, *view, center_hz, pos, cfg);
+        } else {
+            *width = w;
+        }
+    }
+    if let Some(v) = host.spec_set_view {
+        let v = v.clamp(0, 1) as u8;
+        if open && v != *view {
+            *view = v;
+            retarget(state, *width, v, center_hz, pos, cfg);
+        } else {
+            *view = v;
+        }
+    }
+}
+
+/// Formats a Hz frequency as MHz with up to 3 decimals, trailing zeros
+/// trimmed (`902`, `910.525`, `914.938`) for spectrum axis labels.
+pub fn fmt_mhz(hz: u32) -> alloc::string::String {
+    use alloc::format;
+    use alloc::string::String;
+    let raw = format!("{:.3}", hz as f64 / 1_000_000.0);
+    let trimmed = raw.trim_end_matches('0').trim_end_matches('.');
+    String::from(trimmed)
 }
