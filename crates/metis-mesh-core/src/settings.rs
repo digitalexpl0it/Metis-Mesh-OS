@@ -28,6 +28,12 @@ const MAX_TIMEZONE: usize = 40;
 const MAX_ACCENT: usize = 24;
 const MAX_HISTORY: usize = 16;
 const MAX_PINNED_CSV: usize = 96;
+/// Cap for persisted blocked-sender names CSV (TLV length is one byte).
+const MAX_BLOCKED_CSV: usize = 240;
+/// Max display-name length stored in the blocked-sender CSV.
+const MAX_BLOCKED_NAME: usize = 32;
+/// Max number of blocked sender names persisted across reboot.
+pub const MAX_BLOCKED_SENDERS: usize = 16;
 const MAX_SHORT_LABEL: usize = 24;
 const MAX_WIFI_SSID: usize = 32;
 const MAX_WIFI_PASSPHRASE: usize = 64;
@@ -100,6 +106,9 @@ pub struct Settings {
     pub muted_convs_csv: String,
     /// Comma-separated channel IDs whose `@mention` alerts are muted (e.g. `"0"`).
     pub muted_mentions_csv: String,
+    /// Comma-separated GrpTxt sender display names to ignore on `#Public` and joined channels.
+    /// Name-based only (GrpTxt has no signed sender key); capped at [`MAX_BLOCKED_SENDERS`].
+    pub blocked_senders_csv: String,
     /// Hide the node name from the top status bar.
     pub hide_device_name: bool,
     /// Custom theme solid background color (0xAARRGGBB).
@@ -231,6 +240,89 @@ pub fn csv_set_id(csv: &str, id: i32, present: bool) -> String {
     out
 }
 
+/// Returns `true` if `name` is in the in-RAM blocked-sender list (exact match).
+#[inline]
+pub fn is_blocked_sender(list: &[String], name: &str) -> bool {
+    !name.is_empty() && list.iter().any(|s| s == name)
+}
+
+/// Parses `blocked_senders_csv` into a capped name list (trims tokens, drops empties).
+pub fn blocked_senders_from_csv(csv: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for tok in csv.split(',') {
+        let name = tok.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let clamped = if name.len() > MAX_BLOCKED_NAME {
+            &name[..MAX_BLOCKED_NAME]
+        } else {
+            name
+        };
+        if out.iter().any(|s| s == clamped) {
+            continue;
+        }
+        out.push(String::from(clamped));
+        if out.len() >= MAX_BLOCKED_SENDERS {
+            break;
+        }
+    }
+    out
+}
+
+/// Serialises blocked sender names for Settings persistence (respects name/count/CSV caps).
+pub fn blocked_senders_to_csv(names: &[String]) -> String {
+    let mut out = String::new();
+    for name in names.iter().take(MAX_BLOCKED_SENDERS) {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let clamped = if trimmed.len() > MAX_BLOCKED_NAME {
+            &trimmed[..MAX_BLOCKED_NAME]
+        } else {
+            trimmed
+        };
+        let next_len = out.len() + clamped.len() + if out.is_empty() { 0 } else { 1 };
+        if next_len > MAX_BLOCKED_CSV {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(',');
+        }
+        out.push_str(clamped);
+    }
+    out
+}
+
+/// Adds `name` to the blocked-sender CSV (no-op for empty / already present / over cap).
+pub fn blocked_senders_csv_add(csv: &str, name: &str) -> String {
+    let mut list = blocked_senders_from_csv(csv);
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return blocked_senders_to_csv(&list);
+    }
+    let clamped = if trimmed.len() > MAX_BLOCKED_NAME {
+        &trimmed[..MAX_BLOCKED_NAME]
+    } else {
+        trimmed
+    };
+    if !list.iter().any(|s| s == clamped) && list.len() < MAX_BLOCKED_SENDERS {
+        list.push(String::from(clamped));
+    }
+    blocked_senders_to_csv(&list)
+}
+
+/// Removes `name` from the blocked-sender CSV.
+pub fn blocked_senders_csv_remove(csv: &str, name: &str) -> String {
+    let trimmed = name.trim();
+    let list: Vec<String> = blocked_senders_from_csv(csv)
+        .into_iter()
+        .filter(|s| s != trimmed)
+        .collect();
+    blocked_senders_to_csv(&list)
+}
+
 impl Default for Settings {
     /// Matches the defaults declared in `ui/settings_view.slint` and `ui/main.slint`.
     fn default() -> Self {
@@ -292,6 +384,7 @@ impl Default for Settings {
             lora_preset_locked: false,
             muted_convs_csv: String::new(),
             muted_mentions_csv: String::new(),
+            blocked_senders_csv: String::new(),
             hide_device_name: false,
             bg_solid_argb: 0xFF0E_2140,
             bg_grad_start_argb: 0xFF16_335E,
@@ -458,6 +551,7 @@ mod tag {
     pub const UNLOCK_PIN_SALT: u8 = 71;
     pub const UNLOCK_PIN_FAILS: u8 = 72;
     pub const UNLOCK_PIN_LOCKOUT_UNTIL: u8 = 73;
+    pub const BLOCKED_SENDERS_CSV: u8 = 74;
 }
 
 impl Settings {
@@ -520,6 +614,12 @@ impl Settings {
         put_bool(&mut out, tag::LORA_PRESET_LOCKED, self.lora_preset_locked);
         put_str(&mut out, tag::MUTED_CONVS_CSV, &self.muted_convs_csv, MAX_PINNED_CSV);
         put_str(&mut out, tag::MUTED_MENTIONS_CSV, &self.muted_mentions_csv, MAX_PINNED_CSV);
+        put_str(
+            &mut out,
+            tag::BLOCKED_SENDERS_CSV,
+            &self.blocked_senders_csv,
+            MAX_BLOCKED_CSV,
+        );
         put_bool(&mut out, tag::HIDE_DEVICE_NAME, self.hide_device_name);
         put_u32(&mut out, tag::BG_SOLID_ARGB, self.bg_solid_argb);
         put_u32(&mut out, tag::BG_GRAD_START_ARGB, self.bg_grad_start_argb);
@@ -674,6 +774,7 @@ impl Settings {
             tag::LORA_PRESET_LOCKED => set_bool(&mut self.lora_preset_locked, v),
             tag::MUTED_CONVS_CSV => set_str(&mut self.muted_convs_csv, v, MAX_PINNED_CSV),
             tag::MUTED_MENTIONS_CSV => set_str(&mut self.muted_mentions_csv, v, MAX_PINNED_CSV),
+            tag::BLOCKED_SENDERS_CSV => set_str(&mut self.blocked_senders_csv, v, MAX_BLOCKED_CSV),
             tag::HIDE_DEVICE_NAME => set_bool(&mut self.hide_device_name, v),
             tag::BG_SOLID_ARGB => set_u32(&mut self.bg_solid_argb, v),
             tag::BG_GRAD_START_ARGB => set_u32(&mut self.bg_grad_start_argb, v),
