@@ -5,7 +5,11 @@ The firmware on the device is **v0.1.0**.
 
 ## Firmware v0.1.0 — 2026-12-06
 
-Current release image: **5,097,296 B** (**14,512 B / ~14 KiB under** the OTA budget cap).
+Current release image: **5,103,056 B** (**8,752 B / ~8 KiB under** the OTA budget cap).
+
+### Added (Market Packs Phase A)
+- **Wi‑Fi install for language + theme packs:** `catalog.json` gains a `packs[]` array (`kind`: `lang` | `theme`). Market Available Online lists Themes / Languages; Install downloads over the pinned catalog origin, CRC-decodes `.LPK` / `.THE`, and writes `/flash/LANG` or `/flash/THEMES` (optional SD mirror). A `.VER` sidecar blocks same/older overwrites. Settings language/theme pickers refresh after install. Pack Ed25519 signing is deferred (TLS pin + origin still gate downloads); wallpaper image files remain Phase B.
+- **First catalog drop (not in firmware flash):** Themes — Terminal Green, Galaxy Cyan/Pink/Violet, Sakura, Neon Anime, Radio Comms, Night Ops. Languages — Português, Italiano, 日本語, Nederlands. Built-in ES/DE/FR + Solar/Nordic/Emerald seeds are unchanged.
 
 ### Added (Phase 6 power)
 - **Battery Saver is real:** OFF keeps **240 MHz + continuous LoRa RX**; ON uses sticky **80 MHz** + SX1262 **duty-cycle RX** (~50% listen), with continuous overrides for Spectrum / Discover / post-TX. Screen-asleep path sleeps ST7789 / KB backlight, slows the UI + touch poll, and may enter esp-rtos **light sleep** (WakeLock-gated; Wi-Fi/BT off only). Cold boot starts at the sticky rate (no post-lock-screen reboot flash); only a live Saver toggle soft-reboots.

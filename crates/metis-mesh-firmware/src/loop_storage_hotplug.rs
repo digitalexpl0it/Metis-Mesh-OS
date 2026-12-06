@@ -245,8 +245,8 @@ fn load_emoji_pack_from_sd(
 }
 
 /// Republishes installed language/theme pack lists and re-applies the active ones after
-/// new packs were imported into /flash.
-fn refresh_installed_packs(
+/// new packs were imported into /flash (SD hotplug or Market Wi‑Fi install).
+pub(crate) fn refresh_installed_packs(
     ui: &MetisMeshWindow,
     flash_fs: &mut FlashFs,
     last_language: &str,

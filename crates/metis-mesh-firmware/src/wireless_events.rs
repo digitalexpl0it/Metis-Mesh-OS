@@ -23,6 +23,7 @@ use crate::apps::{self, MarketRuntime};
 use crate::flash_fs::FlashFs;
 use crate::history::SdAppendCursor;
 use crate::maps;
+use crate::packs;
 use crate::sd::SdService;
 use crate::storage::{ContactStore, InternalFlash};
 use crate::transfer::TransferState;
@@ -113,7 +114,8 @@ fn handle_market_event(
     const BANNER_ERR: Duration = Duration::from_secs(6);
     match ev {
         wireless::WirelessEvent::MarketCatalog(cat) => {
-            let total = cat.apps.len();
+            let total_apps = cat.apps.len();
+            let total_packs = cat.packs.len();
             let sd_mounted = sd.as_ref().is_some_and(|s| s.is_mounted());
             market_rt.catalog = Some(cat);
             market_rt.sync_models(ui, sd_mounted);
@@ -127,25 +129,61 @@ fn handle_market_event(
                 let msg = if skipped > 0 {
                     format!("GitHub synced: {skipped} update(s) need the microSD card")
                 } else if avail > 0 {
-                    format!("GitHub synced: {avail} app(s) available")
+                    format!("GitHub synced: {avail} item(s) available")
                 } else {
-                    format!("GitHub synced: all {total} app(s) up to date")
+                    format!(
+                        "GitHub synced: all {total_apps} app(s) + {total_packs} pack(s) up to date"
+                    )
                 };
                 set_market_banner(ui, &msg, skipped > 0, market_banner_until, BANNER_OK);
             }
         }
         wireless::WirelessEvent::MarketDownloaded { file, bytes } => {
             let from_queue = market_rt.download_is_inflight(&file);
-            match apps::install_downloaded_bundle(
-                &file,
-                &bytes,
-                ui.get_save_to_sd(),
-                flash_fs,
-                sd.as_mut(),
-                &market_rt.installed,
-            ) {
+            let install_result = if packs::is_pack_download(&file) {
+                let resolved = market_rt
+                    .catalog_pack_for_file(&file)
+                    .and_then(|e| {
+                        packs::pack_kind_from_catalog(&e.kind)
+                            .map(|k| (k, e.version.clone()))
+                    })
+                    .or_else(|| {
+                        packs::pack_kind_from_file(&file).map(|k| (k, String::from("1.0.0")))
+                    });
+                match resolved {
+                    Some((k, version)) => packs::install_downloaded_pack(
+                        &file,
+                        &bytes,
+                        k,
+                        &version,
+                        ui.get_save_to_sd(),
+                        flash_fs,
+                        sd.as_mut(),
+                    ),
+                    None => Err(String::from("Unknown pack kind")),
+                }
+            } else {
+                apps::install_downloaded_bundle(
+                    &file,
+                    &bytes,
+                    ui.get_save_to_sd(),
+                    flash_fs,
+                    sd.as_mut(),
+                    &market_rt.installed,
+                )
+            };
+            let was_pack = packs::is_pack_download(&file);
+            match install_result {
                 Ok(msg) => {
                     market_rt.rescan_and_sync(ui, launcher_apps, flash_fs, sd.as_mut());
+                    if was_pack {
+                        crate::loop_storage_hotplug::refresh_installed_packs(
+                            ui,
+                            flash_fs,
+                            ui.get_language().as_str(),
+                            ui.get_theme_pack().as_str(),
+                        );
+                    }
                     if from_queue {
                         market_rt.updates_applied = market_rt.updates_applied.saturating_add(1);
                         market_rt.update_inflight = None;

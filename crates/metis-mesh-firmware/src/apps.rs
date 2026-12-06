@@ -14,6 +14,7 @@ use esp_println::println;
 use metis_mesh_core::mapp::{self, perm, MappBundle, MappManifest};
 
 use crate::flash_fs::FlashFs;
+use crate::packs::{self, InstalledPack};
 use crate::sd::SdService;
 
 pub const APPS_DIR: &str = "APPS";
@@ -363,21 +364,21 @@ pub fn install_sideload(
 }
 
 fn dispatch_market_download(
-    entry: &mapp::CatalogEntry,
-    _base_url: &str,
+    file: &str,
+    name: &str,
     ui: &metis_mesh_ui::MetisMeshWindow,
     verb: &str,
 ) {
     use slint::SharedString;
     // Always use the baked catalog origin — never trust JSON `base_url`.
-    let url = mapp::market_download_url(&entry.file);
+    let url = mapp::market_download_url(file);
     ui.set_market_syncing(true);
     ui.set_market_status_banner(SharedString::from(
-        format!("{verb} {}…", entry.name).as_str(),
+        format!("{verb} {name}…").as_str(),
     ));
     ui.set_market_status_is_error(false);
     crate::wireless::send_cmd(crate::wireless::WirelessCmd::MarketDownload {
-        file: entry.file.clone(),
+        file: String::from(file),
         url,
     });
 }
@@ -545,13 +546,15 @@ pub enum MarketAction {
 pub struct MarketRuntime {
     pub installed: Vec<InstalledApp>,
     pub sideloads: Vec<SideloadApp>,
+    /// Language/theme packs already on `/flash` (for Market list + version gates).
+    pub installed_packs: Vec<InstalledPack>,
     pub catalog: Option<mapp::Catalog>,
     pub running: Option<(MappBundle, metis_mesh_core::mapp_vm::VmState, AppLocation)>,
     /// Selected Market tab category filter ("All" shows everything).
     pub category: String,
-    /// Installed app ids waiting for an in-place update, one download at a time.
+    /// Installed app/pack ids waiting for an in-place update, one download at a time.
     pub update_queue: Vec<String>,
-    /// App id whose `.MAP` download is already on the wire.
+    /// App/pack id whose download is already on the wire.
     pub update_inflight: Option<String>,
     pub updates_applied: u32,
     pub updates_failed: u32,
@@ -571,9 +574,11 @@ impl MarketRuntime {
             Some(s) => (scan_installed(fs, Some(s)), scan_sd_sideloads(Some(s))),
             None => (scan_installed(fs, None), Vec::new()),
         };
+        let installed_packs = packs::scan_installed_packs(fs);
         Self {
             installed,
             sideloads,
+            installed_packs,
             catalog: None,
             running: None,
             category: String::from("All"),
@@ -590,8 +595,15 @@ impl MarketRuntime {
         }
     }
 
-    /// Queue installed apps whose catalog version is strictly newer. An SD
-    /// copy is skipped (and counted failed) when the card is not mounted, so
+    fn find_installed_pack_for(&self, entry: &mapp::CatalogPackEntry) -> Option<&InstalledPack> {
+        let base = entry.file.rsplit('/').next().unwrap_or(entry.file.as_str());
+        self.installed_packs
+            .iter()
+            .find(|p| p.filename.eq_ignore_ascii_case(base))
+    }
+
+    /// Queue installed apps/packs whose catalog version is strictly newer. An SD
+    /// app copy is skipped (and counted failed) when the card is not mounted, so
     /// a second copy is never written to flash. The in-flight id is left to
     /// finish and is not queued again.
     pub fn enqueue_newer_updates(&mut self, sd_mounted: bool) {
@@ -618,33 +630,47 @@ impl MarketRuntime {
             }
             ids.push(entry.id.clone());
         }
+        for entry in &cat.packs {
+            let Some(inst) = self.find_installed_pack_for(entry) else {
+                continue;
+            };
+            let have = if inst.version.is_empty() {
+                "0.0.0"
+            } else {
+                inst.version.as_str()
+            };
+            if !mapp::version_is_newer(have, &entry.version) {
+                continue;
+            }
+            if self.update_inflight.as_deref() == Some(entry.id.as_str()) {
+                continue;
+            }
+            ids.push(entry.id.clone());
+        }
         self.update_queue = ids;
     }
 
     /// Pop the next queued update and start its download. Returns false when
     /// the queue is empty.
     pub fn begin_next_update(&mut self, ui: &metis_mesh_ui::MetisMeshWindow) -> bool {
-        let entry = loop {
+        let (file, name) = loop {
             let Some(id) = self.update_queue.first().cloned() else {
                 self.update_inflight = None;
                 return false;
             };
             self.update_queue.remove(0);
-            if let Some(entry) = self
-                .catalog
-                .as_ref()
-                .and_then(|c| c.apps.iter().find(|e| e.id == id).cloned())
-            {
-                self.update_inflight = Some(id);
-                break entry;
+            if let Some(cat) = self.catalog.as_ref() {
+                if let Some(entry) = cat.apps.iter().find(|e| e.id == id) {
+                    self.update_inflight = Some(id);
+                    break (entry.file.clone(), entry.name.clone());
+                }
+                if let Some(entry) = cat.packs.iter().find(|e| e.id == id) {
+                    self.update_inflight = Some(id);
+                    break (entry.file.clone(), entry.name.clone());
+                }
             }
         };
-        let base = self
-            .catalog
-            .as_ref()
-            .map(|c| c.base_url.clone())
-            .unwrap_or_default();
-        dispatch_market_download(&entry, &base, ui, "Updating");
+        dispatch_market_download(&file, &name, ui, "Updating");
         true
     }
 
@@ -653,10 +679,22 @@ impl MarketRuntime {
         let Some(id) = self.update_inflight.as_deref() else {
             return false;
         };
+        let Some(cat) = self.catalog.as_ref() else {
+            return false;
+        };
+        if cat.apps.iter().any(|e| e.id == id && e.file == file) {
+            return true;
+        }
+        cat.packs.iter().any(|e| e.id == id && e.file == file)
+    }
+
+    /// Looks up a catalog pack entry by download `file` path.
+    pub fn catalog_pack_for_file(&self, file: &str) -> Option<&mapp::CatalogPackEntry> {
         self.catalog
-            .as_ref()
-            .and_then(|c| c.apps.iter().find(|e| e.id == id))
-            .is_some_and(|e| e.file == file)
+            .as_ref()?
+            .packs
+            .iter()
+            .find(|e| e.file == file)
     }
 
     pub fn update_already_scheduled(&self, app_id: &str) -> bool {
@@ -710,7 +748,7 @@ impl MarketRuntime {
         // exists (catalog changed) falls back to "All".
         let mut cat_options: Vec<SharedString> = alloc::vec![SharedString::from("All")];
         if let Some(cat) = self.catalog.as_ref() {
-            for c in metis_mesh_core::mapp::catalog_categories(&cat.apps) {
+            for c in metis_mesh_core::mapp::catalog_all_categories(&cat.apps, &cat.packs) {
                 cat_options.push(SharedString::from(c.as_str()));
             }
         }
@@ -722,45 +760,71 @@ impl MarketRuntime {
         ui.set_market_category(SharedString::from(selected));
         ui.set_market_categories(ModelRc::new(VecModel::from(cat_options)));
 
-        let online_items: Vec<metis_mesh_ui::MarketAppItem> = self
-            .catalog
-            .as_ref()
-            .map(|cat| {
-                cat.apps
-                    .iter()
-                    .filter(|entry| {
-                        selected == "All" || entry.category_label() == selected
-                    })
-                    .filter_map(|entry| {
-                        let existing = self.installed.iter().find(|i| i.manifest.id == entry.id);
-                        let storage_tag = match existing {
-                            None => "GitHub",
-                            Some(inst)
-                                if metis_mesh_core::mapp::version_is_newer(
-                                    &inst.manifest.version,
-                                    &entry.version,
-                                ) =>
-                            {
-                                "Update"
-                            }
-                            Some(_) => return None,
+        let mut online_items: Vec<metis_mesh_ui::MarketAppItem> = Vec::new();
+        if let Some(cat) = self.catalog.as_ref() {
+            for entry in cat.apps.iter().filter(|entry| {
+                selected == "All" || entry.category_label() == selected
+            }) {
+                let existing = self.installed.iter().find(|i| i.manifest.id == entry.id);
+                let storage_tag = match existing {
+                    None => "GitHub",
+                    Some(inst)
+                        if metis_mesh_core::mapp::version_is_newer(
+                            &inst.manifest.version,
+                            &entry.version,
+                        ) =>
+                    {
+                        "Update"
+                    }
+                    Some(_) => continue,
+                };
+                online_items.push(metis_mesh_ui::MarketAppItem {
+                    id: SharedString::from(entry.id.as_str()),
+                    name: SharedString::from(entry.name.as_str()),
+                    version: SharedString::from(entry.version.as_str()),
+                    author: SharedString::from(entry.author.as_str()),
+                    description: SharedString::from(entry.description.as_str()),
+                    icon: SharedString::from(entry.icon.as_str()),
+                    storage: SharedString::from(storage_tag),
+                    size_label: SharedString::from(format_size(entry.size as usize).as_str()),
+                    installed: false,
+                    can_move: false,
+                });
+            }
+            for entry in cat.packs.iter().filter(|entry| {
+                selected == "All" || entry.category_label() == selected
+            }) {
+                let existing = self.find_installed_pack_for(entry);
+                let storage_tag = match existing {
+                    None => "GitHub",
+                    Some(inst) => {
+                        let have = if inst.version.is_empty() {
+                            "0.0.0"
+                        } else {
+                            inst.version.as_str()
                         };
-                        Some(metis_mesh_ui::MarketAppItem {
-                            id: SharedString::from(entry.id.as_str()),
-                            name: SharedString::from(entry.name.as_str()),
-                            version: SharedString::from(entry.version.as_str()),
-                            author: SharedString::from(entry.author.as_str()),
-                            description: SharedString::from(entry.description.as_str()),
-                            icon: SharedString::from(entry.icon.as_str()),
-                            storage: SharedString::from(storage_tag),
-                            size_label: SharedString::from(format_size(entry.size as usize).as_str()),
-                            installed: false,
-                            can_move: false,
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+                        if metis_mesh_core::mapp::version_is_newer(have, &entry.version) {
+                            "Update"
+                        } else {
+                            continue;
+                        }
+                    }
+                };
+                let icon = if entry.is_lang() { "lang" } else { "theme" };
+                online_items.push(metis_mesh_ui::MarketAppItem {
+                    id: SharedString::from(entry.id.as_str()),
+                    name: SharedString::from(entry.name.as_str()),
+                    version: SharedString::from(entry.version.as_str()),
+                    author: SharedString::from(entry.author.as_str()),
+                    description: SharedString::from(entry.description.as_str()),
+                    icon: SharedString::from(icon),
+                    storage: SharedString::from(storage_tag),
+                    size_label: SharedString::from(format_size(entry.size as usize).as_str()),
+                    installed: false,
+                    can_move: false,
+                });
+            }
+        }
         ui.set_market_online_apps(ModelRc::new(VecModel::from(online_items)));
     }
 
@@ -777,6 +841,7 @@ impl MarketRuntime {
         let sd_mounted = sd.as_ref().is_some_and(|s| s.is_mounted());
         self.installed = scan_installed(fs, sd.as_deref_mut());
         self.sideloads = scan_sd_sideloads(sd);
+        self.installed_packs = packs::scan_installed_packs(fs);
         self.sync_models(ui, sd_mounted);
         sync_drawer_apps(ui, launcher_apps, &self.installed);
     }
@@ -1909,9 +1974,10 @@ pub fn handle_action(
             if rt.update_already_scheduled(&app_id) {
                 // The auto-update queue already owns this download.
             } else if let Some(cat) = rt.catalog.as_ref() {
-                if let Some(entry) = cat.apps.iter().find(|e| e.id == app_id).cloned() {
-                    let base = cat.base_url.clone();
-                    dispatch_market_download(&entry, &base, ui, "Downloading");
+                if let Some(entry) = cat.apps.iter().find(|e| e.id == app_id) {
+                    dispatch_market_download(&entry.file, &entry.name, ui, "Downloading");
+                } else if let Some(entry) = cat.packs.iter().find(|e| e.id == app_id) {
+                    dispatch_market_download(&entry.file, &entry.name, ui, "Downloading");
                 }
             }
         }
@@ -1951,6 +2017,7 @@ pub fn handle_action(
         let sd_mounted = sd.as_ref().is_some_and(|s| s.is_mounted());
         rt.installed = scan_installed(fs, sd.as_deref_mut());
         rt.sideloads = scan_sd_sideloads(sd);
+        rt.installed_packs = packs::scan_installed_packs(fs);
         rt.sync_models(ui, sd_mounted);
     }
 

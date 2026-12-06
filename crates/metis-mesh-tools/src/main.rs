@@ -24,7 +24,7 @@ USAGE:
   sign-firmware sign   --secret <FILE> --image <BIN> --out <SIG> [--force]
   sign-firmware verify --public <HEX-OR-FILE> --image <BIN> --sig <SIG>
   sign-firmware pack-blob --in <FILE> --out <BLOB>
-  sign-firmware build-packs --out <DIR>
+  sign-firmware build-packs --out <DIR> [--market-out <DIR>]
   sign-firmware build-sample-apps --out <DIR> [--secret <FILE>]
   sign-firmware verify-app --in <FILE> [--public <HEX-OR-FILE>]
 
@@ -688,6 +688,440 @@ fn build_packs(args: &Args) -> Result<(), String> {
         let p = theme_dir.join(file);
         fs::write(&p, &raw).map_err(|e| format!("write {}: {e}", p.display()))?;
         println!("wrote {} ({} bytes)", p.display(), raw.len());
+    }
+
+    // Market-only packs (not seeded into firmware flash). Written when
+    // `--market-out <DIR>` is set (typically `market/packs`).
+    if let Some((_, market_root)) = args.values.iter().find(|(k, _)| k == "market-out") {
+        write_market_packs(Path::new(market_root), &mk_lang)?;
+    }
+
+    Ok(())
+}
+
+/// Extra language + theme packs shipped via Metis Market (Wi‑Fi / catalog), not `BUILTIN_PACKS`.
+fn write_market_packs(
+    market_root: &Path,
+    mk_lang: &dyn Fn(&str, &str, &[(&str, &str)]) -> metis_mesh_core::lang_pack::LangPack,
+) -> Result<(), String> {
+    use metis_mesh_core::lang_pack;
+    use metis_mesh_core::theme_pack::{self, ThemePack};
+
+    let lang_dir = market_root.join("LANG");
+    let theme_dir = market_root.join("THEMES");
+    fs::create_dir_all(&lang_dir).map_err(|e| format!("create {}: {e}", lang_dir.display()))?;
+    fs::create_dir_all(&theme_dir).map_err(|e| format!("create {}: {e}", theme_dir.display()))?;
+
+    let market_langs = [
+        (
+            "PT.LPK",
+            mk_lang(
+                "pt",
+                "Português",
+                &[
+                    ("settings", "Definições"),
+                    ("chats", "Mensagens"),
+                    ("channels", "Canais"),
+                    ("dms", "Diretos"),
+                    ("mentions", "Menções"),
+                    ("contacts", "Contactos"),
+                    ("map", "Mapa"),
+                    ("sec-display-lock", "ECRÃ, BLOQUEIO E EQUIPAMENTO"),
+                    ("profile-general", "Perfil e ID"),
+                    ("sub-profile", "Nome, Chave, QR"),
+                    ("radio-mesh", "Rádio e Malha"),
+                    ("sub-radio", "LoRa, Rotas, Sinal"),
+                    ("contact-mgmt", "Contactos"),
+                    ("sub-contacts", "Bloqueados, Favs, Hist."),
+                    ("connections", "Ligações"),
+                    ("display-theme", "Ecrã e Tema"),
+                    ("sub-display", "Brilho, Tempo, Tema"),
+                    ("lock-screen", "Bloqueio"),
+                    ("sub-lock", "PIN, Manter 3s"),
+                    ("sound-keyboard", "Som e Teclas"),
+                    ("sub-sound", "Alertas, Luz Teclado"),
+                    ("clock-time-lang", "Relógio e Idioma"),
+                    ("sub-clock", "12h/24h, Fuso, Idioma"),
+                    ("system", "Sistema"),
+                    ("sub-system", "Histórico, SD, Cópias, Reset"),
+                    ("battery-device", "Bateria e Equipamento"),
+                    ("sub-battery", "Poupança, SD, Firmware ESP32-S3"),
+                    ("clock-format", "Formato de Hora"),
+                    ("gnss-sync", "Sinc. GNSS"),
+                    ("gnss-sync-sub", "Auto-sinc. por GPS"),
+                    ("wifi-ntp-sub", "Sinc. Wi-Fi guardado"),
+                    ("sync-now", "Sincronizar"),
+                    ("search-label", "Procurar"),
+                    ("set-label", "Definir"),
+                    ("auto-clock-sub", "Usando relógio automático"),
+                    ("timezone", "Fuso Horário"),
+                    ("manual-time", "Hora Manual"),
+                    ("sync-wifi-time", "Sincronizar Hora Wi-Fi"),
+                    ("language-label", "Idioma"),
+                    ("select-language", "Selecionar Idioma"),
+                    ("quick-settings", "Definições Rápidas"),
+                    ("type-message", "Escrever mensagem…"),
+                    ("filter-all", "Todos"),
+                    ("block-label", "Bloquear"),
+                    ("delete-label", "Eliminar"),
+                    ("unlock-hint", "Desliza acima ou mantém 3s"),
+                ],
+            ),
+        ),
+        (
+            "IT.LPK",
+            mk_lang(
+                "it",
+                "Italiano",
+                &[
+                    ("settings", "Impostazioni"),
+                    ("chats", "Messaggi"),
+                    ("channels", "Canali"),
+                    ("dms", "Diretti"),
+                    ("mentions", "Menzioni"),
+                    ("contacts", "Contatti"),
+                    ("map", "Mappa"),
+                    ("sec-display-lock", "SCHERMO, BLOCCO E DISPOSITIVO"),
+                    ("profile-general", "Profilo e ID"),
+                    ("sub-profile", "Nome, Chiave, QR"),
+                    ("radio-mesh", "Radio e Mesh"),
+                    ("sub-radio", "LoRa, Routing, Segnale"),
+                    ("contact-mgmt", "Contatti"),
+                    ("sub-contacts", "Bloccati, Preferiti, Storico"),
+                    ("connections", "Connessioni"),
+                    ("display-theme", "Schermo e Tema"),
+                    ("sub-display", "Luminosità, Tempo, Tema"),
+                    ("lock-screen", "Blocco"),
+                    ("sub-lock", "PIN, Tieni 3s"),
+                    ("sound-keyboard", "Suono e Tasti"),
+                    ("sub-sound", "Avvisi, Luce Tastiera"),
+                    ("clock-time-lang", "Orologio e Lingua"),
+                    ("sub-clock", "12h/24h, Fuso, Lingua"),
+                    ("system", "Sistema"),
+                    ("sub-system", "Cronologia, SD, Backup, Reset"),
+                    ("battery-device", "Batteria e Dispositivo"),
+                    ("sub-battery", "Risparmio, SD, Firmware ESP32-S3"),
+                    ("clock-format", "Formato Ora"),
+                    ("gnss-sync", "Sinc. GNSS"),
+                    ("gnss-sync-sub", "Auto-sinc. via GPS"),
+                    ("wifi-ntp-sub", "Sinc. Wi-Fi salvato"),
+                    ("sync-now", "Sincronizza"),
+                    ("search-label", "Cerca"),
+                    ("set-label", "Imposta"),
+                    ("auto-clock-sub", "Orologio automatico attivo"),
+                    ("timezone", "Fuso Orario"),
+                    ("manual-time", "Ora Manuale"),
+                    ("sync-wifi-time", "Sincronizza Ora Wi-Fi"),
+                    ("language-label", "Lingua"),
+                    ("select-language", "Seleziona Lingua"),
+                    ("quick-settings", "Impostazioni Rapide"),
+                    ("type-message", "Scrivi un messaggio…"),
+                    ("filter-all", "Tutti"),
+                    ("block-label", "Blocca"),
+                    ("delete-label", "Elimina"),
+                    ("unlock-hint", "Scorri su o tieni 3s"),
+                ],
+            ),
+        ),
+        (
+            "JA.LPK",
+            mk_lang(
+                "ja",
+                "日本語",
+                &[
+                    ("settings", "設定"),
+                    ("chats", "メッセージ"),
+                    ("channels", "チャンネル"),
+                    ("dms", "ダイレクト"),
+                    ("mentions", "メンション"),
+                    ("contacts", "連絡先"),
+                    ("map", "地図"),
+                    ("sec-display-lock", "画面・ロック・端末"),
+                    ("profile-general", "プロフィールとID"),
+                    ("sub-profile", "名前、鍵、QR"),
+                    ("radio-mesh", "無線とメッシュ"),
+                    ("sub-radio", "LoRa、経路、信号"),
+                    ("contact-mgmt", "連絡先"),
+                    ("sub-contacts", "ブロック、お気に入り、履歴"),
+                    ("connections", "接続"),
+                    ("display-theme", "画面とテーマ"),
+                    ("sub-display", "明るさ、時間、テーマ"),
+                    ("lock-screen", "ロック"),
+                    ("sub-lock", "PIN、3秒長押し"),
+                    ("sound-keyboard", "音とキー"),
+                    ("sub-sound", "通知、キーボードライト"),
+                    ("clock-time-lang", "時計と言語"),
+                    ("sub-clock", "12/24時、時差、言語"),
+                    ("system", "システム"),
+                    ("sub-system", "履歴、SD、バックアップ、リセット"),
+                    ("battery-device", "バッテリーと端末"),
+                    ("sub-battery", "省電力、SD、ESP32-S3ファーム"),
+                    ("clock-format", "時刻形式"),
+                    ("gnss-sync", "GNSS同期"),
+                    ("gnss-sync-sub", "GPSで自動同期"),
+                    ("wifi-ntp-sub", "保存済みWi-Fiで同期"),
+                    ("sync-now", "今すぐ同期"),
+                    ("search-label", "検索"),
+                    ("set-label", "設定"),
+                    ("auto-clock-sub", "自動時計を使用中"),
+                    ("timezone", "タイムゾーン"),
+                    ("manual-time", "手動時刻"),
+                    ("sync-wifi-time", "Wi-Fiで時刻同期"),
+                    ("language-label", "言語"),
+                    ("select-language", "言語を選択"),
+                    ("quick-settings", "クイック設定"),
+                    ("type-message", "メッセージを入力…"),
+                    ("filter-all", "すべて"),
+                    ("block-label", "ブロック"),
+                    ("delete-label", "削除"),
+                    ("unlock-hint", "上にスワイプ、または3秒長押し"),
+                ],
+            ),
+        ),
+        (
+            "NL.LPK",
+            mk_lang(
+                "nl",
+                "Nederlands",
+                &[
+                    ("settings", "Instellingen"),
+                    ("chats", "Berichten"),
+                    ("channels", "Kanalen"),
+                    ("dms", "Direct"),
+                    ("mentions", "Vermeldingen"),
+                    ("contacts", "Contacten"),
+                    ("map", "Kaart"),
+                    ("sec-display-lock", "SCHERM, VERGRENDELING & APPARAAT"),
+                    ("profile-general", "Profiel & ID"),
+                    ("sub-profile", "Naam, Sleutel, QR"),
+                    ("radio-mesh", "Radio & Mesh"),
+                    ("sub-radio", "LoRa, Routing, Signaal"),
+                    ("contact-mgmt", "Contacten"),
+                    ("sub-contacts", "Geblokkeerd, Favs, Geschiedenis"),
+                    ("connections", "Verbindingen"),
+                    ("display-theme", "Scherm & Thema"),
+                    ("sub-display", "Helderheid, Tijd, Thema"),
+                    ("lock-screen", "Vergrendeling"),
+                    ("sub-lock", "PIN, 3s vasthouden"),
+                    ("sound-keyboard", "Geluid & Toetsen"),
+                    ("sub-sound", "Meldingen, Toetsenbordlicht"),
+                    ("clock-time-lang", "Klok & Taal"),
+                    ("sub-clock", "12u/24u, Zone, Taal"),
+                    ("system", "Systeem"),
+                    ("sub-system", "Geschiedenis, SD, Back-up, Reset"),
+                    ("battery-device", "Batterij & Apparaat"),
+                    ("sub-battery", "Besparing, SD, ESP32-S3-firmware"),
+                    ("clock-format", "Tijdformaat"),
+                    ("gnss-sync", "GNSS-sync"),
+                    ("gnss-sync-sub", "Auto-sync via GPS"),
+                    ("wifi-ntp-sub", "Sync via opgeslagen wifi"),
+                    ("sync-now", "Nu synchroniseren"),
+                    ("search-label", "Zoeken"),
+                    ("set-label", "Instellen"),
+                    ("auto-clock-sub", "Automatische klok actief"),
+                    ("timezone", "Tijdzone"),
+                    ("manual-time", "Handmatige tijd"),
+                    ("sync-wifi-time", "Tijd via wifi syncen"),
+                    ("language-label", "Taal"),
+                    ("select-language", "Taal kiezen"),
+                    ("quick-settings", "Snelle instellingen"),
+                    ("type-message", "Bericht typen…"),
+                    ("filter-all", "Alles"),
+                    ("block-label", "Blokkeren"),
+                    ("delete-label", "Verwijderen"),
+                    ("unlock-hint", "Veeg omhoog of houd 3s vast"),
+                ],
+            ),
+        ),
+    ];
+
+    for (file, pack) in &market_langs {
+        let raw = lang_pack::encode(pack);
+        let p = lang_dir.join(file);
+        fs::write(&p, &raw).map_err(|e| format!("write {}: {e}", p.display()))?;
+        println!("wrote market {} ({} bytes)", p.display(), raw.len());
+    }
+
+    let market_themes = [
+        (
+            "TERM.THE",
+            ThemePack {
+                name: "Terminal Green".into(),
+                author: "Metis".into(),
+                light_mode: Some(false),
+                card_gradient: Some(false),
+                bg_mode: Some("Solid".into()),
+                bg_deep: Some(0xFF050805),
+                bg_mid: Some(0xFF0A120A),
+                bg_solid: Some(0xFF050805),
+                bg_top_bar: Some(0xFF081008),
+                card_tint: Some(0xE00A140A),
+                card_border: Some(0xFF22FF66),
+                text_primary: Some(0xFF33FF77),
+                text_secondary: Some(0xFF7CBF8A),
+                text_muted: Some(0xFF4A7A55),
+                accent: Some(0xFF22FF66),
+                accent_soft: Some(0x3322FF66),
+                ..ThemePack::default()
+            },
+        ),
+        (
+            "GALCYN.THE",
+            ThemePack {
+                name: "Galaxy Cyan".into(),
+                author: "Metis".into(),
+                light_mode: Some(false),
+                card_gradient: Some(true),
+                bg_mode: Some("Gradient".into()),
+                bg_deep: Some(0xFF050510),
+                bg_grad_start: Some(0xFF0A1A2E),
+                bg_grad_end: Some(0xFF1A0A28),
+                card_tint: Some(0xCC0C1424),
+                card_border: Some(0xFF66F0FF),
+                text_primary: Some(0xFFE8F7FF),
+                text_secondary: Some(0xFF9AD4E8),
+                text_muted: Some(0xFF5A7A90),
+                accent: Some(0xFF22D3EE),
+                accent_soft: Some(0x3322D3EE),
+                ..ThemePack::default()
+            },
+        ),
+        (
+            "GALPNK.THE",
+            ThemePack {
+                name: "Galaxy Pink".into(),
+                author: "Metis".into(),
+                light_mode: Some(false),
+                card_gradient: Some(true),
+                bg_mode: Some("Gradient".into()),
+                bg_deep: Some(0xFF0A0508),
+                bg_grad_start: Some(0xFF2A0A18),
+                bg_grad_end: Some(0xFF100508),
+                card_tint: Some(0xCC1A0C14),
+                card_border: Some(0xFFFF66B2),
+                text_primary: Some(0xFFFFE8F2),
+                text_secondary: Some(0xFFE8A0C0),
+                text_muted: Some(0xFF906070),
+                accent: Some(0xFFF472B6),
+                accent_soft: Some(0x33F472B6),
+                ..ThemePack::default()
+            },
+        ),
+        (
+            "GALVLT.THE",
+            ThemePack {
+                name: "Galaxy Violet".into(),
+                author: "Metis".into(),
+                light_mode: Some(false),
+                card_gradient: Some(true),
+                bg_mode: Some("Gradient".into()),
+                bg_deep: Some(0xFF080510),
+                bg_grad_start: Some(0xFF1E0A3A),
+                bg_grad_end: Some(0xFF0A0A28),
+                card_tint: Some(0xCC140C24),
+                card_border: Some(0xFFB794F6),
+                text_primary: Some(0xFFF0E8FF),
+                text_secondary: Some(0xFFC4B0E8),
+                text_muted: Some(0xFF706090),
+                accent: Some(0xFFA78BFA),
+                accent_soft: Some(0x33A78BFA),
+                ..ThemePack::default()
+            },
+        ),
+        (
+            "SAKURA.THE",
+            ThemePack {
+                name: "Sakura".into(),
+                author: "Metis".into(),
+                light_mode: Some(false),
+                card_gradient: Some(true),
+                bg_mode: Some("Gradient".into()),
+                bg_deep: Some(0xFF140A10),
+                bg_grad_start: Some(0xFF2A1520),
+                bg_grad_end: Some(0xFF100810),
+                card_tint: Some(0xCC221018),
+                card_border: Some(0xFFF9A8D4),
+                text_primary: Some(0xFFFFF0F5),
+                text_secondary: Some(0xFFE8B8C8),
+                text_muted: Some(0xFF907080),
+                accent: Some(0xFFEC4899),
+                accent_soft: Some(0x33EC4899),
+                ..ThemePack::default()
+            },
+        ),
+        (
+            "NEONJP.THE",
+            ThemePack {
+                name: "Neon Anime".into(),
+                author: "Metis".into(),
+                light_mode: Some(false),
+                card_gradient: Some(true),
+                bg_mode: Some("Gradient".into()),
+                bg_deep: Some(0xFF050818),
+                bg_grad_start: Some(0xFF0A1030),
+                bg_grad_end: Some(0xFF080410),
+                card_tint: Some(0xCC0C1028),
+                card_border: Some(0xFFFF2D95),
+                text_primary: Some(0xFFF0F4FF),
+                text_secondary: Some(0xFFA0B0D0),
+                text_muted: Some(0xFF607090),
+                accent: Some(0xFFFF2D95),
+                accent_soft: Some(0x3322E0FF),
+                ..ThemePack::default()
+            },
+        ),
+        (
+            "RADIO.THE",
+            ThemePack {
+                name: "Radio Comms".into(),
+                author: "Metis".into(),
+                light_mode: Some(false),
+                card_gradient: Some(false),
+                bg_mode: Some("Solid".into()),
+                bg_deep: Some(0xFF12140C),
+                bg_solid: Some(0xFF12140C),
+                bg_mid: Some(0xFF1A1E10),
+                bg_top_bar: Some(0xFF181A0E),
+                card_tint: Some(0xE01A1E12),
+                card_border: Some(0xFFD4A017),
+                text_primary: Some(0xFFE8E0C0),
+                text_secondary: Some(0xFFB0A880),
+                text_muted: Some(0xFF706850),
+                accent: Some(0xFFF59E0B),
+                accent_soft: Some(0x33F59E0B),
+                ..ThemePack::default()
+            },
+        ),
+        (
+            "OPS.THE",
+            ThemePack {
+                name: "Night Ops".into(),
+                author: "Metis".into(),
+                light_mode: Some(false),
+                high_contrast: Some(true),
+                card_gradient: Some(false),
+                bg_mode: Some("Solid".into()),
+                bg_deep: Some(0xFF040604),
+                bg_solid: Some(0xFF040604),
+                bg_mid: Some(0xFF0A0C08),
+                bg_top_bar: Some(0xFF060806),
+                card_tint: Some(0xE0080C08),
+                card_border: Some(0xFF3D5A3D),
+                text_primary: Some(0xFFC8D0C0),
+                text_secondary: Some(0xFF889080),
+                text_muted: Some(0xFF556050),
+                accent: Some(0xFF84CC16),
+                accent_soft: Some(0x3384CC16),
+                ..ThemePack::default()
+            },
+        ),
+    ];
+
+    for (file, pack) in &market_themes {
+        let raw = theme_pack::encode(pack);
+        let p = theme_dir.join(file);
+        fs::write(&p, &raw).map_err(|e| format!("write {}: {e}", p.display()))?;
+        println!("wrote market {} ({} bytes)", p.display(), raw.len());
     }
 
     Ok(())

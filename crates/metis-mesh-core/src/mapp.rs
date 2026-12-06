@@ -409,6 +409,65 @@ mod tests {
         assert_eq!(cat.apps[0].description, "Live \"GNSS\" fix\nand skyplot.");
         assert_eq!(cat.apps[1].id, "spectrum");
         assert_eq!(cat.apps[1].version, "1.2.0");
+        assert!(cat.packs.is_empty());
+    }
+
+    #[test]
+    fn catalog_packs_parse_mixed_and_ignore_unknown() {
+        let json = r#"{
+          "schema": 1,
+          "base_url": "https://example.invalid/market/",
+          "apps": [
+            { "id": "gps", "name": "GPS", "version": "1.0.0", "file": "apps/GPS.MAP", "size": 10 }
+          ],
+          "packs": [
+            {
+              "id": "theme.term",
+              "kind": "theme",
+              "name": "Terminal Green",
+              "version": "1.0.0",
+              "author": "Metis",
+              "description": "CRT look.",
+              "file": "packs/THEMES/TERM.THE",
+              "size": 120,
+              "category": "Themes",
+              "extra_future": true
+            },
+            {
+              "id": "lang.pt",
+              "kind": "lang",
+              "name": "Português",
+              "version": "1.0.0",
+              "file": "packs/LANG/PT.LPK",
+              "size": 800,
+              "category": "Languages"
+            },
+            {
+              "id": "wallpaper.x",
+              "kind": "wallpaper",
+              "name": "Skip Me",
+              "file": "packs/WALL/X.PNG",
+              "size": 1
+            },
+            {
+              "id": "bad.empty",
+              "kind": "theme",
+              "file": ""
+            }
+          ]
+        }"#;
+        let cat = parse_catalog_json(json).expect("valid catalog");
+        assert_eq!(cat.apps.len(), 1);
+        assert_eq!(cat.packs.len(), 2);
+        assert_eq!(cat.packs[0].id, "theme.term");
+        assert!(cat.packs[0].is_theme());
+        assert_eq!(cat.packs[0].file, "packs/THEMES/TERM.THE");
+        assert_eq!(cat.packs[0].category_label(), "Themes");
+        assert_eq!(cat.packs[1].id, "lang.pt");
+        assert!(cat.packs[1].is_lang());
+        let cats = catalog_all_categories(&cat.apps, &cat.packs);
+        assert!(cats.iter().any(|c| c == "Themes"));
+        assert!(cats.iter().any(|c| c == "Languages"));
     }
 
     #[test]
@@ -516,12 +575,62 @@ pub fn catalog_categories(apps: &[CatalogEntry]) -> Vec<String> {
     out
 }
 
+/// One downloadable language/theme pack from `market/catalog.json` `packs[]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatalogPackEntry {
+    pub id: String,
+    /// `"lang"` or `"theme"` (Phase A). Unknown kinds are dropped at parse time.
+    pub kind: String,
+    pub name: String,
+    pub version: String,
+    pub author: String,
+    pub description: String,
+    pub file: String,
+    pub size: u32,
+    /// Market tab grouping (e.g. "Themes", "Languages").
+    pub category: String,
+}
+
+impl CatalogPackEntry {
+    pub fn is_lang(&self) -> bool {
+        self.kind.eq_ignore_ascii_case("lang")
+    }
+
+    pub fn is_theme(&self) -> bool {
+        self.kind.eq_ignore_ascii_case("theme")
+    }
+
+    /// Display/filter category; falls back from `kind` when `category` is empty.
+    pub fn category_label(&self) -> &str {
+        if !self.category.is_empty() {
+            self.category.as_str()
+        } else if self.is_lang() {
+            "Languages"
+        } else {
+            "Themes"
+        }
+    }
+}
+
+/// Distinct categories from apps then packs, in catalog order (no synthetic "All").
+pub fn catalog_all_categories(apps: &[CatalogEntry], packs: &[CatalogPackEntry]) -> Vec<String> {
+    let mut out = catalog_categories(apps);
+    for e in packs {
+        let c = e.category_label();
+        if !out.iter().any(|x| x == c) {
+            out.push(String::from(c));
+        }
+    }
+    out
+}
+
 /// Parsed Metis Market catalog index.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Catalog {
     pub schema: u32,
     pub base_url: String,
     pub apps: Vec<CatalogEntry>,
+    pub packs: Vec<CatalogPackEntry>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -748,6 +857,50 @@ impl<'a> JsonCursor<'a> {
         }
         Ok(entry)
     }
+
+    fn parse_pack_entry(&mut self) -> Result<CatalogPackEntry, CatalogError> {
+        self.expect(b'{')?;
+        let mut entry = CatalogPackEntry {
+            id: String::new(),
+            kind: String::new(),
+            name: String::new(),
+            version: String::new(),
+            author: String::new(),
+            description: String::new(),
+            file: String::new(),
+            size: 0,
+            category: String::new(),
+        };
+        if self.peek() == Some(b'}') {
+            self.pos += 1;
+            return Ok(entry);
+        }
+        loop {
+            let key = self.parse_string()?;
+            self.expect(b':')?;
+            match key.as_str() {
+                "id" => entry.id = self.parse_string()?,
+                "kind" => entry.kind = self.parse_string()?,
+                "name" => entry.name = self.parse_string()?,
+                "version" => entry.version = self.parse_string()?,
+                "author" => entry.author = self.parse_string()?,
+                "description" => entry.description = self.parse_string()?,
+                "file" => entry.file = self.parse_string()?,
+                "size" => entry.size = self.parse_u32()?,
+                "category" => entry.category = self.parse_string()?,
+                _ => self.skip_value(0)?,
+            }
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b'}') => {
+                    self.pos += 1;
+                    break;
+                }
+                _ => return Err(CatalogError::Malformed),
+            }
+        }
+        Ok(entry)
+    }
 }
 
 /// True when `catalog` is a strictly newer dotted-numeric version than
@@ -792,6 +945,7 @@ pub fn parse_catalog_json(input: &str) -> Result<Catalog, CatalogError> {
     let mut schema = 0u32;
     let mut base_url = String::new();
     let mut apps = Vec::new();
+    let mut packs = Vec::new();
 
     if c.peek() != Some(b'}') {
         loop {
@@ -821,6 +975,28 @@ pub fn parse_catalog_json(input: &str) -> Result<Catalog, CatalogError> {
                         c.pos += 1;
                     }
                 }
+                "packs" => {
+                    c.expect(b'[')?;
+                    if c.peek() != Some(b']') {
+                        loop {
+                            let entry = c.parse_pack_entry()?;
+                            let kind_ok = entry.is_lang() || entry.is_theme();
+                            if !entry.id.is_empty() && !entry.file.is_empty() && kind_ok {
+                                packs.push(entry);
+                            }
+                            match c.peek() {
+                                Some(b',') => c.pos += 1,
+                                Some(b']') => {
+                                    c.pos += 1;
+                                    break;
+                                }
+                                _ => return Err(CatalogError::Malformed),
+                            }
+                        }
+                    } else {
+                        c.pos += 1;
+                    }
+                }
                 _ => c.skip_value(0)?,
             }
             match c.peek() {
@@ -834,5 +1010,10 @@ pub fn parse_catalog_json(input: &str) -> Result<Catalog, CatalogError> {
     if schema != 1 {
         return Err(CatalogError::UnsupportedSchema);
     }
-    Ok(Catalog { schema, base_url, apps })
+    Ok(Catalog {
+        schema,
+        base_url,
+        apps,
+        packs,
+    })
 }

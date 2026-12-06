@@ -10,6 +10,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use esp_println::println;
 use metis_mesh_core::lang_pack::{self, LangPack};
+use metis_mesh_core::mapp;
 use metis_mesh_core::theme_pack::{self, ThemePack};
 
 use crate::flash_fs::FlashFs;
@@ -252,6 +253,219 @@ pub fn load_theme_pack(fs: &mut FlashFs, target: &str) -> Option<ThemePack> {
         }
     }
     None
+}
+
+/// Kind of a Market / flash pack install.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackKind {
+    Lang,
+    Theme,
+}
+
+/// A language or theme pack already present under `/flash`.
+#[derive(Clone, Debug)]
+pub struct InstalledPack {
+    pub filename: String,
+    #[allow(dead_code)]
+    pub kind: PackKind,
+    /// Catalog version from the sibling `.VER` sidecar (empty when unknown).
+    pub version: String,
+    #[allow(dead_code)]
+    pub display_name: String,
+}
+
+/// True when `file` looks like a Market language/theme pack path (not a `.MAP`).
+pub fn is_pack_download(file: &str) -> bool {
+    let base = file.rsplit('/').next().unwrap_or(file);
+    has_ext_ignore_case(base, ".lpk")
+        || has_ext_ignore_case(base, ".the")
+        || has_ext_ignore_case(base, ".theme")
+}
+
+/// Lists valid packs on flash with optional Market `.VER` sidecars for version gates.
+pub fn scan_installed_packs(fs: &mut FlashFs) -> Vec<InstalledPack> {
+    let mut out = Vec::new();
+    scan_pack_dir(fs, LANG_DIR, PackKind::Lang, &mut out);
+    scan_pack_dir(fs, THEME_DIR, PackKind::Theme, &mut out);
+    out
+}
+
+fn scan_pack_dir(fs: &mut FlashFs, dir: &str, kind: PackKind, out: &mut Vec<InstalledPack>) {
+    let Ok(entries) = fs.list(dir) else {
+        return;
+    };
+    for e in entries {
+        if e.is_dir {
+            continue;
+        }
+        let ok = match kind {
+            PackKind::Lang => has_ext_ignore_case(&e.name, ".lpk"),
+            PackKind::Theme => is_theme_ext(&e.name),
+        };
+        if !ok {
+            continue;
+        }
+        let path = format!("{dir}/{}", e.name);
+        let Ok(Some(raw)) = fs.read(&path) else {
+            continue;
+        };
+        let display_name = match kind {
+            PackKind::Lang => match lang_pack::decode(&raw) {
+                Ok(p) => p.name,
+                Err(_) => continue,
+            },
+            PackKind::Theme => match theme_pack::decode(&raw) {
+                Ok(p) => p.name,
+                Err(_) => continue,
+            },
+        };
+        let version = read_ver_sidecar(fs, dir, &e.name).unwrap_or_default();
+        out.push(InstalledPack {
+            filename: e.name,
+            kind,
+            version,
+            display_name,
+        });
+    }
+}
+
+/// Decodes a Market download and writes it under `/flash/LANG` or `/flash/THEMES`.
+/// Refuses to replace an existing flash pack unless `catalog_version` is strictly newer
+/// than the sibling `.VER` (missing `.VER` is treated as `0.0.0`). Optionally mirrors to SD.
+pub fn install_downloaded_pack(
+    file: &str,
+    raw: &[u8],
+    kind: PackKind,
+    catalog_version: &str,
+    save_to_sd: bool,
+    fs: &mut FlashFs,
+    mut sd: Option<&mut SdService<'_, '_>>,
+) -> Result<String, String> {
+    let filename = pack_flash_filename(file, kind)?;
+    let (dir, display) = match kind {
+        PackKind::Lang => {
+            if raw.len() > lang_pack::MAX_PACK_BYTES {
+                return Err(String::from("Language pack too large"));
+            }
+            let pack = lang_pack::decode(raw).map_err(|e| format!("Invalid .LPK ({e:?})"))?;
+            (LANG_DIR, pack.name)
+        }
+        PackKind::Theme => {
+            if raw.len() > theme_pack::MAX_PACK_BYTES {
+                return Err(String::from("Theme pack too large"));
+            }
+            let pack = theme_pack::decode(raw).map_err(|e| format!("Invalid .THE ({e:?})"))?;
+            (THEME_DIR, pack.name)
+        }
+    };
+
+    let dst = format!("{dir}/{filename}");
+    if matches!(fs.read(&dst), Ok(Some(_))) {
+        let have = read_ver_sidecar(fs, dir, &filename).unwrap_or_else(|| String::from("0.0.0"));
+        if !mapp::version_is_newer(&have, catalog_version) {
+            return Err(format!("{display} is already up to date ({have})"));
+        }
+    }
+
+    let _ = fs.mkdir(dir);
+    let tmp = format!("{dir}/INSTALL.TMP");
+    fs.write(&tmp, raw)
+        .map_err(|e| format!("Flash write failed: {e:?}"))?;
+    let _ = fs.remove(&dst);
+    fs.rename(&tmp, &dst)
+        .map_err(|e| format!("Flash commit failed: {e:?}"))?;
+    write_ver_sidecar(fs, dir, &filename, catalog_version);
+
+    if save_to_sd {
+        if let Some(sd) = sd.as_deref_mut() {
+            if sd.is_mounted() {
+                let sd_path = format!("{dir}/{filename}");
+                if let Err(e) = sd.write_file(&sd_path, raw) {
+                    println!("packs: SD mirror of {sd_path} failed ({e:?})");
+                }
+            }
+        }
+    }
+
+    let where_ = if save_to_sd
+        && sd.as_ref().is_some_and(|s| s.is_mounted())
+    {
+        "Flash (+ SD mirror)"
+    } else {
+        "Flash"
+    };
+    Ok(format!("Installed {display} to {where_}"))
+}
+
+/// Resolves catalog `kind` string to [`PackKind`].
+pub fn pack_kind_from_catalog(kind: &str) -> Option<PackKind> {
+    if kind.eq_ignore_ascii_case("lang") {
+        Some(PackKind::Lang)
+    } else if kind.eq_ignore_ascii_case("theme") {
+        Some(PackKind::Theme)
+    } else {
+        None
+    }
+}
+
+/// Infers pack kind from a download path when catalog lookup is unavailable.
+pub fn pack_kind_from_file(file: &str) -> Option<PackKind> {
+    let base = file.rsplit('/').next().unwrap_or(file);
+    if has_ext_ignore_case(base, ".lpk") {
+        Some(PackKind::Lang)
+    } else if is_theme_ext(base) {
+        Some(PackKind::Theme)
+    } else {
+        None
+    }
+}
+
+fn pack_flash_filename(file: &str, kind: PackKind) -> Result<String, String> {
+    let base = file.rsplit('/').next().unwrap_or(file).trim();
+    if base.is_empty() || base.contains("..") || base.contains('/') {
+        return Err(String::from("Invalid pack filename"));
+    }
+    let upper = base.to_ascii_uppercase();
+    let ok = match kind {
+        PackKind::Lang => has_ext_ignore_case(&upper, ".lpk"),
+        PackKind::Theme => is_theme_ext(&upper),
+    };
+    if !ok {
+        return Err(String::from("Pack filename extension mismatch"));
+    }
+    // Keep 8.3-friendly stems (FAT32 / LittleFS sideload parity).
+    let stem = strip_ext(&upper);
+    if stem.is_empty() || stem.len() > 8 {
+        return Err(String::from("Pack stem must be 1–8 characters"));
+    }
+    let ext = match kind {
+        PackKind::Lang => "LPK",
+        PackKind::Theme => "THE",
+    };
+    Ok(format!("{stem}.{ext}"))
+}
+
+fn ver_sidecar_name(filename: &str) -> String {
+    format!("{}.VER", strip_ext(filename))
+}
+
+fn read_ver_sidecar(fs: &mut FlashFs, dir: &str, filename: &str) -> Option<String> {
+    let path = format!("{dir}/{}", ver_sidecar_name(filename));
+    let raw = fs.read(&path).ok().flatten()?;
+    let s = core::str::from_utf8(&raw).ok()?.trim();
+    if s.is_empty() {
+        None
+    } else {
+        Some(String::from(s))
+    }
+}
+
+fn write_ver_sidecar(fs: &mut FlashFs, dir: &str, filename: &str, version: &str) {
+    if version.is_empty() {
+        return;
+    }
+    let path = format!("{dir}/{}", ver_sidecar_name(filename));
+    let _ = fs.write(&path, version.as_bytes());
 }
 
 fn is_theme_ext(name: &str) -> bool {

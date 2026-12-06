@@ -333,6 +333,27 @@ mod tests {
     }
 
     #[test]
+    fn round_trip_market_terminal_green_palette() {
+        let pack = ThemePack {
+            name: String::from("Terminal Green"),
+            author: String::from("Metis"),
+            light_mode: Some(false),
+            card_gradient: Some(false),
+            bg_mode: Some(String::from("Solid")),
+            bg_deep: Some(0xFF050805),
+            bg_solid: Some(0xFF050805),
+            card_border: Some(0xFF22FF66),
+            text_primary: Some(0xFF33FF77),
+            accent: Some(0xFF22FF66),
+            accent_soft: Some(0x3322FF66),
+            ..ThemePack::default()
+        };
+        let raw = encode(&pack);
+        assert!(raw.len() < MAX_PACK_BYTES);
+        assert_eq!(decode(&raw).expect("decode"), pack);
+    }
+
+    #[test]
     fn ignores_unknown_tlv_tags_and_rejects_bad_crc() {
         let pack = ThemePack {
             name: String::from("Nord"),

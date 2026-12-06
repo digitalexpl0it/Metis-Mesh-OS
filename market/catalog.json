@@ -112,5 +112,139 @@
       "file": "apps/DISC.MAP",
       "size": 215
     }
+  ],
+  "packs": [
+    {
+      "id": "theme.term",
+      "kind": "theme",
+      "name": "Terminal Green",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "Black/green CRT terminal look.",
+      "file": "packs/THEMES/TERM.THE",
+      "size": 128,
+      "category": "Themes"
+    },
+    {
+      "id": "theme.galaxy_cyan",
+      "kind": "theme",
+      "name": "Galaxy Cyan",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "Black deep BG with cyan→purple gradient and luminous borders.",
+      "file": "packs/THEMES/GALCYN.THE",
+      "size": 121,
+      "category": "Themes"
+    },
+    {
+      "id": "theme.galaxy_pink",
+      "kind": "theme",
+      "name": "Galaxy Pink",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "Black BG with pink→magenta galaxy gradient.",
+      "file": "packs/THEMES/GALPNK.THE",
+      "size": 121,
+      "category": "Themes"
+    },
+    {
+      "id": "theme.galaxy_violet",
+      "kind": "theme",
+      "name": "Galaxy Violet",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "Black BG with violet→indigo galaxy gradient.",
+      "file": "packs/THEMES/GALVLT.THE",
+      "size": 123,
+      "category": "Themes"
+    },
+    {
+      "id": "theme.sakura",
+      "kind": "theme",
+      "name": "Sakura",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "Soft dark rose/ink palette with pink accent.",
+      "file": "packs/THEMES/SAKURA.THE",
+      "size": 116,
+      "category": "Themes"
+    },
+    {
+      "id": "theme.neon_anime",
+      "kind": "theme",
+      "name": "Neon Anime",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "Deep navy with hot pink and electric cyan accents.",
+      "file": "packs/THEMES/NEONJP.THE",
+      "size": 120,
+      "category": "Themes"
+    },
+    {
+      "id": "theme.radio",
+      "kind": "theme",
+      "name": "Radio Comms",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "Olive/amber military-radio HUD chrome.",
+      "file": "packs/THEMES/RADIO.THE",
+      "size": 125,
+      "category": "Themes"
+    },
+    {
+      "id": "theme.night_ops",
+      "kind": "theme",
+      "name": "Night Ops",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "Near-black special-ops night with muted green accent.",
+      "file": "packs/THEMES/OPS.THE",
+      "size": 127,
+      "category": "Themes"
+    },
+    {
+      "id": "lang.pt",
+      "kind": "lang",
+      "name": "Português",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "Portuguese UI language pack.",
+      "file": "packs/LANG/PT.LPK",
+      "size": 1329,
+      "category": "Languages"
+    },
+    {
+      "id": "lang.it",
+      "kind": "lang",
+      "name": "Italiano",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "Italian UI language pack.",
+      "file": "packs/LANG/IT.LPK",
+      "size": 1317,
+      "category": "Languages"
+    },
+    {
+      "id": "lang.ja",
+      "kind": "lang",
+      "name": "日本語",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "Japanese UI language pack.",
+      "file": "packs/LANG/JA.LPK",
+      "size": 1486,
+      "category": "Languages"
+    },
+    {
+      "id": "lang.nl",
+      "kind": "lang",
+      "name": "Nederlands",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "Dutch UI language pack.",
+      "file": "packs/LANG/NL.LPK",
+      "size": 1357,
+      "category": "Languages"
+    }
   ]
 }
