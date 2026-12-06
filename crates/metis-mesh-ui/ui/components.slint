@@ -95,18 +95,20 @@ export component MarqueeText inherits Rectangle {
         }
     }
 
+    // Pause when the label is hidden (windowed list rows) so off-screen
+    // marquees do not burn the software renderer during Flickable scrolls.
     Timer {
-        interval: 60ms;
-        running: root.scrolling;
+        interval: 90ms;
+        running: root.scrolling && root.visible;
         triggered => {
             if (root.phase == 0) {
                 root.ticks += 1;
-                if (root.ticks >= 28) {
+                if (root.ticks >= 18) {
                     root.ticks = 0;
                     root.phase = 1;
                 }
             } else if (root.phase == 1) {
-                root.scroll-x -= 1.5px;
+                root.scroll-x -= 2px;
                 if (root.scroll-x <= -root.overflow-px) {
                     root.scroll-x = -root.overflow-px;
                     root.ticks = 0;
@@ -114,7 +116,7 @@ export component MarqueeText inherits Rectangle {
                 }
             } else {
                 root.ticks += 1;
-                if (root.ticks >= 24) {
+                if (root.ticks >= 16) {
                     root.scroll-x = 0px;
                     root.ticks = 0;
                     root.phase = 0;

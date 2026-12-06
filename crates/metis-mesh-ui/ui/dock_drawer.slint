@@ -246,12 +246,12 @@ export component FullAppDrawer inherits Rectangle {
             root.drag-offset-x = 0px;
             root.pin-mode = false;
             root.close-drawer();
-        } else if (x - root.gesture-press-x < -100px && root.current-page + 1 < root.page-count) {
-            // ~100 px drag (under half the 320 px screen) flips the page.
+        } else if (x - root.gesture-press-x < -64px && root.current-page + 1 < root.page-count) {
+            // ~64 px drag flips the page (snappier than a half-screen swipe).
             root.gesture-swiped = true;
             root.current-page += 1;
             root.drag-offset-x = 0px;
-        } else if (x - root.gesture-press-x > 100px && root.current-page > 0) {
+        } else if (x - root.gesture-press-x > 64px && root.current-page > 0) {
             root.gesture-swiped = true;
             root.current-page -= 1;
             root.drag-offset-x = 0px;
@@ -401,7 +401,7 @@ export component FullAppDrawer inherits Rectangle {
                 y: 0px;
                 width: root.page-count * 304px;
                 height: parent.height;
-                animate x { duration: 160ms; easing: ease-out; }
+                animate x { duration: 85ms; easing: ease-out; }
 
                 for app[idx] in root.apps : Rectangle {
                     x: Math.floor(idx / 12) * 304px + Math.mod(Math.mod(idx, 12), 4) * 76px;
