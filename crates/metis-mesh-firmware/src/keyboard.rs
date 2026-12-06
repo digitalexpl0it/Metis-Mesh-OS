@@ -132,6 +132,15 @@ pub static DROPPED_KEY_EVENTS: AtomicU32 = AtomicU32::new(0);
 
 static BL_MODE: AtomicU8 = AtomicU8::new(BacklightMode::Auto as u8);
 static BL_DIRTY: AtomicBool = AtomicBool::new(true); // force initial write on boot
+/// Forced off while the LCD screen timeout is asleep (AUTO/ON policies).
+static FORCE_BL_OFF: AtomicBool = AtomicBool::new(false);
+
+/// Force keyboard backlight off while the LCD is asleep; restore policy on wake.
+pub fn set_force_backlight_off(off: bool) {
+    if FORCE_BL_OFF.swap(off, Ordering::AcqRel) != off {
+        BL_DIRTY.store(true, Ordering::Release);
+    }
+}
 
 /// Cycles `AUTO -> ON -> OFF -> AUTO` and returns the new mode.
 pub fn cycle_backlight_mode() -> BacklightMode {
@@ -268,14 +277,18 @@ impl KeyboardPoller {
         if !self.present {
             return;
         }
-        let mode = BacklightMode::from_u8(BL_MODE.load(Ordering::Relaxed));
-        let desired = match mode {
-            BacklightMode::On => BL_BRIGHTNESS_ON,
-            BacklightMode::Off => 0,
-            BacklightMode::Auto => match self.last_key_at {
-                Some(t) if t.elapsed() < AUTO_BL_TIMEOUT => BL_BRIGHTNESS_ON,
-                _ => 0,
-            },
+        let desired = if FORCE_BL_OFF.load(Ordering::Relaxed) {
+            0
+        } else {
+            let mode = BacklightMode::from_u8(BL_MODE.load(Ordering::Relaxed));
+            match mode {
+                BacklightMode::On => BL_BRIGHTNESS_ON,
+                BacklightMode::Off => 0,
+                BacklightMode::Auto => match self.last_key_at {
+                    Some(t) if t.elapsed() < AUTO_BL_TIMEOUT => BL_BRIGHTNESS_ON,
+                    _ => 0,
+                },
+            }
         };
         let forced = BL_DIRTY.swap(false, Ordering::AcqRel);
         if forced || self.applied_level != Some(desired) {

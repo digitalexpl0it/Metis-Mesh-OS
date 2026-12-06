@@ -87,23 +87,37 @@ pub(crate) fn record_peer_clock_vote(
 
 const RTC_CLOCK_MAGIC: u32 = 0x4D54_434B; // "MTCK"
 
-#[esp_hal::ram(unstable(rtc_fast))]
-static mut RTC_CLOCK_STATE: (u32, u32, u64) = (0, 0, 0);
+/// Survives soft reboot (Battery Saver CPU switch). Hard power-off clears RTC
+/// RAM — pair with `storage::save_wall_clock_unix` for cold-boot restore.
+/// Plain `.rtc_fast.bss` is zeroed on restart. (Tuples are not `Persistable`.)
+#[esp_hal::ram(unstable(rtc_fast, persistent))]
+static mut RTC_CLOCK_MAGIC_W: u32 = 0;
+#[esp_hal::ram(unstable(rtc_fast, persistent))]
+static mut RTC_CLOCK_UNIX: u32 = 0;
+#[esp_hal::ram(unstable(rtc_fast, persistent))]
+static mut RTC_CLOCK_BASE_US: u64 = 0;
 
 pub(crate) fn rtc_save_wall_clock(rtc: &Rtc<'_>, unix_secs: u32) {
     let now_us = rtc.time_since_power_up().as_micros();
     unsafe {
-        RTC_CLOCK_STATE = (RTC_CLOCK_MAGIC, unix_secs, now_us);
+        RTC_CLOCK_MAGIC_W = RTC_CLOCK_MAGIC;
+        RTC_CLOCK_UNIX = unix_secs;
+        RTC_CLOCK_BASE_US = now_us;
     }
 }
 
 pub(crate) fn rtc_load_wall_clock(rtc: &Rtc<'_>) -> Option<u32> {
-    let (magic, base_unix, base_us) = unsafe { RTC_CLOCK_STATE };
+    let (magic, base_unix, base_us) =
+        unsafe { (RTC_CLOCK_MAGIC_W, RTC_CLOCK_UNIX, RTC_CLOCK_BASE_US) };
     if magic != RTC_CLOCK_MAGIC || base_unix < MIN_VALID_UNIX {
         return None;
     }
     let now_us = rtc.time_since_power_up().as_micros();
-    let elapsed_s = now_us.saturating_sub(base_us) / 1_000_000;
+    // Soft reboot resets `time_since_power_up`; keep the last absolute Unix time.
+    if now_us < base_us {
+        return Some(base_unix);
+    }
+    let elapsed_s = (now_us - base_us) / 1_000_000;
     base_unix.checked_add(elapsed_s as u32)
 }
 

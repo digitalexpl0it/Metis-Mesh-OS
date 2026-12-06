@@ -114,10 +114,24 @@ pub(crate) fn run_market_action(
 ) {
     let active_id = ui.get_market_active_app_id();
     let active = active_id.as_str();
-    let want_gps = active == "gps";
-    let want_spec = active == "spectrum";
-    let want_air = active == "airtime";
-    let want_xfer = active == "contact_exchange";
+    // Launch runs before `market-active-app-id` is written — also key off the Launch id /
+    // already-running bundle so GPS.MAP does not paint empty/"Searching..." on open.
+    let running_id = market_rt
+        .running
+        .as_ref()
+        .map(|(b, _, _)| b.manifest.id.as_str());
+    let launch_id = match &action {
+        MarketAction::Launch(id) => Some(id.as_str()),
+        _ => None,
+    };
+    let want_gps = active == "gps" || running_id == Some("gps") || launch_id == Some("gps");
+    let want_spec =
+        active == "spectrum" || running_id == Some("spectrum") || launch_id == Some("spectrum");
+    let want_air =
+        active == "airtime" || running_id == Some("airtime") || launch_id == Some("airtime");
+    let want_xfer = active == "contact_exchange"
+        || running_id == Some("contact_exchange")
+        || launch_id == Some("contact_exchange");
 
     let pk_full = ui.get_public_key();
     let pk_short: String = pk_full.as_str().chars().take(8).collect();
@@ -162,6 +176,16 @@ pub(crate) fn run_market_action(
                 alt_str,
                 spd_str,
                 format!("{:03}°", (f.course_deg as i32).rem_euclid(360)),
+            )
+        } else if let Some(f) = fix.filter(|f| f.satellites > 0) {
+            (
+                format!("Acquiring ({} sats)", f.satellites),
+                String::from("--"),
+                String::from("--"),
+                String::from("--"),
+                String::from("--"),
+                String::from("--"),
+                String::from("--"),
             )
         } else {
             (

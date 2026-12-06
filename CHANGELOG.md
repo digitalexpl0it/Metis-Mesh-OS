@@ -5,7 +5,12 @@ The firmware on the device is **v0.1.0**.
 
 ## Firmware v0.1.0 — 2026-12-06
 
-Current release image: **5,080,640 B** (**31,168 B / ~30 KiB under** the OTA budget cap).
+Current release image: **5,097,296 B** (**14,512 B / ~14 KiB under** the OTA budget cap).
+
+### Added (Phase 6 power)
+- **Battery Saver is real:** OFF keeps **240 MHz + continuous LoRa RX**; ON uses sticky **80 MHz** + SX1262 **duty-cycle RX** (~50% listen), with continuous overrides for Spectrum / Discover / post-TX. Screen-asleep path sleeps ST7789 / KB backlight, slows the UI + touch poll, and may enter esp-rtos **light sleep** (WakeLock-gated; Wi-Fi/BT off only). Cold boot starts at the sticky rate (no post-lock-screen reboot flash); only a live Saver toggle soft-reboots.
+- **Lock-screen clock survives hard power-off:** last GPS/mesh-synced Unix time is stored in a kv DualSlot (RTC fast RAM alone is wiped on power cut). After power-cycle the lock clock restores immediately (may lag by the time spent off until the next GPS/mesh sync).
+- **GPS & Skyplot no longer sticks on "Searching..." after a Saver toggle reboot:** GNSS was fixing (UART logs) but HostTelemetry built before the fix was drained and Launch ran before `market-active-app-id` was set. Fix/skyplot are polled before Market ticks; Launch/running id also gates GPS string formatting; skyplot dots use the live satellite slice only.
 
 ### Security (Phase 7b)
 - **Companion BLE:** NUS replies require `EncryptedAuthenticated`; unauthenticated `DEVICE_QUERY` returns PIN `0`; private channel secrets zeroed until bonded/MITM.

@@ -1574,9 +1574,13 @@ pub fn sync_skyplot_to_ui(
         ui.set_market_host_satellites(ModelRc::new(VecModel::<metis_mesh_ui::SatDot>::default()));
         return String::from("0 used • 0 view");
     };
-    let mut dots = Vec::with_capacity(sky.sats.len());
+    let sats = sky.satellites();
+    let mut dots = Vec::with_capacity(sats.len());
     let mut used_count = 0usize;
-    for sat in &sky.sats {
+    for sat in sats {
+        if sat.prn == 0 {
+            continue;
+        }
         if sat.used_in_fix {
             used_count += 1;
         }
@@ -1590,7 +1594,7 @@ pub fn sync_skyplot_to_ui(
             snr: i32::from(sat.snr_db),
         });
     }
-    let total = sky.sats.len();
+    let total = sats.iter().filter(|s| s.prn != 0).count();
     ui.set_market_host_satellites(ModelRc::new(VecModel::from(dots)));
     format!("{used_count} used • {total} view")
 }

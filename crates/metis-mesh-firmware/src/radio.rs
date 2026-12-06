@@ -14,13 +14,14 @@
 use embassy_time::{Duration, Instant};
 use esp_hal::{
     delay::Delay,
-    gpio::{Input, Output},
+    gpio::{Event, Input, Output},
     spi::master::Config as SpiConfig,
     time::Rate,
 };
 use esp_println::println;
 use metis_mesh_core::meshcore::{DedupCache, Packet, RadioConfig};
 
+use crate::power::{self, ListenMode};
 use crate::sd::SharedSpi;
 
 const RADIO_HZ: u32 = 8_000_000;
@@ -30,6 +31,7 @@ const LCD_HZ: u32 = 40_000_000;
 const OP_SET_STANDBY: u8 = 0x80;
 const OP_SET_TX: u8 = 0x83;
 const OP_SET_RX: u8 = 0x82;
+const OP_SET_RX_DUTY_CYCLE: u8 = 0x94;
 const OP_SET_PACKET_TYPE: u8 = 0x8A;
 const OP_SET_RF_FREQUENCY: u8 = 0x86;
 const OP_SET_PA_CONFIG: u8 = 0x95;
@@ -94,6 +96,7 @@ pub struct Sx1262Radio<'a, 'b> {
     delay: Delay,
     cfg: RadioConfig,
     last_tx_at: Option<Instant>,
+    listen_mode: ListenMode,
 }
 
 impl<'a, 'b> Sx1262Radio<'a, 'b> {
@@ -123,9 +126,12 @@ impl<'a, 'b> Sx1262Radio<'a, 'b> {
             delay,
             cfg,
             last_tx_at: None,
+            listen_mode: ListenMode::Continuous,
         };
 
         radio.init_chip()?;
+        // DIO1 rising edge wakes light sleep while the idle hook is armed.
+        radio.dio1.listen(Event::RisingEdge);
         Ok(radio)
     }
 
@@ -234,6 +240,41 @@ impl<'a, 'b> Sx1262Radio<'a, 'b> {
         self.write_cmd(OP_SET_RX, &[0xFF, 0xFF, 0xFF])
     }
 
+    /// Duty-cycle RX: `rxPeriod` / `sleepPeriod` in RTC steps of 15.625 µs.
+    pub fn start_rx_duty_cycle(&mut self, rx_ms: u32, sleep_ms: u32) -> Result<(), RadioError> {
+        self.set_packet_params(255)?;
+        self.write_reg(0x08AC, &[0x96])?;
+        self.clear_irq(IRQ_ALL)?;
+        let rx_ticks = ms_to_rtc_ticks(rx_ms);
+        let sleep_ticks = ms_to_rtc_ticks(sleep_ms);
+        let mut args = [0u8; 6];
+        args[0..3].copy_from_slice(&rx_ticks.to_be_bytes()[1..4]);
+        args[3..6].copy_from_slice(&sleep_ticks.to_be_bytes()[1..4]);
+        self.write_cmd(OP_SET_RX_DUTY_CYCLE, &args)
+    }
+
+    /// Applies [`ListenMode`] and arms the modem accordingly.
+    pub fn apply_listen_mode(&mut self, mode: ListenMode) -> Result<(), RadioError> {
+        // Duty-cycle sleep can hold BUSY for the whole sleep window (~500 ms).
+        self.wait_busy(600)?;
+        self.write_cmd(OP_SET_STANDBY, &[0x00])?;
+        self.listen_mode = mode;
+        self.rearm_rx()
+    }
+
+    /// Re-arms RX using the last applied listen mode.
+    pub fn rearm_rx(&mut self) -> Result<(), RadioError> {
+        match self.listen_mode {
+            ListenMode::Continuous => self.start_rx(),
+            ListenMode::Duty { rx_ms, sleep_ms } => self.start_rx_duty_cycle(rx_ms, sleep_ms),
+        }
+    }
+
+    /// Current listen mode latched on the modem.
+    pub fn listen_mode(&self) -> ListenMode {
+        self.listen_mode
+    }
+
     /// Non-blocking poll for a received packet. Returns `Ok(None)` immediately if `DIO1` is LOW.
     pub fn poll_rx(&mut self, out: &mut [u8]) -> Result<Option<RxMeta>, RadioError> {
         if self.dio1.is_low() {
@@ -242,8 +283,17 @@ impl<'a, 'b> Sx1262Radio<'a, 'b> {
         let irq = self.get_irq()?;
         self.clear_irq(irq)?;
 
+        // Duty-cycle RX raises TIMEOUT at the end of each RX window; the chip
+        // continues the sleep→RX cadence on its own — do not force SetRx.
+        if (irq & IRQ_TIMEOUT) != 0 && (irq & IRQ_RX_DONE) == 0 {
+            if matches!(self.listen_mode, ListenMode::Continuous) {
+                let _ = self.rearm_rx();
+            }
+            return Ok(None);
+        }
+
         if (irq & IRQ_CRC_ERR) != 0 {
-            let _ = self.start_rx();
+            let _ = self.rearm_rx();
             return Err(RadioError::CrcError);
         }
         if (irq & IRQ_RX_DONE) == 0 {
@@ -265,7 +315,8 @@ impl<'a, 'b> Sx1262Radio<'a, 'b> {
         // SNR is signed 8-bit in quarter-dB -> tenths of a dB: (raw * 10) / 4
         let snr_x10 = (i16::from(pkt_status[1] as i8) * 10) / 4;
 
-        let _ = self.start_rx();
+        // RX_DONE leaves the chip in STBY_RC — always re-arm listen mode.
+        let _ = self.rearm_rx();
         Ok(Some(RxMeta {
             len: rx_len,
             rssi_dbm,
@@ -273,11 +324,12 @@ impl<'a, 'b> Sx1262Radio<'a, 'b> {
         }))
     }
 
-    /// Transmits `data` (up to 255 bytes), waits for `TxDone`, and returns to continuous RX.
+    /// Transmits `data` (up to 255 bytes), waits for `TxDone`, then re-arms listen mode.
     pub fn transmit(&mut self, data: &[u8]) -> Result<(), RadioError> {
         if data.is_empty() || data.len() > 255 {
             return Err(RadioError::PayloadTooLong);
         }
+        let _busy = power::BusyGuard::acquire();
         self.write_cmd(OP_SET_STANDBY, &[0x00])?;
         self.set_packet_params(data.len() as u8)?;
         self.write_buffer(0x00, data)?;
@@ -290,7 +342,8 @@ impl<'a, 'b> Sx1262Radio<'a, 'b> {
         while self.dio1.is_low() {
             if waited_ms >= 4200 {
                 self.last_tx_at = Some(Instant::now());
-                let _ = self.start_rx();
+                power::note_tx_done();
+                let _ = self.apply_listen_mode(power::desired_listen_mode());
                 return Err(RadioError::TxTimeout);
             }
             self.delay.delay_millis(2);
@@ -300,7 +353,8 @@ impl<'a, 'b> Sx1262Radio<'a, 'b> {
         self.last_tx_at = Some(Instant::now());
         let irq = self.get_irq()?;
         self.clear_irq(IRQ_ALL)?;
-        let _ = self.start_rx();
+        power::note_tx_done();
+        let _ = self.apply_listen_mode(power::desired_listen_mode());
 
         if (irq & IRQ_TX_DONE) != 0 {
             Ok(())
@@ -386,7 +440,8 @@ impl<'a, 'b> Sx1262Radio<'a, 'b> {
     where
         F: FnOnce(&mut esp_hal::spi::master::SpiDma<'a, esp_hal::Blocking>) -> Result<T, RadioError>,
     {
-        self.wait_busy(25)?;
+        // Duty-cycle RX sleeps with BUSY high; allow up to one Saver sleep window.
+        self.wait_busy(600)?;
         let mut spi = self.spi.try_borrow_mut().map_err(|_| RadioError::BusBusy)?;
         spi.apply_config(&SpiConfig::default().with_frequency(Rate::from_hz(RADIO_HZ)))
             .map_err(|_| RadioError::Spi)?;
@@ -562,6 +617,12 @@ fn bw_to_sx1262(bw_hz: u32) -> u8 {
         180_001..=350_000 => 0x05,// 250 kHz
         _ => 0x06,                // 500 kHz
     }
+}
+
+/// Converts milliseconds to SX1262 RTC steps (15.625 µs). Caps at 24-bit.
+fn ms_to_rtc_ticks(ms: u32) -> u32 {
+    // ticks = ms * 1000 / 15.625 = ms * 64
+    ms.saturating_mul(64).min(0x00FF_FFFF)
 }
 
 /// Flood vs direct mesh route (drives TX counter bumps).
@@ -746,7 +807,7 @@ pub fn spectrum_step(
 pub fn spectrum_restore(radio: &mut Option<Sx1262Radio>, cfg: RadioConfig) {
     if let Some(r) = radio.as_mut() {
         let restored = match r.apply_config(cfg) {
-            Ok(()) => r.start_rx(),
+            Ok(()) => r.apply_listen_mode(power::desired_listen_mode()),
             Err(e) => Err(e),
         };
         if let Err(e) = restored {

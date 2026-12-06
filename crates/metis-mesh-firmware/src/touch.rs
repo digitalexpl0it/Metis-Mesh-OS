@@ -38,6 +38,28 @@ const REG_STATUS: u16 = 0x814E;
 const REG_POINT0: u16 = 0x8150;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(12);
+const POLL_INTERVAL_ASLEEP: Duration = Duration::from_millis(80);
+
+/// Set by the render loop when the LCD backlight times out / wakes.
+static SCREEN_ASLEEP: AtomicBool = AtomicBool::new(false);
+
+/// Publishes screen-asleep state to the touch/keyboard task (slower poll + KB backlight).
+///
+/// GT911 is **not** put into chip sleep: we must keep polling so a finger tap can
+/// wake the UI. Chip sleep + skipped polls made touch unable to wake the device.
+pub fn set_screen_asleep(asleep: bool) {
+    SCREEN_ASLEEP.store(asleep, Ordering::Relaxed);
+    crate::keyboard::set_force_backlight_off(asleep);
+}
+
+#[inline]
+fn poll_interval() -> Duration {
+    if SCREEN_ASLEEP.load(Ordering::Relaxed) {
+        POLL_INTERVAL_ASLEEP
+    } else {
+        POLL_INTERVAL
+    }
+}
 const PROBE_RETRIES: u8 = 6;
 const PROBE_RETRY_DELAY: Duration = Duration::from_millis(150);
 const MISSED_LIFT_TIMEOUT: Duration = Duration::from_millis(250);
@@ -196,7 +218,7 @@ pub async fn touch_task(mut i2c: I2c<'static, Async>) {
         }
 
         let Some(addr) = gt_addr else {
-            Timer::after(POLL_INTERVAL).await;
+            Timer::after(poll_interval()).await;
             continue;
         };
 
@@ -212,7 +234,7 @@ pub async fn touch_task(mut i2c: I2c<'static, Async>) {
                     send(TouchEvent::Up(last_xy.0, last_xy.1));
                 }
             }
-            Timer::after(POLL_INTERVAL).await;
+            Timer::after(poll_interval()).await;
             continue;
         }
         fail_streak = 0;
@@ -224,7 +246,7 @@ pub async fn touch_task(mut i2c: I2c<'static, Async>) {
                 pressed = false;
                 send(TouchEvent::Up(last_xy.0, last_xy.1));
             }
-            Timer::after(POLL_INTERVAL).await;
+            Timer::after(poll_interval()).await;
             continue;
         }
 
@@ -239,7 +261,7 @@ pub async fn touch_task(mut i2c: I2c<'static, Async>) {
 
                 if phantom_raw == Some((rx, ry)) {
                     write_reg(&mut i2c, addr, REG_STATUS, 0).await;
-                    Timer::after(POLL_INTERVAL).await;
+                    Timer::after(poll_interval()).await;
                     continue;
                 }
                 phantom_raw = None;
@@ -257,7 +279,7 @@ pub async fn touch_task(mut i2c: I2c<'static, Async>) {
                     pressed = false;
                     send(TouchEvent::Up(last_xy.0, last_xy.1));
                     write_reg(&mut i2c, addr, REG_STATUS, 0).await;
-                    Timer::after(POLL_INTERVAL).await;
+                    Timer::after(poll_interval()).await;
                     continue;
                 }
 
@@ -281,7 +303,7 @@ pub async fn touch_task(mut i2c: I2c<'static, Async>) {
 
         // Acknowledge frame so the GT911 scans the next one.
         write_reg(&mut i2c, addr, REG_STATUS, 0).await;
-        Timer::after(POLL_INTERVAL).await;
+        Timer::after(poll_interval()).await;
     }
 }
 

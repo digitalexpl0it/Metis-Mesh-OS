@@ -44,8 +44,15 @@ const FS_MARKER_SLOT: DualSlot = DualSlot::new(KV_OFFSET + 8 * FlashStorage::SEC
 const BLE_BONDS_SLOT: DualSlot = DualSlot::new(KV_OFFSET + 10 * FlashStorage::SECTOR_SIZE);
 /// Claimed admin-password table (`metis_mesh_core::claim_store` blob), sectors 12-13.
 const CLAIMS_SLOT: DualSlot = DualSlot::new(KV_OFFSET + 12 * FlashStorage::SECTOR_SIZE);
+/// Last trusted wall-clock Unix seconds (survives hard power-off; RTC fast does not).
+/// Sectors 14-15.
+const WALL_CLOCK_SLOT: DualSlot = DualSlot::new(KV_OFFSET + 14 * FlashStorage::SECTOR_SIZE);
 /// Payload stored in [`FS_MARKER_SLOT`]. Only its presence matters.
 const FS_MARKER_PAYLOAD: &[u8] = b"LFS1";
+/// Payload magic for [`WALL_CLOCK_SLOT`]: `MTCK` + u32 LE unix seconds.
+const WALL_CLOCK_MAGIC: [u8; 4] = *b"MTCK";
+/// Same floor as `clock::MIN_VALID_UNIX` (Nov 2023) — keep in sync.
+const WALL_CLOCK_MIN_UNIX: u32 = 1_700_000_000;
 
 /// Absolute offset of the `otadata` partition (two 4 KiB sectors). Must match `partitions.csv`.
 pub const OTADATA_OFFSET: u32 = 0x9000;
@@ -54,9 +61,9 @@ pub const OTADATA_SECTOR: u32 = 0x1000;
 /// Absolute offsets of the two app slots. Must match `partitions.csv`.
 pub const OTA_SLOT_OFFSETS: [u32; 2] = [0x60000, 0x560000];
 
-// Settings, boot-record, identity, channels, FS marker, BLE bonds, and claims pairs
-// (sectors 0..13) must fit inside kv. otadata must be sector-aligned.
-const _: () = assert!(KV_SIZE >= 14 * FlashStorage::SECTOR_SIZE);
+// Settings, boot-record, identity, channels, FS marker, BLE bonds, claims, and wall-clock
+// pairs (sectors 0..15) must fit inside kv. otadata must be sector-aligned.
+const _: () = assert!(KV_SIZE >= 16 * FlashStorage::SECTOR_SIZE);
 const _: () = assert!(OTADATA_OFFSET % FlashStorage::SECTOR_SIZE == 0);
 
 /// Adapts `esp-storage` (absolute offsets, 4-byte writes, 4 KiB erase) to [`FlashIo`].
@@ -170,6 +177,43 @@ pub fn set_fs_marker(kv: &mut InternalFlash) {
     if let Err(e) = FS_MARKER_SLOT.save(kv, FS_MARKER_PAYLOAD) {
         println!("storage: fs marker save failed ({e:?})");
     }
+}
+
+/// Last GPS/mesh-synced Unix time written before power-off. Used when RTC fast RAM was wiped.
+pub fn load_wall_clock_unix(kv: &mut InternalFlash) -> Option<u32> {
+    match WALL_CLOCK_SLOT.load(kv) {
+        Ok(Some(bytes)) if bytes.len() >= 8 && bytes[..4] == WALL_CLOCK_MAGIC => {
+            let unix = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+            if unix >= WALL_CLOCK_MIN_UNIX {
+                Some(unix)
+            } else {
+                None
+            }
+        }
+        Ok(_) => None,
+        Err(e) => {
+            println!("storage: wall clock load failed ({e:?})");
+            None
+        }
+    }
+}
+
+/// Persists a trusted wall-clock Unix time across hard power cycles (DualSlot, power-cut safe).
+pub fn save_wall_clock_unix(
+    kv: &mut InternalFlash,
+    unix: u32,
+) -> Result<(), KvError<FlashStorageError>> {
+    if unix < WALL_CLOCK_MIN_UNIX {
+        return Ok(());
+    }
+    let mut payload = [0u8; 8];
+    payload[..4].copy_from_slice(&WALL_CLOCK_MAGIC);
+    payload[4..].copy_from_slice(&unix.to_le_bytes());
+    let result = WALL_CLOCK_SLOT.save(kv, &payload);
+    if let Err(ref e) = result {
+        println!("storage: wall clock save failed ({e:?})");
+    }
+    result.map(|_seq| ())
 }
 
 // ---------------------------------------------------------------------------------------------

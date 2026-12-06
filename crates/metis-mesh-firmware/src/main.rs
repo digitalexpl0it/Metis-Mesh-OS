@@ -34,6 +34,7 @@ mod maps;
 mod net_market;
 mod packs;
 mod pending;
+mod power;
 mod radio;
 mod sd;
 mod storage;
@@ -73,7 +74,6 @@ use embedded_graphics_core::{
 use esp_backtrace as _;
 use esp_hal::{
     analog::adc::{Adc, AdcCalCurve, AdcConfig, Attenuation},
-    clock::CpuClock,
     delay::Delay,
     dma::{DmaRxBuf, DmaTxBuf},
     dma_buffers,
@@ -126,11 +126,13 @@ use crate::chat_ui::{
 use crate::clock::{apply_pkt_graph_to_ui, rtc_load_wall_clock, rtc_save_wall_clock, WallClock};
 use radio::Sx1262Radio;
 use storage::{
-    load_channels, load_emoji_pack_flash, load_identity, load_settings, save_channels,
-    save_identity, save_settings, ContactStore, InternalFlash, MessageStore, SettingsLoad,
+    load_channels, load_emoji_pack_flash, load_identity, load_settings, load_wall_clock_unix,
+    save_channels, save_identity, save_settings, save_wall_clock_unix, ContactStore, InternalFlash,
+    MessageStore, SettingsLoad,
 };
 use touch::{
-    prepare_i2c_pins, touch_task, TouchEvent, INPUT_BRINGUP_DONE, TOUCH_EVENTS,
+    prepare_i2c_pins, set_screen_asleep as set_touch_screen_asleep, touch_task, TouchEvent,
+    INPUT_BRINGUP_DONE, TOUCH_EVENTS,
 };
 
 /// Boot readiness rail bits (`boot-svc-mask` on the Slint root).
@@ -260,13 +262,19 @@ async fn main(spawner: Spawner) {
         esp_hal::system::reset_reason()
     );
 
-    let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
+    // Sticky Saver preference (80 or 240 MHz). Live toggles soft-reboot; cold boot
+    // does not do a second post-lock-screen reboot (that flashed and cleared badges/clock).
+    let cpu_clock = power::boot_cpu_clock();
+    power::note_actual_boot_mhz(cpu_clock);
+    let config = esp_hal::Config::default().with_cpu_clock(cpu_clock);
     // PSRAM is brought up explicitly by `esp_alloc::psram_allocator!` below (esp-hal 1.x
     // skips the bootloader's top scratch MMU entry natively, and linkall.x maps .text after
     // .rodata in EXTMEM, so we must NOT invalidate MMU entries above `_rodata_end`).
     let peripherals = esp_hal::init(config);
     let rtc = esp_hal::rtc_cntl::Rtc::new(peripherals.RTC_TIMER);
-    println!("Metis Mesh OS: esp_hal init OK");
+    power::hold_awake_until_ready();
+    println!("Metis Mesh OS: esp_hal init OK (CPU {cpu_clock:?})");
+    let skip_boot_ui = power::take_skip_boot_ui();
 
     // 1. Heap for Slint + esp-wifi.
     //    Register 8 MB PSRAM FIRST so general Slint/Rust/emoji allocations go to PSRAM,
@@ -291,7 +299,7 @@ async fn main(spawner: Spawner) {
         println!("Metis Mesh OS: heap ready (128 KB internal SRAM, PSRAM off)");
     }
 
-    let delay = Delay::new();
+    let mut delay = Delay::new();
 
     // 2. Drive GPIO10 (BOARD_POWERON) HIGH + 100 ms stabilization delay before
     //    touching SPI, I2C, LCD, touch, keyboard, SD, or LoRa.
@@ -299,10 +307,16 @@ async fn main(spawner: Spawner) {
     enable_peripheral_power(&mut board_power, &delay);
     println!("Metis Mesh OS: BOARD_POWERON enabled (100 ms settled)");
 
-    // 3. Initialize Embassy time driver (TIMG0).
+    // 3. Initialize Embassy time driver (TIMG0) + optional auto light-sleep idle hook.
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     // esp-rtos owns the Embassy time driver, the scheduler, and the radio's RTOS hooks.
-    esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
+    // Light sleep stays gated by WakeLock until Battery Saver + screen-asleep + Wi-Fi/BT off.
+    let sleep = esp_rtos::sleep::configure(peripherals.LPWR);
+    esp_rtos::start_with_idle_hook(
+        timg0.timer0,
+        peripherals.FROM_CPU_INTR0,
+        sleep.light_sleep_hook,
+    );
 
     // 4. Keep all inactive SPI2 CS lines HIGH before initializing the bus.
     let lora_cs = Output::new(peripherals.GPIO9, Level::High, esp_hal::gpio::OutputConfig::default());
@@ -433,6 +447,18 @@ async fn main(spawner: Spawner) {
     }
     let loaded = load.into_settings();
     apply_settings(&ui, &loaded);
+    // Sync RAM Saver flag + sticky MHz. If flash settings disagree with the CPU we
+    // actually booted (e.g. first enable after upgrade), reboot *now* before the
+    // curtain — never after the lock screen (that flashed and cleared badges/clock).
+    if power::apply_from_settings(loaded.battery_saver) {
+        let _ = save_settings(&mut kv, &loaded);
+        power::reboot_for_cpu_change(false);
+    }
+    if skip_boot_ui {
+        // Live Saver toggle reboot — skip curtain; lock/shell already familiar.
+        ui.set_booting(false);
+        println!("Metis Mesh OS: power: skipped boot curtain (Saver toggle reboot)");
+    }
     {
         let lang_names = packs::list_lang_packs(&mut flash_fs);
         let theme_names = packs::list_theme_packs(&mut flash_fs);
@@ -600,6 +626,12 @@ async fn main(spawner: Spawner) {
     }
     let tb_click = Input::new(peripherals.GPIO0.degrade(), esp_hal::gpio::InputConfig::default().with_pull(Pull::Up));
     spawn_logged(&spawner, click_task(tb_click), "trackball click");
+
+    // Light-sleep wake: DIO1 (radio listen) + trackball click. Do **not** claim
+    // GPIO16 (GT911 INT strap/IRQ) or GPIO46 (KEY_INT) as permanent Inputs — that
+    // broke touch bring-up on hardware.
+    power::set_light_sleep_ready(true);
+    println!("Metis Mesh OS: light-sleep wake armed (DIO1 + trackball click + timers)");
 
     // Shared I2C0 bus (SDA = GPIO18, SCL = GPIO8, 100 kHz) for GT911 touch + T-Deck keyboard.
     // BusCycles(20) (~26 ms on ESP32-S3) gives the keyboard's ESP32-C3 room to clock-stretch.
@@ -798,15 +830,17 @@ async fn main(spawner: Spawner) {
         active_radio_cfg,
     ) {
         Ok(mut r) => {
-            match r.start_rx() {
+            let mode = power::desired_listen_mode();
+            match r.apply_listen_mode(mode) {
                 Ok(()) => println!(
-                    "Metis Mesh OS: SX1262 ready @ {} Hz (SF{}, BW {} Hz, {} dBm) -> RX",
+                    "Metis Mesh OS: SX1262 ready @ {} Hz (SF{}, BW {} Hz, {} dBm) -> {:?}",
                     r.config().freq_hz,
                     r.config().sf,
                     r.config().bw_hz,
-                    r.config().tx_dbm
+                    r.config().tx_dbm,
+                    mode
                 ),
-                Err(e) => println!("Metis Mesh OS: SX1262 start_rx failed ({e:?})"),
+                Err(e) => println!("Metis Mesh OS: SX1262 listen arm failed ({e:?})"),
             }
             // Settled either way so a failed radio cannot block the lock screen.
             boot_svc_mark(&ui, BOOT_SVC_LORA, "LoRa ready");
@@ -948,15 +982,25 @@ async fn main(spawner: Spawner) {
         boot_tz_str.as_str(),
         parse_tz_offset_secs(boot_tz_str.as_str())
     );
+    // RTC fast RAM survives soft reboot only. Hard power-off wipes it — fall back to
+    // the last GPS/mesh-synced Unix time stored in the kv DualSlot.
     if let Some(rtc_unix) = rtc_load_wall_clock(&rtc) {
         wall_clock.set(rtc_unix, 1);
         apply_clock_to_ui(&ui, rtc_unix);
         println!("Metis Mesh OS: clock preloaded from ESP32-S3 RTC ({})", rtc_unix);
+    } else if let Some(flash_unix) = load_wall_clock_unix(&mut kv) {
+        wall_clock.set(flash_unix, 1);
+        rtc_save_wall_clock(&rtc, flash_unix);
+        apply_clock_to_ui(&ui, flash_unix);
+        println!(
+            "Metis Mesh OS: clock preloaded from flash ({flash_unix}) — may lag by power-off duration"
+        );
     } else {
         ui.set_time_str(SharedString::from("--:--"));
         ui.set_ampm_str(SharedString::new());
     }
     let mut last_clock_ui_update = Instant::now();
+    let mut last_wall_clock_flash = Instant::now();
     let mut heard_nodes: alloc::vec::Vec<([u8; 32], NodeRole)> = alloc::vec::Vec::new();
     // Each entry tracks (stored_contact, ui_item, last_flash_persist_time).
     let mut heard_contacts: alloc::vec::Vec<(StoredContact, ContactItem, Option<Instant>)> =
@@ -1303,8 +1347,8 @@ async fn main(spawner: Spawner) {
         battery_samples.push(metis_mesh_core::battery::BatterySample {
             pct: ui.get_battery_pct().clamp(0, 100) as u8,
             charging,
-            awake: true,
-            screen_on: true,
+            awake: !ui.get_screen_asleep() || !power::battery_saver_on(),
+            screen_on: !ui.get_screen_asleep(),
         });
         let summary = history::summarize(&battery_samples);
         ui.set_battery_has_data(!summary.graph.is_empty());
@@ -1376,9 +1420,13 @@ async fn main(spawner: Spawner) {
     }
 
     println!("Metis Mesh OS: Slint UI mounted, entering render loop");
+    let mut panel_asleep = false;
+    let mut last_battery_saver = loaded.battery_saver;
+    let mut last_force_continuous = false;
 
     loop {
         let now_ms = Instant::now().as_millis();
+        let screen_asleep = ui.get_screen_asleep();
 
         // Boot rail: OR in input once GT911 or Q10 (or both failed) settles.
         if (ui.get_boot_svc_mask() & BOOT_SVC_INPUT) == 0
@@ -1402,6 +1450,11 @@ async fn main(spawner: Spawner) {
         let mut pending_move: Option<TouchEvent> = None;
         while let Ok(event) = TOUCH_EVENTS.try_receive() {
             if screen_timeout.record_activity(now_ms) {
+                if panel_asleep {
+                    let _ = frame_buffer.display.wake(&mut delay);
+                    panel_asleep = false;
+                }
+                set_touch_screen_asleep(false);
                 backlight
                     .borrow_mut()
                     .set_level(saved_brightness.get().max(1), &delay);
@@ -1436,6 +1489,11 @@ async fn main(spawner: Spawner) {
         // Drain Q10 keyboard events into the Slint window.
         while let Ok(key) = KEY_EVENTS.try_receive() {
             if screen_timeout.record_activity(now_ms) {
+                if panel_asleep {
+                    let _ = frame_buffer.display.wake(&mut delay);
+                    panel_asleep = false;
+                }
+                set_touch_screen_asleep(false);
                 backlight
                     .borrow_mut()
                     .set_level(saved_brightness.get().max(1), &delay);
@@ -1453,6 +1511,11 @@ async fn main(spawner: Spawner) {
         // individually (USB serial output would stall the render loop).
         while let Ok(event) = TRACKBALL_EVENTS.try_receive() {
             if screen_timeout.record_activity(now_ms) {
+                if panel_asleep {
+                    let _ = frame_buffer.display.wake(&mut delay);
+                    panel_asleep = false;
+                }
+                set_touch_screen_asleep(false);
                 backlight
                     .borrow_mut()
                     .set_level(saved_brightness.get().max(1), &delay);
@@ -1471,9 +1534,14 @@ async fn main(spawner: Spawner) {
             dispatch_trackball(&window, event);
         }
 
-        // Screen idle timeout -> blackout backlight + auto-lock if enabled in Settings.
+        // Screen idle timeout -> blackout backlight, sleep peripherals, auto-lock if enabled.
         if screen_timeout.tick(now_ms, ui.get_screen_timeout_idx(), ui.get_booting()) {
             backlight.borrow_mut().set_level(0, &delay);
+            set_touch_screen_asleep(true);
+            if !panel_asleep {
+                let _ = frame_buffer.display.sleep(&mut delay);
+                panel_asleep = true;
+            }
             ui.set_screen_asleep(true);
             let auto_lock = ui.get_lock_when_screen_off();
             if auto_lock {
@@ -1702,6 +1770,54 @@ async fn main(spawner: Spawner) {
             }
         }
 
+        // Drain GNSS before Market HostTelemetry so GPS.MAP Launch / 1 Hz ticks see the
+        // latest fix (polling after market left the app stuck on "Searching...").
+        if let Some(fix) = gps::GPS_FIX.try_take() {
+            latest_gps_fix = Some(fix);
+            if let Some(unix) = fix.utc_unix_secs {
+                wall_clock.set(unix, 2);
+                rtc_save_wall_clock(&rtc, unix);
+                let _ = save_wall_clock_unix(&mut kv, unix);
+                last_wall_clock_flash = Instant::now();
+                apply_clock_to_ui(&ui, unix);
+            }
+        }
+        if let Some(sky) = gps::GPS_SKYPLOT.try_take() {
+            latest_skyplot = Some(sky);
+        }
+        if let Some(fix) = latest_gps_fix {
+            if fix.has_fix && (!ui.get_lora_preset_locked() || gps_detect_requested.get()) {
+                gps_detect_requested.set(false);
+                if let Some(preset) = preset_for_location(fix.lat_deg, fix.lon_deg) {
+                    ui.set_lora_preset(SharedString::from(preset.name));
+                    ui.set_freq_mhz(SharedString::from(preset.freq_mhz));
+                    ui.set_bw_khz(SharedString::from(preset.bw_khz));
+                    ui.set_sf_val(SharedString::from(preset.sf_val));
+                    ui.set_cr_val(SharedString::from(preset.cr_val));
+                    ui.set_tx_dbm_str(SharedString::from(preset.tx_dbm_str));
+                    ui.set_lora_preset_locked(true);
+                    println!(
+                        "Metis Mesh OS: GPS auto-selected preset '{}' ({} MHz)",
+                        preset.name, preset.freq_mhz
+                    );
+                    show_toast(
+                        &ui,
+                        "success",
+                        "GPS Preset Selected",
+                        &format!("{} ({} MHz)", preset.name, preset.freq_mhz),
+                    );
+                } else {
+                    ui.set_lora_preset_locked(true);
+                    show_toast(
+                        &ui,
+                        "warn",
+                        "GPS Region Unknown",
+                        "Keeping current LoRa preset.",
+                    );
+                }
+            }
+        }
+
         // Metis Market & .mapp runtime host actions (out-of-line in `apps::handle_action`).
         // Opening Market always local-rescans installed apps (so SD apps show even if the
         // boot mount path was skipped). Wi-Fi catalog sync runs on open when connected,
@@ -1862,8 +1978,9 @@ async fn main(spawner: Spawner) {
             let sample = metis_mesh_core::battery::BatterySample {
                 pct: cur_batt_pct,
                 charging: cur_charging,
-                // The firmware does not enter deep sleep, so it is always awake here.
-                awake: true,
+                // "Awake" means the UI loop is in the fast path (not Saver screen-asleep).
+                // Light sleep may still park the CPU between ticks when permitted.
+                awake: !ui.get_screen_asleep() || !power::battery_saver_on(),
                 screen_on: !ui.get_screen_asleep(),
             };
             // Internal flash is the primary history store. The card gets a mirror only when
@@ -1900,53 +2017,6 @@ async fn main(spawner: Spawner) {
             ui.set_battery_sleep_pct(i32::from(summary.stats.sleep_pct));
         }
 
-        // Poll live GNSS fix from UART1 task -> update wall clock + first-fix LoRa preset auto-detect.
-        // Live GPS UI is now served by the standalone `GPS.MAP` app via `HostTelemetry`.
-        if let Some(fix) = gps::GPS_FIX.try_take() {
-            latest_gps_fix = Some(fix);
-            if let Some(unix) = fix.utc_unix_secs {
-                wall_clock.set(unix, 2);
-                rtc_save_wall_clock(&rtc, unix);
-                apply_clock_to_ui(&ui, unix);
-            }
-        }
-        // Capture latest decoded GNSS constellation skyplot for `GPS.MAP`.
-        if let Some(sky) = gps::GPS_SKYPLOT.try_take() {
-            latest_skyplot = Some(sky);
-        }
-        if let Some(fix) = latest_gps_fix {
-            if fix.has_fix && (!ui.get_lora_preset_locked() || gps_detect_requested.get()) {
-                gps_detect_requested.set(false);
-                if let Some(preset) = preset_for_location(fix.lat_deg, fix.lon_deg) {
-                    ui.set_lora_preset(SharedString::from(preset.name));
-                    ui.set_freq_mhz(SharedString::from(preset.freq_mhz));
-                    ui.set_bw_khz(SharedString::from(preset.bw_khz));
-                    ui.set_sf_val(SharedString::from(preset.sf_val));
-                    ui.set_cr_val(SharedString::from(preset.cr_val));
-                    ui.set_tx_dbm_str(SharedString::from(preset.tx_dbm_str));
-                    ui.set_lora_preset_locked(true);
-                    println!(
-                        "Metis Mesh OS: GPS auto-selected preset '{}' ({} MHz)",
-                        preset.name, preset.freq_mhz
-                    );
-                    show_toast(
-                        &ui,
-                        "success",
-                        "GPS Preset Selected",
-                        &format!("{} ({} MHz)", preset.name, preset.freq_mhz),
-                    );
-                } else {
-                    ui.set_lora_preset_locked(true);
-                    show_toast(
-                        &ui,
-                        "warn",
-                        "GPS Region Unknown",
-                        "Keeping current LoRa preset.",
-                    );
-                }
-            }
-        }
-
         // Persist settings changes (debounced, see SettingsDebouncer above).
         if last_settings_check.elapsed() >= Duration::from_millis(250) {
             last_settings_check = Instant::now();
@@ -1967,7 +2037,10 @@ async fn main(spawner: Spawner) {
                     // Spectrum owns the modem; the retune lands on scan stop.
                     active_radio_cfg = desired_cfg;
                 } else if let Some(r) = radio.as_mut() {
-                    match r.apply_config(desired_cfg).and_then(|()| r.start_rx()) {
+                    match r
+                        .apply_config(desired_cfg)
+                        .and_then(|()| r.apply_listen_mode(power::desired_listen_mode()))
+                    {
                         Ok(()) => {
                             active_radio_cfg = desired_cfg;
                             println!(
@@ -1997,8 +2070,43 @@ async fn main(spawner: Spawner) {
                 }
             }
 
+            // Battery Saver: listen mode applies live; CPU MHz needs a soft reboot.
+            if snapshot.battery_saver != last_battery_saver {
+                last_battery_saver = snapshot.battery_saver;
+                let need_reboot = power::apply_from_settings(snapshot.battery_saver);
+                // Don't poke SX1262 mid duty-cycle sleep if we're about to reboot anyway
+                // (BUSY stays high in the sleep window → BusyTimeout).
+                if !need_reboot {
+                    if let Some(r) = radio.as_mut().filter(|_| !spec_owns_radio) {
+                        let mode = power::desired_listen_mode();
+                        match r.apply_listen_mode(mode) {
+                            Ok(()) => println!("Metis Mesh OS: power: listen mode -> {mode:?}"),
+                            Err(e) => println!("Metis Mesh OS: power: listen mode failed ({e:?})"),
+                        }
+                    }
+                }
+                if need_reboot {
+                    if save_settings(&mut kv, &snapshot).is_ok() {
+                        settings_debouncer.on_saved();
+                    }
+                    let u = wall_clock.now_unix();
+                    if u >= crate::clock::MIN_VALID_UNIX {
+                        rtc_save_wall_clock(&rtc, u);
+                        let _ = save_wall_clock_unix(&mut kv, u);
+                    }
+                    show_toast(
+                        &ui,
+                        "info",
+                        "Battery Saver",
+                        "Rebooting to apply CPU clock…",
+                    );
+                    power::reboot_for_cpu_change(true);
+                }
+            }
+
             let now = Instant::now().as_millis();
             if let Some(to_save) = settings_debouncer.observe(now, &snapshot) {
+                let _busy = power::BusyGuard::acquire();
                 if save_settings(&mut kv, &to_save).is_ok() {
                     settings_debouncer.on_saved();
                 }
@@ -2011,6 +2119,14 @@ async fn main(spawner: Spawner) {
             if let Some((base_unix, synced_at, _)) = *wall_clock {
                 let now_unix = base_unix.saturating_add(synced_at.elapsed().as_secs() as u32);
                 apply_clock_to_ui(&ui, now_unix);
+                // Throttle flash wear: refresh the power-cut-safe stamp every ~5 minutes.
+                if now_unix >= crate::clock::MIN_VALID_UNIX
+                    && last_wall_clock_flash.elapsed() >= Duration::from_secs(300)
+                {
+                    rtc_save_wall_clock(&rtc, now_unix);
+                    let _ = save_wall_clock_unix(&mut kv, now_unix);
+                    last_wall_clock_flash = Instant::now();
+                }
                 let tz = parse_tz_offset_secs(ui.get_timezone().as_str()) as i64;
                 let cur_day = (now_unix as i64 + tz).div_euclid(86_400);
                 let use_24h_now = ui.get_use_24h();
@@ -2697,13 +2813,19 @@ async fn main(spawner: Spawner) {
         focus.tick(&ui, now_ms);
 
         slint::platform::update_timers_and_animations();
-        window.draw_if_needed(|renderer| {
-            frame_buffer.render_and_flush(renderer);
-        });
+        // Skip LCD flush while the panel is in SLPIN under Battery Saver (dirty draws resume on wake).
+        if !(screen_asleep && power::battery_saver_on() && panel_asleep) {
+            power::with_boost(|| {
+                window.draw_if_needed(|renderer| {
+                    frame_buffer.render_and_flush(renderer);
+                });
+            });
+        }
 
         // Passphrase-protected backup work. It starts one frame after the "Working" state
         // was queued, so the user sees it before the device blocks for the KDF.
         if let Some(op) = passphrase_ui::take_ready(&pending_backup) {
+            let _boost = power::BusyGuard::acquire();
             // The card is only touched when the user has enabled `save_to_sd`.
             let card_enabled = ui.get_save_to_sd();
             let status = match op.purpose() {
@@ -2969,7 +3091,35 @@ async fn main(spawner: Spawner) {
             );
         }
 
-        Timer::after(Duration::from_millis(16)).await;
+        // Continuous RX overrides for Spectrum / Discover (post-TX is timed inside power).
+        let force_rx = discover.scanning || spec_owns_radio;
+        if force_rx != last_force_continuous {
+            last_force_continuous = force_rx;
+            power::set_force_continuous(force_rx);
+        }
+        // Re-arm when post-TX window ends or force-continuous edges change listen policy.
+        if !spec_owns_radio {
+            if let Some(r) = radio.as_mut() {
+                let mode = power::desired_listen_mode();
+                if r.listen_mode() != mode {
+                    if let Err(e) = r.apply_listen_mode(mode) {
+                        println!("Metis Mesh OS: power: listen sync failed ({e:?})");
+                    } else {
+                        println!("Metis Mesh OS: power: listen mode -> {mode:?}");
+                    }
+                }
+            }
+        }
+
+        // Light sleep only when Saver + screen asleep + radios off.
+        let permit_ls = power::light_sleep_permitted(
+            ui.get_wifi_on(),
+            ui.get_bt_on(),
+            screen_asleep,
+        );
+        power::sync_light_sleep_gate(permit_ls);
+
+        Timer::after(power::loop_delay(screen_asleep)).await;
     }
 }
 

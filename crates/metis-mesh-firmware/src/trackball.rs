@@ -21,7 +21,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use embassy_time::{Duration, Instant, Timer};
-use esp_hal::gpio::Input;
+use esp_hal::gpio::{Event, Input};
 
 /// Screen-space direction of one encoder step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +94,8 @@ pub async fn axis_task(mut pin: Input<'static>, dir: Dir) {
 /// debounce window, and `ClickUp` once it has stayed high for the same window.
 #[embassy_executor::task]
 pub async fn click_task(mut click: Input<'static>) {
+    // Active-low click wakes the chip from light sleep via the digital GPIO path.
+    click.listen(Event::FallingEdge);
     loop {
         click.wait_for_falling_edge().await;
         Timer::after(CLICK_DEBOUNCE).await;

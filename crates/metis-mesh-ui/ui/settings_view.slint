@@ -1152,7 +1152,7 @@ export component SettingsView inherits Rectangle {
 
                     PillToggleCard {
                         title: "Battery Saver Mode";
-                        subtitle: "SX1262 duty-cycle RX & 80 MHz CPU";
+                        subtitle: "On: 80 MHz + duty RX; Off: 240 MHz (toggle reboots once)";
                         checked: root.battery-saver;
                         toggled => { root.battery-saver = !root.battery-saver; }
                     }

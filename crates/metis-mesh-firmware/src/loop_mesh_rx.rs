@@ -269,6 +269,7 @@ impl MeshRx<'_, '_, '_> {
         if let Some(consensus) = record_peer_clock_vote(self.peer_clock_votes, peer_key, ts) {
             self.wall_clock.set(consensus, 1);
             rtc_save_wall_clock(self.rtc, consensus);
+            let _ = crate::storage::save_wall_clock_unix(self.kv, consensus);
             apply_clock_to_ui(self.ui, consensus);
             println!(
                 "Metis Mesh OS: clock synced from mesh consensus (unix={})",

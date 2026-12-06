@@ -114,15 +114,17 @@ All configured as `Input` with `Pull::Up` (after boot for `GPIO0`):
 
 ## 4. Battery Optimization & Power States
 
-- **Clock Scaling & Light Sleep:**
-  - Run ESP32-S3 at **80 MHz** baseline; boost to **240 MHz** during active UI animations, map blits, or crypto bursts (safely coordinating peripheral clock dividers for SPI/UART).
-  - Enter hardware **Light Sleep** between interrupts when idle, waking on SX1262 `DIO1` (`GPIO45`), GT911 `TOUCH_INT` (`GPIO16`), Keyboard `KEY_INT` (`GPIO46`), Trackball `CLICK` (`GPIO0`), or Embassy timers.
+- **Clock Scaling & Light Sleep (`power.rs`, Battery Saver):**
+  - **Battery Saver OFF (default / peak performance):** fixed **240 MHz** CPU, **continuous** SX1262 RX, **16 ms** UI loop while the screen is on.
+  - **Battery Saver ON:** **80 MHz** CPU (sticky RTC preference from cold boot; a live toggle soft-reboots once — esp-hal freezes clocks after `init`), SX1262 **duty-cycle RX** (~500 ms listen / 500 ms sleep ≈ 50%), **100–250 ms** UI loop when `screen-asleep`. A `WakeLock` “boost” slot surrounds heavy LCD flush / backup KDF work (true mid-run 80↔240 MHz is not available after init).
+  - **Wall clock:** GPS / mesh consensus anchors are kept in RTC fast RAM across soft reboot and mirrored to a kv DualSlot so hard power-off still restores the lock-screen clock (time may lag by the off duration until the next sync).
+  - Force **continuous RX** even with Saver ON during Spectrum scans, Discover scans, and ~2.5 s after own TX so echoes / Admin replies are not slept through. Modem listen policy is **not** the Airtime “duty-cycle” KPI (channel utilization).
+  - **Light sleep:** `esp-rtos` auto light-sleep idle hook, gated by WakeLock. Allowed only when Saver ON + screen asleep + Wi-Fi/BT off. Wakes on SX1262 `DIO1` (`GPIO45`), GT911 `TOUCH_INT` (`GPIO16`), Keyboard `KEY_INT` (`GPIO46`), Trackball `CLICK` (`GPIO0`), or Embassy timers. No deep sleep (mesh UI stays resident).
 - **Screen Idle Timeout (implemented):**
   - User-selected on Settings > Display & Theme (`30 s`, `60 s` default, `2 m`, `5 m`, `10 m`, or `Never`). Idle time counts touch, Q10 key, and trackball input.
-  - On timeout: drive `GPIO42` `LOW` for `>= 3 ms` (AW9364 backlight off), show a full-screen black overlay (`screen-asleep`), and, when the Lock Screen Off toggle ("Auto-lock on sleep", default on) is enabled, return to the lock screen and close Quick Settings and the App Drawer.
-  - Wake: any touch, Q10 key, or trackball input restores the last non-zero backlight step and is swallowed, so the wake tap never also activates a control. Logic lives in `metis-mesh-ui/src/screen_timeout.rs`.
-  - **Not yet implemented:** the planned dim stage (step `GPIO42` to ~12 % at 10 s), ST7789 `SLPIN`, GT911 sleep (`0x8040 = 0x05`), and keyboard backlight off on timeout. These are power-saving follow-ups for Phase 6.
-  - **Wake sources (planned):** Trackball click (`GPIO0`), any Q10 key press, or incoming DM / `@mention` alert (unless DND is enabled).
+  - On timeout: drive `GPIO42` `LOW` for `>= 3 ms` (AW9364 backlight off), show a full-screen black overlay (`screen-asleep`), ST7789 `SLPIN`, keyboard backlight forced off, slower touch poll (~80 ms; GT911 stays active so a tap can wake), and, when the Lock Screen Off toggle ("Auto-lock on sleep", default on) is enabled, return to the lock screen and close Quick Settings and the App Drawer.
+  - Wake: any touch, Q10 key, or trackball input restores the last non-zero backlight step (`SLPOUT` + GT911 active) and is swallowed, so the wake tap never also activates a control. Logic lives in `metis-mesh-ui/src/screen_timeout.rs`.
+  - **Still optional:** the planned dim stage (step `GPIO42` to ~12 % at T−10 s).
 - **Charging detection (inferred):** the TP4065B charger's `CHRG` pin only drives the board's blue LED, and VBUS is not sensed, so the firmware infers charging from the battery voltage trend (`metis_mesh_core::battery::ChargeDetector`). It reads the ADC every 5 s and fits a 5-minute least-squares slope with hysteresis (on at ≥ 1.5 mV/min, off below 0.5 mV/min). The top bar and lock screen show a lightning bolt on the battery glyph while charging, and battery history records the same flag. It is an estimate: it takes about 15 s to react to a plug-in step, and the slope is flat once the cell reaches full, so it reads "not charging" then. Thresholds need tuning on hardware.
 - **Persistence (Phase 4, implemented, awaiting hardware check):**
   - **Internal flash (`kv` partition, `0x10000`–`0x50000`):** settings use a dual-sector ping-pong record (`MMKV` header, sequence number, CRC) so a power cut during a save keeps the previous value. Settings are a versioned TLV record (`MMST` v1, CRC32, unknown tags skipped, newer versions refused and left in place). Changes are debounced: snapshot every 250 ms, write after 1 s of quiet.
@@ -132,7 +134,7 @@ All configured as `Input` with `Pull::Up` (after boot for `GPIO0`):
 - **Radio & Peripheral Gating:**
   - **Wi-Fi & BLE:** Completely uninitialized at boot (zero RAM/power draw) unless explicitly toggled on by the user.
   - **GNSS:** Adaptive power management (active NMEA at 1 Hz when moving, sleep/backup mode when stationary or disabled).
-  - **LoRa Battery Saver:** Optional SX1262 Duty-Cycle RX mode when Battery Saver is enabled.
+  - **LoRa Battery Saver:** SX1262 `SetRxDutyCycle` when Battery Saver is enabled (see Clock Scaling above); Saver OFF keeps continuous RX.
 - **Dirty-Rectangle Rendering:** Lock screen updates clock once per minute (no seconds); Home KPI graphs update only on packet/telemetry delta.
 
 ---
