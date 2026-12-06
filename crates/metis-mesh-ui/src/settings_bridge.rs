@@ -83,6 +83,7 @@ pub fn read_settings(ui: &MetisMeshWindow, kb_backlight: KeyboardBacklightMode) 
         lora_preset_locked: ui.get_lora_preset_locked(),
         muted_convs_csv: ui.get_muted_convs_csv().to_string(),
         muted_mentions_csv: ui.get_muted_mentions_csv().to_string(),
+        blocked_senders_csv: ui.get_blocked_senders_csv().to_string(),
         hide_device_name: ui.get_hide_device_name(),
         bg_solid_argb: theme.get_bg_solid_color().as_argb_encoded(),
         bg_grad_start_argb: theme.get_bg_grad_start().as_argb_encoded(),
@@ -191,6 +192,7 @@ pub fn apply_settings(ui: &MetisMeshWindow, s: &Settings) {
     ui.set_lora_preset_locked(s.lora_preset_locked);
     ui.set_muted_convs_csv(SharedString::from(s.muted_convs_csv.as_str()));
     ui.set_muted_mentions_csv(SharedString::from(s.muted_mentions_csv.as_str()));
+    ui.set_blocked_senders_csv(SharedString::from(s.blocked_senders_csv.as_str()));
     ui.set_hide_device_name(s.hide_device_name);
     ui.set_wifi_ssid(SharedString::from(s.wifi_ssid.as_str()));
     ui.set_wifi_saved_passphrase(SharedString::from(s.wifi_passphrase.as_str()));

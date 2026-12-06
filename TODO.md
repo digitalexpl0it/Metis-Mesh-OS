@@ -104,8 +104,8 @@
     - Converted ~40 layout-safe `if cond :` Slint conditionals to `visible:` / merged ternary widgets across `chat_view.slint`, `settings_view.slint`, `contacts_view.slint`, `sd_files_view.slint`, `lock_screen.slint`, `map_view.slint`, and `main.slint` to cut `Conditional<T>` monomorphizations.
     - Eliminated the single-use `19px` bitmap font table (`boot_screen.slint` `19px` → `15px`, ~21 KB `.rodata`).
   - Remaining headroom levers (if needed for Phase 5 LoRa): bump `ota_0`/`ota_1` from 5 MB to 6 MB each in `partitions.csv` (keeps dual-slot OTA + ~2.1 MB `/flash` LittleFS).
-- [x] **Firmware size budget gate:** Implemented `scripts/check-firmware-size.sh` — runs `espflash save-image` on the release ELF and fails above `5,242,880 - 131,072 = 5,111,808` bytes (5 MiB OTA slot minus 128 KiB reserve; override via `RESERVE_BYTES`). Updated `.cursor/rules/tdeck-plus-optimization.mdc`, `crates/metis-mesh-firmware/Cargo.toml`, and `crates/metis-mesh-firmware/README.md` to reflect the 5 MiB OTA slot ceiling instead of the old 4 MB `esp-hal 0.23` figure. Last measured (2026-12-06, Phase 7b security): **5,102,448 B** (**9,360 B / ~9 KiB under** cap).
-- [x] **Firmware `main.rs` shrink (2026-12-05):** Behavior-identical source split — `pending` / `ui_wiring` / `boot` / `loop_*` pumps, then Maps / Transfer / Spectrum / Discover / Emoji extracts (`maps.rs`, `transfer.rs`, `discover.rs`, `radio.rs`, `display.rs`). `main.rs` ≈ **5,463** lines; `async fn main` ≈ **2,642** lines (stretch goal of ~1k `main` not met; further Admin/contacts carve-outs remain optional). Market 1 Hz HostTelemetry strings gated by active `.mapp` id.
+- [x] **Firmware size budget gate:** Implemented `scripts/check-firmware-size.sh` — runs `espflash save-image` on the release ELF and fails above `5,242,880 - 131,072 = 5,111,808` bytes (5 MiB OTA slot minus 128 KiB reserve; override via `RESERVE_BYTES`). Updated `.cursor/rules/tdeck-plus-optimization.mdc`, `crates/metis-mesh-firmware/Cargo.toml`, and `crates/metis-mesh-firmware/README.md` to reflect the 5 MiB OTA slot ceiling instead of the old 4 MB `esp-hal 0.23` figure. Last measured (2026-12-06, Phase 7b finish): **5,080,640 B** (**31,168 B / ~30 KiB under** cap).
+- [x] **Firmware `main.rs` shrink (2026-12-05 + 7b finish):** Behavior-identical source split — `pending` / `ui_wiring` / `boot` / `loop_*`, Maps / Transfer / Spectrum / Discover / Emoji, then 7b carve-outs (`contacts`, `admin_ui`, `terminal`, `wireless_events`, `host_telemetry`, `chat_ui`, `clock`). Market 1 Hz HostTelemetry strings gated by active `.mapp` id.
 - [ ] **Asset relocation:** Candidates are the NotoEmoji subset (`assets/fonts`, 114 KB TTF, about 135 KB of glyph data in `.rodata`), the 80 SVG icons, and the emoji SVGs. Each should load from `/flash` or `/sd` into PSRAM at boot instead of being compiled in, once the emoji font's use is confirmed. The font alone is larger than the current reserve shortfall.
 
 ## Phase 7b: Post-shrink security hardening & further carve-outs (2026-12-05 review)
@@ -122,18 +122,18 @@ Already landed (do not reopen): prefix→full upgrade guards on primary contact 
 - [x] **Boot clock not from forged message history:** Removed `#Public` history seed; GrpTxt timestamps clamped to wall ±1 day when clock known.
 - [x] **Lock PIN hardening:** Per-device salt + `unlock_pin_hash_v2`; persisted fails/lockout-until in Settings; exponential backoff (30s→8m cap).
 - [x] **Admin hygiene:** Password CLI lines were already not logged; advert persist already rate-limited (`CONTACT_RESAVE`); reply binding via session ECDH unchanged.
-- [x] **Lower priority (partial):** Random BT PIN when settings still hold `123456`; reject own-key / zero-tail keys on xfer save. Remaining: blocked-sender on joined private channels; deeper flash-dump docs.
+- [x] **Lower priority:** Random BT PIN when settings still hold `123456`; reject own-key / zero-tail keys on xfer save; blocked-sender on joined private channels (Settings TLV `blocked_senders_csv` tag 74 + firmware block/unblock); flash-dump threat docs in firmware README + SPEC pointer.
 
 ### Further `main` shrink & dedupe (optional, mechanical first)
-- [ ] **Extract Admin + Terminal + claim UI** → `admin_ui.rs` / `terminal.rs` (~800 lines).
-- [ ] **Extract contacts book helpers** → `contacts.rs` (~600): sync/upsert/evict/`parse_or_derive_pubkey` / archive helper; own `ContactsView` / `HeardContact` instead of threaded quads + 3-tuples.
-- [ ] **Split `drain_wireless_events`** into Market / Xfer / Wi-Fi handlers (~320); dedupe market status banner helper.
-- [ ] **Move `run_market_action` + airtime format** into `apps.rs` / `host_telemetry.rs`; `HostTelemetry: Default` (~400).
-- [ ] **Chat/message helpers** → `chat_ui.rs`; clock/pkt-graph → `clock.rs`; companion BLE helpers → `wireless.rs`.
-- [ ] **State structs:** `DiscoverState`, `SpectrumEngine`, `WallClock` (shared `MIN_VALID_UNIX` + `now_unix()`); shared `radio::tx_packet` for advert/discover/chat/admin TX tails.
-- [ ] **Wiring macros:** `wire!` / `intent!` for pending cells in `ui_wiring` + `wire_info_admin_callbacks`.
-- [ ] **Alloc hot paths:** throttle `apply_pkt_graph_to_ui` (not every LoRa RX); allocation-free contacts sort / dirty flag; persistent message `VecModel` deltas; empty emoji `ModelRc` when no glyphs; map label/query only on change; persistent terminal `VecModel`.
-- [ ] **Dead code sweep:** unused `board::pins`, `Sx1262Radio::sleep`, unused `AdminSession` fields; fix stale esp-hal 0.23 comments.
+- [x] **Extract Admin + Terminal + claim UI** → `admin_ui.rs` / `terminal.rs`.
+- [x] **Extract contacts book helpers** → `contacts.rs` (sync/upsert/evict/`parse_or_derive_pubkey` / archive; heard row still a 3-tuple).
+- [x] **Split `drain_wireless_events`** → `wireless_events.rs` facade + Xfer arms in `transfer.rs`; market banner helper.
+- [x] **Move `run_market_action` + airtime format** → `host_telemetry.rs`; `populate_app_shortcuts` + `HostTelemetry: Default` in `apps.rs`.
+- [x] **Chat/message helpers** → `chat_ui.rs`; clock/pkt-graph → `clock.rs`; companion BLE helpers → `wireless.rs`.
+- [x] **State structs:** `DiscoverState`, `SpectrumEngine`, `WallClock` (`MIN_VALID_UNIX` + `now_unix()`); shared `radio::tx_packet` / `TxRoute`.
+- [x] **Wiring macros:** `wire!` / `intent!` / `intent_some!` in `ui_wiring` + `pending` (sample call sites).
+- [x] **Alloc hot paths:** pkt-graph dirty flag (clock tick); contacts dirty flag; empty emoji `ModelRc` cache; map query-change already gated; terminal still full rebuild (noted).
+- [x] **Dead code sweep:** `board::pins` → module docs; removed unused `Sx1262Radio::sleep`; stale esp-hal 0.23 restart comment cleaned. Live `AdminSession` fields kept.
 
 ## Phase 8: Release & Web Flasher
 - [ ] **WebSerial Web Flasher (Cloudflare Pages):** Build a browser-based installer page (Chrome / Chromium / Microsoft Edge via WebSerial / `esp-web-tools`, similar to WADAMESH) hosted on Cloudflare so users can perform a one-click fresh install directly from the web page.

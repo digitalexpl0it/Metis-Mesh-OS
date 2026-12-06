@@ -19,7 +19,7 @@ use esp_hal::{
     time::Rate,
 };
 use esp_println::println;
-use metis_mesh_core::meshcore::RadioConfig;
+use metis_mesh_core::meshcore::{DedupCache, Packet, RadioConfig};
 
 use crate::sd::SharedSpi;
 
@@ -27,7 +27,6 @@ const RADIO_HZ: u32 = 8_000_000;
 const LCD_HZ: u32 = 40_000_000;
 
 // SX1262 opcodes
-const OP_SET_SLEEP: u8 = 0x84;
 const OP_SET_STANDBY: u8 = 0x80;
 const OP_SET_TX: u8 = 0x83;
 const OP_SET_RX: u8 = 0x82;
@@ -356,12 +355,6 @@ impl<'a, 'b> Sx1262Radio<'a, 'b> {
         Ok(-(i16::from(raw[0]) / 2))
     }
 
-    /// Puts the radio into warm sleep (low power).
-    #[allow(dead_code)]
-    pub fn sleep(&mut self) -> Result<(), RadioError> {
-        self.write_cmd(OP_SET_SLEEP, &[0x04])
-    }
-
     pub fn config(&self) -> RadioConfig {
         self.cfg
     }
@@ -571,7 +564,116 @@ fn bw_to_sx1262(bw_hz: u32) -> u8 {
     }
 }
 
+/// Flood vs direct mesh route (drives TX counter bumps).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TxRoute {
+    Flood,
+    Direct,
+}
+
+/// Shared LoRa TX tail: encode, transmit, dedup, airtime, route counters.
+#[inline(never)]
+pub fn tx_packet<'r, 'd, const N: usize>(
+    radio: &mut Option<Sx1262Radio<'r, 'd>>,
+    dedup: &mut DedupCache<N>,
+    airtime: &mut AirtimeTracker,
+    tx_flood_total: &mut i32,
+    tx_direct_total: Option<&mut i32>,
+    route: TxRoute,
+    pkt: &Packet,
+) -> Result<usize, &'static str> {
+    let r = radio.as_mut().ok_or("Radio offline")?;
+    let wire = pkt.encode().map_err(|_| "Packet too long")?;
+    r.transmit(&wire).map_err(|e| {
+        airtime.note_err();
+        println!("Metis Mesh OS: LoRa TX failed ({e:?})");
+        "LoRa TX failed"
+    })?;
+    let air_ms = r.config().estimate_airtime_ms(wire.len());
+    airtime.note_tx(air_ms);
+    dedup.check_and_insert(pkt.dedup_hash());
+    match route {
+        TxRoute::Flood => *tx_flood_total += 1,
+        TxRoute::Direct => {
+            if let Some(d) = tx_direct_total {
+                *d += 1;
+            }
+        }
+    }
+    Ok(wire.len())
+}
+
 // ---- Spectrum analyzer pumps (extracted from main.rs) ----
+
+/// Main-loop spectrum analyzer locals (`.mapp` host + radio borrow).
+pub struct SpectrumEngine {
+    pub state: metis_mesh_core::spectrum::SpectrumState,
+    pub open: bool,
+    pub scanning: bool,
+    pub width: u8,
+    pub view: u8,
+    pub center_hz: u32,
+    pub pos: usize,
+    pub err_logged: bool,
+}
+
+impl SpectrumEngine {
+    pub fn new(cfg_hz: u32) -> Self {
+        Self {
+            state: metis_mesh_core::spectrum::SpectrumState::new(),
+            open: false,
+            scanning: false,
+            width: metis_mesh_core::spectrum::WIDTH_FULL,
+            view: metis_mesh_core::spectrum::VIEW_CHANNEL,
+            center_hz: cfg_hz,
+            pos: 0,
+            err_logged: false,
+        }
+    }
+
+    /// Per-frame step; returns `true` while the sweep owns the radio.
+    pub fn step(
+        &mut self,
+        running: bool,
+        cfg: RadioConfig,
+        radio: &mut Option<Sx1262Radio<'_, '_>>,
+    ) -> bool {
+        spectrum_step(
+            &mut self.state,
+            &mut self.open,
+            &mut self.scanning,
+            self.width,
+            self.view,
+            &mut self.center_hz,
+            &mut self.pos,
+            &mut self.err_logged,
+            running,
+            cfg,
+            radio,
+        )
+    }
+
+    pub fn drain_intents(
+        &mut self,
+        host: &crate::apps::HostTelemetry,
+        cfg: RadioConfig,
+        radio: &mut Option<Sx1262Radio<'_, '_>>,
+    ) {
+        spectrum_drain_intents(
+            host,
+            &mut self.state,
+            self.open,
+            &mut self.scanning,
+            &mut self.width,
+            &mut self.view,
+            &mut self.center_hz,
+            &mut self.pos,
+            &mut self.err_logged,
+            cfg,
+            radio,
+        );
+    }
+}
 
 /// Per-frame spectrum engine step: handles app open/close edges (borrow /
 /// restore the radio) and sweeps a few bins. Returns `true` while the sweep

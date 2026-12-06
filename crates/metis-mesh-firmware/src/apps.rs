@@ -972,6 +972,117 @@ pub struct HostTelemetry {
     pub gps_heading_deg: i32,
 }
 
+impl Default for HostTelemetry {
+    fn default() -> Self {
+        Self {
+            node_name: String::new(),
+            pubkey_short: String::new(),
+            lora_freq: String::new(),
+            lora_rssi: 0,
+            lora_snr_x10: 0,
+            lora_noise_floor_dbm: 0,
+            lora_peak_dbm: 0,
+            lora_busy_pct: 0,
+            lora_spectrum_path: String::new(),
+            battery_pct: 0,
+            battery_mv: 0,
+            uptime_secs: 0,
+            contacts_count: 0,
+            messages_count: 0,
+            gps_has_fix: false,
+            gps_sats: 0,
+            gps_lat_e6: 0,
+            gps_lon_e6: 0,
+            gps_fix_type: String::new(),
+            gps_hdop_str: String::new(),
+            gps_lat_str: String::new(),
+            gps_lon_str: String::new(),
+            gps_alt_str: String::new(),
+            gps_speed_str: String::new(),
+            gps_heading_str: String::new(),
+            gps_sky_summary: String::new(),
+            requested_advert: false,
+            xfer_status: String::new(),
+            xfer_peers: Vec::new(),
+            xfer_countdown: 0,
+            xfer_bt_on: false,
+            xfer_has_incoming: false,
+            xfer_incoming_name: String::new(),
+            xfer_incoming_detail: String::new(),
+            xfer_scan: false,
+            xfer_send_to: None,
+            xfer_decide: None,
+            xfer_enable_bt: false,
+            xfer_mode_send: None,
+            sig_bars: 0,
+            sig_snr_str: String::new(),
+            sig_heard: 0,
+            sig_sent_flood: 0,
+            sig_sent_direct: 0,
+            sig_recv_flood: 0,
+            sig_recv_direct: 0,
+            sig_auto_discover: false,
+            sig_poll_mins: 5,
+            sig_probe: false,
+            sig_set_auto: None,
+            sig_set_poll: None,
+            spec_scanning: false,
+            spec_width: 0,
+            spec_view: 0,
+            spec_status: String::new(),
+            spec_peak_str: String::new(),
+            spec_axis_l: String::new(),
+            spec_axis_c: String::new(),
+            spec_axis_r: String::new(),
+            spec_waterfall_img: None,
+            spec_scan_toggle: false,
+            spec_set_width: None,
+            spec_set_view: None,
+            air_high_load: false,
+            air_has_errors: false,
+            air_avg_str: String::new(),
+            air_peak_str: String::new(),
+            air_tx_str: String::new(),
+            air_rx_str: String::new(),
+            air_budget_str: String::new(),
+            air_budget_tx_str: String::new(),
+            air_budget_rx_str: String::new(),
+            air_budget_err_str: String::new(),
+            air_status_str: String::new(),
+            air_split_str: String::new(),
+            air_graph_path: String::new(),
+            last_error: 0,
+            last_error_str: String::new(),
+            store_kv: Vec::new(),
+            store_put: None,
+            store_del: None,
+            log_path: String::new(),
+            log_lines: 0,
+            log_open: None,
+            log_append: None,
+            log_close: false,
+            disc_count: 0,
+            disc_scanning: false,
+            disc_secs_left: 0,
+            disc_rssi: Vec::new(),
+            disc_snr_x10: Vec::new(),
+            disc_role: Vec::new(),
+            disc_favorite: Vec::new(),
+            disc_saved: Vec::new(),
+            disc_name: Vec::new(),
+            disc_route: Vec::new(),
+            disc_pubkey8: Vec::new(),
+            disc_role_label: Vec::new(),
+            disc_scan_now: false,
+            disc_set_filter: None,
+            advert_mode_zero_hop: None,
+            gps_alt_m: 0,
+            gps_speed_x10: 0,
+            gps_heading_deg: -1,
+        }
+    }
+}
+
 impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
     fn node_name(&self) -> &str { &self.node_name }
     fn public_key_short(&self) -> &str { &self.pubkey_short }
@@ -1845,4 +1956,132 @@ pub fn handle_action(
 fn is_mapp_filename(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.ends_with(".map") || lower.ends_with(".mapp")
+}
+
+/// Seed built-in launcher shortcuts and wire the pin-toggle callback.
+pub(crate) fn populate_app_shortcuts(
+    ui: &metis_mesh_ui::MetisMeshWindow,
+    pinned_ids: &[String],
+) -> alloc::rc::Rc<core::cell::RefCell<Vec<metis_mesh_ui::AppShortcut>>> {
+    use alloc::rc::Rc;
+    use core::cell::RefCell;
+    use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
+
+    const MAX_PINNED_APPS: usize = 8;
+    let rgb = |hex: u32| {
+        Color::from_rgb_u8(
+            ((hex >> 16) & 0xFF) as u8,
+            ((hex >> 8) & 0xFF) as u8,
+            (hex & 0xFF) as u8,
+        )
+    };
+    let is_pinned = |id: &str| pinned_ids.iter().any(|p| p == id);
+    let all = Rc::new(RefCell::new(alloc::vec![
+        metis_mesh_ui::AppShortcut {
+            id: "chat".into(),
+            label: "Chat".into(),
+            glyph: "✉".into(),
+            accent: rgb(0x34D399),
+            badge: 0,
+            pinned: is_pinned("chat"),
+        },
+        metis_mesh_ui::AppShortcut {
+            id: "contacts".into(),
+            label: "Contacts".into(),
+            glyph: "☺".into(),
+            accent: rgb(0xA78BFA),
+            badge: 0,
+            pinned: is_pinned("contacts"),
+        },
+        metis_mesh_ui::AppShortcut {
+            id: "map".into(),
+            label: "Map".into(),
+            glyph: "◎".into(),
+            accent: rgb(0xFBBF24),
+            badge: 0,
+            pinned: is_pinned("map"),
+        },
+        metis_mesh_ui::AppShortcut {
+            id: "mentions".into(),
+            label: "Mentions".into(),
+            glyph: "@".into(),
+            accent: rgb(0xF59E0B),
+            badge: 0,
+            pinned: is_pinned("mentions"),
+        },
+        metis_mesh_ui::AppShortcut {
+            id: "admin".into(),
+            label: "Admin".into(),
+            glyph: "#".into(),
+            accent: rgb(0xFACC15),
+            badge: 0,
+            pinned: is_pinned("admin"),
+        },
+        metis_mesh_ui::AppShortcut {
+            id: "files".into(),
+            label: "SD Files".into(),
+            glyph: "▤".into(),
+            accent: rgb(0xFBBF24),
+            badge: 0,
+            pinned: is_pinned("files"),
+        },
+        metis_mesh_ui::AppShortcut {
+            id: "market".into(),
+            label: "Market".into(),
+            glyph: "⊞".into(),
+            accent: rgb(0x38BDF8),
+            badge: 0,
+            pinned: is_pinned("market"),
+        },
+        metis_mesh_ui::AppShortcut {
+            id: "settings".into(),
+            label: "Settings".into(),
+            glyph: "⚙".into(),
+            accent: rgb(0x94A3B8),
+            badge: 0,
+            pinned: is_pinned("settings"),
+        },
+    ]));
+
+    let sync = |ui: &metis_mesh_ui::MetisMeshWindow, apps: &[metis_mesh_ui::AppShortcut]| {
+        let pinned: Vec<metis_mesh_ui::AppShortcut> = apps
+            .iter()
+            .filter(|a| a.pinned)
+            .take(MAX_PINNED_APPS)
+            .cloned()
+            .collect();
+        ui.set_pinned_count(pinned.len() as i32);
+        ui.set_pinned_apps(ModelRc::new(VecModel::from(pinned)));
+        ui.set_apps(ModelRc::new(VecModel::from(apps.to_vec())));
+    };
+
+    sync(ui, &all.borrow());
+
+    let ui_weak = ui.as_weak();
+    let all_cb = all.clone();
+    ui.on_toggle_pin_app(move |id| {
+        let Some(ui) = ui_weak.upgrade() else {
+            return;
+        };
+        let mut apps = all_cb.borrow_mut();
+        let current_pinned = apps.iter().filter(|a| a.pinned).count();
+        if let Some(app) = apps.iter_mut().find(|a| a.id == id) {
+            if app.pinned {
+                app.pinned = false;
+            } else if current_pinned < MAX_PINNED_APPS {
+                app.pinned = true;
+            }
+        }
+        let pinned: Vec<metis_mesh_ui::AppShortcut> = apps
+            .iter()
+            .filter(|a| a.pinned)
+            .take(MAX_PINNED_APPS)
+            .cloned()
+            .collect();
+        ui.set_pinned_count(pinned.len() as i32);
+        ui.set_pinned_apps(ModelRc::new(VecModel::from(pinned)));
+        ui.set_apps(ModelRc::new(VecModel::from(apps.clone())));
+    });
+
+    all
 }

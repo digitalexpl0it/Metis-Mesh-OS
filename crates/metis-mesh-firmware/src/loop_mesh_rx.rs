@@ -17,7 +17,7 @@ use metis_mesh_core::meshcore::{
     ChannelSecret, DedupCache, GroupMessage, NodeAdvert, NodeRole, Packet, PayloadType, RouteType,
 };
 use metis_mesh_core::records::{StoredContact, StoredMessage};
-use metis_mesh_core::settings::csv_contains_id;
+use metis_mesh_core::settings::{csv_contains_id, is_blocked_sender};
 use metis_mesh_ui::passphrase::{self as passphrase_ui, EntrySlot, Purpose};
 use metis_mesh_ui::{ContactItem, MessageItem, MetisMeshWindow, RxHeardEntry};
 use slint::{ModelRc, SharedString, VecModel};
@@ -31,16 +31,18 @@ use crate::loop_time_gps::apply_clock_to_ui;
 use crate::radio::{self, AirtimeTracker, RxMeta, Sx1262Radio};
 use crate::sd::SdService;
 use crate::storage::{ContactStore, InternalFlash, MessageStore};
-use crate::{
-    admin, apply_admin_outcomes, apply_pkt_graph_to_ui, audio, contains_mention_ci,
-    format_snr_x10, is_placeholder_node_name, node_role_to_u8,
-    record_peer_clock_vote, rtc_save_wall_clock, show_toast, stored_contact_to_item,
-    stored_message_to_item, sync_contacts_to_ui, sync_public_messages_to_ui, ExtraChannel,
-    DEFAULT_VISIBLE_MESSAGES,
+use crate::contacts::{
+    archive_contact_if_enabled, is_placeholder_node_name, pubkey_is_full, stored_contact_to_item,
 };
-
-/// Earliest plausible wall-clock timestamp (Nov 2023); anything older is an unsynced clock.
-const MIN_VALID_UNIX: u32 = 1_700_000_000;
+use crate::chat_ui::{
+    contains_mention_ci, format_snr_x10, node_role_to_u8, stored_message_to_item,
+    sync_public_messages_to_ui,
+};
+use crate::clock::{
+    record_peer_clock_vote, rtc_save_wall_clock, WallClock, MIN_VALID_UNIX,
+};
+use crate::admin_ui::apply_admin_outcomes;
+use crate::{admin, audio, show_toast, ExtraChannel, DEFAULT_VISIBLE_MESSAGES};
 /// Live heard-node / contact table capacity.
 const MAX_HEARD: usize = 128;
 /// RAM window per conversation; older bubbles stay in the flash ring only.
@@ -75,7 +77,9 @@ pub(crate) struct MeshRx<'a, 'sb, 'sa> {
     pub smoothed_snr_x10: &'a mut Option<i16>,
     pub rx_flood_total: &'a mut i32,
     pub rx_direct_total: &'a mut i32,
-    pub wall_clock: &'a mut Option<(u32, Instant, u8)>,
+    pub wall_clock: &'a mut WallClock,
+    pub pkt_graph_dirty: &'a mut bool,
+    pub contacts_dirty: &'a mut bool,
     pub peer_clock_votes: &'a mut Vec<([u8; 32], u32, Instant)>,
     pub heard_nodes: &'a mut Vec<([u8; 32], NodeRole)>,
     pub heard_contacts: &'a mut HeardContacts,
@@ -259,19 +263,19 @@ impl MeshRx<'_, '_, '_> {
     /// Feeds a peer timestamp into the mesh clock: a consensus of peers syncs (and persists)
     /// the wall clock, a single peer only seeds an unsynced one. GPS time always wins.
     fn note_peer_clock(&mut self, peer_key: [u8; 32], ts: u32) {
-        if ts < MIN_VALID_UNIX || matches!(*self.wall_clock, Some((_, _, 2))) {
+        if ts < MIN_VALID_UNIX || self.wall_clock.source() == Some(2) {
             return;
         }
         if let Some(consensus) = record_peer_clock_vote(self.peer_clock_votes, peer_key, ts) {
-            *self.wall_clock = Some((consensus, Instant::now(), 1));
+            self.wall_clock.set(consensus, 1);
             rtc_save_wall_clock(self.rtc, consensus);
             apply_clock_to_ui(self.ui, consensus);
             println!(
                 "Metis Mesh OS: clock synced from mesh consensus (unix={})",
                 consensus
             );
-        } else if !matches!(*self.wall_clock, Some((_, _, 1))) {
-            *self.wall_clock = Some((ts, Instant::now(), 0));
+        } else if self.wall_clock.source() != Some(1) {
+            self.wall_clock.set(ts, 0);
             apply_clock_to_ui(self.ui, ts);
         }
     }
@@ -344,7 +348,7 @@ impl MeshRx<'_, '_, '_> {
         if let Some(existing) = self.heard_contacts.iter_mut().find(|(c, _, _)| {
             !c.deleted
                 && (c.public_key == adv.public_key
-                    || (!crate::pubkey_is_full(&c.public_key) && c.public_key[..8] == prefix))
+                    || (!pubkey_is_full(&c.public_key) && c.public_key[..8] == prefix))
         }) {
             stored.favorite = existing.0.favorite;
             stored.claimed = existing.0.claimed;
@@ -376,21 +380,14 @@ impl MeshRx<'_, '_, '_> {
         }
         if should_persist {
             let _ = self.contact_store.upsert(self.kv, &stored);
-            crate::archive_contact_if_enabled(
+            archive_contact_if_enabled(
                 self.ui,
                 self.sd,
                 self.sd_contact_archive,
                 &stored,
             );
         }
-        sync_contacts_to_ui(
-            self.ui,
-            self.heard_contacts,
-            self.contacts_filter,
-            self.contacts_sort,
-            self.contacts_search,
-            self.contacts_page,
-        );
+        *self.contacts_dirty = true;
         if self.discover_scanning && pkt.path.is_empty() {
             upsert_discover_entry(
                 self.discover_results,
@@ -553,7 +550,7 @@ impl MeshRx<'_, '_, '_> {
                 return RxFlow::Proceed;
             }
         };
-        if self.blocked_senders.borrow().iter().any(|s| s == &grp.sender) {
+        if is_blocked_sender(&self.blocked_senders.borrow(), &grp.sender) {
             println!(
                 "Metis Mesh OS: ignoring #Public RX from blocked sender '{}'",
                 grp.sender
@@ -566,12 +563,12 @@ impl MeshRx<'_, '_, '_> {
         const GRPTXT_SKEW_SECS: u32 = 86_400;
         let mut msg_ts = if grp.timestamp >= MIN_VALID_UNIX {
             grp.timestamp
-        } else if let Some((base_unix, synced_at, _)) = *self.wall_clock {
+        } else if let Some((base_unix, synced_at, _)) = **self.wall_clock {
             base_unix.saturating_add(synced_at.elapsed().as_secs() as u32)
         } else {
             grp.timestamp
         };
-        if let Some((base_unix, synced_at, _)) = *self.wall_clock {
+        if let Some((base_unix, synced_at, _)) = **self.wall_clock {
             let now = base_unix.saturating_add(synced_at.elapsed().as_secs() as u32);
             let lo = now.saturating_sub(GRPTXT_SKEW_SECS);
             let hi = now.saturating_add(GRPTXT_SKEW_SECS);
@@ -671,6 +668,13 @@ impl MeshRx<'_, '_, '_> {
             let Ok(grp) = GroupMessage::decrypt(&pkt.payload, &ch.secret) else {
                 continue;
             };
+            if is_blocked_sender(&self.blocked_senders.borrow(), &grp.sender) {
+                println!(
+                    "Metis Mesh OS: ignoring {} RX from blocked sender '{}'",
+                    ch.name, grp.sender
+                );
+                return true;
+            }
             let id = self.next_msg_id.get();
             self.next_msg_id.set(id + 1);
             let time_label = self.time_label(grp.timestamp);
@@ -717,7 +721,7 @@ impl MeshRx<'_, '_, '_> {
     fn count_packet(&mut self) {
         *self.packets_heard_total += 1;
         self.ui.set_packets_heard(*self.packets_heard_total);
-        let Some((base_unix, synced_at, _)) = *self.wall_clock else {
+        let Some((base_unix, synced_at, _)) = **self.wall_clock else {
             return;
         };
         let now_u = base_unix.saturating_add(synced_at.elapsed().as_secs() as u32) as i64;
@@ -732,6 +736,6 @@ impl MeshRx<'_, '_, '_> {
         }
         *self.pkt_day_num = Some(cur_day);
         self.pkt_slots[cur_slot] = self.pkt_slots[cur_slot].saturating_add(1);
-        apply_pkt_graph_to_ui(self.ui, self.pkt_slots);
+        *self.pkt_graph_dirty = true;
     }
 }

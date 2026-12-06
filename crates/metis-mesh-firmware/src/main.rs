@@ -6,17 +6,22 @@
 extern crate alloc;
 
 mod admin;
+mod admin_ui;
 mod apps;
 mod audio;
 mod backup;
 mod board;
 mod boot;
+mod chat_ui;
+mod clock;
+mod contacts;
 mod discover;
 mod display;
 mod files;
 mod flash_fs;
 mod gps;
 mod history;
+mod host_telemetry;
 mod hw_rng;
 mod installer;
 mod keyboard;
@@ -32,11 +37,13 @@ mod pending;
 mod radio;
 mod sd;
 mod storage;
+mod terminal;
 mod touch;
 mod trackball;
 mod transfer;
 mod ui_wiring;
 mod wireless;
+mod wireless_events;
 
 // Standard 256-byte ESP-IDF App Descriptor placed in `.flash.appdesc` (at 0x3c000020),
 // required by esp-hal 1.x's `linkall.x` and the ESP-IDF 2nd-stage bootloader.
@@ -44,11 +51,16 @@ esp_bootloader_esp_idf::esp_app_desc!();
 
 use alloc::{format, rc::Rc};
 use boot::{format_bytes_label, publish_flash_usage, publish_sd_usage};
+use contacts::{
+    add_manual_contact, archive_contact_if_enabled, delete_contact, evict_stalest_disposable,
+    parse_or_derive_pubkey, pubkey_is_full,
+    stored_contact_to_item, sync_contacts_to_ui,
+};
 use board::{enable_peripheral_power, Aw9364Backlight, BatteryMonitor};
 use loop_power::{battery_full_mv, publish_calibration, read_battery_adc_mv};
 use loop_time_gps::apply_clock_to_ui;
 use core::cell::{Cell, RefCell};
-use discover::DiscoverEntry;
+use discover::DiscoverState;
 use display::{DisplayFrameBuffer, EmojiRegistry, EspSlintPlatform, LCD_HEIGHT, LCD_WIDTH};
 use transfer::{TransferEvents, TransferState};
 use embassy_executor::Spawner;
@@ -90,28 +102,29 @@ use slint::{
         software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
         Key, PointerEventButton, WindowEvent,
     },
-    Color, ComponentHandle, LogicalPosition, ModelRc, PhysicalSize, SharedString, VecModel,
+    ComponentHandle, LogicalPosition, ModelRc, PhysicalSize, SharedString, VecModel,
 };
 use keyboard::{backlight_mode, cycle_backlight_mode, set_backlight_mode, KEY_EVENTS};
 use installer::{BootAction, Install, InstallFailure, Step};
 use metis_mesh_core::audio::{AudioPrefs, Cue, SAMPLE_RATE_HZ};
-use metis_mesh_core::avatar::{accent_rgb, accent_rgb_for_name, avatar_glyph};
 use metis_mesh_core::gps::{format_time_hm, parse_tz_offset_secs, GpsFix};
 use flash_fs::InitOutcome;
-use metis_mesh_core::bonds;
-use metis_mesh_core::companion::{ChannelSlot, CompanionSnapshot};
-use metis_mesh_core::identity::{bytes_to_hex_upper, NodeIdentity};
+use metis_mesh_core::identity::NodeIdentity;
 use metis_mesh_core::meshcore::{
     preset_for_location, ChannelSecret, DedupCache, NodeAdvert, NodeRole, Packet, PayloadType,
     RadioConfig, RouteType, MAX_PACKET_LEN,
 };
 use metis_mesh_core::ota::Notice;
-use metis_mesh_core::records::{StoredChannel, StoredContact, StoredMessage};
+use metis_mesh_core::records::{StoredChannel, StoredContact};
 use metis_mesh_core::settings::{Settings, SettingsDebouncer};
 use metis_mesh_ui::pack_bridge::{apply_lang_pack, apply_theme_pack};
 use metis_mesh_ui::passphrase::{self as passphrase_ui, EntrySlot, Purpose, QueueSlot};
 use metis_mesh_ui::settings_bridge::{apply_settings, read_settings};
-use metis_mesh_ui::{ContactItem, MessageItem, PktGraphPoint, SdEntry};
+use metis_mesh_ui::{ContactItem, MessageItem, SdEntry};
+use crate::chat_ui::{
+    contact_role_to_node_role, node_role_to_u8, stored_message_to_item,
+};
+use crate::clock::{apply_pkt_graph_to_ui, rtc_load_wall_clock, rtc_save_wall_clock, WallClock};
 use radio::Sx1262Radio;
 use storage::{
     load_channels, load_emoji_pack_flash, load_identity, load_settings, save_channels,
@@ -474,7 +487,7 @@ async fn main(spawner: Spawner) {
     }
     let mut last_language = loaded.language.clone();
     let mut last_theme_pack = loaded.theme_pack.clone();
-    let launcher_apps = populate_app_shortcuts(&ui, &loaded.pinned_apps);
+    let launcher_apps = apps::populate_app_shortcuts(&ui, &loaded.pinned_apps);
     set_backlight_mode(loaded.kb_backlight.into());
 
     // Push the first opaque boot frame into ST7789 GRAM, then light the panel once.
@@ -667,6 +680,7 @@ async fn main(spawner: Spawner) {
     let pending_discover_filter = pending.discover_filter.clone();
     let pending_delete_contact = pending.delete_contact.clone();
     let pending_add_contact = pending.add_contact.clone();
+    let pending_block_contact = pending.block_contact.clone();
     let mut current_files_path = alloc::string::String::from("/flash");
     let mut current_listing: alloc::vec::Vec<files::Listed> = alloc::vec::Vec::new();
     let mut format_card_next = false;
@@ -737,10 +751,10 @@ async fn main(spawner: Spawner) {
         ui.set_bt_pin(SharedString::from(loaded.bt_pin.as_str()));
         println!("Metis Mesh OS: randomized BT PIN (was default 123456)");
     }
-    let mut last_bt_pin = parse_bt_pin(&loaded.bt_pin);
+    let mut last_bt_pin = wireless::parse_bt_pin(&loaded.bt_pin);
     wireless::send_cmd(wireless::WirelessCmd::SetBtPin { pin: last_bt_pin });
     let saved_bonds = storage::load_ble_bonds(&mut kv);
-    ui.set_bt_bond_count(bond_count(&saved_bonds));
+    ui.set_bt_bond_count(wireless_events::bond_count(&saved_bonds));
     wireless::send_cmd(wireless::WirelessCmd::LoadBonds { blob: saved_bonds });
     if last_bt_on {
         wireless::send_cmd(wireless::WirelessCmd::SetBtEnabled {
@@ -768,12 +782,12 @@ async fn main(spawner: Spawner) {
         &loaded.tx_dbm_str,
     );
     // Node info for the MeshCore app (identity, radio, battery not yet sampled, channels).
-    send_companion_snapshot(
+    wireless::send_companion_snapshot(
         ui.get_node_name().as_str(),
         &identity,
         &active_radio_cfg,
         0,
-        companion_channels(&ChannelSecret::public(), &[]),
+        wireless::companion_channels(&ChannelSecret::public(), &[]),
     );
     let mut radio = match Sx1262Radio::new(
         &shared_spi,
@@ -895,6 +909,14 @@ async fn main(spawner: Spawner) {
         pending_clear_history,
         pending_save_shared,
     } = chat;
+    // Hydrate the in-RAM blocklist from persisted Settings CSV (apply_settings already ran).
+    {
+        let list = metis_mesh_core::settings::blocked_senders_from_csv(
+            ui.get_blocked_senders_csv().as_str(),
+        );
+        *blocked_senders.borrow_mut() = list.clone();
+        ui_wiring::sync_blocked_users_ui(&ui, &list);
+    }
     // Maps app intent flags (handlers live in `pump_map` in the main loop).
     let pending_map_download: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let pending_map_refresh: Rc<Cell<bool>> = Rc::new(Cell::new(false));
@@ -919,7 +941,7 @@ async fn main(spawner: Spawner) {
     //   0 = Floor (cold-boot restored message) / single unconfirmed peer
     //   1 = PeerConsensus (2+ distinct peers agreeing within +/-5 min)
     //   2 = GpsUtc (authoritative GNSS time — always wins)
-    let mut wall_clock: Option<(u32, Instant, u8)> = None;
+    let mut wall_clock = WallClock::default();
     let mut peer_clock_votes: alloc::vec::Vec<([u8; 32], u32, Instant)> = alloc::vec::Vec::new();
     let boot_tz_str = ui.get_timezone();
     println!(
@@ -928,7 +950,7 @@ async fn main(spawner: Spawner) {
         parse_tz_offset_secs(boot_tz_str.as_str())
     );
     if let Some(rtc_unix) = rtc_load_wall_clock(&rtc) {
-        wall_clock = Some((rtc_unix, Instant::now(), 1));
+        wall_clock.set(rtc_unix, 1);
         apply_clock_to_ui(&ui, rtc_unix);
         println!("Metis Mesh OS: clock preloaded from ESP32-S3 RTC ({})", rtc_unix);
     } else {
@@ -1031,13 +1053,9 @@ async fn main(spawner: Spawner) {
     }
 
     // Active Discover app (empty until Scan Now; populated by live NODE_DISCOVER_RESP / zero-hop Advert).
-    let mut discover_repeaters_only: bool = true;
+    let mut discover = DiscoverState::default();
     let mut discover_was_open: bool = false;
-    let mut discover_scanning: bool = false;
     let mut discover_reprobed: bool = false;
-    let mut discover_countdown: i32 = 0;
-    let mut discover_scan_tag: u32 = 0;
-    let mut discover_results: alloc::vec::Vec<DiscoverEntry> = alloc::vec::Vec::new();
     let mut last_discover_tick = Instant::now();
     let mut last_discover_probe: Option<Instant> = None;
     // Signal & Traffic probe intent, raised by the `SIGNAL.MAP` app through
@@ -1137,7 +1155,7 @@ async fn main(spawner: Spawner) {
 
     // Device Info overlay + Admin app callbacks only record intent; the loop below acts on it.
     let pending_info_open: Rc<RefCell<Option<alloc::string::String>>> = Rc::new(RefCell::new(None));
-    let pending_info_action: Rc<Cell<Option<InfoAction>>> = Rc::new(Cell::new(None));
+    let pending_info_action: Rc<Cell<Option<admin_ui::InfoAction>>> = Rc::new(Cell::new(None));
     let mut device_info_node: Option<alloc::string::String> = None;
     let mut claims_dirty = false;
     let mut admin_was_open = false;
@@ -1145,13 +1163,13 @@ async fn main(spawner: Spawner) {
     // handler opens the password prompt as soon as the full key arrives.
     let mut pending_claim_prefix: Option<[u8; 8]> = None;
     let admin_events: Rc<admin::AdminEvents> = Rc::new(admin::AdminEvents::default());
-    wire_info_admin_callbacks(&ui, &pending_info_open, &pending_info_action, &admin_events);
+    admin_ui::wire_info_admin_callbacks(&ui, &pending_info_open, &pending_info_action, &admin_events);
 
     // Terminal: callbacks only raise intent flags; `handle_terminal` (inside
     // the admin pump) runs local commands or logs in to a claimed repeater
     // with the saved admin password and runs the raw CLI there.
-    let terminal_events: Rc<TerminalEvents> = Rc::new(TerminalEvents::default());
-    let mut terminal_state = TerminalState::default();
+    let terminal_events: Rc<terminal::TerminalEvents> = Rc::new(terminal::TerminalEvents::default());
+    let mut terminal_state = terminal::TerminalState::default();
     {
         let e = terminal_events.clone();
         ui.on_terminal_select_target(move |id| e.select.set(Some(id)));
@@ -1162,8 +1180,8 @@ async fn main(spawner: Spawner) {
         let e = terminal_events.clone();
         ui.on_terminal_clear(move || e.clear.set(true));
     }
-    term_push(&mut terminal_state, &ui, "Metis Mesh OS Terminal");
-    term_push(
+    terminal::term_push(&mut terminal_state, &ui, "Metis Mesh OS Terminal");
+    terminal::term_push(
         &mut terminal_state,
         &ui,
         "Targets: this T-Deck or a claimed device. Type 'help'.",
@@ -1180,6 +1198,8 @@ async fn main(spawner: Spawner) {
     // 48 half-hour buckets for today's packets-heard lock-screen graph.
     let mut pkt_slots: [u32; 48] = [0; 48];
     let mut pkt_day_num: Option<i64> = None;
+    let mut pkt_graph_dirty = false;
+    let mut contacts_dirty = false;
     let mut last_pkt_use_24h: bool = ui.get_use_24h();
     let mut smoothed_rssi_dbm: Option<i16> = None;
     let mut smoothed_snr_x10: Option<i16> = None;
@@ -1230,14 +1250,7 @@ async fn main(spawner: Spawner) {
     // Swept-spectrum engine (Spectrum `.mapp`): while that app is open and
     // scanning, the loop borrows the SX1262 from the mesh, sweeps 96 bins a
     // few at a time, and restores the mesh config when the scan stops.
-    let mut spec_state = metis_mesh_core::spectrum::SpectrumState::new();
-    let mut spec_open = false;
-    let mut spec_scanning = false;
-    let mut spec_width: u8 = metis_mesh_core::spectrum::WIDTH_FULL;
-    let mut spec_view: u8 = metis_mesh_core::spectrum::VIEW_CHANNEL;
-    let mut spec_center_hz: u32 = 915_000_000;
-    let mut spec_pos: usize = 0;
-    let mut spec_err_logged = false;
+    let mut spectrum = radio::SpectrumEngine::new(active_radio_cfg.freq_hz);
     let mut last_mapp_tick = Instant::now();
     let mut market_was_open = false;
     let mut market_wifi_was_up = ui.get_wifi_status().as_str().starts_with("Connected:");
@@ -1712,19 +1725,8 @@ async fn main(spawner: Spawner) {
         // the mesh configuration and continuous RX.
         let spectrum_running =
             market_open_now && ui.get_market_active_app_id().as_str() == "spectrum";
-        let spec_owns_radio = radio::spectrum_step(
-            &mut spec_state,
-            &mut spec_open,
-            &mut spec_scanning,
-            spec_width,
-            spec_view,
-            &mut spec_center_hz,
-            &mut spec_pos,
-            &mut spec_err_logged,
-            spectrum_running,
-            active_radio_cfg,
-            &mut radio,
-        );
+        let spec_owns_radio =
+            spectrum.step(spectrum_running, active_radio_cfg, &mut radio);
 
         // 1 Hz live auto-refresh while a `.mapp` app is open (live GPS skyplot/coords, RF spectrum, etc.).
         if market_rt.running.is_some()
@@ -1732,8 +1734,8 @@ async fn main(spawner: Spawner) {
             && last_mapp_tick.elapsed() >= Duration::from_secs(1)
         {
             last_mapp_tick = Instant::now();
-            if spec_scanning {
-                spec_state.push_waterfall_row();
+            if spectrum.scanning {
+                spectrum.state.push_waterfall_row();
             }
             if pending_market_action.borrow().is_none() {
                 *pending_market_action.borrow_mut() = Some(apps::MarketAction::AppEvent(0));
@@ -1741,7 +1743,7 @@ async fn main(spawner: Spawner) {
         }
 
         if let Some(action) = pending_market_action.borrow_mut().take() {
-            run_market_action(
+            host_telemetry::run_market_action(
                 action,
                 &ui,
                 &mut market_rt,
@@ -1762,14 +1764,7 @@ async fn main(spawner: Spawner) {
                 &pending_signal_probe,
                 &pending_advert,
                 &launcher_apps,
-                &mut spec_state,
-                spec_open,
-                &mut spec_scanning,
-                &mut spec_width,
-                &mut spec_view,
-                &mut spec_center_hz,
-                &mut spec_pos,
-                &mut spec_err_logged,
+                &mut spectrum,
                 active_radio_cfg,
                 &mut radio,
                 &airtime,
@@ -1807,7 +1802,7 @@ async fn main(spawner: Spawner) {
             let pack = packs::load_theme_pack(&mut flash_fs, &last_theme_pack);
             apply_theme_pack(&ui, pack.as_ref());
         }
-        let cur_bt_pin = parse_bt_pin(ui.get_bt_pin().as_str());
+        let cur_bt_pin = wireless::parse_bt_pin(ui.get_bt_pin().as_str());
         if cur_bt_pin != last_bt_pin {
             last_bt_pin = cur_bt_pin;
             wireless::send_cmd(wireless::WirelessCmd::SetBtPin { pin: cur_bt_pin });
@@ -1829,7 +1824,7 @@ async fn main(spawner: Spawner) {
                 device_name: alloc::string::String::from(ui.get_node_name().as_str()),
             });
         }
-        drain_wireless_events(
+        wireless_events::drain_wireless_events(
             &ui,
             &identity,
             &mut kv,
@@ -1911,7 +1906,7 @@ async fn main(spawner: Spawner) {
         if let Some(fix) = gps::GPS_FIX.try_take() {
             latest_gps_fix = Some(fix);
             if let Some(unix) = fix.utc_unix_secs {
-                wall_clock = Some((unix, Instant::now(), 2));
+                wall_clock.set(unix, 2);
                 rtc_save_wall_clock(&rtc, unix);
                 apply_clock_to_ui(&ui, unix);
             }
@@ -2014,7 +2009,7 @@ async fn main(spawner: Spawner) {
         // Refresh top-bar & lock-screen clock every 5 seconds once synced from GPS or mesh.
         if last_clock_ui_update.elapsed() >= Duration::from_secs(5) {
             last_clock_ui_update = Instant::now();
-            if let Some((base_unix, synced_at, _)) = wall_clock {
+            if let Some((base_unix, synced_at, _)) = *wall_clock {
                 let now_unix = base_unix.saturating_add(synced_at.elapsed().as_secs() as u32);
                 apply_clock_to_ui(&ui, now_unix);
                 let tz = parse_tz_offset_secs(ui.get_timezone().as_str()) as i64;
@@ -2028,6 +2023,10 @@ async fn main(spawner: Spawner) {
                     apply_pkt_graph_to_ui(&ui, &pkt_slots);
                 } else if use_24h_now != last_pkt_use_24h {
                     last_pkt_use_24h = use_24h_now;
+                    apply_pkt_graph_to_ui(&ui, &pkt_slots);
+                    pkt_graph_dirty = false;
+                } else if pkt_graph_dirty {
+                    pkt_graph_dirty = false;
                     apply_pkt_graph_to_ui(&ui, &pkt_slots);
                 }
             }
@@ -2157,6 +2156,41 @@ async fn main(spawner: Spawner) {
             );
         }
 
+        // Contacts "Block" — resolve display name by pubkey prefix and add to the GrpTxt blocklist.
+        if let Some(block_prefix) = pending_block_contact.borrow_mut().take() {
+            if let Some(prefix) =
+                metis_mesh_core::contact_keys::parse_pubkey_prefix_hex(&block_prefix)
+            {
+                let matches: alloc::vec::Vec<usize> = heard_contacts
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (c, _, _))| !c.deleted && c.public_key[..8] == prefix)
+                    .map(|(i, _)| i)
+                    .collect();
+                let ambiguous = if matches.len() > 1 {
+                    let full = matches
+                        .iter()
+                        .filter(|&&i| pubkey_is_full(&heard_contacts[i].0.public_key))
+                        .count();
+                    full > 1 || (full == 0 && matches.len() > 1)
+                } else {
+                    false
+                };
+                if ambiguous {
+                    show_toast(&ui, "warn", "Block", "Ambiguous contact — open Device Info");
+                } else if let Some(&pos) = matches.first() {
+                    let name = heard_contacts[pos].0.name.clone();
+                    if ui_wiring::block_sender_name(&ui, &blocked_senders, &name) {
+                        show_toast(&ui, "warn", "Sender Blocked", &name);
+                    }
+                } else {
+                    show_toast(&ui, "warn", "Block", "Contact not found");
+                }
+            } else {
+                show_toast(&ui, "warn", "Block", "Invalid contact key");
+            }
+        }
+
         // Persistent manual contact addition.
         if let Some((raw_name, raw_key)) = pending_add_contact.borrow_mut().take() {
             add_manual_contact(
@@ -2203,14 +2237,14 @@ async fn main(spawner: Spawner) {
         let discover_open_now = ui.get_active_app().as_str() == "market"
             && ui.get_market_active_app_id().as_str() == "discover";
         if let Some(ro) = pending_discover_filter.take() {
-            discover_repeaters_only = ro;
+            discover.repeaters_only = ro;
             discover::sync_discover_to_ui(
                 &ui,
-                &discover_results,
+                &discover.results,
                 &heard_contacts,
-                discover_repeaters_only,
-                discover_scanning,
-                discover_countdown,
+                discover.repeaters_only,
+                discover.scanning,
+                discover.countdown,
             );
         }
         if let Some(prefix) = pending_discover_add.borrow_mut().take() {
@@ -2218,7 +2252,7 @@ async fn main(spawner: Spawner) {
                 &ui,
                 &prefix,
                 false,
-                &discover_results,
+                &discover.results,
                 &mut heard_contacts,
                 &mut contact_store,
                 &mut kv,
@@ -2228,9 +2262,9 @@ async fn main(spawner: Spawner) {
                 contacts_sort,
                 &contacts_search,
                 &mut contacts_page,
-                discover_repeaters_only,
-                discover_scanning,
-                discover_countdown,
+                discover.repeaters_only,
+                discover.scanning,
+                discover.countdown,
             );
         }
         if let Some(prefix) = pending_discover_fav.borrow_mut().take() {
@@ -2238,7 +2272,7 @@ async fn main(spawner: Spawner) {
                 &ui,
                 &prefix,
                 true,
-                &discover_results,
+                &discover.results,
                 &mut heard_contacts,
                 &mut contact_store,
                 &mut kv,
@@ -2248,9 +2282,9 @@ async fn main(spawner: Spawner) {
                 contacts_sort,
                 &contacts_search,
                 &mut contacts_page,
-                discover_repeaters_only,
-                discover_scanning,
-                discover_countdown,
+                discover.repeaters_only,
+                discover.scanning,
+                discover.countdown,
             );
         }
         if !spec_owns_radio && pending_discover_scan.take() {
@@ -2259,10 +2293,10 @@ async fn main(spawner: Spawner) {
                 .unwrap_or(true);
             if can_probe {
                 last_discover_probe = Some(Instant::now());
-                discover_results.clear();
-                discover_scanning = true;
+                discover.results.clear();
+                discover.scanning = true;
                 discover_reprobed = false;
-                discover_countdown = 15;
+                discover.countdown = 15;
                 last_discover_tick = Instant::now();
                 discover::send_discover_req(
                     &ui,
@@ -2270,11 +2304,11 @@ async fn main(spawner: Spawner) {
                     &mut dedup,
                     &mut tx_direct_total,
                     &mut airtime,
-                    &mut discover_scan_tag,
-                    &discover_results,
+                    &mut discover.scan_tag,
+                    &discover.results,
                     &heard_contacts,
-                    discover_repeaters_only,
-                    discover_countdown,
+                    discover.repeaters_only,
+                    discover.countdown,
                     false,
                 );
             }
@@ -2282,26 +2316,26 @@ async fn main(spawner: Spawner) {
         if discover_open_now && !discover_was_open {
             discover::sync_discover_to_ui(
                 &ui,
-                &discover_results,
+                &discover.results,
                 &heard_contacts,
-                discover_repeaters_only,
-                discover_scanning,
-                discover_countdown,
+                discover.repeaters_only,
+                discover.scanning,
+                discover.countdown,
             );
-        } else if discover_scanning && last_discover_tick.elapsed() >= Duration::from_secs(1) {
+        } else if discover.scanning && last_discover_tick.elapsed() >= Duration::from_secs(1) {
             last_discover_tick = Instant::now();
-            if discover_countdown <= 1 {
-                discover_countdown = 0;
-                discover_scanning = false;
+            if discover.countdown <= 1 {
+                discover.countdown = 0;
+                discover.scanning = false;
             } else {
-                discover_countdown -= 1;
+                discover.countdown -= 1;
             }
             // One mid-scan re-probe (same tag) when the first probe heard nothing —
             // a single collided Direct request must not waste the whole 15 s scan.
-            if discover_scanning
+            if discover.scanning
                 && !discover_reprobed
-                && discover_countdown <= 10
-                && discover_results.is_empty()
+                && discover.countdown <= 10
+                && discover.results.is_empty()
             {
                 discover_reprobed = true;
                 last_discover_probe = Some(Instant::now());
@@ -2312,29 +2346,29 @@ async fn main(spawner: Spawner) {
                     &mut dedup,
                     &mut tx_direct_total,
                     &mut airtime,
-                    &mut discover_scan_tag,
-                    &discover_results,
+                    &mut discover.scan_tag,
+                    &discover.results,
                     &heard_contacts,
-                    discover_repeaters_only,
-                    discover_countdown,
+                    discover.repeaters_only,
+                    discover.countdown,
                     true,
                 );
             }
             if discover_open_now {
                 discover::sync_discover_to_ui(
                     &ui,
-                    &discover_results,
+                    &discover.results,
                     &heard_contacts,
-                    discover_repeaters_only,
-                    discover_scanning,
-                    discover_countdown,
+                    discover.repeaters_only,
+                    discover.scanning,
+                    discover.countdown,
                 );
             }
         }
         discover_was_open = discover_open_now;
 
         // Device Info / Claim / Admin — kept out of the async main body for Xtensa L32R range.
-        claims_dirty |= pump_device_info_and_admin(
+        claims_dirty |= admin_ui::pump_device_info_and_admin(
             &ui,
             &identity,
             &mut kv,
@@ -2343,7 +2377,7 @@ async fn main(spawner: Spawner) {
             &mut dedup,
             &mut tx_flood_total,
             &mut airtime,
-            wall_clock,
+            *wall_clock,
             latest_gps_fix.and_then(|f| f.location_e6()),
             &mut admin,
             &admin_events,
@@ -2353,7 +2387,7 @@ async fn main(spawner: Spawner) {
             &passphrase,
             &mut device_info_node,
             &mut heard_contacts,
-            &discover_results,
+            &discover.results,
             &mut contact_store,
             &mut sd,
             &mut sd_contact_archive,
@@ -2361,9 +2395,9 @@ async fn main(spawner: Spawner) {
             contacts_sort,
             &contacts_search,
             &mut contacts_page,
-            discover_repeaters_only,
-            discover_scanning,
-            discover_countdown,
+            discover.repeaters_only,
+            discover.scanning,
+            discover.countdown,
             &mut admin_was_open,
             &mut pending_claim_prefix,
             &terminal_events,
@@ -2422,11 +2456,13 @@ async fn main(spawner: Spawner) {
             let is_flood = mode == "flood";
             let route = if is_flood { RouteType::Flood } else { RouteType::Direct };
             let name = ui.get_node_name();
-            let ts = match wall_clock {
-                Some((base_unix, synced_at, _)) => {
-                    base_unix.saturating_add(synced_at.elapsed().as_secs() as u32)
+            let ts = {
+                let u = wall_clock.now_unix();
+                if u >= 1_700_000_000 {
+                    u
+                } else {
+                    (Instant::now().as_secs() & 0xFFFF_FFFF) as u32
                 }
-                None => (Instant::now().as_secs() & 0xFFFF_FFFF) as u32,
             };
             let payload = NodeAdvert::build_signed(
                 &identity,
@@ -2436,41 +2472,41 @@ async fn main(spawner: Spawner) {
                 latest_gps_fix.and_then(|f| f.location_e6()),
             );
             let pkt = Packet::new(route, PayloadType::Advert, payload);
-            match (radio.as_mut(), pkt.encode()) {
-                (Some(r), Ok(wire)) => match r.transmit(&wire) {
-                    Ok(()) => {
-                        dedup.check_and_insert(pkt.dedup_hash());
-                        if is_flood {
-                            tx_flood_total += 1;
-                        } else {
-                            tx_direct_total += 1;
-                        }
-                        let air_ms = r.config().estimate_airtime_ms(wire.len());
-                        airtime.note_tx(air_ms);
-                        println!(
-                            "Metis Mesh OS: LoRa TX {} advert ({} B, ~{} ms)",
-                            mode,
-                            wire.len(),
-                            air_ms
-                        );
-                        show_toast(
-                            &ui,
-                            "success",
-                            if is_flood { "Flood Advert Sent" } else { "Zero-Hop Advert Sent" },
-                            &format!("{} B on {} MHz", wire.len(), r.config().freq_hz / 1_000_000),
-                        );
-                    }
-                    Err(e) => {
-                        airtime.note_err();
-                        println!("Metis Mesh OS: LoRa TX advert failed ({e:?})");
-                        show_toast(&ui, "error", "Radio TX Failed", &format!("{e:?}"));
-                    }
-                },
-                (None, _) => {
+            let tx_route = if is_flood {
+                radio::TxRoute::Flood
+            } else {
+                radio::TxRoute::Direct
+            };
+            match radio::tx_packet(
+                &mut radio,
+                &mut dedup,
+                &mut airtime,
+                &mut tx_flood_total,
+                Some(&mut tx_direct_total),
+                tx_route,
+                &pkt,
+            ) {
+                Ok(wire_len) => {
+                    let freq_mhz = radio
+                        .as_ref()
+                        .map(|r| r.config().freq_hz / 1_000_000)
+                        .unwrap_or(0);
+                    println!(
+                        "Metis Mesh OS: LoRa TX {} advert ({} B)",
+                        mode, wire_len
+                    );
+                    show_toast(
+                        &ui,
+                        "success",
+                        if is_flood { "Flood Advert Sent" } else { "Zero-Hop Advert Sent" },
+                        &format!("{} B on {} MHz", wire_len, freq_mhz),
+                    );
+                }
+                Err("Radio offline") => {
                     show_toast(&ui, "warn", "Radio Offline", "SX1262 did not initialize at boot.");
                 }
-                (_, Err(e)) => {
-                    println!("Metis Mesh OS: advert encode failed ({e:?})");
+                Err(_) => {
+                    show_toast(&ui, "error", "Radio TX Failed", "Transmit failed");
                 }
             }
         }
@@ -2503,11 +2539,13 @@ async fn main(spawner: Spawner) {
                 contacts_sort,
                 contacts_search: &contacts_search,
                 contacts_page: &mut contacts_page,
-                discover_results: &mut discover_results,
-                discover_scanning,
-                discover_repeaters_only,
-                discover_countdown,
-                discover_scan_tag,
+                discover_results: &mut discover.results,
+                discover_scanning: discover.scanning,
+                discover_repeaters_only: discover.repeaters_only,
+                discover_countdown: discover.countdown,
+                discover_scan_tag: discover.scan_tag,
+                pkt_graph_dirty: &mut pkt_graph_dirty,
+                contacts_dirty: &mut contacts_dirty,
                 admin: &mut admin,
                 claims_dirty: &mut claims_dirty,
                 pending_claim_prefix: &mut pending_claim_prefix,
@@ -2532,6 +2570,17 @@ async fn main(spawner: Spawner) {
             if loop_mesh_rx::pump_rx(r, &mut rx) == loop_mesh_rx::RxFlow::SkipIteration {
                 continue;
             }
+            if contacts_dirty {
+                contacts_dirty = false;
+                sync_contacts_to_ui(
+                    &ui,
+                    &heard_contacts,
+                    contacts_filter,
+                    contacts_sort,
+                    &contacts_search,
+                    &mut contacts_page,
+                );
+            }
         }
 
         // Airtime: close the 1-second utilization bucket and keep the Home KPI
@@ -2548,7 +2597,7 @@ async fn main(spawner: Spawner) {
         // the Settings-backed poll interval. Neither fights a running Discover
         // scan — its replies already serve the same purpose.
         if !spec_owns_radio && pending_signal_probe.replace(false) {
-            if discover_scanning {
+            if discover.scanning {
                 show_toast(&ui, "info", "Signal Probe", "Discover scan already running");
             } else {
                 discover::send_discover_req(
@@ -2557,11 +2606,11 @@ async fn main(spawner: Spawner) {
                     &mut dedup,
                     &mut tx_direct_total,
                     &mut airtime,
-                    &mut discover_scan_tag,
-                    &discover_results,
+                    &mut discover.scan_tag,
+                    &discover.results,
                     &heard_contacts,
                     true,
-                    discover_countdown,
+                    discover.countdown,
                     false,
                 );
                 last_signal_probe = Instant::now();
@@ -2580,7 +2629,7 @@ async fn main(spawner: Spawner) {
                 "30 min" => 1_800,
                 _ => 300,
             };
-            if !discover_scanning
+            if !discover.scanning
                 && !spec_owns_radio
                 && radio.is_some()
                 && last_signal_probe.elapsed() >= Duration::from_secs(interval_secs)
@@ -2588,18 +2637,18 @@ async fn main(spawner: Spawner) {
                 last_signal_probe = Instant::now();
                 // Reuse the live tag once one exists so background probes stay
                 // toast-quiet (send_discover_req only announces fresh scans).
-                let reuse = discover_scan_tag != 0;
+                let reuse = discover.scan_tag != 0;
                 discover::send_discover_req(
                     &ui,
                     &mut radio,
                     &mut dedup,
                     &mut tx_direct_total,
                     &mut airtime,
-                    &mut discover_scan_tag,
-                    &discover_results,
+                    &mut discover.scan_tag,
+                    &discover.results,
                     &heard_contacts,
                     true,
-                    discover_countdown,
+                    discover.countdown,
                     reuse,
                 );
                 println!("Metis Mesh OS: signal auto-probe sent (every {interval_secs}s)");
@@ -2610,7 +2659,7 @@ async fn main(spawner: Spawner) {
         }
 
         // Claim verify replies arrive in the LoRa RX path above; finish before the next draw.
-        claims_dirty |= complete_claim_verify(
+        claims_dirty |= admin_ui::complete_claim_verify(
             &ui,
             &identity,
             &mut kv,
@@ -2627,9 +2676,7 @@ async fn main(spawner: Spawner) {
         let now_ms = Instant::now().as_millis();
         // Keep the unlock controller in sync with the bridged PIN settings props
         // (covers boot apply, Settings toggles, and PIN setup/clear alike).
-        let now_unix = wall_clock
-            .map(|(base, at, _)| base.saturating_add(at.elapsed().as_secs() as u32))
-            .unwrap_or(0);
+        let now_unix = wall_clock.now_unix();
         unlock.set_pin_lock(
             &ui,
             ui.get_pin_lock_enabled(),
@@ -2668,8 +2715,14 @@ async fn main(spawner: Spawner) {
                         alloc::string::String::from_utf8_lossy(op.passphrase()).into_owned();
                     drop(op);
                     if let Some(pk) = claim_target.get() {
-                        let wall_unix = wall_clock
-                            .map(|(base, at, _)| base.saturating_add(at.elapsed().as_secs() as u32));
+                        let wall_unix = {
+                            let u = wall_clock.now_unix();
+                            if u >= crate::clock::MIN_VALID_UNIX {
+                                Some(u)
+                            } else {
+                                None
+                            }
+                        };
                         let mut link = admin::Link {
                             ui: &ui,
                             identity: &identity,
@@ -2750,15 +2803,15 @@ async fn main(spawner: Spawner) {
                 &contacts_search,
                 &mut contacts_page,
             );
-            refresh_claim_views(
+            admin_ui::refresh_claim_views(
                 &ui,
                 &heard_contacts,
-                &discover_results,
+                &discover.results,
                 &admin.claims,
                 device_info_node.as_deref(),
-                discover_repeaters_only,
-                discover_scanning,
-                discover_countdown,
+                discover.repeaters_only,
+                discover.scanning,
+                discover.countdown,
             );
         }
 
@@ -2921,136 +2974,9 @@ async fn main(spawner: Spawner) {
     }
 }
 
-/// Restarts the device. `esp_hal::system::software_reset` returns `()` in esp-hal 0.23, so the
-/// spin loop makes the diverging type explicit for the callers.
+/// Restarts the device via `esp_hal::system::software_reset` (diverging `!` return).
 fn restart() -> ! {
     esp_hal::system::software_reset()
-}
-
-fn populate_app_shortcuts(
-    ui: &MetisMeshWindow,
-    pinned_ids: &[alloc::string::String],
-) -> Rc<RefCell<alloc::vec::Vec<AppShortcut>>> {
-    const MAX_PINNED_APPS: usize = 8;
-    let rgb = |hex: u32| {
-        Color::from_rgb_u8(
-            ((hex >> 16) & 0xFF) as u8,
-            ((hex >> 8) & 0xFF) as u8,
-            (hex & 0xFF) as u8,
-        )
-    };
-    let is_pinned = |id: &str| pinned_ids.iter().any(|p| p == id);
-    let all = Rc::new(RefCell::new(alloc::vec![
-        AppShortcut { id: "chat".into(), label: "Chat".into(), glyph: "✉".into(), accent: rgb(0x34D399), badge: 0, pinned: is_pinned("chat") },
-        AppShortcut { id: "contacts".into(), label: "Contacts".into(), glyph: "☺".into(), accent: rgb(0xA78BFA), badge: 0, pinned: is_pinned("contacts") },
-        AppShortcut { id: "map".into(), label: "Map".into(), glyph: "◎".into(), accent: rgb(0xFBBF24), badge: 0, pinned: is_pinned("map") },
-        AppShortcut { id: "mentions".into(), label: "Mentions".into(), glyph: "@".into(), accent: rgb(0xF59E0B), badge: 0, pinned: is_pinned("mentions") },
-        AppShortcut { id: "admin".into(), label: "Admin".into(), glyph: "#".into(), accent: rgb(0xFACC15), badge: 0, pinned: is_pinned("admin") },
-        // Advertise / Discover / Terminal / Airtime are seeded `.mapp` apps
-        // (`ADV.MAP` / `DISC.MAP` / `TERM.MAP` / `AIR.MAP`); sync_drawer_apps
-        // merges them from `/flash/APPS/`.
-        AppShortcut { id: "files".into(), label: "SD Files".into(), glyph: "▤".into(), accent: rgb(0xFBBF24), badge: 0, pinned: is_pinned("files") },
-        AppShortcut { id: "market".into(), label: "Market".into(), glyph: "⊞".into(), accent: rgb(0x38BDF8), badge: 0, pinned: is_pinned("market") },
-        AppShortcut { id: "settings".into(), label: "Settings".into(), glyph: "⚙".into(), accent: rgb(0x94A3B8), badge: 0, pinned: is_pinned("settings") },
-    ]));
-
-    let sync = |ui: &MetisMeshWindow, apps: &[AppShortcut]| {
-        let pinned: alloc::vec::Vec<AppShortcut> = apps
-            .iter()
-            .filter(|a| a.pinned)
-            .take(MAX_PINNED_APPS)
-            .cloned()
-            .collect();
-        ui.set_pinned_count(pinned.len() as i32);
-        ui.set_pinned_apps(ModelRc::new(VecModel::from(pinned)));
-        ui.set_apps(ModelRc::new(VecModel::from(apps.to_vec())));
-    };
-
-    sync(ui, &all.borrow());
-
-    let ui_weak = ui.as_weak();
-    let all_cb = all.clone();
-    ui.on_toggle_pin_app(move |id| {
-        let Some(ui) = ui_weak.upgrade() else { return };
-        let mut apps = all_cb.borrow_mut();
-        let current_pinned = apps.iter().filter(|a| a.pinned).count();
-        if let Some(app) = apps.iter_mut().find(|a| a.id == id) {
-            if app.pinned {
-                app.pinned = false;
-            } else if current_pinned < MAX_PINNED_APPS {
-                app.pinned = true;
-            }
-        }
-        let pinned: alloc::vec::Vec<AppShortcut> = apps
-            .iter()
-            .filter(|a| a.pinned)
-            .take(MAX_PINNED_APPS)
-            .cloned()
-            .collect();
-        ui.set_pinned_count(pinned.len() as i32);
-        ui.set_pinned_apps(ModelRc::new(VecModel::from(pinned)));
-        ui.set_apps(ModelRc::new(VecModel::from(apps.clone())));
-    });
-
-    all
-}
-
-/// Records a peer's advertised/message timestamp and returns a consensus Unix time once
-/// at least 2 distinct peers agree within +/-5 minutes, preventing a single misconfigured
-/// repeater from poisoning the local clock.
-fn record_peer_clock_vote(
-    votes: &mut alloc::vec::Vec<([u8; 32], u32, Instant)>,
-    peer_key: [u8; 32],
-    ts: u32,
-) -> Option<u32> {
-    let now = Instant::now();
-    if let Some(existing) = votes.iter_mut().find(|(k, _, _)| *k == peer_key) {
-        existing.1 = ts;
-        existing.2 = now;
-    } else {
-        if votes.len() >= 8 {
-            votes.remove(0);
-        }
-        votes.push((peer_key, ts, now));
-    }
-    // Check if the newest vote agrees with at least 1 other distinct peer within 300 seconds.
-    let mut agree_count = 0usize;
-    for &(k, v_ts, v_at) in votes.iter() {
-        if k == peer_key {
-            continue;
-        }
-        let proj = v_ts.saturating_add(v_at.elapsed().as_secs() as u32);
-        if proj.abs_diff(ts) <= 300 {
-            agree_count += 1;
-        }
-    }
-    if agree_count >= 1 {
-        Some(ts)
-    } else {
-        None
-    }
-}
-
-const RTC_CLOCK_MAGIC: u32 = 0x4D54_434B; // "MTCK"
-
-#[esp_hal::ram(unstable(rtc_fast))]
-static mut RTC_CLOCK_STATE: (u32, u32, u64) = (0, 0, 0);
-
-fn rtc_save_wall_clock(rtc: &esp_hal::rtc_cntl::Rtc<'_>, unix_secs: u32) {
-    let now_us = rtc.time_since_power_up().as_micros();
-    unsafe {
-        RTC_CLOCK_STATE = (RTC_CLOCK_MAGIC, unix_secs, now_us);
-    }
-}
-
-fn rtc_load_wall_clock(rtc: &esp_hal::rtc_cntl::Rtc<'_>) -> Option<u32> {
-    let (magic, base_unix, base_us) = unsafe { RTC_CLOCK_STATE };
-    if magic != RTC_CLOCK_MAGIC || base_unix < 1_700_000_000 {
-        return None;
-    }
-    let now_us = rtc.time_since_power_up().as_micros();
-    let elapsed_s = now_us.saturating_sub(base_us) / 1_000_000;
-    base_unix.checked_add(elapsed_s as u32)
 }
 
 /// Wraps a `'static` DMA descriptor or buffer slice for esp-hal's DMA buffer constructors.
@@ -3068,2486 +2994,6 @@ fn spawn_logged<S>(
     match token {
         Ok(token) => spawner.spawn(token),
         Err(e) => println!("Metis Mesh OS: {name} task spawn failed ({e:?})"),
-    }
-}
-
-/// Highest TX power the SX1262 front end is rated for, reported to the companion app.
-const MAX_TX_DBM: u8 = 22;
-
-/// Number of bonded phones in an encoded bond table. A malformed table counts as zero, so the
-/// UI never shows a stale count when the stored blob cannot be decoded.
-fn bond_count(blob: &[u8]) -> i32 {
-    match bonds::decode_stored(blob) {
-        Ok(records) => i32::try_from(records.len()).unwrap_or(i32::MAX),
-        Err(e) => {
-            println!("Metis Mesh OS: bond table unreadable ({e:?}), showing 0");
-            0
-        }
-    }
-}
-
-/// Parses the Settings Bluetooth PIN (exactly six digits). Anything else falls back to the
-/// default so the pairing passkey is always a valid 6-digit number.
-fn parse_bt_pin(raw: &str) -> u32 {
-    let trimmed = raw.trim();
-    if trimmed.len() == 6 && trimmed.bytes().all(|b| b.is_ascii_digit()) {
-        trimmed.parse().unwrap_or(wireless::DEFAULT_BT_PIN)
-    } else {
-        wireless::DEFAULT_BT_PIN
-    }
-}
-
-/// Builds the channel list the companion app sees: slot 0 is Public, followed by saved channels.
-fn companion_channels(
-    public: &ChannelSecret,
-    extra: &[(&str, [u8; 16])],
-) -> alloc::vec::Vec<ChannelSlot> {
-    let mut out = alloc::vec::Vec::with_capacity(extra.len() + 1);
-    out.push(ChannelSlot {
-        name: alloc::string::String::from("Public"),
-        secret: public.0,
-    });
-    for (name, secret) in extra {
-        out.push(ChannelSlot {
-            name: alloc::string::String::from(*name),
-            secret: *secret,
-        });
-    }
-    out
-}
-
-/// Pushes the node state the MeshCore companion app reads (identity, radio, battery, channels).
-/// Latitude/longitude stay zero until position sharing is wired, so the app never sees a fake
-/// location; storage totals are reported as zero (unknown) for now.
-fn send_companion_snapshot(
-    node_name: &str,
-    identity: &NodeIdentity,
-    radio: &RadioConfig,
-    battery_mv: u32,
-    channels: alloc::vec::Vec<ChannelSlot>,
-) {
-    wireless::send_cmd(wireless::WirelessCmd::SetCompanionInfo(alloc::boxed::Box::new(
-        CompanionSnapshot {
-            node_name: alloc::string::String::from(node_name),
-            public_key: identity.public_key_bytes(),
-            latitude_e6: 0,
-            longitude_e6: 0,
-            tx_power_dbm: radio.tx_dbm.clamp(0, 127) as u8,
-            max_tx_power_dbm: MAX_TX_DBM,
-            // Wire units: frequency in kHz * 1000 / bandwidth in Hz (see companion.rs docs).
-            radio_frequency_khz: radio.freq_hz / 1000,
-            radio_bandwidth_khz: radio.bw_hz,
-            radio_spreading_factor: radio.sf,
-            radio_coding_rate: radio.cr,
-            battery_mv: u16::try_from(battery_mv).unwrap_or(u16::MAX),
-            storage_used_kb: 0,
-            storage_total_kb: 0,
-            max_contacts: 0,
-            channels,
-        },
-    )));
-}
-
-fn sync_public_messages_to_ui(
-    ui: &MetisMeshWindow,
-    msgs: &[MessageItem],
-    visible_limit: usize,
-) {
-    let total = msgs.len();
-    let start = total.saturating_sub(visible_limit);
-    ui.set_has_older_messages(start > 0);
-    let mut window = msgs[start..].to_vec();
-    // Stamp invite-chip membership fresh at display time: the channels model is
-    // the source of truth, so chips can never go stale as the user joins channels.
-    if window.iter().any(|m| !m.channel_share.is_empty()) {
-        use slint::Model;
-        let model = ui.get_channels();
-        let mut keys = alloc::vec::Vec::with_capacity(model.row_count());
-        for i in 0..model.row_count() {
-            if let Some(item) = model.row_data(i) {
-                keys.push(channel_name_key(item.title.as_str()));
-            }
-        }
-        for item in window.iter_mut() {
-            if !item.channel_share.is_empty() {
-                item.channel_joined =
-                    keys.contains(&channel_name_key(item.channel_share.as_str()));
-            }
-        }
-    }
-    // Same fresh stamp for contact chips: key shares match a saved contact by
-    // node-id (first 4 key bytes, see `StoredContact::node_id`), name-only
-    // shares by name. Only ever sets `true` — the contacts model may be
-    // filtered, and the save handler re-stamps the tapped message itself.
-    if window
-        .iter()
-        .any(|m| !m.contact_share.is_empty() || !m.contact_share_key.is_empty())
-    {
-        use slint::Model;
-        let model = ui.get_contacts();
-        let mut node_ids = alloc::vec::Vec::with_capacity(model.row_count());
-        let mut names = alloc::vec::Vec::with_capacity(model.row_count());
-        for i in 0..model.row_count() {
-            if let Some(c) = model.row_data(i) {
-                node_ids.push(c.node_id);
-                names.push(alloc::string::String::from(c.name.as_str()));
-            }
-        }
-        for item in window.iter_mut() {
-            if item.contact_saved {
-                continue;
-            }
-            if !item.contact_share_key.is_empty() {
-                let pk = parse_or_derive_pubkey(item.contact_share_key.as_str(), "");
-                item.contact_saved =
-                    node_ids.contains(&i32::from_le_bytes([pk[0], pk[1], pk[2], pk[3]]));
-            } else if !item.contact_share.is_empty() {
-                item.contact_saved = names
-                    .iter()
-                    .any(|n| n.eq_ignore_ascii_case(item.contact_share.as_str()));
-            }
-        }
-    }
-    ui.set_messages(ModelRc::new(VecModel::from(window)));
-}
-
-/// Formats a 30-minute slot index (`0..=47`) for lock-screen graph labels.
-fn format_pkt_slot_label(slot: usize, use_24h: bool) -> SharedString {
-    let slot = slot % 48;
-    let hour = slot / 2;
-    let half = slot % 2 != 0;
-    if use_24h {
-        if half {
-            SharedString::from(format!("{hour}:30").as_str())
-        } else {
-            SharedString::from(format!("{hour}h").as_str())
-        }
-    } else {
-        let (h12, suffix) = match hour {
-            0 => (12, 'a'),
-            1..=11 => (hour, 'a'),
-            12 => (12, 'p'),
-            h => (h - 12, 'p'),
-        };
-        if half {
-            SharedString::from(format!("{h12}:30{suffix}").as_str())
-        } else {
-            SharedString::from(format!("{h12}{suffix}").as_str())
-        }
-    }
-}
-
-/// Build the lock-screen packet line graph from 30-min slots with >0 packets.
-/// Empty slots are omitted so data never piles into arbitrary fixed buckets.
-fn apply_pkt_graph_to_ui(ui: &MetisMeshWindow, pkt_slots: &[u32; 48]) {
-    let mut active: alloc::vec::Vec<(usize, u32)> = alloc::vec::Vec::new();
-    for (slot, &count) in pkt_slots.iter().enumerate() {
-        if count > 0 {
-            active.push((slot, count));
-        }
-    }
-    if active.is_empty() {
-        ui.set_pkt_graph_img(slint::Image::default());
-        ui.set_pkt_points(ModelRc::new(VecModel::default()));
-        return;
-    }
-
-    let use_24h = ui.get_use_24h();
-    let n = active.len();
-    if n == 1 {
-        let (slot, _) = active[0];
-        let pt = PktGraphPoint {
-            x_px: 122.0,
-            y_px: 10.0,
-            label: format_pkt_slot_label(slot, use_24h),
-            is_latest: true,
-        };
-        ui.set_pkt_graph_img(slint::Image::default());
-        ui.set_pkt_points(ModelRc::new(VecModel::from(alloc::vec![pt])));
-        return;
-    }
-
-    let max_c = active.iter().map(|&(_, c)| c).max().unwrap_or(1).max(1);
-    let min_c = active.iter().map(|&(_, c)| c).min().unwrap_or(0);
-    let x_start: f32 = 14.0;
-    let x_end: f32 = 230.0;
-    let step = (x_end - x_start) / (n - 1) as f32;
-    let label_stride = ((n + 6) / 7).max(1);
-
-    let mut path = alloc::string::String::with_capacity(n * 16);
-    let mut points: alloc::vec::Vec<PktGraphPoint> = alloc::vec::Vec::with_capacity(n);
-    let mut last_labeled_x: f32 = -100.0;
-
-    for (i, &(slot, c)) in active.iter().enumerate() {
-        let x = x_start + step * i as f32;
-        let y = if max_c == min_c {
-            10.0
-        } else {
-            23.0 - (c as f32 / max_c as f32) * 19.0
-        };
-        if i == 0 {
-            let _ = core::fmt::write(&mut path, format_args!("M {x:.1} {y:.1}"));
-        } else {
-            let _ = core::fmt::write(&mut path, format_args!(" L {x:.1} {y:.1}"));
-        }
-        let is_latest = i + 1 == n;
-        let want_label = is_latest || (i % label_stride == 0);
-        let label = if want_label && (x - last_labeled_x >= 28.0 || i == 0) {
-            last_labeled_x = x;
-            format_pkt_slot_label(slot, use_24h)
-        } else {
-            SharedString::new()
-        };
-        points.push(PktGraphPoint {
-            x_px: x,
-            y_px: y,
-            label,
-            is_latest,
-        });
-    }
-
-    ui.set_pkt_graph_img(metis_mesh_ui::graph_img::render_polyline_image(
-        path.as_str(),
-        244,
-        28,
-        metis_mesh_ui::graph_img::ACCENT_CYAN,
-        28,
-    ));
-    ui.set_pkt_points(ModelRc::new(VecModel::from(points)));
-}
-
-/// Formats `AirtimeTracker` into host-widget strings for `AIR.MAP`
-/// (264×44 polyline, 0–25% Y scale — matches Market `LineGraph`).
-/// Average/peak over the rolling window, budget = 100 − avg, split by
-/// cumulative TX/RX airtime, high-load at avg ≥ 10 %.
-#[inline(never)]
-fn format_airtime_telemetry(t: &radio::AirtimeTracker) -> (
-    bool,
-    bool,
-    alloc::string::String,
-    alloc::string::String,
-    alloc::string::String,
-    alloc::string::String,
-    alloc::string::String,
-    alloc::string::String,
-    alloc::string::String,
-    alloc::string::String,
-    alloc::string::String,
-    alloc::string::String,
-    alloc::string::String,
-) {
-    use core::fmt::Write as _;
-    let samples = t.samples();
-    let avg = t.avg_pct();
-    let tx_s = t.tx_secs();
-    let rx_s = t.rx_secs();
-    let total_s = (tx_s + rx_s).max(0.1);
-    let rx_split = ((((rx_s / total_s) * 100.0) + 0.5) as i32).clamp(0, 100);
-    let tx_split = 100 - rx_split;
-    let errs = t.err_pkts();
-    let high_load = avg >= 10.0;
-
-    let mut path = alloc::string::String::new();
-    if samples.is_empty() {
-        let _ = write!(path, "M 0 44 L 264 44");
-    } else {
-        let n = samples.len().max(2);
-        for (i, &pct) in samples.iter().enumerate() {
-            let x = (i as f32) * (264.0 / (n - 1) as f32);
-            let y = 44.0 - (pct.clamp(0.0, 25.0) / 25.0) * 44.0;
-            let cmd = if i == 0 { 'M' } else { 'L' };
-            let _ = write!(path, "{cmd} {x:.1} {y:.1} ");
-        }
-    }
-
-    (
-        high_load,
-        errs > 0,
-        format!("{avg:.1}%"),
-        format!("{:.1}%", t.peak_pct()),
-        format!("{tx_s:.1} s"),
-        format!("{rx_s:.0} s"),
-        format!("{:.1}%", (100.0 - avg).clamp(0.0, 100.0)),
-        format!("{} pkt", t.tx_pkts()),
-        format!("{} pkt", t.rx_pkts()),
-        format!("{errs}"),
-        alloc::string::String::from(if high_load { "Busy" } else { "Healthy" }),
-        format!("RX {rx_split}% · TX {tx_split}%"),
-        path,
-    )
-}
-
-fn contains_mention_ci(body: &str, name: &str) -> bool {
-    if name.is_empty() {
-        return false;
-    }
-    let body_low = body.to_ascii_lowercase();
-    let name_low = name.to_ascii_lowercase();
-    let plain = format!("@{name_low}");
-    let bracketed = format!("@[{name_low}]");
-    body_low.contains(&plain) || body_low.contains(&bracketed)
-}
-
-fn rgb_color_u32(rgb: u32) -> Color {
-    Color::from_rgb_u8(
-        ((rgb >> 16) & 0xFF) as u8,
-        ((rgb >> 8) & 0xFF) as u8,
-        (rgb & 0xFF) as u8,
-    )
-}
-
-fn format_snr_x10(snr_x10: i16) -> SharedString {
-    let whole = snr_x10 / 10;
-    let frac = (snr_x10 % 10).abs();
-    let sign = if snr_x10 >= 0 { "+" } else { "" };
-    SharedString::from(format!("{sign}{whole}.{frac} dB").as_str())
-}
-
-fn node_role_to_u8(role: NodeRole) -> u8 {
-    match role {
-        NodeRole::Repeater => 1,
-        NodeRole::RoomServer => 2,
-        _ => 0,
-    }
-}
-
-fn contact_role_to_node_role(role: u8) -> NodeRole {
-    match role {
-        1 => NodeRole::Repeater,
-        2 => NodeRole::RoomServer,
-        _ => NodeRole::Chat,
-    }
-}
-
-/// FNV-1a key for channel-name membership checks: case-insensitive and indifferent
-/// to a leading '#', so `socal`, `#socal`, and `#SoCal` all key the same. Lets
-/// invite chips test membership against a compact `&[u64]` with zero allocation
-/// (this runs on the RX path, so no per-message `Vec<String>` building).
-fn channel_name_key(name: &str) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in name.trim_start_matches('#').bytes() {
-        hash ^= u64::from(b.to_ascii_lowercase());
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    hash
-}
-
-fn stored_message_to_item(
-    m: &StoredMessage,
-    emojis: &EmojiRegistry,
-    local_node_name: &str,
-) -> MessageItem {
-    let parsed = metis_mesh_core::parser::parse_message(&m.body, local_node_name);
-    let (body_without_mention, mention_before_body) = if let Some(ref pill) = parsed.mention_pill {
-        let trimmed = m.body.trim_start();
-        let name = pill.trim_start_matches('@');
-        let bracketed = format!("@[{name}]");
-        let before = trimmed.starts_with(&bracketed) || trimmed.starts_with(pill.as_str());
-        let stripped = if m.body.contains(&bracketed) {
-            m.body.replacen(&bracketed, "", 1)
-        } else if m.body.contains(pill.as_str()) {
-            m.body.replacen(pill.as_str(), "", 1)
-        } else {
-            m.body.clone()
-        };
-        (alloc::string::String::from(stripped.trim()), before)
-    } else {
-        (m.body.clone(), false)
-    };
-    let (display_text, emoji_images) = emojis.resolve_text(&body_without_mention, true);
-    // Resolve emoji-only / emoji-prefixed sender names through emoji.pack so the bubble
-    // header can render full-color glyphs (Slint software fonts cannot draw emoji codepoints).
-    let (sender_display, sender_emoji_images) = emojis.resolve_text(&m.sender_name, false);
-    let sender_name_ui = {
-        use slint::Model;
-        if !sender_display.is_empty() {
-            SharedString::from(sender_display.as_str())
-        } else if sender_emoji_images.row_count() == 0 {
-            // Pack missing / unresolved: keep the raw name rather than blanking the header.
-            SharedString::from(m.sender_name.as_str())
-        } else {
-            SharedString::new()
-        }
-    };
-    let contact_share = parsed.shared_contact_name.unwrap_or_default();
-    let contact_share_key = parsed.shared_contact_pubkey.unwrap_or_default();
-    let channel_share = parsed.shared_channel_name.unwrap_or_default();
-    let channel_share_secret = parsed.shared_channel_secret.unwrap_or_default();
-    // `channel_joined` is stamped fresh at display time by
-    // `sync_public_messages_to_ui` (membership lives in the channels model).
-    let (gps_label, gps_lat, gps_lon) = match parsed.gps_coords {
-        Some((lat, lon)) => (
-            format!("{:.4}, {:.4}", lat, lon),
-            lat as f32,
-            lon as f32,
-        ),
-        None => (alloc::string::String::new(), 0.0, 0.0),
-    };
-    let status = if m.outgoing {
-        if m.tx_ok { "sent" } else { "failed" }
-    } else {
-        "rx"
-    };
-    let snr = if m.outgoing {
-        SharedString::new()
-    } else {
-        format_snr_x10(m.snr_x10)
-    };
-    let ts_label = if m.time_label.is_empty() {
-        "saved"
-    } else {
-        m.time_label.as_str()
-    };
-    MessageItem {
-        id: m.id as i32,
-        sender_name: sender_name_ui,
-        avatar: SharedString::from(avatar_glyph(&m.sender_name).as_str()),
-        accent: rgb_color_u32(accent_rgb_for_name(&m.sender_name)),
-        body: SharedString::from(display_text.as_str()),
-        emoji_images,
-        sender_emoji_images,
-        timestamp: SharedString::from(ts_label),
-        status: SharedString::from(status),
-        hops: i32::from(m.hops),
-        heard_count: if m.outgoing { 0 } else { 1 },
-        byte_len: i32::from(m.byte_len),
-        rssi: i32::from(m.rssi_dbm),
-        snr,
-        outgoing: m.outgoing,
-        has_self_mention: m.has_self_mention || parsed.has_self_mention,
-        mention_pill: SharedString::from(parsed.mention_pill.as_deref().unwrap_or("")),
-        mention_before_body,
-        channel_tag: SharedString::from(m.channel_tag.as_str()),
-        contact_share: SharedString::from(contact_share.as_str()),
-        contact_share_key: SharedString::from(contact_share_key.as_str()),
-        // `contact_saved` is stamped fresh at display time by
-        // `sync_public_messages_to_ui` (the contacts model is the truth).
-        contact_saved: false,
-        channel_share: SharedString::from(channel_share.as_str()),
-        channel_share_secret: SharedString::from(channel_share_secret.as_str()),
-        channel_joined: false,
-        gps_label: SharedString::from(gps_label.as_str()),
-        gps_lat,
-        gps_lon,
-        reaction: SharedString::new(),
-    }
-}
-
-/// Drains Device Info + Admin callbacks outside the async main future (Xtensa L32R hygiene).
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn pump_device_info_and_admin(
-    ui: &MetisMeshWindow,
-    identity: &NodeIdentity,
-    kv: &mut InternalFlash,
-    rng: &mut Rng,
-    radio: &mut Option<Sx1262Radio>,
-    dedup: &mut DedupCache<64>,
-    tx_flood_total: &mut i32,
-    airtime: &mut radio::AirtimeTracker,
-    wall_clock: Option<(u32, Instant, u8)>,
-    our_loc: Option<(i32, i32)>,
-    admin: &mut admin::AdminState,
-    admin_events: &admin::AdminEvents,
-    pending_info_open: &RefCell<Option<alloc::string::String>>,
-    pending_info_action: &Cell<Option<InfoAction>>,
-    claim_target: &Cell<Option<[u8; 32]>>,
-    passphrase: &EntrySlot,
-    device_info_node: &mut Option<alloc::string::String>,
-    heard_contacts: &mut alloc::vec::Vec<(StoredContact, ContactItem, Option<Instant>)>,
-    discover_results: &[DiscoverEntry],
-    contact_store: &mut ContactStore,
-    sd: &mut Option<sd::SdService>,
-    sd_contact_archive: &mut history::SdAppendCursor,
-    contacts_filter: i32,
-    contacts_sort: i32,
-    contacts_search: &str,
-    contacts_page: &mut usize,
-    discover_repeaters_only: bool,
-    discover_scanning: bool,
-    discover_countdown: i32,
-    admin_was_open: &mut bool,
-    pending_claim_prefix: &mut Option<[u8; 8]>,
-    terminal_events: &TerminalEvents,
-    terminal_state: &mut TerminalState,
-) -> bool {
-    let mut claims_dirty = false;
-    if let Some(prefix) = pending_info_open.borrow_mut().take() {
-        let from_discover = ui.get_active_app().as_str() == "market"
-            && ui.get_market_active_app_id().as_str() == "discover";
-        if fill_device_info(ui, heard_contacts, discover_results, &prefix, from_discover) {
-            *device_info_node = Some(prefix);
-            ui.set_device_info_open(true);
-        } else {
-            show_toast(ui, "warn", "Device Info", "Node is no longer available");
-        }
-    }
-    let mut info_add_fav: Option<bool> = None;
-    let info_id = device_info_node.clone();
-    if let (Some(action), Some(prefix)) = (pending_info_action.take(), info_id.clone()) {
-        match action {
-            InfoAction::Add => info_add_fav = Some(false),
-            InfoAction::Favorite => info_add_fav = Some(true),
-            InfoAction::Claim => {
-                if let Some((pk, needs_add)) =
-                    begin_claim(ui, heard_contacts, discover_results, &prefix, pending_claim_prefix)
-                {
-                    if needs_add {
-                        info_add_fav = Some(false);
-                    }
-                    claim_target.set(Some(pk));
-                    *device_info_node = None;
-                    ui.set_device_info_open(false);
-                    passphrase_ui::open(ui, passphrase, Purpose::ClaimAdmin);
-                }
-            }
-            InfoAction::Unclaim => {
-                let parsed = metis_mesh_core::contact_keys::parse_pubkey_prefix_hex(&prefix);
-                let pk = parsed.and_then(|p| {
-                    heard_contacts
-                        .iter()
-                        .find(|(c, _, _)| !c.deleted && c.public_key[..8] == p)
-                        .map(|(c, _, _)| c.public_key)
-                });
-                if let Some(pk) = pk {
-                    match set_claim_state(
-                        admin, ui, identity, kv, rng, heard_contacts, contact_store, &pk, None,
-                    ) {
-                        Ok(name) => show_toast(ui, "info", "Unclaimed", &name),
-                        Err(e) => show_toast(ui, "error", "Unclaim failed", e),
-                    }
-                    claims_dirty = true;
-                }
-            }
-        }
-    }
-    if let (Some(fav), Some(prefix)) = (info_add_fav, info_id) {
-        discover::handle_discover_add_or_fav(
-            ui,
-            &prefix,
-            fav,
-            discover_results,
-            heard_contacts,
-            contact_store,
-            kv,
-            sd,
-            sd_contact_archive,
-            contacts_filter,
-            contacts_sort,
-            contacts_search,
-            contacts_page,
-            discover_repeaters_only,
-            discover_scanning,
-            discover_countdown,
-        );
-        claims_dirty = true;
-    }
-
-    if admin_events.forget.take() {
-        if let Some(pk) = admin.take_selected(ui) {
-            match set_claim_state(
-                admin, ui, identity, kv, rng, heard_contacts, contact_store, &pk, None,
-            ) {
-                Ok(_) => show_toast(ui, "info", "Admin", "Password forgotten, node unclaimed"),
-                Err(e) => show_toast(ui, "error", "Admin", e),
-            }
-            ui.set_admin_screen(0);
-            claims_dirty = true;
-        }
-    }
-    admin_pump(
-        ui,
-        identity,
-        radio,
-        dedup,
-        tx_flood_total,
-        airtime,
-        wall_clock,
-        our_loc,
-        admin,
-        admin_events,
-        heard_contacts,
-        terminal_events,
-        terminal_state,
-    );
-    claims_dirty |= apply_admin_outcomes(
-        ui,
-        identity,
-        kv,
-        rng,
-        admin,
-        heard_contacts,
-        contact_store,
-        sd,
-        sd_contact_archive,
-        contacts_filter,
-        contacts_sort,
-        contacts_search,
-        contacts_page,
-    );
-    // Timeouts finish here; LoRa replies are finished in the main loop after RX.
-    claims_dirty |= complete_claim_verify(
-        ui, identity, kv, rng, admin, claim_target, passphrase, heard_contacts, contact_store,
-    );
-    let admin_open_now = ui.get_active_app().as_str() == "admin";
-    if admin_open_now && !*admin_was_open {
-        ui.set_admin_screen(0);
-        admin::sync_claimed_list(ui, heard_contacts, &admin.claims);
-    }
-    *admin_was_open = admin_open_now;
-    claims_dirty
-}
-
-/// Manual "Add contact" from the Contacts app (name and/or key; persisted to flash + optional SD).
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn add_manual_contact(
-    ui: &MetisMeshWindow,
-    raw_name: alloc::string::String,
-    raw_key: &str,
-    heard_contacts: &mut alloc::vec::Vec<(StoredContact, ContactItem, Option<Instant>)>,
-    heard_nodes: &mut alloc::vec::Vec<([u8; 32], NodeRole)>,
-    contact_store: &mut ContactStore,
-    kv: &mut InternalFlash,
-    sd: &mut Option<sd::SdService>,
-    sd_contact_archive: &mut history::SdAppendCursor,
-    contacts_filter: i32,
-    contacts_sort: i32,
-    contacts_search: &str,
-    contacts_page: &mut usize,
-) {
-    let pk = parse_or_derive_pubkey(raw_key, &raw_name);
-    let display_name = if raw_name.is_empty() {
-        format!("Node-{:02X}{:02X}", pk[0], pk[1])
-    } else {
-        raw_name
-    };
-    let stored = StoredContact {
-        public_key: pk,
-        name: display_name.clone(),
-        role: 0,
-        favorite: false,
-        saved: true,
-        claimed: false,
-        deleted: false,
-        rssi_dbm: 0,
-        snr_x10: 0,
-        hops: 0,
-        last_seen_ts: (Instant::now().as_secs() & 0xFFFF_FFFF) as u32,
-        location_e6: None,
-    };
-    let item = stored_contact_to_item(&stored);
-    if let Some(slot) = heard_contacts.iter_mut().find(|(c, _, _)| c.public_key == pk) {
-        let was_claimed = slot.0.claimed;
-        slot.0 = stored.clone();
-        slot.0.claimed = was_claimed;
-        slot.1 = item;
-        slot.1.claimed = was_claimed;
-        slot.2 = Some(Instant::now());
-    } else if heard_contacts.len() < 128 {
-        heard_contacts.push((stored.clone(), item, Some(Instant::now())));
-    }
-    if !heard_nodes.iter().any(|(k, _)| *k == pk) && heard_nodes.len() < 128 {
-        heard_nodes.push((pk, NodeRole::Chat));
-    }
-    let persisted = heard_contacts
-        .iter()
-        .find(|(c, _, _)| c.public_key == pk)
-        .map(|(c, _, _)| c.clone())
-        .unwrap_or(stored);
-    let _ = contact_store.upsert(kv, &persisted);
-    archive_contact_if_enabled(ui, sd, sd_contact_archive, &persisted);
-    ui.set_nodes_heard(heard_nodes.len() as i32);
-    sync_contacts_to_ui(ui, heard_contacts, contacts_filter, contacts_sort, contacts_search, contacts_page);
-    show_toast(ui, "success", "Contact Saved", &display_name);
-}
-
-/// Deletes a contact (flash tombstone + optional SD) and drops its claim. Returns `true` if claim views need a refresh.
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn delete_contact(
-    ui: &MetisMeshWindow,
-    prefix_hex: &str,
-    heard_contacts: &mut alloc::vec::Vec<(StoredContact, ContactItem, Option<Instant>)>,
-    heard_nodes: &mut alloc::vec::Vec<([u8; 32], NodeRole)>,
-    contact_store: &mut ContactStore,
-    kv: &mut InternalFlash,
-    sd: &mut Option<sd::SdService>,
-    sd_contact_archive: &mut history::SdAppendCursor,
-    admin: &mut admin::AdminState,
-    identity: &NodeIdentity,
-    rng: &mut Rng,
-    contacts_filter: i32,
-    contacts_sort: i32,
-    contacts_search: &str,
-    contacts_page: &mut usize,
-) -> bool {
-    let Some(prefix) = metis_mesh_core::contact_keys::parse_pubkey_prefix_hex(prefix_hex) else {
-        show_toast(ui, "warn", "Contact", "Invalid contact key");
-        return false;
-    };
-    let matches: alloc::vec::Vec<usize> = heard_contacts
-        .iter()
-        .enumerate()
-        .filter(|(_, (c, _, _))| !c.deleted && c.public_key[..8] == prefix)
-        .map(|(i, _)| i)
-        .collect();
-    if matches.len() > 1 {
-        let full = matches
-            .iter()
-            .filter(|&&i| pubkey_is_full(&heard_contacts[i].0.public_key))
-            .count();
-        if full > 1 || (full == 0 && matches.len() > 1) {
-            show_toast(ui, "warn", "Contact", "Ambiguous contact — open Device Info");
-            return false;
-        }
-    }
-    let Some(pos) = matches.first().copied() else {
-        return false;
-    };
-    let (removed, _, _) = heard_contacts.remove(pos);
-    heard_nodes.retain(|(pk, _)| *pk != removed.public_key);
-    let _ = contact_store.delete(kv, removed.public_key);
-    let mut claims_changed = false;
-    if admin.password(&removed.public_key).is_some() || removed.claimed {
-        let _ = set_claim_state(
-            admin, ui, identity, kv, rng, heard_contacts, contact_store, &removed.public_key, None,
-        );
-        claims_changed = true;
-    }
-    let mut tomb = removed.clone();
-    tomb.deleted = true;
-    archive_contact_if_enabled(ui, sd, sd_contact_archive, &tomb);
-    let repeaters = heard_nodes.iter().filter(|(_, role)| *role == NodeRole::Repeater).count() as i32;
-    ui.set_nodes_heard(heard_nodes.len() as i32);
-    ui.set_repeaters_heard(repeaters);
-    sync_contacts_to_ui(ui, heard_contacts, contacts_filter, contacts_sort, contacts_search, contacts_page);
-    show_toast(ui, "info", "Contact Deleted", &removed.name);
-    claims_changed
-}
-
-#[inline(never)]
-fn wire_info_admin_callbacks(
-    ui: &MetisMeshWindow,
-    info_open: &Rc<RefCell<Option<alloc::string::String>>>,
-    info_action: &Rc<Cell<Option<InfoAction>>>,
-    ev: &Rc<admin::AdminEvents>,
-) {
-    let c = info_open.clone();
-    ui.on_open_device_info(move |prefix| {
-        *c.borrow_mut() = Some(alloc::string::String::from(prefix.as_str()));
-    });
-    let c = info_action.clone();
-    ui.on_device_info_add(move || c.set(Some(InfoAction::Add)));
-    let c = info_action.clone();
-    ui.on_device_info_toggle_favorite(move || c.set(Some(InfoAction::Favorite)));
-    let c = info_action.clone();
-    ui.on_device_info_claim(move || c.set(Some(InfoAction::Claim)));
-    let c = info_action.clone();
-    ui.on_device_info_unclaim(move || c.set(Some(InfoAction::Unclaim)));
-
-    let e = ev.clone();
-    ui.on_admin_select_claimed(move |id| e.select.set(Some(id)));
-    let e = ev.clone();
-    ui.on_admin_connect_saved(move || e.connect.set(Some(true)));
-    let e = ev.clone();
-    ui.on_admin_connect_blank(move || e.connect.set(Some(false)));
-    let e = ev.clone();
-    ui.on_admin_forget_password(move || e.forget.set(true));
-    let e = ev.clone();
-    ui.on_admin_open_section(move |s| e.section.set(Some(s)));
-    let e = ev.clone();
-    ui.on_admin_refresh_section(move || e.refresh.set(true));
-    let e = ev.clone();
-    ui.on_admin_send_radio_cmd(move |cmd| {
-        *e.cli.borrow_mut() = Some((admin::CliKind::Radio, alloc::string::String::from(cmd.as_str())));
-    });
-    let e = ev.clone();
-    ui.on_admin_confirm_reboot(move || {
-        *e.cli.borrow_mut() = Some((admin::CliKind::Reboot, alloc::string::String::from("reboot")));
-    });
-    let e = ev.clone();
-    ui.on_admin_setperm(move |cmd| {
-        *e.cli.borrow_mut() = Some((admin::CliKind::Perm, alloc::string::String::from(cmd.as_str())));
-    });
-    let e = ev.clone();
-    ui.on_admin_copy_pubkey(move || e.copy_pubkey.set(true));
-    let e = ev.clone();
-    ui.on_admin_set_position(move || e.set_position.set(true));
-    let e = ev.clone();
-    ui.on_admin_path_direct(move |on| e.path_direct.set(Some(on)));
-    let e = ev.clone();
-    ui.on_admin_apply_position(move |lat, lon| {
-        *e.apply_position.borrow_mut() =
-            Some((alloc::string::String::from(lat.as_str()), alloc::string::String::from(lon.as_str())));
-    });
-    let e = ev.clone();
-    ui.on_admin_apply_radio(move |freq, bw, sf, cr, tx, repeat| {
-        *e.apply_radio.borrow_mut() = Some(admin::RadioApply {
-            freq: alloc::string::String::from(freq.as_str()),
-            bw: alloc::string::String::from(bw.as_str()),
-            sf: alloc::string::String::from(sf.as_str()),
-            cr: alloc::string::String::from(cr.as_str()),
-            tx: alloc::string::String::from(tx.as_str()),
-            repeat,
-        });
-    });
-    let e = ev.clone();
-    ui.on_admin_apply_preset(move |name| {
-        *e.apply_preset.borrow_mut() = Some(alloc::string::String::from(name.as_str()));
-    });
-    let e = ev.clone();
-    ui.on_admin_change_admin_password(move |pw| {
-        *e.password_change.borrow_mut() = Some((true, alloc::string::String::from(pw.as_str())));
-    });
-    let e = ev.clone();
-    ui.on_admin_change_guest_password(move |pw| {
-        *e.password_change.borrow_mut() = Some((false, alloc::string::String::from(pw.as_str())));
-    });
-    let e = ev.clone();
-    ui.on_admin_confirm_save_password(move || e.confirm_save_password.set(true));
-    let e = ev.clone();
-    ui.on_admin_neighbor_remove(move |prefix| {
-        *e.neighbor_remove.borrow_mut() = Some(alloc::string::String::from(prefix.as_str()));
-    });
-    let e = ev.clone();
-    ui.on_admin_discover_neighbors(move || e.discover_neighbors.set(true));
-}
-
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn admin_pump(
-    ui: &MetisMeshWindow,
-    identity: &NodeIdentity,
-    radio: &mut Option<Sx1262Radio>,
-    dedup: &mut DedupCache<64>,
-    tx_flood_total: &mut i32,
-    airtime: &mut radio::AirtimeTracker,
-    wall_clock: Option<(u32, Instant, u8)>,
-    our_loc: Option<(i32, i32)>,
-    admin: &mut admin::AdminState,
-    events: &admin::AdminEvents,
-    heard: &[(StoredContact, ContactItem, Option<Instant>)],
-    terminal_events: &TerminalEvents,
-    terminal_state: &mut TerminalState,
-) {
-    let wall_unix = wall_clock.map(|(base, at, _)| base.saturating_add(at.elapsed().as_secs() as u32));
-    let mut link = admin::Link {
-        ui,
-        identity,
-        radio,
-        dedup,
-        tx_flood_total,
-        airtime,
-        wall_unix,
-        our_loc,
-    };
-    admin.drain(events, &mut link, heard);
-    handle_terminal(ui, terminal_events, terminal_state, admin, &mut link, heard, wall_unix);
-}
-
-/// Terminal intent handler: drains async output (login results, CLI replies),
-/// target switches, Clear, and command runs. Local commands answer from this
-/// device's real state; remote commands go through [`admin::AdminState::terminal_command`],
-/// which logs in with the saved admin password when needed.
-#[inline(never)]
-fn handle_terminal(
-    ui: &MetisMeshWindow,
-    ev: &TerminalEvents,
-    state: &mut TerminalState,
-    admin: &mut admin::AdminState,
-    link: &mut admin::Link<'_, '_, '_, 64>,
-    heard: &[(StoredContact, ContactItem, Option<Instant>)],
-    wall_unix: Option<u32>,
-) {
-    for line in admin.take_terminal_lines() {
-        term_push(state, ui, &line);
-    }
-    if ev.clear.take() {
-        state.lines.clear();
-        ui.set_terminal_lines(ModelRc::new(VecModel::from(
-            alloc::vec::Vec::<SharedString>::new(),
-        )));
-    }
-    if let Some(id) = ev.select.take() {
-        if id == 0 {
-            state.target = None;
-            term_push(state, ui, "— This T-Deck (local) —");
-        } else {
-            let pk = admin.pubkey_for_node_id(id).or_else(|| {
-                heard
-                    .iter()
-                    .find(|(c, item, _)| !c.deleted && c.claimed && item.node_id == id)
-                    .map(|(c, _, _)| c.public_key)
-            });
-            match pk {
-                Some(pk) => {
-                    state.target = Some(pk);
-                    let name = heard
-                        .iter()
-                        .find(|(c, _, _)| {
-                            !c.deleted
-                                && (c.public_key == pk || c.public_key[..8] == pk[..8])
-                                && !is_placeholder_node_name(&c.name)
-                        })
-                        .map(|(c, _, _)| c.name.clone())
-                        .unwrap_or_else(|| format!("Node-{:02X}{:02X}", pk[0], pk[1]));
-                    term_push(
-                        state,
-                        ui,
-                        &format!("— {name} (claimed) — first command logs in with the saved admin password"),
-                    );
-                }
-                None => term_push(state, ui, "That device is no longer claimed."),
-            }
-        }
-    }
-    let cmd = ev.run.borrow_mut().take();
-    if let Some(cmd) = cmd {
-        let cmd = cmd.trim();
-        if cmd.is_empty() {
-            return;
-        }
-        term_push(state, ui, &format!("> {cmd}"));
-        match state.target {
-            None => local_terminal_cmd(ui, state, cmd, heard, wall_unix, *link.tx_flood_total),
-            Some(pk) => admin.terminal_command(link, pk, cmd),
-        }
-    }
-}
-
-/// Answers a Terminal command from this device's own state (no radio TX).
-#[inline(never)]
-fn local_terminal_cmd(
-    ui: &MetisMeshWindow,
-    state: &mut TerminalState,
-    cmd: &str,
-    heard: &[(StoredContact, ContactItem, Option<Instant>)],
-    wall_unix: Option<u32>,
-    tx_flood_total: i32,
-) {
-    match cmd.to_ascii_lowercase().as_str() {
-        "help" => {
-            term_push(state, ui, "Local commands: help, ver, status, clock, neighbors, get radio, stats");
-            term_push(state, ui, "Claimed target: any repeater CLI (get radio, get name, stats, clock, ver…)");
-        }
-        "ver" => term_push(
-            state,
-            ui,
-            &format!(
-                "{} · Metis Mesh OS v{} · ESP32-S3 · SX1262",
-                ui.get_node_name(),
-                env!("CARGO_PKG_VERSION")
-            ),
-        ),
-        "status" => term_push(
-            state,
-            ui,
-            &format!(
-                "{} · Battery {}% · {} nodes heard · {} repeaters",
-                ui.get_node_name(),
-                ui.get_battery_pct().clamp(0, 100),
-                ui.get_nodes_heard(),
-                ui.get_repeaters_heard()
-            ),
-        ),
-        "clock" => match wall_unix {
-            Some(ts) => term_push(state, ui, &format!("Unix {ts} (GPS-synced clock)")),
-            None => term_push(state, ui, "Clock not synced yet — waiting for a GPS fix"),
-        },
-        "neighbors" | "neighbours" => {
-            let mut shown = 0;
-            for (c, _, _) in heard.iter().filter(|(c, _, _)| !c.deleted) {
-                if shown >= 8 {
-                    break;
-                }
-                term_push(
-                    state,
-                    ui,
-                    &format!("{} · {} dBm · {} hop(s)", c.name, c.rssi_dbm, c.hops),
-                );
-                shown += 1;
-            }
-            if shown == 0 {
-                term_push(state, ui, "No nodes heard yet.");
-            }
-        }
-        "get radio" => term_push(
-            state,
-            ui,
-            &format!("LoRa preset: {} (Settings → Radio)", ui.get_lora_preset()),
-        ),
-        "advert" => {
-            state.advert_request = true;
-            term_push(state, ui, "Broadcasting node advert (Flood)…");
-        }
-        "reboot" => {
-            state.reboot_request = true;
-            term_push(state, ui, "Rebooting this T-Deck…");
-        }
-        "stats" => term_push(
-            state,
-            ui,
-            &format!("Flood TX packets: {tx_flood_total} · {} nodes heard", ui.get_nodes_heard()),
-        ),
-        other => term_push(
-            state,
-            ui,
-            &format!("Unknown local command '{other}'. Type 'help' — repeater CLI needs a claimed target."),
-        ),
-    }
-}
-
-/// Persists or aborts a Claim after AnonReq password verification completes.
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn complete_claim_verify(
-    ui: &MetisMeshWindow,
-    identity: &NodeIdentity,
-    kv: &mut InternalFlash,
-    rng: &mut Rng,
-    admin: &mut admin::AdminState,
-    claim_target: &Cell<Option<[u8; 32]>>,
-    passphrase: &EntrySlot,
-    heard_contacts: &mut [(StoredContact, ContactItem, Option<Instant>)],
-    contact_store: &mut ContactStore,
-) -> bool {
-    let Some(outcome) = admin.take_claim_outcome() else {
-        return false;
-    };
-    let _ = claim_target.take();
-    let mut dirty = false;
-    match outcome {
-        admin::ClaimOutcome::Verified { pubkey, password } => {
-            match set_claim_state(
-                admin,
-                ui,
-                identity,
-                kv,
-                rng,
-                heard_contacts,
-                contact_store,
-                &pubkey,
-                Some(&password),
-            ) {
-                Ok(name) => {
-                    show_toast(ui, "success", "Claimed", &name);
-                    ui.set_admin_screen(0);
-                }
-                Err(e) => show_toast(ui, "error", "Claim failed", e),
-            }
-            dirty = true;
-        }
-        admin::ClaimOutcome::Failed(msg) => {
-            show_toast(ui, "error", "Claim failed", msg);
-        }
-    }
-    passphrase_ui::close(ui, passphrase);
-    dirty
-}
-
-/// Persists what Admin learned from the repeater: real name/position become
-/// stored contacts (replacing `Node-XXXX`), and a verified new admin password
-/// replaces the saved claim credential.
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn apply_admin_outcomes(
-    ui: &MetisMeshWindow,
-    identity: &NodeIdentity,
-    kv: &mut InternalFlash,
-    rng: &mut Rng,
-    admin: &mut admin::AdminState,
-    heard_contacts: &mut alloc::vec::Vec<(StoredContact, ContactItem, Option<Instant>)>,
-    contact_store: &mut ContactStore,
-    sd: &mut Option<sd::SdService>,
-    sd_contact_archive: &mut history::SdAppendCursor,
-    contacts_filter: i32,
-    contacts_sort: i32,
-    contacts_search: &str,
-    contacts_page: &mut usize,
-) -> bool {
-    let mut changed = false;
-    for outcome in admin.take_outcomes() {
-        match outcome {
-            admin::AdminOutcome::ContactNameLearned { pubkey, name } => {
-                changed = true;
-                persist_learned_contact(
-                    ui,
-                    kv,
-                    admin,
-                    heard_contacts,
-                    contact_store,
-                    sd,
-                    sd_contact_archive,
-                    contacts_filter,
-                    contacts_sort,
-                    contacts_search,
-                    contacts_page,
-                    &pubkey,
-                    Some(name),
-                    None,
-                );
-            }
-            admin::AdminOutcome::ContactPositionLearned { pubkey, lat_e6, lon_e6 } => {
-                changed = true;
-                persist_learned_contact(
-                    ui,
-                    kv,
-                    admin,
-                    heard_contacts,
-                    contact_store,
-                    sd,
-                    sd_contact_archive,
-                    contacts_filter,
-                    contacts_sort,
-                    contacts_search,
-                    contacts_page,
-                    &pubkey,
-                    None,
-                    Some((lat_e6, lon_e6)),
-                );
-            }
-            admin::AdminOutcome::AdminPasswordChanged { pubkey, new_password } => {
-                match set_claim_state(
-                    admin,
-                    ui,
-                    identity,
-                    kv,
-                    rng,
-                    heard_contacts,
-                    contact_store,
-                    &pubkey,
-                    Some(&new_password),
-                ) {
-                    Ok(_) => {
-                        changed = true;
-                        show_toast(ui, "success", "Admin", "Saved login updated to new password")
-                    }
-                    Err(e) => show_toast(ui, "error", "Admin", e),
-                }
-            }
-        }
-    }
-    changed
-}
-
-/// Terminal screen intent flags (Slint callbacks only set these; the main
-/// loop's `handle_terminal` does the work).
-#[derive(Default)]
-struct TerminalEvents {
-    select: Cell<Option<i32>>,
-    run: RefCell<Option<alloc::string::String>>,
-    clear: Cell<bool>,
-}
-
-/// Terminal screen state: selected target (`None` = this T-Deck) + lines.
-#[derive(Default)]
-struct TerminalState {
-    target: Option<[u8; 32]>,
-    lines: alloc::vec::Vec<SharedString>,
-    /// Local `advert` quick command asked for a Flood advert TX.
-    advert_request: bool,
-    /// Local `reboot` quick command asked for a device restart.
-    reboot_request: bool,
-}
-
-/// Appends terminal output (splitting multi-line replies) and syncs the model.
-fn term_push(state: &mut TerminalState, ui: &MetisMeshWindow, text: &str) {
-    for line in text.lines() {
-        state.lines.push(SharedString::from(line));
-    }
-    if state.lines.len() > 80 {
-        let drop = state.lines.len() - 80;
-        state.lines.drain(0..drop);
-    }
-    ui.set_terminal_lines(ModelRc::new(VecModel::from(state.lines.clone())));
-}
-
-/// Drain pending wireless-task events (Wi-Fi state/scan, Market, BLE, Xfer,
-/// map tiles). Extracted from the main task: inlined, its string literals push
-/// the embassy main-task function past the Xtensa L32R literal range.
-#[allow(clippy::too_many_arguments)]
-#[inline(never)]
-fn drain_wireless_events(
-    ui: &MetisMeshWindow,
-    identity: &NodeIdentity,
-    kv: &mut InternalFlash,
-    pending_wifi_pass: &Rc<RefCell<Option<alloc::string::String>>>,
-    wifi_connected_toast_sent: &mut bool,
-    market_rt: &mut apps::MarketRuntime,
-    market_banner_until: &mut Option<Instant>,
-    launcher_apps: &Rc<RefCell<alloc::vec::Vec<AppShortcut>>>,
-    flash_fs: &mut flash_fs::FlashFs,
-    sd: &mut Option<sd::SdService>,
-    transfer_state: &mut TransferState,
-    map_state: &mut maps::MapState,
-    contact_store: &mut ContactStore,
-    sd_contact_archive: &mut history::SdAppendCursor,
-    heard_contacts: &mut alloc::vec::Vec<(StoredContact, ContactItem, Option<Instant>)>,
-    contacts_filter: i32,
-    contacts_sort: i32,
-    contacts_search: &str,
-    contacts_page: &mut usize,
-) {
-while let Ok(ev) = wireless::WIRELESS_EVENTS.try_receive() {
-    if let wireless::WirelessEvent::BtBondsChanged(blob) = &ev {
-        match storage::save_ble_bonds(kv, blob) {
-            Ok(()) => println!("Metis Mesh OS: BLE bonds saved ({} bytes)", blob.len()),
-            Err(e) => println!("Metis Mesh OS: BLE bond save failed ({e:?})"),
-        }
-    }
-    match ev {
-        wireless::WirelessEvent::WifiState {
-            connected,
-            ssid,
-            status,
-        } => {
-            ui.set_wifi_status(SharedString::from(status.as_str()));
-            if connected && !ssid.is_empty() {
-                ui.set_wifi_ssid(SharedString::from(ssid.as_str()));
-                if let Some(pass) = pending_wifi_pass.borrow_mut().take() {
-                    ui.set_wifi_saved_passphrase(SharedString::from(pass.as_str()));
-                }
-                if !*wifi_connected_toast_sent {
-                    *wifi_connected_toast_sent = true;
-                    show_toast(&ui, "success", "Wi-Fi Connected", &ssid);
-                }
-            } else if !connected {
-                *wifi_connected_toast_sent = false;
-            }
-        }
-        wireless::WirelessEvent::WifiScanResults(aps) => {
-            ui.set_wifi_scanning(false);
-            let rows: alloc::vec::Vec<WifiNetworkItem> = aps
-                .into_iter()
-                .map(|ap| WifiNetworkItem {
-                    ssid: SharedString::from(ap.ssid.as_str()),
-                    rssi: SharedString::from(format!("{} dBm", ap.rssi).as_str()),
-                    secured: ap.secured,
-                })
-                .collect();
-            ui.set_wifi_networks(ModelRc::new(VecModel::from(rows)));
-        }
-        wireless::WirelessEvent::WifiError(msg) => {
-            ui.set_wifi_scanning(false);
-            show_toast(&ui, "error", "Wi-Fi", &msg);
-        }
-        wireless::WirelessEvent::MarketCatalog(cat) => {
-            let total = cat.apps.len();
-            let sd_mounted = sd.as_ref().is_some_and(|s| s.is_mounted());
-            market_rt.catalog = Some(cat);
-            market_rt.sync_models(ui, sd_mounted);
-            market_rt.enqueue_newer_updates(sd_mounted);
-            if market_rt.begin_next_update(ui) {
-                *market_banner_until = None;
-            } else {
-                ui.set_market_syncing(false);
-                let avail = slint::Model::row_count(&ui.get_market_online_apps());
-                let skipped = market_rt.updates_failed;
-                let msg = if skipped > 0 {
-                    format!("GitHub synced: {skipped} update(s) need the microSD card")
-                } else if avail > 0 {
-                    format!("GitHub synced: {avail} app(s) available")
-                } else {
-                    format!("GitHub synced: all {total} app(s) up to date")
-                };
-                ui.set_market_status_banner(SharedString::from(msg.as_str()));
-                ui.set_market_status_is_error(skipped > 0);
-                *market_banner_until = Some(Instant::now() + Duration::from_secs(4));
-            }
-        }
-        wireless::WirelessEvent::MarketDownloaded { file, bytes } => {
-            let from_queue = market_rt.download_is_inflight(&file);
-            match apps::install_downloaded_bundle(
-                &file,
-                &bytes,
-                ui.get_save_to_sd(),
-                flash_fs,
-                sd.as_mut(),
-                &market_rt.installed,
-            ) {
-                Ok(msg) => {
-                    market_rt.rescan_and_sync(&ui, &launcher_apps, flash_fs, sd.as_mut());
-                    if from_queue {
-                        market_rt.updates_applied = market_rt.updates_applied.saturating_add(1);
-                        market_rt.update_inflight = None;
-                        if !market_rt.begin_next_update(ui) {
-                            let summary = apps::update_queue_summary(market_rt);
-                            ui.set_market_syncing(false);
-                            ui.set_market_status_banner(SharedString::from(summary.as_str()));
-                            ui.set_market_status_is_error(market_rt.updates_failed > 0);
-                            *market_banner_until = Some(Instant::now() + Duration::from_secs(4));
-                            show_toast(&ui, "success", "Metis Market", &summary);
-                        }
-                    } else {
-                        ui.set_market_syncing(false);
-                        ui.set_market_status_banner(SharedString::from(msg.as_str()));
-                        ui.set_market_status_is_error(false);
-                        *market_banner_until = Some(Instant::now() + Duration::from_secs(4));
-                        show_toast(&ui, "success", "Metis Market", &msg);
-                    }
-                }
-                Err(err) => {
-                    if from_queue {
-                        market_rt.updates_failed = market_rt.updates_failed.saturating_add(1);
-                        market_rt.update_inflight = None;
-                        if !market_rt.begin_next_update(ui) {
-                            let summary = apps::update_queue_summary(market_rt);
-                            ui.set_market_syncing(false);
-                            ui.set_market_status_banner(SharedString::from(summary.as_str()));
-                            ui.set_market_status_is_error(true);
-                            *market_banner_until = Some(Instant::now() + Duration::from_secs(6));
-                            show_toast(&ui, "error", "Metis Market", &summary);
-                        }
-                    } else {
-                        ui.set_market_syncing(false);
-                        ui.set_market_status_banner(SharedString::from(err.as_str()));
-                        ui.set_market_status_is_error(true);
-                        *market_banner_until = Some(Instant::now() + Duration::from_secs(6));
-                        show_toast(&ui, "error", "Metis Market", &err);
-                    }
-                }
-            }
-        }
-        wireless::WirelessEvent::MarketNetError(msg) => {
-            ui.set_market_syncing(false);
-            ui.set_market_status_banner(SharedString::from(msg.as_str()));
-            ui.set_market_status_is_error(true);
-            *market_banner_until = Some(Instant::now() + Duration::from_secs(6));
-            show_toast(&ui, "error", "Metis Market", &msg);
-        }
-        wireless::WirelessEvent::MapTileFetched { topo, z, x, y, bytes } => {
-            maps::handle_map_tile_fetched(ui, map_state, sd, topo, z, x, y, &bytes);
-        }
-        wireless::WirelessEvent::MapTilesFetchDone { ok, failed } => {
-            maps::handle_map_tiles_done(ui, map_state, ok, failed);
-        }
-        wireless::WirelessEvent::BtState { status, connected } => {
-            ui.set_bt_status(SharedString::from(status.as_str()));
-            ui.set_bt_connected(connected);
-        }
-        wireless::WirelessEvent::BtScanResults(devs) => {
-            ui.set_bt_scanning(false);
-            let rows: alloc::vec::Vec<BleDeviceItem> = devs
-                .into_iter()
-                .map(|d| BleDeviceItem {
-                    name: SharedString::from(d.name.as_str()),
-                    addr: SharedString::from(d.addr.as_str()),
-                    rssi: SharedString::from(format!("{} dBm", d.rssi).as_str()),
-                    companion: d.companion,
-                })
-                .collect();
-            ui.set_bt_devices(ModelRc::new(VecModel::from(rows)));
-        }
-        wireless::WirelessEvent::BtError(msg) => {
-            ui.set_bt_scanning(false);
-            show_toast(&ui, "error", "Bluetooth LE", &msg);
-        }
-        // Persisted above, before the match; here only the UI count is refreshed.
-        wireless::WirelessEvent::BtBondsChanged(blob) => {
-            ui.set_bt_bond_count(bond_count(&blob));
-        }
-        wireless::WirelessEvent::XferPeers(peers) => {
-            transfer_state.peers = peers;
-            if ui.get_market_active_app_id().as_str() == "contact_exchange" {
-                transfer_state.status = alloc::string::String::from(
-                    if transfer_state.peers.is_empty() {
-                        "No devices found — open Receive on the other device"
-                    } else {
-                        "Nearby devices — tap Exchange to swap cards"
-                    },
-                );
-            }
-        }
-        wireless::WirelessEvent::XferIncoming(bytes, from_addr, from_random) => {
-            let xfer_open = ui.get_market_active_app_id().as_str() == "contact_exchange";
-            match metis_mesh_core::transfer::decode_contact_envelope(&bytes) {
-                // Return leg of an exchange we started: peer addr + session
-                // nonce must match or we fall through to a user prompt.
-                Some((mut contact, nonce))
-                    if xfer_open
-                        && transfer_state.expect_return.as_ref().is_some_and(|er| {
-                            er.peer_addr == from_addr
-                                && er.peer_random == from_random
-                                && er.session_nonce == nonce
-                        }) =>
-                {
-                    // MeshCore names are ≤32 chars; clamp unauthenticated BLE peers.
-                    contact.name = contact.name.chars().take(32).collect();
-                    let name = if contact.name.trim().is_empty() {
-                        alloc::string::String::from("contact")
-                    } else {
-                        contact.name.clone()
-                    };
-                    transfer::save_received_contact(
-                        ui,
-                        identity,
-                        kv,
-                        contact_store,
-                        sd,
-                        sd_contact_archive,
-                        heard_contacts,
-                        contact,
-                        contacts_filter,
-                        contacts_sort,
-                        contacts_search,
-                        contacts_page,
-                    );
-                    wireless::send_cmd(wireless::WirelessCmd::XferDecision(true));
-                    transfer_state.expect_return = None;
-                    transfer_state.return_listening = false;
-                    wireless::send_cmd(wireless::WirelessCmd::XferReceiveStop);
-                    transfer_state.status =
-                        format!("Exchange complete — {name} saved. You can DM them now.");
-                    show_toast(
-                        &ui,
-                        "success",
-                        "Contact Exchange",
-                        &format!("{name} is in your Contacts"),
-                    );
-                }
-                Some((mut contact, nonce))
-                    if xfer_open && transfer_state.pending.is_none() =>
-                {
-                    contact.name = contact.name.chars().take(32).collect();
-                    let role = match contact.role {
-                        1 => "Repeater",
-                        2 => "Room server",
-                        _ => "Companion",
-                    };
-                    let mut detail = format!(
-                        "{role} · key {}…",
-                        bytes_to_hex_upper(&contact.public_key[..4])
-                    );
-                    if contact.location_e6.is_some() {
-                        detail.push_str(" · position included");
-                    }
-                    transfer_state.incoming_name =
-                        if contact.name.trim().is_empty() {
-                            alloc::string::String::from("Unknown contact")
-                        } else {
-                            contact.name.clone()
-                        };
-                    transfer_state.incoming_detail = detail;
-                    transfer_state.status =
-                        alloc::string::String::from("Incoming contact…");
-                    // Bound mismatch while expecting a return: clear the wait
-                    // and treat this as a first-contact prompt instead.
-                    if transfer_state.expect_return.is_some() {
-                        transfer_state.expect_return = None;
-                        transfer_state.return_listening = false;
-                        wireless::send_cmd(wireless::WirelessCmd::XferReceiveStop);
-                    }
-                    transfer_state.pending =
-                        Some((contact, Instant::now(), from_addr, from_random, nonce));
-                }
-                Some(_) => {
-                    // Not on the Contact Exchange screen (or already deciding):
-                    // never save without the user's confirmation.
-                    wireless::send_cmd(wireless::WirelessCmd::XferDecision(false));
-                }
-                None => {
-                    wireless::send_cmd(wireless::WirelessCmd::XferDecision(false));
-                    show_toast(
-                        &ui,
-                        "error",
-                        "Contact Exchange",
-                        "Received unreadable contact data",
-                    );
-                }
-            }
-        }
-        wireless::WirelessEvent::XferSendResult(ok, msg) => {
-            if transfer_state.return_in_flight {
-                // This result is our card going back to a device whose
-                // card we just saved — not a fresh send of ours.
-                transfer_state.return_in_flight = false;
-                let text = if ok {
-                    "Exchange complete — your card was sent back"
-                } else {
-                    "Saved their card, but sending yours back failed"
-                };
-                transfer_state.status = alloc::string::String::from(text);
-                show_toast(
-                    &ui,
-                    if ok { "success" } else { "warn" },
-                    "Contact Exchange",
-                    text,
-                );
-            } else if ok {
-                // Our card was saved by the other device. Now listen
-                // briefly for their card coming back so the exchange
-                // completes both ways — bound to that peer + nonce.
-                let (peer_addr, peer_random, peer_name, session_nonce) =
-                    transfer_state.last_sent.take().unwrap_or((
-                        [0u8; 6],
-                        false,
-                        alloc::string::String::from("device"),
-                        [0u8; 8],
-                    ));
-                transfer_state.expect_return = Some(transfer::ExpectReturn {
-                    deadline: Instant::now() + Duration::from_secs(25),
-                    peer_addr,
-                    peer_random,
-                    session_nonce,
-                });
-                transfer_state.return_listening = true;
-                wireless::send_cmd(wireless::WirelessCmd::XferReceiveStart);
-                transfer_state.status =
-                    format!("{peer_name} saved your card — waiting for theirs…");
-                show_toast(&ui, "success", "Contact Exchange", &msg);
-            } else {
-                transfer_state.last_sent = None;
-                transfer_state.status = msg.clone();
-                show_toast(&ui, "warn", "Contact Exchange", &msg);
-            }
-        }
-        wireless::WirelessEvent::XferState(msg) => {
-            transfer_state.status = msg;
-        }
-    }
-}
-}
-
-/// Evicts the stalest heard entry that is safe to drop (not claimed/favorite)
-/// so a claimed or learned contact always fits the 128-row heard window.
-/// Returns false when nothing is disposable.
-pub(crate) fn evict_stalest_disposable(
-    heard_contacts: &mut alloc::vec::Vec<(StoredContact, ContactItem, Option<Instant>)>,
-) -> bool {
-    let Some(idx) = heard_contacts
-        .iter()
-        .enumerate()
-        .filter(|(_, (c, _, _))| !c.deleted && !c.claimed && !c.favorite)
-        .min_by_key(|(_, (c, _, _))| c.last_seen_ts)
-        .map(|(i, _)| i)
-    else {
-        return false;
-    };
-    println!(
-        "admin: evicting stale contact '{}' from heard window",
-        heard_contacts[idx].0.name
-    );
-    heard_contacts.remove(idx);
-    true
-}
-
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn persist_learned_contact(
-    ui: &MetisMeshWindow,
-    kv: &mut InternalFlash,
-    admin: &admin::AdminState,
-    heard_contacts: &mut alloc::vec::Vec<(StoredContact, ContactItem, Option<Instant>)>,
-    contact_store: &mut ContactStore,
-    sd: &mut Option<sd::SdService>,
-    sd_contact_archive: &mut history::SdAppendCursor,
-    contacts_filter: i32,
-    contacts_sort: i32,
-    contacts_search: &str,
-    contacts_page: &mut usize,
-    pubkey: &[u8; 32],
-    learned_name: Option<alloc::string::String>,
-    learned_pos: Option<(i32, i32)>,
-) {
-    let pubkey = *pubkey;
-    {
-        let now = Instant::now();
-                // Exact key, or prefix-only Discover/Claim placeholder. Never treat a
-                // different full key that only shares 8 bytes as the same contact.
-                let matches = |c: &StoredContact| {
-                    !c.deleted
-                        && (c.public_key == pubkey
-                            || (!pubkey_is_full(&c.public_key)
-                                && c.public_key[..8] == pubkey[..8]))
-                };
-                let mut stored = if let Some((c, _, _)) =
-                    heard_contacts.iter().find(|(c, _, _)| matches(c))
-                {
-                    let mut s = c.clone();
-                    s.public_key = pubkey; // upgrade prefix-only key to the full claim key
-                    s
-                } else {
-                    StoredContact {
-                        public_key: pubkey,
-                        name: format!("Node-{:02X}{:02X}", pubkey[0], pubkey[1]),
-                        role: node_role_to_u8(NodeRole::Repeater),
-                        favorite: false,
-                        saved: true,
-                        claimed: admin.password(&pubkey).is_some(),
-                        deleted: false,
-                        rssi_dbm: 0,
-                        snr_x10: 0,
-                        hops: 0,
-                        last_seen_ts: 0,
-                        location_e6: None,
-                    }
-                };
-                if let Some(name) = learned_name {
-                    if !name.trim().is_empty() {
-                        stored.name = name;
-                    }
-                }
-                if let Some(pos) = learned_pos {
-                    stored.location_e6 = Some(pos);
-                }
-                stored.claimed = stored.claimed || admin.password(&pubkey).is_some();
-                if let Some(entry) = heard_contacts
-                    .iter_mut()
-                    .find(|(c, _, _)| matches(c))
-                {
-                    entry.0 = stored.clone();
-                    entry.1 = stored_contact_to_item(&stored);
-                } else if heard_contacts.len() < 128 || evict_stalest_disposable(heard_contacts) {
-                    let item = stored_contact_to_item(&stored);
-                    heard_contacts.push((stored.clone(), item, Some(now)));
-                } else {
-                    println!("admin: learned contact not added — heard window full of claimed/favorite rows");
-                }
-                match contact_store.upsert(kv, &stored) {
-                    Ok(()) => println!(
-                        "admin: learned '{}' for {:02x}{:02x}{:02x}{:02x}… persisted",
-                        stored.name, pubkey[0], pubkey[1], pubkey[2], pubkey[3]
-                    ),
-                    Err(e) => println!("admin: learned contact flash write failed ({e:?})"),
-                }
-                archive_contact_if_enabled(ui, sd, sd_contact_archive, &stored);
-                sync_contacts_to_ui(
-                    ui,
-                    heard_contacts,
-                    contacts_filter,
-                    contacts_sort,
-                    contacts_search,
-                    contacts_page,
-                );
-                admin::sync_claimed_list(ui, heard_contacts, &admin.claims);
-    }
-}
-
-pub(crate) fn pubkey_is_full(pk: &[u8; 32]) -> bool {
-    metis_mesh_core::contact_keys::pubkey_is_full(pk)
-}
-
-/// Resolves the full public key for a claim. `Some((pk, needs_add))` when claimable.
-/// Prefers a Discover/advert full key over a prefix-only saved contact.
-///
-/// When only the 8-byte prefix is known (Discover RESP heard, no advert yet), the
-/// claim cannot start — ECDH needs the full key. The prefix is then stored in
-/// `pending_prefix` and the main loop opens the password prompt automatically
-/// when the node's advert (which always carries the full key) arrives.
-#[inline(never)]
-fn begin_claim(
-    ui: &MetisMeshWindow,
-    heard: &[(StoredContact, ContactItem, Option<Instant>)],
-    discover: &[DiscoverEntry],
-    prefix_hex: &str,
-    pending_prefix: &mut Option<[u8; 8]>,
-) -> Option<([u8; 32], bool)> {
-    let prefix = metis_mesh_core::contact_keys::parse_pubkey_prefix_hex(prefix_hex)?;
-    let known = heard
-        .iter()
-        .find(|(c, _, _)| !c.deleted && c.public_key[..8] == prefix)
-        .map(|(c, _, _)| c.public_key);
-    let disc = discover.iter().find(|e| {
-        e.pubkey_prefix == prefix
-            || known
-                .as_ref()
-                .is_some_and(|k| k[..8] == e.pubkey_prefix)
-    });
-    let full = disc
-        .and_then(|e| e.full_pubkey)
-        .or_else(|| known.filter(pubkey_is_full));
-    match full {
-        Some(pk) => Some((pk, known.is_none())),
-        None => {
-            let prefix = disc.map(|e| e.pubkey_prefix).or_else(|| {
-                known.map(|k| {
-                    let mut p = [0u8; 8];
-                    p.copy_from_slice(&k[..8]);
-                    p
-                })
-            });
-            if let Some(p) = prefix {
-                *pending_prefix = Some(p);
-                println!(
-                    "admin: claim deferred for {:02x}{:02x}{:02x}{:02x}… — waiting for advert (full key)",
-                    p[0], p[1], p[2], p[3]
-                );
-            }
-            show_toast(
-                ui,
-                "warn",
-                "Claim",
-                "Waiting for this node's advert — password prompt opens when heard.",
-            );
-            None
-        }
-    }
-}
-
-/// Finds a live contact by exact key, or upgrades a prefix-only placeholder to `full_pk`.
-/// Never matches a different full key that only shares the 8-byte prefix (impersonation).
-fn find_contact_mut<'a>(
-    heard: &'a mut [(StoredContact, ContactItem, Option<Instant>)],
-    full_pk: &[u8; 32],
-) -> Option<&'a mut (StoredContact, ContactItem, Option<Instant>)> {
-    use metis_mesh_core::contact_keys::{keys_match_secure, KeyMatch};
-    if let Some(i) = heard.iter().position(|(c, _, _)| {
-        keys_match_secure(&c.public_key, full_pk) == Some(KeyMatch::Exact)
-    }) {
-        return heard.get_mut(i);
-    }
-    let i = heard.iter().position(|(c, _, _)| {
-        keys_match_secure(&c.public_key, full_pk) == Some(KeyMatch::PrefixUpgrade)
-    })?;
-    let slot = heard.get_mut(i)?;
-    slot.0.public_key = *full_pk;
-    Some(slot)
-}
-
-/// Claims (`password = Some`) or unclaims (`None`) a node: updates the encrypted claim table,
-/// the contact's `claimed` bit and flash. Returns the contact name.
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn set_claim_state(
-    admin: &mut admin::AdminState,
-    ui: &MetisMeshWindow,
-    identity: &NodeIdentity,
-    kv: &mut InternalFlash,
-    rng: &mut Rng,
-    heard: &mut [(StoredContact, ContactItem, Option<Instant>)],
-    contact_store: &mut ContactStore,
-    pk: &[u8; 32],
-    password: Option<&str>,
-) -> Result<alloc::string::String, &'static str> {
-    let mut salt = [0u8; 1];
-    rng.read(&mut salt);
-    match password {
-        Some(p) => {
-            if find_contact_mut(heard, pk).is_none() {
-                return Err("Contact no longer exists");
-            }
-            admin.set_claim(kv, identity, *pk, p, salt[0])?;
-        }
-        None => {
-            // Forget/unclaim: match exact or prefix so prefix-only rows clear too.
-            let matched_pk = heard
-                .iter()
-                .find(|(c, _, _)| c.public_key == *pk || c.public_key[..8] == pk[..8])
-                .map(|(c, _, _)| c.public_key)
-                .unwrap_or(*pk);
-            admin.remove_claim(kv, identity, &matched_pk, salt[0])?;
-            // Also drop any claim blob keyed by the caller pk if different.
-            if matched_pk != *pk {
-                let _ = admin.remove_claim(kv, identity, pk, salt[0].wrapping_add(1));
-            }
-            if admin.selected == Some(matched_pk) || admin.selected == Some(*pk) {
-                admin.take_selected(ui);
-                ui.set_admin_screen(0);
-            }
-        }
-    }
-    let contact = mark_claimed(heard, pk, password.is_some());
-    if let Some(c) = &contact {
-        let _ = contact_store.upsert(kv, c);
-        println!(
-            "admin: {} '{}' key={:02x}{:02x}{:02x}{:02x}…",
-            if password.is_some() { "claimed" } else { "unclaimed" },
-            c.name,
-            c.public_key[0],
-            c.public_key[1],
-            c.public_key[2],
-            c.public_key[3]
-        );
-    }
-    Ok(contact.map(|c| c.name).unwrap_or_default())
-}
-
-#[inline(never)]
-fn refresh_claim_views(
-    ui: &MetisMeshWindow,
-    heard: &[(StoredContact, ContactItem, Option<Instant>)],
-    discover: &[DiscoverEntry],
-    claims: &[metis_mesh_core::claim_store::ClaimEntry],
-    info_node: Option<&str>,
-    repeaters_only: bool,
-    scanning: bool,
-    countdown: i32,
-) {
-    discover::sync_discover_to_ui(ui, discover, heard, repeaters_only, scanning, countdown);
-    admin::sync_claimed_list(ui, heard, claims);
-    if ui.get_device_info_open() {
-        if let Some(prefix) = info_node {
-            let from_discover = ui.get_active_app().as_str() == "market"
-                && ui.get_market_active_app_id().as_str() == "discover";
-            fill_device_info(ui, heard, discover, prefix, from_discover);
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum InfoAction {
-    Add,
-    Favorite,
-    Claim,
-    Unclaim,
-}
-
-/// Sets/clears the `claimed` bit on a live contact (and its UI row); returns the record to persist.
-fn mark_claimed(
-    heard: &mut [(StoredContact, ContactItem, Option<Instant>)],
-    pk: &[u8; 32],
-    claimed: bool,
-) -> Option<StoredContact> {
-    let slot = find_contact_mut(heard, pk)?;
-    slot.0.claimed = claimed;
-    slot.1.claimed = claimed;
-    if claimed {
-        slot.0.saved = true;
-        slot.1.saved = true;
-    }
-    Some(slot.0.clone())
-}
-
-fn fmt_deg_e6(v: i32) -> alloc::string::String {
-    let a = i64::from(v).abs();
-    format!("{}{}.{:04}", if v < 0 { "-" } else { "" }, a / 1_000_000, (a % 1_000_000) / 100)
-}
-
-/// Fills the Device Info overlay from a saved contact or a live Discover hit.
-#[inline(never)]
-fn fill_device_info(
-    ui: &MetisMeshWindow,
-    heard: &[(StoredContact, ContactItem, Option<Instant>)],
-    discover: &[DiscoverEntry],
-    prefix_hex: &str,
-    from_discover: bool,
-) -> bool {
-    let Some(prefix) = metis_mesh_core::contact_keys::parse_pubkey_prefix_hex(prefix_hex) else {
-        return false;
-    };
-    let key_hex = |pk: &[u8; 32]| {
-        if pk[8..].iter().all(|&b| b == 0) {
-            format!("{}...", bytes_to_hex_upper(&pk[..8]))
-        } else {
-            bytes_to_hex_upper(pk)
-        }
-    };
-    if let Some((c, item, _)) = heard.iter().find(|(c, _, _)| !c.deleted && c.public_key[..8] == prefix) {
-        ui.set_device_info_name(item.name.clone());
-        ui.set_device_info_role(item.kind_label.clone());
-        ui.set_device_info_pubkey_short(SharedString::from(bytes_to_hex_upper(&c.public_key[..4]).as_str()));
-        ui.set_device_info_pubkey_full(SharedString::from(key_hex(&c.public_key).as_str()));
-        ui.set_device_info_rssi(item.rssi);
-        ui.set_device_info_snr(item.snr.clone());
-        let route = if c.hops == 0 {
-            alloc::string::String::from("Direct")
-        } else {
-            format!("{} hops", c.hops)
-        };
-        ui.set_device_info_route(SharedString::from(route.as_str()));
-        ui.set_device_info_last_seen(item.last_heard.clone());
-        let location = match c.location_e6 {
-            Some((la, lo)) => format!("{}, {}", fmt_deg_e6(la), fmt_deg_e6(lo)),
-            None => alloc::string::String::from("No location"),
-        };
-        ui.set_device_info_location(SharedString::from(location.as_str()));
-        ui.set_device_info_claimed(c.claimed);
-        ui.set_device_info_favorite(c.favorite);
-        ui.set_device_info_saved(c.saved);
-        ui.set_device_info_avatar(item.avatar.clone());
-        ui.set_device_info_accent(item.accent);
-    } else if let Some(e) = discover.iter().find(|e| e.pubkey_prefix == prefix) {
-        let mut pk = [0u8; 32];
-        match e.full_pubkey {
-            Some(full) => pk = full,
-            None => pk[..8].copy_from_slice(&e.pubkey_prefix),
-        }
-        let role = match e.role {
-            1 => "Repeater",
-            2 => "Room",
-            3 => "Sensor",
-            _ => "Companion",
-        };
-        ui.set_device_info_name(SharedString::from(e.name.as_str()));
-        ui.set_device_info_role(SharedString::from(role));
-        ui.set_device_info_pubkey_short(SharedString::from(bytes_to_hex_upper(&pk[..4]).as_str()));
-        ui.set_device_info_pubkey_full(SharedString::from(key_hex(&pk).as_str()));
-        ui.set_device_info_rssi(i32::from(e.rssi_dbm));
-        ui.set_device_info_snr(format_snr_x10(e.local_snr_x10));
-        ui.set_device_info_route(SharedString::from("Direct"));
-        ui.set_device_info_last_seen(SharedString::from(
-            format!("{}s ago", e.seen_at.elapsed().as_secs()).as_str(),
-        ));
-        ui.set_device_info_location(SharedString::from("No location"));
-        ui.set_device_info_claimed(false);
-        ui.set_device_info_favorite(false);
-        ui.set_device_info_saved(false);
-        ui.set_device_info_avatar(SharedString::from(avatar_glyph(&e.name).as_str()));
-        ui.set_device_info_accent(rgb_color_u32(accent_rgb(
-            metis_mesh_core::contact_keys::node_id_from_pubkey(&pk) as u32,
-        )));
-    } else {
-        return false;
-    }
-    ui.set_device_info_from_discover(from_discover);
-    true
-}
-
-pub(crate) fn stored_contact_to_item(c: &StoredContact) -> ContactItem {
-    let (kind_label, kind_index) = match c.role {
-        1 => ("Repeater", 1),
-        2 => ("Room", 2),
-        _ => ("Companion", 0),
-    };
-    let (has_gps, lat, lon) = match c.location_e6 {
-        Some((la, lo)) => (true, la as f32 / 1_000_000.0, lo as f32 / 1_000_000.0),
-        None => (false, 0.0, 0.0),
-    };
-    let node_id = c.node_id();
-    let snr = if c.rssi_dbm == 0 && c.snr_x10 == 0 {
-        SharedString::from("--")
-    } else {
-        format_snr_x10(c.snr_x10)
-    };
-    ContactItem {
-        node_id,
-        pubkey_prefix: SharedString::from(
-            metis_mesh_core::contact_keys::pubkey_prefix_hex(&c.public_key).as_str(),
-        ),
-        name: SharedString::from(c.name.as_str()),
-        avatar: SharedString::from(avatar_glyph(&c.name).as_str()),
-        accent: rgb_color_u32(accent_rgb(node_id as u32)),
-        kind_label: SharedString::from(kind_label),
-        kind_index,
-        favorite: c.favorite,
-        saved: c.saved,
-        claimed: c.claimed,
-        rssi: i32::from(c.rssi_dbm),
-        snr,
-        hops: i32::from(c.hops),
-        last_heard: SharedString::from(if c.rssi_dbm == 0 { "saved" } else { "heard" }),
-        has_gps,
-        lat,
-        lon,
-    }
-}
-
-/// Filters, sorts, paginates (`CONTACTS_PAGE_SIZE` rows/page), and pushes contacts to Slint.
-const CONTACTS_PAGE_SIZE: usize = 16;
-
-pub(crate) fn sync_contacts_to_ui(
-    ui: &MetisMeshWindow,
-    heard_contacts: &[(StoredContact, ContactItem, Option<Instant>)],
-    filter_idx: i32,
-    sort_idx: i32,
-    search_query: &str,
-    page: &mut usize,
-) {
-    let q_lower = search_query.trim().to_ascii_lowercase();
-    let mut matching: alloc::vec::Vec<usize> = heard_contacts
-        .iter()
-        .enumerate()
-        .filter(|(_, (c, _, _))| {
-            let cat_ok = match filter_idx {
-                1 => c.role == 1,                 // Repeaters
-                2 => c.role == 0,                 // Companions
-                3 => c.role == 2,                 // Rooms
-                4 => c.favorite,                  // Favorites
-                5 => c.location_e6.is_some(),     // Has Location
-                6 => c.hops == 0,                 // Direct 0-Hop
-                _ => true,                        // All
-            };
-            if !cat_ok {
-                return false;
-            }
-            if q_lower.is_empty() {
-                true
-            } else {
-                c.name.to_ascii_lowercase().contains(&q_lower)
-            }
-        })
-        .map(|(i, _)| i)
-        .collect();
-
-    matching.sort_by(|&a, &b| {
-        let ca = &heard_contacts[a].0;
-        let cb = &heard_contacts[b].0;
-        match sort_idx {
-            1 | 2 => cb.last_seen_ts.cmp(&ca.last_seen_ts), // Recently Heard / Recent Msg
-            3 => cb.rssi_dbm.cmp(&ca.rssi_dbm).then_with(|| ca.hops.cmp(&cb.hops)), // Strongest/Nearest
-            4 => ca.hops.cmp(&cb.hops).then_with(|| cb.rssi_dbm.cmp(&ca.rssi_dbm)), // Fewest Hops
-            _ => ca
-                .name
-                .to_ascii_lowercase()
-                .cmp(&cb.name.to_ascii_lowercase()), // Name A-Z
-        }
-    });
-
-    let total = matching.len();
-    let page_count = ((total + CONTACTS_PAGE_SIZE - 1) / CONTACTS_PAGE_SIZE).max(1);
-    if *page >= page_count {
-        *page = page_count - 1;
-    }
-    let start = *page * CONTACTS_PAGE_SIZE;
-    let end = (start + CONTACTS_PAGE_SIZE).min(total);
-    let page_items: alloc::vec::Vec<ContactItem> = matching[start..end]
-        .iter()
-        .map(|&idx| heard_contacts[idx].1.clone())
-        .collect();
-
-    ui.set_total_contacts(total as i32);
-    ui.set_contacts_page_index(*page as i32);
-    ui.set_contacts_page_count(page_count as i32);
-    ui.set_contacts(ModelRc::new(VecModel::from(page_items)));
-}
-
-/// Runs one queued Metis Market action: builds the live `HostTelemetry`
-/// snapshot, lets `apps::handle_action` drive the runtime, then drains the
-/// intents the running `.mapp` raised. Out-of-line so the telemetry format
-/// machinery stays out of the main task's literal pool (Xtensa L32R range).
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn run_market_action(
-    action: apps::MarketAction,
-    ui: &MetisMeshWindow,
-    market_rt: &mut apps::MarketRuntime,
-    flash_fs: &mut flash_fs::FlashFs,
-    sd: &mut Option<sd::SdService>,
-    latest_gps_fix: Option<GpsFix>,
-    latest_skyplot: &Option<metis_mesh_core::gps::GpsSkyplot>,
-    smoothed_rssi_dbm: Option<i16>,
-    smoothed_snr_x10: Option<i16>,
-    public_messages: &Rc<RefCell<alloc::vec::Vec<MessageItem>>>,
-    transfer_state: &TransferState,
-    transfer_events: &TransferEvents,
-    heard_nodes: &[([u8; 32], NodeRole)],
-    tx_flood_total: i32,
-    tx_direct_total: i32,
-    rx_flood_total: i32,
-    rx_direct_total: i32,
-    pending_signal_probe: &Cell<bool>,
-    pending_advert: &Rc<RefCell<Option<alloc::string::String>>>,
-    launcher_apps: &Rc<RefCell<alloc::vec::Vec<metis_mesh_ui::AppShortcut>>>,
-    spec_state: &mut metis_mesh_core::spectrum::SpectrumState,
-    spec_open: bool,
-    spec_scanning: &mut bool,
-    spec_width: &mut u8,
-    spec_view: &mut u8,
-    spec_center_hz: &mut u32,
-    spec_pos: &mut usize,
-    spec_err_logged: &mut bool,
-    active_radio_cfg: RadioConfig,
-    radio: &mut Option<Sx1262Radio>,
-    airtime: &radio::AirtimeTracker,
-) {
-    // Only format heavy string/SVG telemetry for the open `.mapp` — every Market
-    // tick used to allocate GPS/spectrum/airtime/xfer strings regardless of app.
-    let active_id = ui.get_market_active_app_id();
-    let active = active_id.as_str();
-    let want_gps = active == "gps";
-    let want_spec = active == "spectrum";
-    let want_air = active == "airtime";
-    let want_xfer = active == "contact_exchange";
-
-    let pk_full = ui.get_public_key();
-    let pk_short: alloc::string::String = pk_full.as_str().chars().take(8).collect();
-    let fix = latest_gps_fix;
-    let empty = || alloc::string::String::new();
-    let (
-        gps_fix_type,
-        gps_hdop_str,
-        gps_lat_str,
-        gps_lon_str,
-        gps_alt_str,
-        gps_speed_str,
-        gps_heading_str,
-    ) = if want_gps {
-        if let Some(f) = fix.filter(|f| f.has_fix) {
-            let hdop_x10 = (f.hdop * 10.0) as i32;
-            let lat_hemi = if f.lat_deg >= 0.0 { "N" } else { "S" };
-            let lon_hemi = if f.lon_deg >= 0.0 { "E" } else { "W" };
-            let lat_e4 = (f.lat_deg.abs() * 10_000.0) as u32;
-            let lon_e4 = (f.lon_deg.abs() * 10_000.0) as u32;
-            let spd_x10 = (f.speed_kmh * 10.0) as i32;
-            (
-                alloc::string::String::from(if f.fix_quality >= 2 { "DGPS Fix" } else { "3D Fix" }),
-                format!("{}.{}", hdop_x10 / 10, (hdop_x10 % 10).abs()),
-                format!("{}.{:04}° {}", lat_e4 / 10_000, lat_e4 % 10_000, lat_hemi),
-                format!("{}.{:04}° {}", lon_e4 / 10_000, lon_e4 % 10_000, lon_hemi),
-                format!("{} m", f.altitude_m as i32),
-                format!("{}.{} km/h", spd_x10 / 10, (spd_x10 % 10).abs()),
-                format!("{:03}°", (f.course_deg as i32).rem_euclid(360)),
-            )
-        } else {
-            (
-                alloc::string::String::from("Searching..."),
-                alloc::string::String::from("--"),
-                alloc::string::String::from("--"),
-                alloc::string::String::from("--"),
-                alloc::string::String::from("--"),
-                alloc::string::String::from("--"),
-                alloc::string::String::from("--"),
-            )
-        }
-    } else {
-        (empty(), empty(), empty(), empty(), empty(), empty(), empty())
-    };
-    let gps_sky_summary = if want_gps {
-        apps::sync_skyplot_to_ui(ui, latest_skyplot.as_ref())
-    } else {
-        empty()
-    };
-    let (lora_spectrum_path, lora_peak_dbm, lora_noise_floor_dbm, lora_busy_pct) = if want_spec {
-        let (path, _, _, _) = apps::build_spectrum_svg(spec_state.bins());
-        (
-            path,
-            i32::from(spec_state.peak().0),
-            i32::from(spec_state.floor_dbm()),
-            spec_state.busy_pct(),
-        )
-    } else {
-        (empty(), 0, 0, 0)
-    };
-    let (spec_status, spec_peak_str, spec_axis_l, spec_axis_c, spec_axis_r) = if want_spec {
-        apps::spectrum_telemetry_strings(spec_state, spec_open, *spec_scanning)
-    } else {
-        (empty(), empty(), empty(), empty(), empty())
-    };
-    let (
-        air_high_load,
-        air_has_errors,
-        air_avg_str,
-        air_peak_str,
-        air_tx_str,
-        air_rx_str,
-        air_budget_str,
-        air_budget_tx_str,
-        air_budget_rx_str,
-        air_budget_err_str,
-        air_status_str,
-        air_split_str,
-        air_graph_path,
-    ) = if want_air {
-        format_airtime_telemetry(airtime)
-    } else {
-        (
-            false,
-            false,
-            empty(),
-            empty(),
-            empty(),
-            empty(),
-            empty(),
-            empty(),
-            empty(),
-            empty(),
-            empty(),
-            empty(),
-            empty(),
-        )
-    };
-    let (xfer_status, xfer_peers, xfer_incoming_name, xfer_incoming_detail) = if want_xfer {
-        (
-            transfer_state.status.clone(),
-            transfer_state
-                .peers
-                .iter()
-                .take(6)
-                .map(|p| {
-                    (
-                        if p.name.trim().is_empty() {
-                            alloc::string::String::from("Metis T-Deck")
-                        } else {
-                            p.name.clone()
-                        },
-                        format!("{} dBm", p.rssi),
-                    )
-                })
-                .collect(),
-            transfer_state.incoming_name.clone(),
-            transfer_state.incoming_detail.clone(),
-        )
-    } else {
-        (empty(), alloc::vec::Vec::new(), empty(), empty())
-    };
-    let mut host = apps::HostTelemetry {
-        node_name: alloc::string::String::from(ui.get_node_name().as_str()),
-        pubkey_short: pk_short,
-        lora_freq: alloc::string::String::from(ui.get_lora_preset().as_str()),
-        lora_rssi: i32::from(smoothed_rssi_dbm.unwrap_or(-116)),
-        lora_snr_x10: i32::from(smoothed_snr_x10.unwrap_or(0)),
-        lora_noise_floor_dbm,
-        lora_peak_dbm,
-        lora_busy_pct,
-        lora_spectrum_path,
-        battery_pct: ui.get_battery_pct(),
-        battery_mv: ui.get_battery_resting_mv(),
-        uptime_secs: Instant::now().as_secs() as i32,
-        contacts_count: slint::Model::row_count(&ui.get_contacts()) as i32,
-        messages_count: public_messages.borrow().len() as i32,
-        gps_has_fix: fix.is_some_and(|f| f.has_fix),
-        gps_sats: fix.map_or(0, |f| i32::from(f.satellites)),
-        gps_lat_e6: fix.map_or(0, |f| (f.lat_deg * 1_000_000.0) as i32),
-        gps_lon_e6: fix.map_or(0, |f| (f.lon_deg * 1_000_000.0) as i32),
-        gps_fix_type,
-        gps_hdop_str,
-        gps_lat_str,
-        gps_lon_str,
-        gps_alt_str,
-        gps_speed_str,
-        gps_heading_str,
-        gps_sky_summary,
-        requested_advert: false,
-        xfer_status,
-        xfer_peers,
-        xfer_countdown: if want_xfer { transfer_state.countdown } else { 0 },
-        xfer_bt_on: ui.get_bt_on(),
-        xfer_has_incoming: want_xfer && transfer_state.pending.is_some(),
-        xfer_incoming_name,
-        xfer_incoming_detail,
-        xfer_scan: false,
-        xfer_send_to: None,
-        xfer_decide: None,
-        xfer_enable_bt: false,
-        xfer_mode_send: None,
-        sig_bars: ui.get_signal_bars(),
-        sig_snr_str: alloc::string::String::from(ui.get_snr_str().as_str()),
-        sig_heard: heard_nodes.len() as i32,
-        sig_sent_flood: tx_flood_total,
-        sig_sent_direct: tx_direct_total,
-        sig_recv_flood: rx_flood_total,
-        sig_recv_direct: rx_direct_total,
-        sig_auto_discover: ui.get_signal_auto_discover(),
-        sig_poll_mins: match ui.get_signal_poll_interval().as_str() {
-            "1 min" => 1,
-            "15 min" => 15,
-            "30 min" => 30,
-            _ => 5,
-        },
-        sig_probe: false,
-        sig_set_auto: None,
-        sig_set_poll: None,
-        spec_scanning: *spec_scanning,
-        spec_width: i32::from(*spec_width),
-        spec_view: i32::from(*spec_view),
-        spec_status,
-        spec_peak_str,
-        spec_axis_l,
-        spec_axis_c,
-        spec_axis_r,
-        spec_waterfall_img: if want_spec && spec_open {
-            Some(apps::render_spectrum_image(spec_state, *spec_center_hz))
-        } else {
-            None
-        },
-        spec_scan_toggle: false,
-        spec_set_width: None,
-        spec_set_view: None,
-        air_high_load,
-        air_has_errors,
-        air_avg_str,
-        air_peak_str,
-        air_tx_str,
-        air_rx_str,
-        air_budget_str,
-        air_budget_tx_str,
-        air_budget_rx_str,
-        air_budget_err_str,
-        air_status_str,
-        air_split_str,
-        air_graph_path,
-        last_error: 0,
-        last_error_str: alloc::string::String::new(),
-        store_kv: alloc::vec::Vec::new(),
-        store_put: None,
-        store_del: None,
-        log_path: alloc::string::String::new(),
-        log_lines: 0,
-        log_open: None,
-        log_append: None,
-        log_close: false,
-        disc_count: 0,
-        disc_scanning: ui.get_discover_scanning(),
-        disc_secs_left: ui.get_discover_refresh_secs(),
-        disc_rssi: alloc::vec::Vec::new(),
-        disc_snr_x10: alloc::vec::Vec::new(),
-        disc_role: alloc::vec::Vec::new(),
-        disc_favorite: alloc::vec::Vec::new(),
-        disc_saved: alloc::vec::Vec::new(),
-        disc_name: alloc::vec::Vec::new(),
-        disc_route: alloc::vec::Vec::new(),
-        disc_pubkey8: alloc::vec::Vec::new(),
-        disc_role_label: alloc::vec::Vec::new(),
-        disc_scan_now: false,
-        disc_set_filter: None,
-        advert_mode_zero_hop: None,
-        gps_alt_m: fix.filter(|f| f.has_fix).map_or(0, |f| f.altitude_m as i32),
-        gps_speed_x10: fix
-            .filter(|f| f.has_fix)
-            .map_or(0, |f| (f.speed_kmh * 10.0) as i32),
-        gps_heading_deg: fix
-            .filter(|f| f.has_fix)
-            .map_or(-1, |f| (f.course_deg as i32).rem_euclid(360)),
-    };
-    if apps::market_action_needs_disc(&action, market_rt) {
-        apps::fill_disc_snapshot(&mut host, ui);
-    }
-    let (rescanned, want_advert) =
-        apps::handle_action(market_rt, action, ui, flash_fs, sd.as_mut(), &mut host);
-    // Drain Contact Exchange intents raised by the running `.mapp`.
-    if host.xfer_scan {
-        transfer_events.scan.set(true);
-    }
-    if let Some(idx) = host.xfer_send_to {
-        transfer_events.send_to.set(Some(idx));
-    }
-    if let Some(ok) = host.xfer_decide {
-        transfer_events.decide.set(Some(ok));
-    }
-    if host.xfer_enable_bt {
-        transfer_events.enable_bt.set(true);
-    }
-    if let Some(send) = host.xfer_mode_send {
-        transfer_events.mode.set(Some(send));
-    }
-    // Drain Signal & Traffic intents raised by the running `.mapp`
-    // (written back through the Settings bridge props, so the normal
-    // debounced settings save persists them).
-    if host.sig_probe {
-        pending_signal_probe.set(true);
-    }
-    if let Some(on) = host.sig_set_auto {
-        ui.set_signal_auto_discover(on);
-    }
-    if let Some(mins) = host.sig_set_poll {
-        ui.set_signal_poll_interval(SharedString::from(match mins {
-            1 => "1 min",
-            15 => "15 min",
-            30 => "30 min",
-            _ => "5 min",
-        }));
-    }
-    // Drain swept-spectrum intents raised by the running `.mapp`.
-    radio::spectrum_drain_intents(
-        &host,
-        spec_state,
-        spec_open,
-        spec_scanning,
-        spec_width,
-        spec_view,
-        spec_center_hz,
-        spec_pos,
-        spec_err_logged,
-        active_radio_cfg,
-        radio,
-    );
-    if rescanned {
-        apps::sync_drawer_apps(ui, launcher_apps, &market_rt.installed);
-        publish_flash_usage(ui, flash_fs);
-    }
-    if host.disc_scan_now {
-        // Reuse the same pending flag as the Discover host shell / Signal probe path.
-        // `pending_discover_scan` is wired in the main loop; set via UI callback cell when present.
-        ui.invoke_discover_scan_now();
-    }
-    if let Some(ro) = host.disc_set_filter {
-        ui.set_discover_repeaters_only(ro);
-    }
-    if want_advert {
-        let mode = if host.advert_mode_zero_hop == Some(true) {
-            "zero_hop"
-        } else {
-            "flood"
-        };
-        *pending_advert.borrow_mut() = Some(alloc::string::String::from(mode));
-    }
-}
-
-/// True for Discover fallback labels like `Node-AD412ECC` (no Advert name yet).
-pub(crate) fn is_placeholder_node_name(name: &str) -> bool {
-    let rest = match name.strip_prefix("Node-") {
-        Some(r) if !r.is_empty() => r,
-        _ => return false,
-    };
-    rest.len() <= 16 && rest.chars().all(|c| c.is_ascii_hexdigit())
-}
-
-/// Best known display name for a pubkey prefix / full key from contacts (skip placeholders).
-pub(crate) fn resolve_contact_name(
-    heard: &[(StoredContact, ContactItem, Option<Instant>)],
-    prefix: &[u8; 8],
-    full: Option<&[u8; 32]>,
-) -> Option<alloc::string::String> {
-    heard
-        .iter()
-        .find(|(c, _, _)| {
-            !c.deleted
-                && (full.is_some_and(|pk| c.public_key == *pk)
-                    || c.public_key[..8] == *prefix)
-        })
-        .map(|(c, _, _)| c.name.clone())
-        .filter(|n| !n.is_empty() && !is_placeholder_node_name(n))
-}
-
-/// Parses a 64-hex-character Ed25519 public key, or derives a deterministic 32-byte key from
-/// `raw_key` + `raw_name` if the user entered a short label/prefix.
-fn parse_or_derive_pubkey(raw_key: &str, raw_name: &str) -> [u8; 32] {
-    // Stack-only hex filter: count every hex digit but keep at most 64 (a
-    // valid key has exactly 64, so longer inputs fall through to the hash).
-    let mut hex_chars = [0u8; 64];
-    let mut hex_count = 0usize;
-    for b in raw_key.bytes().filter(|b| b.is_ascii_hexdigit()) {
-        if hex_count < hex_chars.len() {
-            hex_chars[hex_count] = b;
-        }
-        hex_count += 1;
-    }
-    if hex_count == 64 {
-        let mut out = [0u8; 32];
-        let hex_val = |b: u8| -> u8 {
-            match b {
-                b'0'..=b'9' => b - b'0',
-                b'a'..=b'f' => b - b'a' + 10,
-                b'A'..=b'F' => b - b'A' + 10,
-                _ => 0,
-            }
-        };
-        for i in 0..32 {
-            out[i] = (hex_val(hex_chars[2 * i]) << 4) | hex_val(hex_chars[2 * i + 1]);
-        }
-        return out;
-    }
-    let mut out = [0u8; 32];
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in raw_key.bytes().chain(core::iter::once(0xFF)).chain(raw_name.bytes()) {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    for chunk in out.chunks_mut(8) {
-        chunk.copy_from_slice(&h.to_le_bytes());
-        h ^= h >> 33;
-        h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
-    }
-    out
-}
-
-/// Appends `contact` to the SD contact archive when `save_to_sd` is on and a
-/// card is mounted. Errors are logged (never silent, never fatal).
-#[inline(never)]
-pub(crate) fn archive_contact_if_enabled(
-    ui: &MetisMeshWindow,
-    sd: &mut Option<sd::SdService>,
-    archive: &mut history::SdAppendCursor,
-    contact: &StoredContact,
-) {
-    if !ui.get_save_to_sd() {
-        return;
-    }
-    if let Some(service) = sd.as_mut().filter(|s| s.is_mounted()) {
-        if let Err(e) = archive.append_contact(service, contact) {
-            println!("Metis Mesh OS: SD contact archive append failed ({e:?})");
-        }
     }
 }
 

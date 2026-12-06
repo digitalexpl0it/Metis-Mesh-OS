@@ -17,10 +17,11 @@ use metis_mesh_ui::{ContactItem, MetisMeshWindow};
 use crate::history::SdAppendCursor;
 use crate::sd::SdService;
 use crate::storage::{ContactStore, InternalFlash};
-use crate::{
-    archive_contact_if_enabled, evict_stalest_disposable, show_toast, stored_contact_to_item,
-    sync_contacts_to_ui, wireless,
+use crate::contacts::{
+    archive_contact_if_enabled, evict_stalest_disposable, stored_contact_to_item,
+    sync_contacts_to_ui,
 };
+use crate::{show_toast, wireless};
 
 /// Transfer screen intent flags (Slint callbacks only set these; the main
 /// loop's `pump_transfer` does the BLE/persistence work).
@@ -359,5 +360,174 @@ pub(crate) fn pump_transfer(
             wireless::send_cmd(wireless::WirelessCmd::XferDecision(false));
             state.status = alloc::string::String::from("Missed a contact (no answer in 30 s)");
         }
+    }
+}
+
+/// BLE Contact Exchange events from `wireless_task` (drained by `wireless_events`).
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn handle_wireless_xfer_event(
+    ui: &MetisMeshWindow,
+    identity: &NodeIdentity,
+    kv: &mut InternalFlash,
+    ev: crate::wireless::WirelessEvent,
+    transfer_state: &mut TransferState,
+    contact_store: &mut ContactStore,
+    sd: &mut Option<SdService>,
+    sd_contact_archive: &mut SdAppendCursor,
+    heard_contacts: &mut Vec<(StoredContact, ContactItem, Option<Instant>)>,
+    contacts_filter: i32,
+    contacts_sort: i32,
+    contacts_search: &str,
+    contacts_page: &mut usize,
+) {
+    use metis_mesh_core::identity::bytes_to_hex_upper;
+
+    match ev {
+        crate::wireless::WirelessEvent::XferPeers(peers) => {
+            transfer_state.peers = peers;
+            if ui.get_market_active_app_id().as_str() == "contact_exchange" {
+                transfer_state.status = alloc::string::String::from(
+                    if transfer_state.peers.is_empty() {
+                        "No devices found — open Receive on the other device"
+                    } else {
+                        "Nearby devices — tap Exchange to swap cards"
+                    },
+                );
+            }
+        }
+        crate::wireless::WirelessEvent::XferIncoming(bytes, from_addr, from_random) => {
+            let xfer_open = ui.get_market_active_app_id().as_str() == "contact_exchange";
+            match metis_mesh_core::transfer::decode_contact_envelope(&bytes) {
+                Some((mut contact, nonce))
+                    if xfer_open
+                        && transfer_state.expect_return.as_ref().is_some_and(|er| {
+                            er.peer_addr == from_addr
+                                && er.peer_random == from_random
+                                && er.session_nonce == nonce
+                        }) =>
+                {
+                    contact.name = contact.name.chars().take(32).collect();
+                    let name = if contact.name.trim().is_empty() {
+                        alloc::string::String::from("contact")
+                    } else {
+                        contact.name.clone()
+                    };
+                    save_received_contact(
+                        ui,
+                        identity,
+                        kv,
+                        contact_store,
+                        sd,
+                        sd_contact_archive,
+                        heard_contacts,
+                        contact,
+                        contacts_filter,
+                        contacts_sort,
+                        contacts_search,
+                        contacts_page,
+                    );
+                    wireless::send_cmd(wireless::WirelessCmd::XferDecision(true));
+                    transfer_state.expect_return = None;
+                    transfer_state.return_listening = false;
+                    wireless::send_cmd(wireless::WirelessCmd::XferReceiveStop);
+                    transfer_state.status =
+                        format!("Exchange complete — {name} saved. You can DM them now.");
+                    show_toast(
+                        ui,
+                        "success",
+                        "Contact Exchange",
+                        &format!("{name} is in your Contacts"),
+                    );
+                }
+                Some((mut contact, nonce))
+                    if xfer_open && transfer_state.pending.is_none() =>
+                {
+                    contact.name = contact.name.chars().take(32).collect();
+                    let role = match contact.role {
+                        1 => "Repeater",
+                        2 => "Room server",
+                        _ => "Companion",
+                    };
+                    let mut detail = format!(
+                        "{role} · key {}…",
+                        bytes_to_hex_upper(&contact.public_key[..4])
+                    );
+                    if contact.location_e6.is_some() {
+                        detail.push_str(" · position included");
+                    }
+                    transfer_state.incoming_name = if contact.name.trim().is_empty() {
+                        alloc::string::String::from("Unknown contact")
+                    } else {
+                        contact.name.clone()
+                    };
+                    transfer_state.incoming_detail = detail;
+                    transfer_state.status = alloc::string::String::from("Incoming contact…");
+                    if transfer_state.expect_return.is_some() {
+                        transfer_state.expect_return = None;
+                        transfer_state.return_listening = false;
+                        wireless::send_cmd(wireless::WirelessCmd::XferReceiveStop);
+                    }
+                    transfer_state.pending =
+                        Some((contact, Instant::now(), from_addr, from_random, nonce));
+                }
+                Some(_) => {
+                    wireless::send_cmd(wireless::WirelessCmd::XferDecision(false));
+                }
+                None => {
+                    wireless::send_cmd(wireless::WirelessCmd::XferDecision(false));
+                    show_toast(
+                        ui,
+                        "error",
+                        "Contact Exchange",
+                        "Received unreadable contact data",
+                    );
+                }
+            }
+        }
+        crate::wireless::WirelessEvent::XferSendResult(ok, msg) => {
+            if transfer_state.return_in_flight {
+                transfer_state.return_in_flight = false;
+                let text = if ok {
+                    "Exchange complete — your card was sent back"
+                } else {
+                    "Saved their card, but sending yours back failed"
+                };
+                transfer_state.status = alloc::string::String::from(text);
+                show_toast(
+                    ui,
+                    if ok { "success" } else { "warn" },
+                    "Contact Exchange",
+                    text,
+                );
+            } else if ok {
+                let (peer_addr, peer_random, peer_name, session_nonce) =
+                    transfer_state.last_sent.take().unwrap_or((
+                        [0u8; 6],
+                        false,
+                        alloc::string::String::from("device"),
+                        [0u8; 8],
+                    ));
+                transfer_state.expect_return = Some(ExpectReturn {
+                    deadline: Instant::now() + Duration::from_secs(25),
+                    peer_addr,
+                    peer_random,
+                    session_nonce,
+                });
+                transfer_state.return_listening = true;
+                wireless::send_cmd(wireless::WirelessCmd::XferReceiveStart);
+                transfer_state.status =
+                    format!("{peer_name} saved your card — waiting for theirs…");
+                show_toast(ui, "success", "Contact Exchange", &msg);
+            } else {
+                transfer_state.last_sent = None;
+                transfer_state.status = msg.clone();
+                show_toast(ui, "warn", "Contact Exchange", &msg);
+            }
+        }
+        crate::wireless::WirelessEvent::XferState(msg) => {
+            transfer_state.status = msg;
+        }
+        _ => {}
     }
 }

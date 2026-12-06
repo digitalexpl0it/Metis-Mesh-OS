@@ -29,7 +29,31 @@ pub struct Pending {
     pub discover_filter: Rc<Cell<Option<bool>>>,
     pub delete_contact: Rc<RefCell<Option<String>>>,
     pub add_contact: Rc<RefCell<Option<(String, String)>>>,
+    /// Contacts "Block" action — lowercase 16-char pubkey prefix hex; drained to name + blocklist.
+    pub block_contact: Rc<RefCell<Option<String>>>,
     pub wifi_pass: Rc<RefCell<Option<String>>>,
+}
+
+/// Clones an `Rc<Cell<_>>` and returns a callback that stores a value (no-arg hooks).
+#[macro_export]
+macro_rules! intent {
+    ($rc:expr, $value:expr) => {{
+        let pending = $rc.clone();
+        move || {
+            pending.set($value);
+        }
+    }};
+}
+
+/// Clones an `Rc<RefCell<Option<_>>>` and returns a closure that assigns `Some(...)`.
+#[macro_export]
+macro_rules! intent_some {
+    ($rc:expr, $value:expr) => {{
+        let pending = $rc.clone();
+        move || {
+            *pending.borrow_mut() = Some($value);
+        }
+    }};
 }
 
 impl Pending {
@@ -43,6 +67,7 @@ impl Pending {
             discover_filter: Rc::new(Cell::new(None)),
             delete_contact: Rc::new(RefCell::new(None)),
             add_contact: Rc::new(RefCell::new(None)),
+            block_contact: Rc::new(RefCell::new(None)),
             wifi_pass: Rc::new(RefCell::new(None)),
         }
     }

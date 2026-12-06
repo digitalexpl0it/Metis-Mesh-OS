@@ -1,0 +1,328 @@
+//! Drain async events from `wireless_task` into Slint UI state.
+//!
+//! Split into Wi-Fi / Market / BLE / Xfer sub-handlers behind one
+//! `#[inline(never)]` facade so string literals stay out of the main task's
+//! Xtensa L32R literal pool.
+
+use alloc::format;
+use alloc::rc::Rc;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::cell::RefCell;
+
+use embassy_time::{Duration, Instant};
+use esp_println::println;
+use metis_mesh_core::bonds;
+use metis_mesh_core::identity::NodeIdentity;
+use metis_mesh_ui::{
+    AppShortcut, BleDeviceItem, MetisMeshWindow, WifiNetworkItem,
+};
+use slint::{ModelRc, SharedString, VecModel};
+
+use crate::apps::{self, MarketRuntime};
+use crate::flash_fs::FlashFs;
+use crate::history::SdAppendCursor;
+use crate::maps;
+use crate::sd::SdService;
+use crate::storage::{ContactStore, InternalFlash};
+use crate::transfer::TransferState;
+use crate::{show_toast, wireless};
+
+/// Number of bonded phones in an encoded bond table.
+pub(crate) fn bond_count(blob: &[u8]) -> i32 {
+    match bonds::decode_stored(blob) {
+        Ok(records) => i32::try_from(records.len()).unwrap_or(i32::MAX),
+        Err(e) => {
+            println!("Metis Mesh OS: bond table unreadable ({e:?}), showing 0");
+            0
+        }
+    }
+}
+
+fn set_market_banner(
+    ui: &MetisMeshWindow,
+    msg: &str,
+    is_error: bool,
+    market_banner_until: &mut Option<Instant>,
+    visible_for: Duration,
+) {
+    ui.set_market_status_banner(SharedString::from(msg));
+    ui.set_market_status_is_error(is_error);
+    *market_banner_until = Some(Instant::now() + visible_for);
+}
+
+#[inline(never)]
+fn handle_wifi_event(
+    ui: &MetisMeshWindow,
+    ev: wireless::WirelessEvent,
+    pending_wifi_pass: &Rc<RefCell<Option<String>>>,
+    wifi_connected_toast_sent: &mut bool,
+) {
+    match ev {
+        wireless::WirelessEvent::WifiState {
+            connected,
+            ssid,
+            status,
+        } => {
+            ui.set_wifi_status(SharedString::from(status.as_str()));
+            if connected && !ssid.is_empty() {
+                ui.set_wifi_ssid(SharedString::from(ssid.as_str()));
+                if let Some(pass) = pending_wifi_pass.borrow_mut().take() {
+                    ui.set_wifi_saved_passphrase(SharedString::from(pass.as_str()));
+                }
+                if !*wifi_connected_toast_sent {
+                    *wifi_connected_toast_sent = true;
+                    show_toast(ui, "success", "Wi-Fi Connected", &ssid);
+                }
+            } else if !connected {
+                *wifi_connected_toast_sent = false;
+            }
+        }
+        wireless::WirelessEvent::WifiScanResults(aps) => {
+            ui.set_wifi_scanning(false);
+            let rows: Vec<WifiNetworkItem> = aps
+                .into_iter()
+                .map(|ap| WifiNetworkItem {
+                    ssid: SharedString::from(ap.ssid.as_str()),
+                    rssi: SharedString::from(format!("{} dBm", ap.rssi).as_str()),
+                    secured: ap.secured,
+                })
+                .collect();
+            ui.set_wifi_networks(ModelRc::new(VecModel::from(rows)));
+        }
+        wireless::WirelessEvent::WifiError(msg) => {
+            ui.set_wifi_scanning(false);
+            show_toast(ui, "error", "Wi-Fi", &msg);
+        }
+        _ => {}
+    }
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn handle_market_event(
+    ui: &MetisMeshWindow,
+    ev: wireless::WirelessEvent,
+    market_rt: &mut MarketRuntime,
+    market_banner_until: &mut Option<Instant>,
+    launcher_apps: &Rc<RefCell<Vec<AppShortcut>>>,
+    flash_fs: &mut FlashFs,
+    sd: &mut Option<SdService>,
+) {
+    const BANNER_OK: Duration = Duration::from_secs(4);
+    const BANNER_ERR: Duration = Duration::from_secs(6);
+    match ev {
+        wireless::WirelessEvent::MarketCatalog(cat) => {
+            let total = cat.apps.len();
+            let sd_mounted = sd.as_ref().is_some_and(|s| s.is_mounted());
+            market_rt.catalog = Some(cat);
+            market_rt.sync_models(ui, sd_mounted);
+            market_rt.enqueue_newer_updates(sd_mounted);
+            if market_rt.begin_next_update(ui) {
+                *market_banner_until = None;
+            } else {
+                ui.set_market_syncing(false);
+                let avail = slint::Model::row_count(&ui.get_market_online_apps());
+                let skipped = market_rt.updates_failed;
+                let msg = if skipped > 0 {
+                    format!("GitHub synced: {skipped} update(s) need the microSD card")
+                } else if avail > 0 {
+                    format!("GitHub synced: {avail} app(s) available")
+                } else {
+                    format!("GitHub synced: all {total} app(s) up to date")
+                };
+                set_market_banner(ui, &msg, skipped > 0, market_banner_until, BANNER_OK);
+            }
+        }
+        wireless::WirelessEvent::MarketDownloaded { file, bytes } => {
+            let from_queue = market_rt.download_is_inflight(&file);
+            match apps::install_downloaded_bundle(
+                &file,
+                &bytes,
+                ui.get_save_to_sd(),
+                flash_fs,
+                sd.as_mut(),
+                &market_rt.installed,
+            ) {
+                Ok(msg) => {
+                    market_rt.rescan_and_sync(ui, launcher_apps, flash_fs, sd.as_mut());
+                    if from_queue {
+                        market_rt.updates_applied = market_rt.updates_applied.saturating_add(1);
+                        market_rt.update_inflight = None;
+                        if !market_rt.begin_next_update(ui) {
+                            let summary = apps::update_queue_summary(market_rt);
+                            ui.set_market_syncing(false);
+                            set_market_banner(
+                                ui,
+                                &summary,
+                                market_rt.updates_failed > 0,
+                                market_banner_until,
+                                BANNER_OK,
+                            );
+                            show_toast(ui, "success", "Metis Market", &summary);
+                        }
+                    } else {
+                        ui.set_market_syncing(false);
+                        set_market_banner(ui, &msg, false, market_banner_until, BANNER_OK);
+                        show_toast(ui, "success", "Metis Market", &msg);
+                    }
+                }
+                Err(err) => {
+                    if from_queue {
+                        market_rt.updates_failed = market_rt.updates_failed.saturating_add(1);
+                        market_rt.update_inflight = None;
+                        if !market_rt.begin_next_update(ui) {
+                            let summary = apps::update_queue_summary(market_rt);
+                            ui.set_market_syncing(false);
+                            set_market_banner(ui, &summary, true, market_banner_until, BANNER_ERR);
+                            show_toast(ui, "error", "Metis Market", &summary);
+                        }
+                    } else {
+                        ui.set_market_syncing(false);
+                        set_market_banner(ui, &err, true, market_banner_until, BANNER_ERR);
+                        show_toast(ui, "error", "Metis Market", &err);
+                    }
+                }
+            }
+        }
+        wireless::WirelessEvent::MarketNetError(msg) => {
+            ui.set_market_syncing(false);
+            set_market_banner(ui, &msg, true, market_banner_until, BANNER_ERR);
+            show_toast(ui, "error", "Metis Market", &msg);
+        }
+        _ => {}
+    }
+}
+
+#[inline(never)]
+fn handle_bt_event(ui: &MetisMeshWindow, ev: wireless::WirelessEvent) {
+    match ev {
+        wireless::WirelessEvent::BtState { status, connected } => {
+            ui.set_bt_status(SharedString::from(status.as_str()));
+            ui.set_bt_connected(connected);
+        }
+        wireless::WirelessEvent::BtScanResults(devs) => {
+            ui.set_bt_scanning(false);
+            let rows: Vec<BleDeviceItem> = devs
+                .into_iter()
+                .map(|d| BleDeviceItem {
+                    name: SharedString::from(d.name.as_str()),
+                    addr: SharedString::from(d.addr.as_str()),
+                    rssi: SharedString::from(format!("{} dBm", d.rssi).as_str()),
+                    companion: d.companion,
+                })
+                .collect();
+            ui.set_bt_devices(ModelRc::new(VecModel::from(rows)));
+        }
+        wireless::WirelessEvent::BtError(msg) => {
+            ui.set_bt_scanning(false);
+            show_toast(ui, "error", "Bluetooth LE", &msg);
+        }
+        wireless::WirelessEvent::BtBondsChanged(blob) => {
+            ui.set_bt_bond_count(bond_count(&blob));
+        }
+        _ => {}
+    }
+}
+
+/// Drain pending wireless-task events (Wi-Fi state/scan, Market, BLE, Xfer,
+/// map tiles). Out-of-line so string literals stay outside the main task's
+/// Xtensa L32R literal range.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub(crate) fn drain_wireless_events(
+    ui: &MetisMeshWindow,
+    identity: &NodeIdentity,
+    kv: &mut InternalFlash,
+    pending_wifi_pass: &Rc<RefCell<Option<String>>>,
+    wifi_connected_toast_sent: &mut bool,
+    market_rt: &mut MarketRuntime,
+    market_banner_until: &mut Option<Instant>,
+    launcher_apps: &Rc<RefCell<Vec<AppShortcut>>>,
+    flash_fs: &mut FlashFs,
+    sd: &mut Option<SdService>,
+    transfer_state: &mut TransferState,
+    map_state: &mut maps::MapState,
+    contact_store: &mut ContactStore,
+    sd_contact_archive: &mut SdAppendCursor,
+    heard_contacts: &mut Vec<(metis_mesh_core::records::StoredContact, metis_mesh_ui::ContactItem, Option<Instant>)>,
+    contacts_filter: i32,
+    contacts_sort: i32,
+    contacts_search: &str,
+    contacts_page: &mut usize,
+) {
+    while let Ok(ev) = wireless::WIRELESS_EVENTS.try_receive() {
+        if let wireless::WirelessEvent::BtBondsChanged(blob) = &ev {
+            match crate::storage::save_ble_bonds(kv, blob) {
+                Ok(()) => println!("Metis Mesh OS: BLE bonds saved ({} bytes)", blob.len()),
+                Err(e) => println!("Metis Mesh OS: BLE bond save failed ({e:?})"),
+            }
+        }
+        match &ev {
+            wireless::WirelessEvent::WifiState { .. }
+            | wireless::WirelessEvent::WifiScanResults(_)
+            | wireless::WirelessEvent::WifiError(_) => {
+                handle_wifi_event(
+                    ui,
+                    ev,
+                    pending_wifi_pass,
+                    wifi_connected_toast_sent,
+                );
+            }
+            wireless::WirelessEvent::MarketCatalog(_)
+            | wireless::WirelessEvent::MarketDownloaded { .. }
+            | wireless::WirelessEvent::MarketNetError(_) => {
+                handle_market_event(
+                    ui,
+                    ev,
+                    market_rt,
+                    market_banner_until,
+                    launcher_apps,
+                    flash_fs,
+                    sd,
+                );
+            }
+            wireless::WirelessEvent::MapTileFetched { .. } => {
+                if let wireless::WirelessEvent::MapTileFetched {
+                    topo,
+                    z,
+                    x,
+                    y,
+                    bytes,
+                } = ev
+                {
+                    maps::handle_map_tile_fetched(ui, map_state, sd, topo, z, x, y, &bytes);
+                }
+            }
+            wireless::WirelessEvent::MapTilesFetchDone { .. } => {
+                if let wireless::WirelessEvent::MapTilesFetchDone { ok, failed } = ev {
+                    maps::handle_map_tiles_done(ui, map_state, ok, failed);
+                }
+            }
+            wireless::WirelessEvent::BtState { .. }
+            | wireless::WirelessEvent::BtScanResults(_)
+            | wireless::WirelessEvent::BtError(_)
+            | wireless::WirelessEvent::BtBondsChanged(_) => handle_bt_event(ui, ev),
+            wireless::WirelessEvent::XferPeers(_)
+            | wireless::WirelessEvent::XferIncoming(_, _, _)
+            | wireless::WirelessEvent::XferSendResult(_, _)
+            | wireless::WirelessEvent::XferState(_) => {
+                crate::transfer::handle_wireless_xfer_event(
+                    ui,
+                    identity,
+                    kv,
+                    ev,
+                    transfer_state,
+                    contact_store,
+                    sd,
+                    sd_contact_archive,
+                    heard_contacts,
+                    contacts_filter,
+                    contacts_sort,
+                    contacts_search,
+                    contacts_page,
+                );
+            }
+        }
+    }
+}

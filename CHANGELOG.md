@@ -5,7 +5,7 @@ The firmware on the device is **v0.1.0**.
 
 ## Firmware v0.1.0 — 2026-12-06
 
-Current release image: **5,102,448 B** (**9,360 B / ~9 KiB under** the OTA budget cap).
+Current release image: **5,080,640 B** (**31,168 B / ~30 KiB under** the OTA budget cap).
 
 ### Security (Phase 7b)
 - **Companion BLE:** NUS replies require `EncryptedAuthenticated`; unauthenticated `DEVICE_QUERY` returns PIN `0`; private channel secrets zeroed until bonded/MITM.
@@ -13,6 +13,11 @@ Current release image: **5,102,448 B** (**9,360 B / ~9 KiB under** the OTA budge
 - **Market trust:** HTTPS cert digest pins (GitHub / OSM intermediates+leaves); catalog download origin forced; Ed25519 `MARKET_PUBLISHER_PUBLIC_KEY` required on install/sideload/load; permission-raising silent auto-updates refused.
 - **Contact identity:** UI actions key off 8-byte `pubkey-prefix`; shared `contact_keys` Exact/PrefixUpgrade policy; flash `same_key` no longer merges two full keys on prefix alone.
 - **Clock / PIN / BT:** No boot clock from `#Public` history; GrpTxt clamped ±1 day; salted PIN hash + persisted fail/lockout with exponential backoff; factory BT PIN `123456` randomized on first boot; xfer rejects own-key / prefix-only cards.
+- **Blocked senders:** Name-based GrpTxt blocklist applies to `#Public` **and** joined private channels; Settings `blocked_senders_csv` (TLV 74) persists across reboot; firmware wires Block/Unblock (chat + Contacts + Settings list).
+- **Flash-dump docs:** Firmware README “Physical access & flash dumps” + SPEC Persistence known-limits pointer (no flash encryption today).
+
+### Changed (Phase 7b finish)
+- **`main.rs` carve-outs:** `contacts`, `admin_ui`, `terminal`, `wireless_events`, `host_telemetry`, `chat_ui`, `clock`; shared `radio::tx_packet`; `DiscoverState` / `SpectrumEngine` / `WallClock`; pkt-graph + contacts dirty flags; `wire!` / `intent!` macros; dead-code cleanup (`board::pins`, `Sx1262Radio::sleep`).
 
 ## Firmware v0.1.0 — 2026-12-05
 

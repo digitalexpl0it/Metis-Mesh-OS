@@ -35,7 +35,9 @@ use metis_mesh_core::ble::{
     XFER_SERVICE_UUID_LE,
 };
 use metis_mesh_core::bonds::{self, BondRecord};
-use metis_mesh_core::companion::{self, CompanionSnapshot};
+use metis_mesh_core::companion::{self, ChannelSlot, CompanionSnapshot};
+use metis_mesh_core::identity::NodeIdentity;
+use metis_mesh_core::meshcore::{ChannelSecret, RadioConfig};
 use metis_mesh_core::transfer::{
     MAX_ENVELOPE_LEN, XFER_STATUS_ACCEPTED, XFER_STATUS_DECLINED, XFER_STATUS_PENDING,
 };
@@ -43,6 +45,65 @@ use trouble_host::prelude::*;
 
 /// Default Bluetooth PIN when the Settings value is missing or invalid.
 pub const DEFAULT_BT_PIN: u32 = 123_456;
+
+/// Highest TX power the SX1262 front end is rated for, reported to the companion app.
+const MAX_TX_DBM: u8 = 22;
+
+/// Parses the Settings Bluetooth PIN (exactly six digits).
+pub(crate) fn parse_bt_pin(raw: &str) -> u32 {
+    let trimmed = raw.trim();
+    if trimmed.len() == 6 && trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        trimmed.parse().unwrap_or(DEFAULT_BT_PIN)
+    } else {
+        DEFAULT_BT_PIN
+    }
+}
+
+/// Builds the channel list the companion app sees: slot 0 is Public, then saved channels.
+pub(crate) fn companion_channels(
+    public: &ChannelSecret,
+    extra: &[(&str, [u8; 16])],
+) -> Vec<ChannelSlot> {
+    let mut out = Vec::with_capacity(extra.len() + 1);
+    out.push(ChannelSlot {
+        name: String::from("Public"),
+        secret: public.0,
+    });
+    for (name, secret) in extra {
+        out.push(ChannelSlot {
+            name: String::from(*name),
+            secret: *secret,
+        });
+    }
+    out
+}
+
+/// Pushes node state the MeshCore companion app reads (identity, radio, battery, channels).
+pub(crate) fn send_companion_snapshot(
+    node_name: &str,
+    identity: &NodeIdentity,
+    radio: &RadioConfig,
+    battery_mv: u32,
+    channels: Vec<ChannelSlot>,
+) {
+    send_cmd(WirelessCmd::SetCompanionInfo(Box::new(CompanionSnapshot {
+        node_name: String::from(node_name),
+        public_key: identity.public_key_bytes(),
+        latitude_e6: 0,
+        longitude_e6: 0,
+        tx_power_dbm: radio.tx_dbm.clamp(0, 127) as u8,
+        max_tx_power_dbm: MAX_TX_DBM,
+        radio_frequency_khz: radio.freq_hz / 1000,
+        radio_bandwidth_khz: radio.bw_hz,
+        radio_spreading_factor: radio.sf,
+        radio_coding_rate: radio.cr,
+        battery_mv: u16::try_from(battery_mv).unwrap_or(u16::MAX),
+        storage_used_kb: 0,
+        storage_total_kb: 0,
+        max_contacts: 0,
+        channels,
+    })));
+}
 
 /// Commands sent from the UI/main loop to the radio tasks.
 /// One map tile to fetch (identity only — the URL is built in the Wi-Fi task).

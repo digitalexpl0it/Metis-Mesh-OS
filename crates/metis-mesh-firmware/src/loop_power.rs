@@ -177,11 +177,11 @@ pub fn poll_battery(
         .iter()
         .map(|c| (c.name.as_str(), c.secret.0))
         .collect();
-    crate::send_companion_snapshot(
+    crate::wireless::send_companion_snapshot(
         ui.get_node_name().as_str(),
         identity,
         active_radio_cfg,
         bat_mv,
-        crate::companion_channels(public_secret, &rows),
+        crate::wireless::companion_channels(public_secret, &rows),
     );
 }

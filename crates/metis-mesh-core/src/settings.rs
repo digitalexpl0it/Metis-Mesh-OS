@@ -1106,6 +1106,25 @@ mod tests {
     }
 
     #[test]
+    fn blocked_senders_csv_round_trip_and_helpers() {
+        let mut s = Settings::default();
+        s.blocked_senders_csv = blocked_senders_csv_add(&s.blocked_senders_csv, "Alice");
+        s.blocked_senders_csv = blocked_senders_csv_add(&s.blocked_senders_csv, "Bob");
+        s.blocked_senders_csv = blocked_senders_csv_add(&s.blocked_senders_csv, "Alice"); // dedupe
+        assert_eq!(s.blocked_senders_csv, "Alice,Bob");
+        let list = blocked_senders_from_csv(&s.blocked_senders_csv);
+        assert!(is_blocked_sender(&list, "Alice"));
+        assert!(!is_blocked_sender(&list, "Carol"));
+
+        let back = Settings::decode(&s.encode()).expect("valid record");
+        assert_eq!(back.blocked_senders_csv, "Alice,Bob");
+
+        let removed = blocked_senders_csv_remove(&back.blocked_senders_csv, "Alice");
+        assert_eq!(removed, "Bob");
+        assert!(!is_blocked_sender(&blocked_senders_from_csv(&removed), "Alice"));
+    }
+
+    #[test]
     fn battery_full_mv_round_trips_and_rejects_out_of_range() {
         let s = Settings {
             battery_full_mv: 4123,

@@ -17,13 +17,12 @@ use slint::SharedString;
 
 use crate::display::EmojiRegistry;
 use crate::history::SdAppendCursor;
-use crate::radio::{AirtimeTracker, Sx1262Radio};
+use crate::clock::WallClock;
+use crate::radio::{AirtimeTracker, Sx1262Radio, TxRoute};
 use crate::sd::SdService;
 use crate::storage::{InternalFlash, MessageStore};
-use crate::{
-    show_toast, stored_message_to_item, sync_public_messages_to_ui, ExtraChannel,
-    DEFAULT_VISIBLE_MESSAGES,
-};
+use crate::chat_ui::{stored_message_to_item, sync_public_messages_to_ui};
+use crate::{show_toast, ExtraChannel, DEFAULT_VISIBLE_MESSAGES};
 
 /// RAM window per conversation; older bubbles stay in the flash ring only.
 const MAX_RAM_MESSAGES: usize = 64;
@@ -58,7 +57,7 @@ pub fn pump_outgoing(
     public_secret: &ChannelSecret,
     emoji_registry: &RefCell<EmojiRegistry>,
     next_msg_id: &Cell<i32>,
-    wall_clock: Option<(u32, Instant, u8)>,
+    wall_clock: WallClock,
     refresh_public_conv: &dyn Fn(&MetisMeshWindow, &str, &str, i32),
 ) {
     if spec_owns_radio {
@@ -79,11 +78,13 @@ pub fn pump_outgoing(
             .unwrap_or_else(|| (*public_secret, String::from("#Public")))
     };
     let sender = ui.get_node_name();
-    let ts = match wall_clock {
-        Some((base_unix, synced_at, _)) => {
-            base_unix.saturating_add(synced_at.elapsed().as_secs() as u32)
+    let ts = {
+        let u = wall_clock.now_unix();
+        if u >= 1_700_000_000 {
+            u
+        } else {
+            (Instant::now().as_secs() & 0xFFFF_FFFF) as u32
         }
-        None => (Instant::now().as_secs() & 0xFFFF_FFFF) as u32,
     };
     let time_label = if ts >= 1_700_000_000 {
         let tz = parse_tz_offset_secs(ui.get_timezone().as_str());
@@ -147,31 +148,28 @@ pub fn pump_outgoing(
     render_now();
 
     let mut tx_ok = false;
-    match (radio.as_mut(), pkt.encode()) {
-        (Some(r), Ok(wire)) => match r.transmit(&wire) {
-            Ok(()) => {
-                tx_ok = true;
-                airtime.note_tx(r.config().estimate_airtime_ms(wire.len()));
-                dedup.check_and_insert(tx_hash);
-                *tx_flood_total += 1;
-                println!(
-                    "Metis Mesh OS: LoRa TX #Public ({} B, ~{} ms): {}",
-                    wire.len(),
-                    r.config().estimate_airtime_ms(wire.len()),
-                    body
-                );
-            }
-            Err(e) => {
-                airtime.note_err();
-                println!("Metis Mesh OS: LoRa TX #Public failed ({e:?})");
-                show_toast(ui, "error", "Message TX Failed", &format!("{e:?}"));
-            }
-        },
-        (None, _) => {
+    match crate::radio::tx_packet(
+        radio,
+        dedup,
+        airtime,
+        tx_flood_total,
+        None,
+        TxRoute::Flood,
+        &pkt,
+    ) {
+        Ok(wire_len) => {
+            tx_ok = true;
+            println!(
+                "Metis Mesh OS: LoRa TX #Public ({} B): {}",
+                wire_len, body
+            );
+        }
+        Err("Radio offline") => {
             show_toast(ui, "warn", "Radio Offline", "SX1262 did not initialize at boot.");
         }
-        (_, Err(e)) => {
-            println!("Metis Mesh OS: #Public encode failed ({e:?})");
+        Err(e) => {
+            println!("Metis Mesh OS: LoRa TX #Public failed ({e})");
+            show_toast(ui, "error", "Message TX Failed", e);
         }
     }
     if tx_ok {

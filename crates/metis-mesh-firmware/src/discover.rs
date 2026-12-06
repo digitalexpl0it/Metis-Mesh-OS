@@ -18,13 +18,36 @@ use metis_mesh_ui::{ContactItem, DiscoveredNode, MetisMeshWindow};
 use slint::{ModelRc, SharedString, VecModel};
 
 use crate::history::SdAppendCursor;
-use crate::radio::{AirtimeTracker, Sx1262Radio};
+use crate::radio::{AirtimeTracker, Sx1262Radio, TxRoute};
 use crate::sd::SdService;
 use crate::storage::{ContactStore, InternalFlash};
-use crate::{
-    archive_contact_if_enabled, is_placeholder_node_name, resolve_contact_name, show_toast,
+use crate::contacts::{
+    archive_contact_if_enabled, is_placeholder_node_name, pubkey_is_full, resolve_contact_name,
     stored_contact_to_item, sync_contacts_to_ui,
 };
+use crate::show_toast;
+
+/// Active Discover scan state (DISC.MAP host shell).
+pub(crate) struct DiscoverState {
+    pub scanning: bool,
+    pub scan_tag: u32,
+    pub results: Vec<DiscoverEntry>,
+    /// UI filter: repeaters-only vs all node types.
+    pub repeaters_only: bool,
+    pub countdown: i32,
+}
+
+impl Default for DiscoverState {
+    fn default() -> Self {
+        Self {
+            scanning: false,
+            scan_tag: 0,
+            results: Vec::new(),
+            repeaters_only: true,
+            countdown: 0,
+        }
+    }
+}
 
 /// One live result from an active `NODE_DISCOVER_REQ` scan (or zero-hop `Advert` heard during scan).
 pub struct DiscoverEntry {
@@ -84,39 +107,41 @@ pub(crate) fn send_discover_req<const N: usize>(
         since: None,
     };
     let pkt = Packet::new(RouteType::Direct, PayloadType::Control, req.encode());
-    match (radio.as_mut(), pkt.encode()) {
-        (Some(r), Ok(wire)) => match r.transmit(&wire) {
-            Ok(()) => {
-                dedup.check_and_insert(pkt.dedup_hash());
-                *tx_direct_total += 1;
-                airtime.note_tx(r.config().estimate_airtime_ms(wire.len()));
-                println!(
-                    "Metis Mesh OS: TX NODE_DISCOVER_REQ tag=0x{:08x} filter=0x{:02x} ({} B)",
-                    *discover_scan_tag,
-                    req.type_filter,
-                    wire.len()
+    let mut unused_flood = 0i32;
+    match crate::radio::tx_packet(
+        radio,
+        dedup,
+        airtime,
+        &mut unused_flood,
+        Some(tx_direct_total),
+        TxRoute::Direct,
+        &pkt,
+    ) {
+        Ok(wire_len) => {
+            println!(
+                "Metis Mesh OS: TX NODE_DISCOVER_REQ tag=0x{:08x} filter=0x{:02x} ({} B)",
+                *discover_scan_tag,
+                req.type_filter,
+                wire_len
+            );
+            if !reuse_tag {
+                show_toast(
+                    ui,
+                    "info",
+                    "Discover",
+                    if discover_repeaters_only {
+                        "Scanning nearby repeaters..."
+                    } else {
+                        "Scanning nearby nodes..."
+                    },
                 );
-                if !reuse_tag {
-                    show_toast(
-                        ui,
-                        "info",
-                        "Discover",
-                        if discover_repeaters_only {
-                            "Scanning nearby repeaters..."
-                        } else {
-                            "Scanning nearby nodes..."
-                        },
-                    );
-                }
             }
-            Err(e) => {
-                airtime.note_err();
-                println!("Metis Mesh OS: NODE_DISCOVER_REQ TX failed: {:?}", e);
-                show_toast(ui, "error", "Discover", "LoRa TX failed");
-            }
-        },
-        _ => {
+        }
+        Err("Radio offline") => {
             show_toast(ui, "error", "Discover", "LoRa radio unavailable");
+        }
+        Err(_) => {
+            show_toast(ui, "error", "Discover", "LoRa TX failed");
         }
     }
 }
@@ -360,7 +385,7 @@ pub(crate) fn handle_discover_add_or_fav(
     if heard_matches.len() > 1 {
         let full = heard_matches
             .iter()
-            .filter(|&&i| crate::pubkey_is_full(&heard_contacts[i].0.public_key))
+            .filter(|&&i| pubkey_is_full(&heard_contacts[i].0.public_key))
             .count();
         if full > 1 {
             show_toast(ui, "warn", "Discover", "Ambiguous contact key");

@@ -1926,19 +1926,16 @@ fn open_payload(payload: &[u8], secret: &[u8; 32]) -> Option<Vec<u8>> {
 
 #[inline(never)]
 fn tx_packet<const N: usize>(k: &mut Link<N>, pkt: &Packet) -> Result<(), &'static str> {
-    let Some(r) = k.radio.as_mut() else {
-        return Err("Radio offline");
-    };
-    let wire = pkt.encode().map_err(|_| "Packet too long")?;
-    if let Err(e) = r.transmit(&wire) {
-        println!("admin: LoRa TX failed ({e:?})");
-        k.airtime.note_err();
-        return Err("LoRa TX failed");
-    }
-    k.airtime.note_tx(r.config().estimate_airtime_ms(wire.len()));
-    k.dedup.check_and_insert(pkt.dedup_hash());
-    *k.tx_flood_total += 1;
-    println!("admin: TX {:?} ({} B)", pkt.payload_type, wire.len());
+    let wire_len = crate::radio::tx_packet(
+        k.radio,
+        k.dedup,
+        k.airtime,
+        k.tx_flood_total,
+        None,
+        crate::radio::TxRoute::Flood,
+        pkt,
+    )?;
+    println!("admin: TX {:?} ({} B)", pkt.payload_type, wire_len);
     Ok(())
 }
 

@@ -8,17 +8,30 @@ use core::cell::{Cell, RefCell};
 
 use metis_mesh_core::avatar::{accent_rgb_for_name, avatar_glyph};
 use metis_mesh_core::meshcore::ChannelSecret;
-use metis_mesh_core::settings::{csv_contains_id, csv_set_id};
+use metis_mesh_core::settings::{
+    blocked_senders_to_csv, csv_contains_id, csv_set_id, is_blocked_sender, MAX_BLOCKED_SENDERS,
+};
 use metis_mesh_ui::passphrase::{self as passphrase_ui, EntrySlot, Purpose, QueueSlot};
 use metis_mesh_ui::{ConversationItem, MessageItem, MetisMeshWindow, RxHeardEntry};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::apps::MarketAction;
 use crate::display::EmojiRegistry;
+use crate::intent;
 use crate::pending::{FileAction, Pending};
-use crate::{
-    rgb_color_u32, show_toast, sync_public_messages_to_ui, wireless, ExtraChannel, DEFAULT_VISIBLE_MESSAGES,
-};
+
+/// Registers a Slint callback that clones an `Rc` pending cell per closure.
+macro_rules! wire {
+    ($ui:expr, $hook:ident, $rc:expr, move || $body:expr) => {
+        $ui.$hook($crate::intent!($rc, $body))
+    };
+    ($ui:expr, $hook:ident, $rc:expr, move |$arg:ident| $body:expr) => {{
+        let pending = $rc.clone();
+        $ui.$hook(move |$arg| $body);
+    }};
+}
+use crate::chat_ui::{rgb_color_u32, sync_public_messages_to_ui};
+use crate::{show_toast, wireless, ExtraChannel, DEFAULT_VISIBLE_MESSAGES};
 
 #[inline(never)]
 pub fn wire_files(
@@ -139,12 +152,7 @@ pub fn wire_discover(
     fav: &Rc<RefCell<Option<String>>>,
     filter: &Rc<Cell<Option<bool>>>,
 ) {
-    {
-        let pending = scan.clone();
-        ui.on_discover_scan_now(move || {
-            pending.set(true);
-        });
-    }
+    wire!(ui, on_discover_scan_now, scan, move || true);
     {
         let pending = add.clone();
         ui.on_discover_add_contact(move |prefix| {
@@ -159,9 +167,7 @@ pub fn wire_discover(
     }
     {
         let pending = filter.clone();
-        ui.on_discover_filter_changed(move |ro| {
-            pending.set(Some(ro));
-        });
+        ui.on_discover_filter_changed(move |ro| pending.set(Some(ro)));
     }
 }
 
@@ -170,6 +176,7 @@ pub fn wire_contacts_crud(
     ui: &MetisMeshWindow,
     delete: &Rc<RefCell<Option<String>>>,
     add: &Rc<RefCell<Option<(String, String)>>>,
+    block: &Rc<RefCell<Option<String>>>,
 ) {
     {
         let pending = delete.clone();
@@ -186,6 +193,12 @@ pub fn wire_contacts_crud(
             ));
         });
     }
+    {
+        let pending = block.clone();
+        ui.on_block_contact(move |prefix| {
+            *pending.borrow_mut() = Some(String::from(prefix.as_str()));
+        });
+    }
 }
 
 /// Wire Market + Files + Discover + contact CRUD from a shared [`Pending`] bundle.
@@ -200,7 +213,48 @@ pub fn wire_common(ui: &MetisMeshWindow, pending: &Pending) {
         &pending.discover_fav,
         &pending.discover_filter,
     );
-    wire_contacts_crud(ui, &pending.delete_contact, &pending.add_contact);
+    wire_contacts_crud(
+        ui,
+        &pending.delete_contact,
+        &pending.add_contact,
+        &pending.block_contact,
+    );
+}
+
+/// Publishes the in-RAM blocklist to Settings UI + the CSV property the settings debouncer saves.
+pub fn sync_blocked_users_ui(ui: &MetisMeshWindow, blocked: &[String]) {
+    let items: Vec<SharedString> = blocked
+        .iter()
+        .map(|s| SharedString::from(s.as_str()))
+        .collect();
+    ui.set_blocked_users(ModelRc::new(VecModel::from(items)));
+    ui.set_blocked_senders_csv(SharedString::from(
+        blocked_senders_to_csv(blocked).as_str(),
+    ));
+}
+
+/// Adds `name` to the blocklist (capped), syncs UI/CSV, returns `true` if newly added.
+pub fn block_sender_name(
+    ui: &MetisMeshWindow,
+    blocked_senders: &RefCell<Vec<String>>,
+    name: &str,
+) -> bool {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let mut blocked = blocked_senders.borrow_mut();
+    if is_blocked_sender(&blocked, trimmed) {
+        sync_blocked_users_ui(ui, &blocked);
+        return false;
+    }
+    if blocked.len() >= MAX_BLOCKED_SENDERS {
+        show_toast(ui, "warn", "Block List Full", "Unblock someone first");
+        return false;
+    }
+    blocked.push(String::from(trimmed));
+    sync_blocked_users_ui(ui, &blocked);
+    true
 }
 
 /// Settings > Connections: Wi-Fi / BLE commands go straight to the non-blocking wireless
@@ -561,6 +615,22 @@ pub fn wire_chat(
     wire_join_channel(ui, chat);
     wire_composer(ui, chat, emoji_registry);
     wire_message_actions(ui, chat);
+    wire_blocked_users(ui, chat);
+}
+
+fn wire_blocked_users(ui: &MetisMeshWindow, chat: &ChatCells) {
+    let ui_weak = ui.as_weak();
+    let blocked_senders = chat.blocked_senders.clone();
+    ui.on_unblock_user(move |name| {
+        let Some(ui) = ui_weak.upgrade() else { return };
+        let target = String::from(name.as_str());
+        {
+            let mut blocked = blocked_senders.borrow_mut();
+            blocked.retain(|b| b != &target);
+            sync_blocked_users_ui(&ui, &blocked);
+        }
+        show_toast(&ui, "info", "Sender Unblocked", &target);
+    });
 }
 
 fn wire_conversations(ui: &MetisMeshWindow, chat: &ChatCells, public_secret: ChannelSecret) {
@@ -820,8 +890,8 @@ fn wire_composer(ui: &MetisMeshWindow, chat: &ChatCells, emoji_registry: &Rc<Ref
         let emoji_registry = emoji_registry.clone();
         ui.on_composer_text_changed(move |text| {
             if let Some(ui) = ui_weak.upgrade() {
-                let runs = emoji_registry.borrow().to_composer_runs(text.as_str());
-                ui.set_composer_runs(ModelRc::new(VecModel::from(runs)));
+                let reg = emoji_registry.borrow();
+                ui.set_composer_runs(reg.composer_runs_model(reg.to_composer_runs(text.as_str())));
             }
         });
     }
@@ -837,6 +907,7 @@ fn wire_composer(ui: &MetisMeshWindow, chat: &ChatCells, emoji_registry: &Rc<Ref
     }
     {
         let ui_weak = ui.as_weak();
+        let emoji_registry = emoji_registry.clone();
         let pending_chat_tx = chat.pending_chat_tx.clone();
         ui.on_send_message(move |text| {
             let trimmed = text.trim();
@@ -844,7 +915,7 @@ fn wire_composer(ui: &MetisMeshWindow, chat: &ChatCells, emoji_registry: &Rc<Ref
                 *pending_chat_tx.borrow_mut() = Some(String::from(trimmed));
             }
             if let Some(ui) = ui_weak.upgrade() {
-                ui.set_composer_runs(ModelRc::new(VecModel::from(Vec::new())));
+                ui.set_composer_runs(emoji_registry.borrow().composer_runs_model(Vec::new()));
             }
         });
     }
@@ -873,19 +944,43 @@ fn wire_message_actions(ui: &MetisMeshWindow, chat: &ChatCells) {
     {
         let ui_weak = ui.as_weak();
         let public_messages = chat.public_messages.clone();
+        let extra_channels = chat.extra_channels.clone();
         let blocked_senders = chat.blocked_senders.clone();
         ui.on_message_action(move |msg_id, action| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let publish = |msgs: &Vec<MessageItem>| {
-                if ui.get_open_conversation_id() == 0 {
-                    ui.set_messages(ModelRc::new(VecModel::from(msgs.clone())));
+            let open_id = ui.get_open_conversation_id();
+            let refresh_open = |public: &Vec<MessageItem>, extras: &RefCell<Vec<ExtraChannel>>| {
+                if open_id == 0 {
+                    sync_public_messages_to_ui(&ui, public, DEFAULT_VISIBLE_MESSAGES);
+                } else if let Some(ch) = extras.borrow().iter().find(|c| c.id == open_id) {
+                    sync_public_messages_to_ui(&ui, &ch.messages, DEFAULT_VISIBLE_MESSAGES);
                 }
+            };
+            let find_sender = |public: &Vec<MessageItem>, extras: &RefCell<Vec<ExtraChannel>>| -> Option<String> {
+                if let Some(m) = public.iter().find(|m| m.id == msg_id) {
+                    return Some(String::from(m.sender_name.as_str()));
+                }
+                for ch in extras.borrow().iter() {
+                    if let Some(m) = ch.messages.iter().find(|m| m.id == msg_id) {
+                        return Some(String::from(m.sender_name.as_str()));
+                    }
+                }
+                None
             };
             match action.as_str() {
                 "delete" => {
-                    let mut msgs = public_messages.borrow_mut();
-                    msgs.retain(|m| m.id != msg_id);
-                    publish(&msgs);
+                    if open_id == 0 {
+                        let mut msgs = public_messages.borrow_mut();
+                        msgs.retain(|m| m.id != msg_id);
+                        refresh_open(&msgs, &extra_channels);
+                    } else {
+                        let mut chs = extra_channels.borrow_mut();
+                        if let Some(ch) = chs.iter_mut().find(|c| c.id == open_id) {
+                            ch.messages.retain(|m| m.id != msg_id);
+                        }
+                        drop(chs);
+                        refresh_open(&public_messages.borrow(), &extra_channels);
+                    }
                     show_toast(&ui, "info", "Message Deleted", "Removed from thread");
                 }
                 "copy" => {
@@ -894,33 +989,52 @@ fn wire_message_actions(ui: &MetisMeshWindow, chat: &ChatCells) {
                         .iter()
                         .find(|m| m.id == msg_id)
                         .map(|m| String::from(m.body.as_str()))
+                        .or_else(|| {
+                            extra_channels.borrow().iter().find_map(|ch| {
+                                ch.messages
+                                    .iter()
+                                    .find(|m| m.id == msg_id)
+                                    .map(|m| String::from(m.body.as_str()))
+                            })
+                        })
                         .unwrap_or_default();
                     show_toast(&ui, "info", "Copied", &preview);
                 }
                 "ack" => {
                     let mut msgs = public_messages.borrow_mut();
+                    let mut found = false;
                     if let Some(m) = msgs.iter_mut().find(|m| m.id == msg_id) {
                         m.status = SharedString::from("ACKed");
+                        found = true;
                     }
-                    publish(&msgs);
+                    drop(msgs);
+                    if !found {
+                        let mut chs = extra_channels.borrow_mut();
+                        if let Some(m) = chs
+                            .iter_mut()
+                            .flat_map(|c| c.messages.iter_mut())
+                            .find(|m| m.id == msg_id)
+                        {
+                            m.status = SharedString::from("ACKed");
+                        }
+                    }
+                    refresh_open(&public_messages.borrow(), &extra_channels);
                     show_toast(&ui, "success", "Marked ACK", "Message acknowledged");
                 }
                 "block" => {
-                    let mut msgs = public_messages.borrow_mut();
-                    let sender = msgs
-                        .iter()
-                        .find(|m| m.id == msg_id)
-                        .map(|m| String::from(m.sender_name.as_str()));
+                    let sender = find_sender(&public_messages.borrow(), &extra_channels);
                     if let Some(name) = sender {
-                        {
-                            let mut blocked = blocked_senders.borrow_mut();
-                            if !blocked.iter().any(|s| s == &name) {
-                                blocked.push(name.clone());
+                        if block_sender_name(&ui, &blocked_senders, &name) {
+                            public_messages
+                                .borrow_mut()
+                                .retain(|m| m.sender_name.as_str() != name.as_str());
+                            for ch in extra_channels.borrow_mut().iter_mut() {
+                                ch.messages
+                                    .retain(|m| m.sender_name.as_str() != name.as_str());
                             }
+                            refresh_open(&public_messages.borrow(), &extra_channels);
+                            show_toast(&ui, "warn", "Sender Blocked", &name);
                         }
-                        msgs.retain(|m| m.sender_name.as_str() != name.as_str());
-                        publish(&msgs);
-                        show_toast(&ui, "warn", "Sender Blocked", &name);
                     }
                 }
                 _ => {}

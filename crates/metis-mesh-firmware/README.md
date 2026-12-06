@@ -50,7 +50,7 @@ cargo +esp build --release
 espflash flash --flash-size 16mb --flash-mode qio --flash-freq 80mhz --partition-table partitions.csv target/xtensa-esp32s3-none-elf/release/metis-mesh-firmware
 ```
 
-The real flash ceiling is the 5 MiB OTA slot (`0x500000` = 5,242,880 bytes in `partitions.csv`; `esp-hal 1.2` maps a 32 MB IROM/DROM window). Dependencies build with `opt-level = "z"` in `Cargo.toml`; the firmware crate stays at `"s"` because of an Xtensa LLVM crash in Slint-generated code. Run `./scripts/check-firmware-size.sh` after each release build to verify the `espflash save-image` output stays under `5,111,808` bytes (5 MiB minus a 128 KiB reserve). Current image (2026-12-05): **5,102,224 bytes** (9,584 bytes / ~9 KiB under the cap).
+The real flash ceiling is the 5 MiB OTA slot (`0x500000` = 5,242,880 bytes in `partitions.csv`; `esp-hal 1.2` maps a 32 MB IROM/DROM window). Dependencies build with `opt-level = "z"` in `Cargo.toml`; the firmware crate stays at `"s"` because of an Xtensa LLVM crash in Slint-generated code. Run `./scripts/check-firmware-size.sh` after each release build to verify the `espflash save-image` output stays under `5,111,808` bytes (5 MiB minus a 128 KiB reserve). Current image (2026-12-06, Phase 7b finish): **5,080,640 bytes** (31,168 bytes / ~30 KiB under the cap).
 
 ## Storage Layout
 
@@ -72,6 +72,25 @@ The volume is formatted automatically only when its region is blank (first boot)
 Restore reads both copies and uses the newest backup number; on a tie the internal copy wins. `emoji.pack` falls back to the card when it is not cached in flash, whatever `save_to_sd` is set to.
 
 FAT 8.3 names only on the card. Backups and firmware images must never be committed to git. `*.bin` and `*.MBK` are git-ignored; see the root `.gitignore`.
+
+## Physical access & flash dumps
+
+There is **no flash encryption or secure boot** on this image today. Anyone with USB/`espflash` (or chip-off) access to the 16 MB NOR can read the full chip. Treat a lost or seized T-Deck as fully compromised until the device is wiped and keys are rotated.
+
+The `kv` DualSlot map (see `src/storage.rs`) is especially sensitive:
+
+| Slot | Contents | Dump exposure |
+| --- | --- | --- |
+| Settings | TLV blob (`MMST`) | **Cleartext** Wi-Fi SSID/passphrase, BT PIN, muted/blocked CSVs; unlock PIN is salted SHA-256 (`unlock_pin_hash_v2`) but short PINs remain offline-bruteforceable |
+| Identity | Ed25519 seed (`MMID`) | **Cleartext** — attacker can impersonate the node on the mesh |
+| Channels | Joined channel records | **Cleartext** AES-128 channel PSKs |
+| BLE bonds | Bond / LTK table | **Cleartext** companion link keys |
+| Claims | Encrypted admin passwords | Ciphertext only until the identity seed is taken; then decryptable (key = SHA-256 of seed) |
+| FS marker / boot | LittleFS marker, OTA boot record | Not secret |
+
+`/flash` (LittleFS) and microSD are **not encrypted at rest**. Message/contact archives, `.mapp` installs, map tiles, and (when `save_to_sd` is on) SD mirrors are readable from a dump or a removed card. Encrypted `.MBK` backups remain protected by the user passphrase (PBKDF2-HMAC-SHA256 + ChaCha20-Poly1305). Signed OTA images still need a valid Ed25519 signature to install through the SD installer; a physical attacker can also rewrite OTA slots directly.
+
+**Non-goal for now:** eFuse flash encryption / secure boot is the real fix and is deferred. This section documents the limit; it does not add dump tooling.
 
 ## Firmware Installer
 

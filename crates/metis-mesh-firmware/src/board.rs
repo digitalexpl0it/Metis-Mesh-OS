@@ -2,59 +2,25 @@
 //! - `GPIO10` (`BOARD_POWERON`) 100 ms power-rail sequencer
 //! - `GPIO42` AW9364 16-step single-wire pulse backlight driver (NOT PWM)
 //! - `GPIO4` LiPo battery ADC voltage-to-percent curve with EMA smoothing
+//!
+//! Verified GPIO pin map (ESP32-S3FN16R8):
+//! | Function        | GPIO |
+//! |-----------------|------|
+//! | BOARD_POWERON   | 10   |
+//! | BAT_ADC         | 4    |
+//! | SPI2 SCK/MOSI/MISO | 40 / 41 / 38 |
+//! | LCD CS/DC/BL    | 12 / 11 / 42 |
+//! | LoRa CS/BUSY/RST/DIO1 | 9 / 13 / 17 / 45 |
+//! | microSD CS      | 39   |
+//! | I2C SDA/SCL     | 18 / 8 |
+//! | Touch / Key INT | 16 / 46 |
+//! | Trackball U/D/L/R/click | 3 / 15 / 1 / 2 / 0 |
+//! | GNSS TX/RX      | 43 / 44 |
+//! | I2S WS/BCK/DOUT | 5 / 7 / 6 |
 
 use embedded_hal::digital::OutputPin;
 use esp_hal::delay::Delay;
 use metis_mesh_core::battery::calibrated_mv;
-
-/// Verified LILYGO T-Deck Plus GPIO assignments (ESP32-S3FN16R8).
-#[allow(dead_code)]
-pub mod pins {
-    // Power & Battery
-    pub const BOARD_POWERON: u8 = 10;
-    pub const BAT_ADC: u8 = 4;
-
-    // Shared SPI2 Bus
-    pub const SPI_SCK: u8 = 40;
-    pub const SPI_MOSI: u8 = 41;
-    pub const SPI_MISO: u8 = 38;
-
-    // ST7789 320x240 IPS LCD
-    pub const LCD_CS: u8 = 12;
-    pub const LCD_DC: u8 = 11;
-    pub const LCD_BL: u8 = 42;
-
-    // SX1262 LoRa Transceiver
-    pub const LORA_CS: u8 = 9;
-    pub const LORA_BUSY: u8 = 13;
-    pub const LORA_RST: u8 = 17;
-    pub const LORA_DIO1: u8 = 45;
-
-    // microSD Card Slot
-    pub const SD_CS: u8 = 39;
-
-    // Shared I2C0 Bus (400 kHz)
-    pub const I2C_SDA: u8 = 18;
-    pub const I2C_SCL: u8 = 8;
-    pub const TOUCH_INT: u8 = 16;
-    pub const KEY_INT: u8 = 46;
-
-    // Hall-Effect Trackball + Mechanical Click
-    pub const TB_UP: u8 = 3;
-    pub const TB_DOWN: u8 = 15;
-    pub const TB_LEFT: u8 = 1;
-    pub const TB_RIGHT: u8 = 2;
-    pub const TB_CLICK: u8 = 0;
-
-    // GNSS UART1 (MIA-M10Q / L76K)
-    pub const GNSS_TX: u8 = 43;
-    pub const GNSS_RX: u8 = 44;
-
-    // MAX98357A I2S Speaker Amp
-    pub const I2S_WS: u8 = 5;
-    pub const I2S_BCK: u8 = 7;
-    pub const I2S_DOUT: u8 = 6;
-}
 
 /// Drives `GPIO10` (`BOARD_POWERON`) HIGH and waits 100 ms for peripheral
 /// power rails (LCD, touch, keyboard, trackball, SD, SX1262) to stabilize.

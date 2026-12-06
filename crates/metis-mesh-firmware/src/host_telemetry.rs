@@ -1,0 +1,415 @@
+//! Metis Market `.mapp` host telemetry formatting and action dispatch.
+//!
+//! Kept out of `main.rs` (and separate from `apps.rs` storage) so heavy string
+//! literals stay outside the embassy main task's Xtensa L32R literal pool.
+
+use alloc::format;
+use alloc::rc::Rc;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::cell::{Cell, RefCell};
+
+use embassy_time::Instant;
+use metis_mesh_core::gps::GpsFix;
+use metis_mesh_core::meshcore::{NodeRole, RadioConfig};
+use metis_mesh_ui::{AppShortcut, MessageItem, MetisMeshWindow};
+use slint::{Model, SharedString};
+
+use crate::apps::{self, HostTelemetry, MarketAction, MarketRuntime};
+use crate::boot::publish_flash_usage;
+use crate::flash_fs::FlashFs;
+use crate::radio::{self, Sx1262Radio};
+use crate::sd::SdService;
+use crate::transfer::{TransferEvents, TransferState};
+
+/// Formats `AirtimeTracker` into host-widget strings for `AIR.MAP`
+/// (264×44 polyline, 0–25% Y scale — matches Market `LineGraph`).
+#[inline(never)]
+pub(crate) fn format_airtime_telemetry(t: &radio::AirtimeTracker) -> (
+    bool,
+    bool,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+) {
+    use core::fmt::Write as _;
+    let samples = t.samples();
+    let avg = t.avg_pct();
+    let tx_s = t.tx_secs();
+    let rx_s = t.rx_secs();
+    let total_s = (tx_s + rx_s).max(0.1);
+    let rx_split = ((((rx_s / total_s) * 100.0) + 0.5) as i32).clamp(0, 100);
+    let tx_split = 100 - rx_split;
+    let errs = t.err_pkts();
+    let high_load = avg >= 10.0;
+
+    let mut path = String::new();
+    if samples.is_empty() {
+        let _ = write!(path, "M 0 44 L 264 44");
+    } else {
+        let n = samples.len().max(2);
+        for (i, &pct) in samples.iter().enumerate() {
+            let x = (i as f32) * (264.0 / (n - 1) as f32);
+            let y = 44.0 - (pct.clamp(0.0, 25.0) / 25.0) * 44.0;
+            let cmd = if i == 0 { 'M' } else { 'L' };
+            let _ = write!(path, "{cmd} {x:.1} {y:.1} ");
+        }
+    }
+
+    (
+        high_load,
+        errs > 0,
+        format!("{avg:.1}%"),
+        format!("{:.1}%", t.peak_pct()),
+        format!("{tx_s:.1} s"),
+        format!("{rx_s:.0} s"),
+        format!("{:.1}%", (100.0 - avg).clamp(0.0, 100.0)),
+        format!("{} pkt", t.tx_pkts()),
+        format!("{} pkt", t.rx_pkts()),
+        format!("{errs}"),
+        String::from(if high_load { "Busy" } else { "Healthy" }),
+        format!("RX {rx_split}% · TX {tx_split}%"),
+        path,
+    )
+}
+
+/// Runs one queued Metis Market action: builds the live `HostTelemetry`
+/// snapshot, lets `apps::handle_action` drive the runtime, then drains the
+/// intents the running `.mapp` raised.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_market_action(
+    action: MarketAction,
+    ui: &MetisMeshWindow,
+    market_rt: &mut MarketRuntime,
+    flash_fs: &mut FlashFs,
+    sd: &mut Option<SdService>,
+    latest_gps_fix: Option<GpsFix>,
+    latest_skyplot: &Option<metis_mesh_core::gps::GpsSkyplot>,
+    smoothed_rssi_dbm: Option<i16>,
+    smoothed_snr_x10: Option<i16>,
+    public_messages: &Rc<RefCell<Vec<MessageItem>>>,
+    transfer_state: &TransferState,
+    transfer_events: &TransferEvents,
+    heard_nodes: &[([u8; 32], NodeRole)],
+    tx_flood_total: i32,
+    tx_direct_total: i32,
+    rx_flood_total: i32,
+    rx_direct_total: i32,
+    pending_signal_probe: &Cell<bool>,
+    pending_advert: &Rc<RefCell<Option<String>>>,
+    launcher_apps: &Rc<RefCell<Vec<AppShortcut>>>,
+    spectrum: &mut radio::SpectrumEngine,
+    active_radio_cfg: RadioConfig,
+    radio: &mut Option<Sx1262Radio>,
+    airtime: &radio::AirtimeTracker,
+) {
+    let active_id = ui.get_market_active_app_id();
+    let active = active_id.as_str();
+    let want_gps = active == "gps";
+    let want_spec = active == "spectrum";
+    let want_air = active == "airtime";
+    let want_xfer = active == "contact_exchange";
+
+    let pk_full = ui.get_public_key();
+    let pk_short: String = pk_full.as_str().chars().take(8).collect();
+    let fix = latest_gps_fix;
+    let empty = || String::new();
+    let (
+        gps_fix_type,
+        gps_hdop_str,
+        gps_lat_str,
+        gps_lon_str,
+        gps_alt_str,
+        gps_speed_str,
+        gps_heading_str,
+    ) = if want_gps {
+        if let Some(f) = fix.filter(|f| f.has_fix) {
+            let hdop_x10 = (f.hdop * 10.0) as i32;
+            let lat_hemi = if f.lat_deg >= 0.0 { "N" } else { "S" };
+            let lon_hemi = if f.lon_deg >= 0.0 { "E" } else { "W" };
+            let lat_e4 = (f.lat_deg.abs() * 10_000.0) as u32;
+            let lon_e4 = (f.lon_deg.abs() * 10_000.0) as u32;
+            let spd_x10 = (f.speed_kmh * 10.0) as i32;
+            (
+                String::from(if f.fix_quality >= 2 { "DGPS Fix" } else { "3D Fix" }),
+                format!("{}.{}", hdop_x10 / 10, (hdop_x10 % 10).abs()),
+                format!("{}.{:04}° {}", lat_e4 / 10_000, lat_e4 % 10_000, lat_hemi),
+                format!("{}.{:04}° {}", lon_e4 / 10_000, lon_e4 % 10_000, lon_hemi),
+                format!("{} m", f.altitude_m as i32),
+                format!("{}.{} km/h", spd_x10 / 10, (spd_x10 % 10).abs()),
+                format!("{:03}°", (f.course_deg as i32).rem_euclid(360)),
+            )
+        } else {
+            (
+                String::from("Searching..."),
+                String::from("--"),
+                String::from("--"),
+                String::from("--"),
+                String::from("--"),
+                String::from("--"),
+                String::from("--"),
+            )
+        }
+    } else {
+        (empty(), empty(), empty(), empty(), empty(), empty(), empty())
+    };
+    let gps_sky_summary = if want_gps {
+        apps::sync_skyplot_to_ui(ui, latest_skyplot.as_ref())
+    } else {
+        empty()
+    };
+    let (lora_spectrum_path, lora_peak_dbm, lora_noise_floor_dbm, lora_busy_pct) = if want_spec {
+        let (path, _, _, _) = apps::build_spectrum_svg(spectrum.state.bins());
+        (
+            path,
+            i32::from(spectrum.state.peak().0),
+            i32::from(spectrum.state.floor_dbm()),
+            spectrum.state.busy_pct(),
+        )
+    } else {
+        (empty(), 0, 0, 0)
+    };
+    let (spec_status, spec_peak_str, spec_axis_l, spec_axis_c, spec_axis_r) = if want_spec {
+        apps::spectrum_telemetry_strings(&spectrum.state, spectrum.open, spectrum.scanning)
+    } else {
+        (empty(), empty(), empty(), empty(), empty())
+    };
+    let (
+        air_high_load,
+        air_has_errors,
+        air_avg_str,
+        air_peak_str,
+        air_tx_str,
+        air_rx_str,
+        air_budget_str,
+        air_budget_tx_str,
+        air_budget_rx_str,
+        air_budget_err_str,
+        air_status_str,
+        air_split_str,
+        air_graph_path,
+    ) = if want_air {
+        format_airtime_telemetry(airtime)
+    } else {
+        (
+            false,
+            false,
+            empty(),
+            empty(),
+            empty(),
+            empty(),
+            empty(),
+            empty(),
+            empty(),
+            empty(),
+            empty(),
+            empty(),
+            empty(),
+        )
+    };
+    let (xfer_status, xfer_peers, xfer_incoming_name, xfer_incoming_detail) = if want_xfer {
+        (
+            transfer_state.status.clone(),
+            transfer_state
+                .peers
+                .iter()
+                .take(6)
+                .map(|p| {
+                    (
+                        if p.name.trim().is_empty() {
+                            String::from("Metis T-Deck")
+                        } else {
+                            p.name.clone()
+                        },
+                        format!("{} dBm", p.rssi),
+                    )
+                })
+                .collect(),
+            transfer_state.incoming_name.clone(),
+            transfer_state.incoming_detail.clone(),
+        )
+    } else {
+        (empty(), Vec::new(), empty(), empty())
+    };
+    let mut host = HostTelemetry {
+        node_name: String::from(ui.get_node_name().as_str()),
+        pubkey_short: pk_short,
+        lora_freq: String::from(ui.get_lora_preset().as_str()),
+        lora_rssi: i32::from(smoothed_rssi_dbm.unwrap_or(-116)),
+        lora_snr_x10: i32::from(smoothed_snr_x10.unwrap_or(0)),
+        lora_noise_floor_dbm,
+        lora_peak_dbm,
+        lora_busy_pct,
+        lora_spectrum_path,
+        battery_pct: ui.get_battery_pct(),
+        battery_mv: ui.get_battery_resting_mv(),
+        uptime_secs: Instant::now().as_secs() as i32,
+        contacts_count: Model::row_count(&ui.get_contacts()) as i32,
+        messages_count: public_messages.borrow().len() as i32,
+        gps_has_fix: fix.is_some_and(|f| f.has_fix),
+        gps_sats: fix.map_or(0, |f| i32::from(f.satellites)),
+        gps_lat_e6: fix.map_or(0, |f| (f.lat_deg * 1_000_000.0) as i32),
+        gps_lon_e6: fix.map_or(0, |f| (f.lon_deg * 1_000_000.0) as i32),
+        gps_fix_type,
+        gps_hdop_str,
+        gps_lat_str,
+        gps_lon_str,
+        gps_alt_str,
+        gps_speed_str,
+        gps_heading_str,
+        gps_sky_summary,
+        requested_advert: false,
+        xfer_status,
+        xfer_peers,
+        xfer_countdown: if want_xfer { transfer_state.countdown } else { 0 },
+        xfer_bt_on: ui.get_bt_on(),
+        xfer_has_incoming: want_xfer && transfer_state.pending.is_some(),
+        xfer_incoming_name,
+        xfer_incoming_detail,
+        xfer_scan: false,
+        xfer_send_to: None,
+        xfer_decide: None,
+        xfer_enable_bt: false,
+        xfer_mode_send: None,
+        sig_bars: ui.get_signal_bars(),
+        sig_snr_str: String::from(ui.get_snr_str().as_str()),
+        sig_heard: heard_nodes.len() as i32,
+        sig_sent_flood: tx_flood_total,
+        sig_sent_direct: tx_direct_total,
+        sig_recv_flood: rx_flood_total,
+        sig_recv_direct: rx_direct_total,
+        sig_auto_discover: ui.get_signal_auto_discover(),
+        sig_poll_mins: match ui.get_signal_poll_interval().as_str() {
+            "1 min" => 1,
+            "15 min" => 15,
+            "30 min" => 30,
+            _ => 5,
+        },
+        sig_probe: false,
+        sig_set_auto: None,
+        sig_set_poll: None,
+        spec_scanning: spectrum.scanning,
+        spec_width: i32::from(spectrum.width),
+        spec_view: i32::from(spectrum.view),
+        spec_status,
+        spec_peak_str,
+        spec_axis_l,
+        spec_axis_c,
+        spec_axis_r,
+        spec_waterfall_img: if want_spec && spectrum.open {
+            Some(apps::render_spectrum_image(&spectrum.state, spectrum.center_hz))
+        } else {
+            None
+        },
+        spec_scan_toggle: false,
+        spec_set_width: None,
+        spec_set_view: None,
+        air_high_load,
+        air_has_errors,
+        air_avg_str,
+        air_peak_str,
+        air_tx_str,
+        air_rx_str,
+        air_budget_str,
+        air_budget_tx_str,
+        air_budget_rx_str,
+        air_budget_err_str,
+        air_status_str,
+        air_split_str,
+        air_graph_path,
+        last_error: 0,
+        last_error_str: String::new(),
+        store_kv: Vec::new(),
+        store_put: None,
+        store_del: None,
+        log_path: String::new(),
+        log_lines: 0,
+        log_open: None,
+        log_append: None,
+        log_close: false,
+        disc_count: 0,
+        disc_scanning: ui.get_discover_scanning(),
+        disc_secs_left: ui.get_discover_refresh_secs(),
+        disc_rssi: Vec::new(),
+        disc_snr_x10: Vec::new(),
+        disc_role: Vec::new(),
+        disc_favorite: Vec::new(),
+        disc_saved: Vec::new(),
+        disc_name: Vec::new(),
+        disc_route: Vec::new(),
+        disc_pubkey8: Vec::new(),
+        disc_role_label: Vec::new(),
+        disc_scan_now: false,
+        disc_set_filter: None,
+        advert_mode_zero_hop: None,
+        gps_alt_m: fix.filter(|f| f.has_fix).map_or(0, |f| f.altitude_m as i32),
+        gps_speed_x10: fix
+            .filter(|f| f.has_fix)
+            .map_or(0, |f| (f.speed_kmh * 10.0) as i32),
+        gps_heading_deg: fix
+            .filter(|f| f.has_fix)
+            .map_or(-1, |f| (f.course_deg as i32).rem_euclid(360)),
+    };
+    if apps::market_action_needs_disc(&action, market_rt) {
+        apps::fill_disc_snapshot(&mut host, ui);
+    }
+    let (rescanned, want_advert) =
+        apps::handle_action(market_rt, action, ui, flash_fs, sd.as_mut(), &mut host);
+    if host.xfer_scan {
+        transfer_events.scan.set(true);
+    }
+    if let Some(idx) = host.xfer_send_to {
+        transfer_events.send_to.set(Some(idx));
+    }
+    if let Some(ok) = host.xfer_decide {
+        transfer_events.decide.set(Some(ok));
+    }
+    if host.xfer_enable_bt {
+        transfer_events.enable_bt.set(true);
+    }
+    if let Some(send) = host.xfer_mode_send {
+        transfer_events.mode.set(Some(send));
+    }
+    if host.sig_probe {
+        pending_signal_probe.set(true);
+    }
+    if let Some(on) = host.sig_set_auto {
+        ui.set_signal_auto_discover(on);
+    }
+    if let Some(mins) = host.sig_set_poll {
+        ui.set_signal_poll_interval(SharedString::from(match mins {
+            1 => "1 min",
+            15 => "15 min",
+            30 => "30 min",
+            _ => "5 min",
+        }));
+    }
+    spectrum.drain_intents(&host, active_radio_cfg, radio);
+    if rescanned {
+        apps::sync_drawer_apps(ui, launcher_apps, &market_rt.installed);
+        publish_flash_usage(ui, flash_fs);
+    }
+    if host.disc_scan_now {
+        ui.invoke_discover_scan_now();
+    }
+    if let Some(ro) = host.disc_set_filter {
+        ui.set_discover_repeaters_only(ro);
+    }
+    if want_advert {
+        let mode = if host.advert_mode_zero_hop == Some(true) {
+            "zero_hop"
+        } else {
+            "flood"
+        };
+        *pending_advert.borrow_mut() = Some(String::from(mode));
+    }
+}

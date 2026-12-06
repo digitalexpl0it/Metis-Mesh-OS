@@ -98,6 +98,8 @@ impl slint::platform::Platform for EspSlintPlatform {
 pub struct EmojiRegistry {
     pub(crate) builtins: alloc::vec::Vec<(u32, metis_mesh_ui::EmojiPickerEntry)>,
     pub(crate) pack: Option<metis_mesh_core::emoji_pack::EmojiPack>,
+    empty_image_model: core::cell::RefCell<Option<ModelRc<slint::Image>>>,
+    empty_composer_runs: core::cell::RefCell<Option<ModelRc<metis_mesh_ui::ComposerRun>>>,
 }
 
 impl EmojiRegistry {
@@ -115,6 +117,31 @@ impl EmojiRegistry {
         Self {
             builtins,
             pack: None,
+            empty_image_model: core::cell::RefCell::new(None),
+            empty_composer_runs: core::cell::RefCell::new(None),
+        }
+    }
+
+    fn cached_empty_images(&self) -> ModelRc<slint::Image> {
+        let mut slot = self.empty_image_model.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(ModelRc::new(VecModel::default()));
+        }
+        slot.as_ref().unwrap().clone()
+    }
+
+    pub fn composer_runs_model(
+        &self,
+        runs: alloc::vec::Vec<metis_mesh_ui::ComposerRun>,
+    ) -> ModelRc<metis_mesh_ui::ComposerRun> {
+        if runs.is_empty() {
+            let mut slot = self.empty_composer_runs.borrow_mut();
+            if slot.is_none() {
+                *slot = Some(ModelRc::new(VecModel::default()));
+            }
+            slot.as_ref().unwrap().clone()
+        } else {
+            ModelRc::new(VecModel::from(runs))
         }
     }
 
@@ -165,7 +192,12 @@ impl EmojiRegistry {
         if fallback_on_missing && text.is_empty() && imgs.is_empty() && missing > 0 {
             text.push_str("[emoji]");
         }
-        (text, ModelRc::new(VecModel::from(imgs)))
+        let images = if imgs.is_empty() {
+            self.cached_empty_images()
+        } else {
+            ModelRc::new(VecModel::from(imgs))
+        };
+        (text, images)
     }
 
     /// Converts `input` into ordered inline [`metis_mesh_ui::ComposerRun`]s so text and

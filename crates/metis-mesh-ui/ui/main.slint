@@ -198,6 +198,8 @@ export component MetisMeshWindow inherits Window {
     in-out property <bool> lora-preset-locked: false;
     in-out property <string> muted-convs-csv: "";
     in-out property <string> muted-mentions-csv: "";
+    // Comma-separated GrpTxt sender names ignored on #Public and joined channels.
+    in-out property <string> blocked-senders-csv: "";
     in-out property <bool> hide-device-name: false;
     in-out property <string> chat-composer-text: "";
     in-out property <int> chat-composer-focus-seq: 0;

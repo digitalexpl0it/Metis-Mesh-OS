@@ -1099,6 +1099,9 @@ fn sync_contacts(
     ui.set_favorites_count(state.contacts.iter().filter(|c| c.favorite).count() as i32);
     let blocked: Vec<SharedString> = state.blocked_users.iter().map(|s| SharedString::from(s.as_str())).collect();
     ui.set_blocked_users(ModelRc::new(VecModel::from(blocked)));
+    ui.set_blocked_senders_csv(SharedString::from(
+        metis_mesh_core::settings::blocked_senders_to_csv(&state.blocked_users).as_str(),
+    ));
 }
 
 /// Runs a finished passphrase operation and reports the outcome in the Settings status line.
@@ -1815,24 +1818,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    // Block contact (from Block User mode or Swipe-Left)
+    // Block contact (from Block User mode or Swipe-Left) — name-based GrpTxt blocklist.
     {
         let ui_weak = ui.as_weak();
         let state = state.clone();
         let contacts_model = contacts_model.clone();
-        ui.on_block_contact(move |_prefix| {
+        ui.on_block_contact(move |prefix| {
             let mut st = state.borrow_mut();
-            let names: Vec<String> = st.contacts.iter().map(|c| c.name.clone()).collect();
-            for name in names {
-                if !st.blocked_users.contains(&name) {
+            let target = prefix.to_string().to_ascii_lowercase();
+            let name = st
+                .contacts
+                .iter()
+                .find(|c| format!("{:016x}", c.node_id as u64) == target)
+                .map(|c| c.name.clone());
+            if let Some(name) = name {
+                if !st.blocked_users.iter().any(|b| b == &name) {
                     st.blocked_users.push(name);
                 }
             }
-            st.contacts.clear();
-            st.conversations.clear();
             if let Some(ui) = ui_weak.upgrade() {
                 sync_contacts(&ui, &contacts_model, &st);
-                sync_conversations(&ui, &st);
             }
         });
     }
