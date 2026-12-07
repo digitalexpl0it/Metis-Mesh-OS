@@ -5,7 +5,12 @@ The firmware on the device is **v0.1.0**.
 
 ## Firmware v0.1.0 — 2026-12-06
 
-Current release image: **4,966,176 B** (**145,632 B / ~142 KiB under** the OTA budget cap).
+Current release image: **4,966,496 B** (**145,312 B / ~141 KiB under** the OTA budget cap).
+
+### Added (Phase 8 Web Flasher)
+- **Cloudflare Pages WebSerial flasher (`web/`):** dual buttons — **Update firmware only** (`ota_0` @ `0x60000`, keeps `kv`/chats/emoji) and **Fresh install** (bootloader + partition table + otadata + app + emoji FlashBlob @ `0xAC0000`, with erase prompt). Artifacts via `scripts/prepare-web-flash.sh`; CI deploy in `.github/workflows/web-flasher.yml`.
+- **First-boot node name:** empty settings `kv` assigns `Metis-XXXX` from HW RNG and persists it; firmware-only upgrades keep the loaded name.
+- **Browser Try-demo:** `web/` **Try demo** card opens `/demo/` (Slint WASM). Boot curtain → lock → shell with sample chats/contacts; fake Market install/remove; refresh resets. Crate `metis-mesh-web-demo`; `scripts/prepare-web-demo.sh`. Not live mesh/radio.
 
 ### Changed (Settings honesty)
 - **Hide stub Settings controls** that were UI-only or persisted-but-unused (Mesh/routing/auto-advert fakes, USB serial, Keep Chat History, GNSS/NTP/manual clock sync, Message Toast / °F, lock preview toggles, profile advert/contact-policy stubs). Advertise auto-schedule UI hidden; manual Flood / Zero-Hop TX kept.

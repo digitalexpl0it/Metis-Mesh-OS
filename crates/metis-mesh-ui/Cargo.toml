@@ -7,6 +7,8 @@ license.workspace = true
 [features]
 default = ["std"]
 std = ["slint/std", "slint/backend-winit", "slint/renderer-software"]
+# Browser / wasm-pack demos: Winit + FemtoVG (WebGL canvas). Do not enable with `embedded`.
+wasm = ["slint/std", "slint/backend-winit", "slint/renderer-femtovg"]
 embedded = [
     "slint/compat-1-18",
     "slint/unsafe-single-threaded",

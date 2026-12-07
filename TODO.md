@@ -153,7 +153,22 @@ Flash-backed `Settings` + `settings_bridge` are solid for fields firmware actual
 - [x] **Share Contact QR (2026-12-06):** Official `meshcore://contact/add?name=…&public_key=<64 hex>&type=1` URI encoded to a live Slint QR image (Settings modal).
 
 ## Phase 8: Release & Web Flasher
-- [ ] **WebSerial Web Flasher (Cloudflare Pages):** Build a browser-based installer page (Chrome / Chromium / Microsoft Edge via WebSerial / `esp-web-tools`, similar to WADAMESH) hosted on Cloudflare so users can perform a one-click fresh install directly from the web page.
-  - Fresh-install manifest flashes bootloader, partition table, firmware (`ota_0` at `0x60000`), and `emoji.blob` (`storage` at `0xAC0000`) in a single pass so brand-new T-Deck Plus units work out of the box with full-color emojis and no SD card required.
-  - Optional "Update Firmware Only" mode that flashes `ota_0` while preserving `kv`, logs, and `emoji.blob`.
+- [x] **WebSerial Web Flasher (Cloudflare Pages):** `web/` hosts a dual-button installer (Chrome / Edge / Chromium + WebSerial / `esp-web-tools@10`). CI builds firmware, runs `scripts/prepare-web-flash.sh`, and deploys `web/` (+ binaries) to Cloudflare Pages (`.github/workflows/web-flasher.yml`).
+  - **Update firmware only** → `manifest-update.json`: writes `ota_0` @ `0x60000` only. Keeps settings, node name, identity, chats, emoji.
+  - **Fresh install** → `manifest-fresh.json`: bootloader @ `0x0`, partition table @ `0x8000`, otadata @ `0x9000` (force `ota_0`), app @ `0x60000`, emoji FlashBlob @ **`0xAC0000`** only (do **not** flash the whole `storage` partition — that would wipe message/contact rings and LittleFS). `new_install_prompt_erase: true` so erase is never silent.
+  - Wipe matrix:
+
+    | Mode | Written | Settings / identity | Chats / `/flash` | Emoji |
+    |------|---------|---------------------|------------------|-------|
+    | Update | `ota_0` only | Kept | Kept | Kept |
+    | Fresh (no erase) | boot + table + otadata + app + emoji @ `0xAC0000` | Kept | Rings + LittleFS kept | Rewritten |
+    | Fresh + Erase | whole chip then Fresh parts | Wiped (new identity + random name) | Wiped | Seeded |
+
+  - Prefer Update for Metis→Metis upgrades; Fresh for brand-new T-Deck / non-Metis firmware.
+- [x] **First-boot random node name:** On `SettingsLoad::FirstBoot` (empty `kv`), firmware sets `node_name` to `Metis-XXXX` (4 hex from `hw_rng`), persists settings, and toasts “change in Settings → Profile.” `SettingsLoad::Loaded` upgrades keep the existing name/settings. Factory Reset UI still restores the `"Metis"` default (unchanged).
+- [x] **Browser Try-demo (WASM):** Third card on `web/index.html` → `/demo/`. Slim crate `metis-mesh-web-demo` (Slint FemtoVG) plays boot → lock → shell with `metis_mesh_core::demo` data; Market install/sync is timed/in-memory only (no network). No `localStorage` — refresh resets. Build via `scripts/prepare-web-demo.sh` / CI `wasm-pack`. Limits: no radio/BLE/GPS; map tiles stubbed; not a bit-accurate ESP32.
+- [ ] **Hardware verify (manual):**
+  - [ ] Update keeps Settings node name / identity / chats / emoji.
+  - [ ] Fresh without Erase keeps node name; emoji still loads from `0xAC0000`.
+  - [ ] Fresh + Erase yields a new `Metis-XXXX` name + new identity; emoji pack present after boot.
 

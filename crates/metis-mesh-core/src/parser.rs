@@ -307,6 +307,27 @@ pub fn format_coords(lat: f64, lon: f64) -> String {
     alloc::format!("{:.4}, {:.4}", lat, lon)
 }
 
+/// Removes `meshcore://contact/…` and `meshcore://channel/…` tokens from a
+/// message body so the bubble can show the human text while the Add/Join chip
+/// carries the share metadata (from [`parse_message`]).
+pub fn strip_share_links(body: &str) -> String {
+    let mut out = String::new();
+    for raw in body.split_whitespace() {
+        let token = raw.trim_matches(|c: char| {
+            matches!(c, ',' | '.' | '!' | '?' | ';' | ':' | '(' | ')' | '<' | '>')
+        });
+        if token.starts_with("meshcore://contact/") || token.starts_with("meshcore://channel/")
+        {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(raw);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,6 +343,16 @@ mod tests {
         assert_eq!(p.channel_tag.as_deref(), Some("#trailhead"));
         assert_eq!(p.shared_contact_name.as_deref(), Some("Sierra Repeater"));
         assert_eq!(p.gps_coords, Some((38.7521, -121.2880)));
+    }
+
+    #[test]
+    fn strips_share_links_from_display_body() {
+        let body = "My contact card: meshcore://contact/add?name=Pine_Ridge&public_key=7c1d9e02a4b84f6c8d0e3a5b7c9d1f207c1d9e02a4b84f6c8d0e3a5b7c9d1f20&type=1";
+        assert_eq!(strip_share_links(body), "My contact card:");
+        assert_eq!(
+            strip_share_links("join meshcore://channel/#WeekendNet tonight"),
+            "join tonight"
+        );
     }
 
     #[test]

@@ -48,6 +48,30 @@ pub fn avatar_glyph(name: &str) -> String {
     String::from("?")
 }
 
+/// Strips a leading emoji decoration (and following spaces) so list labels stay
+/// readable when the emoji font is missing (WASM) while [`avatar_glyph`] still
+/// fills the avatar badge. Falls back to the original string if nothing remains.
+pub fn display_label(name: &str) -> String {
+    let mut started = false;
+    let mut out = String::new();
+    for ch in name.chars() {
+        if !started {
+            // Skip emoji scalars, variation selectors, ZWJ, and whitespace.
+            if is_emoji_scalar(ch) || matches!(ch, '\u{fe0e}' | '\u{fe0f}' | '\u{200d}') || ch.is_whitespace()
+            {
+                continue;
+            }
+            started = true;
+        }
+        out.push(ch);
+    }
+    if out.is_empty() {
+        String::from(name)
+    } else {
+        out
+    }
+}
+
 #[inline]
 fn is_emoji_scalar(ch: char) -> bool {
     let cp = ch as u32;
@@ -66,6 +90,14 @@ mod tests {
         assert_eq!(avatar_glyph("🏔️ SierraBase"), "🏔");
         assert_eq!(avatar_glyph("alice_node"), "A");
         assert_eq!(avatar_glyph("   "), "?");
+    }
+
+    #[test]
+    fn display_label_drops_leading_emoji() {
+        assert_eq!(display_label("🌲 PineRidge"), "PineRidge");
+        assert_eq!(display_label("⚡ AlexK"), "AlexK");
+        assert_eq!(display_label("#Public"), "#Public");
+        assert_eq!(display_label("alice"), "alice");
     }
 
     #[test]

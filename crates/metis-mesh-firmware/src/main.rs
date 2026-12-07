@@ -437,16 +437,30 @@ async fn main(spawner: Spawner) {
         }
     }
     let load = load_settings(&mut kv);
+    let first_boot = matches!(load, SettingsLoad::FirstBoot(_));
     let rewrite_defaults = matches!(load, SettingsLoad::Recovered(_));
     match &load {
         SettingsLoad::Loaded(_) => println!("Metis Mesh OS: settings restored from flash"),
-        SettingsLoad::FirstBoot(_) => println!("Metis Mesh OS: no saved settings, using defaults"),
+        SettingsLoad::FirstBoot(_) => {
+            println!("Metis Mesh OS: no saved settings, assigning first-boot node name")
+        }
         SettingsLoad::Recovered(_) => println!("Metis Mesh OS: settings recovered to defaults"),
         SettingsLoad::NewerImage { version, .. } => println!(
             "Metis Mesh OS: settings are from image v{version}, using defaults (not overwritten)"
         ),
     }
-    let loaded = load.into_settings();
+    let mut loaded = load.into_settings();
+    // True first settings boot (empty/missing `kv`): pick a unique Metis-XXXX name from
+    // HW RNG and persist immediately. Firmware-only upgrades keep SettingsLoad::Loaded.
+    if first_boot {
+        let mut raw = [0u8; 2];
+        hw_rng::fill_bytes(&mut raw);
+        loaded.node_name = format!("Metis-{:02X}{:02X}", raw[0], raw[1]);
+        println!(
+            "Metis Mesh OS: first-boot node name set to {}",
+            loaded.node_name.as_str()
+        );
+    }
     apply_settings(&ui, &loaded);
     ui.set_region_label(SharedString::from(region_label_from_preset(
         loaded.lora_preset.as_str(),
@@ -540,10 +554,26 @@ async fn main(spawner: Spawner) {
     // Debounced writer: UI changes are snapshotted every 250 ms and written once they
     // settle for 1 s, so a slider drag costs one flash erase instead of dozens.
     let mut settings_debouncer = SettingsDebouncer::new(loaded.clone(), 1000);
-    if rewrite_defaults {
+    if first_boot || rewrite_defaults {
         match save_settings(&mut kv, &loaded) {
-            Ok(()) => settings_debouncer.on_saved(),
-            Err(_) => println!("Metis Mesh OS: could not rewrite recovered settings; will retry"),
+            Ok(()) => {
+                settings_debouncer.on_saved();
+                if first_boot {
+                    show_toast(
+                        &ui,
+                        "info",
+                        "Device Name",
+                        &format!(
+                            "Name set to {} — change in Settings → Profile.",
+                            loaded.node_name.as_str()
+                        ),
+                    );
+                }
+            }
+            Err(_) => println!(
+                "Metis Mesh OS: could not persist {} settings; will retry",
+                if first_boot { "first-boot" } else { "recovered" }
+            ),
         }
     }
     let mut last_settings_check = Instant::now();

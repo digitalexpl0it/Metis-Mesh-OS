@@ -7,8 +7,10 @@ fn main() {
     }
 
     // Host builds (simulator and tests) keep element debug info so the headless Slint
-    // testing backend can query the element tree. The embedded firmware stays lean.
-    if std::env::var_os("CARGO_FEATURE_EMBEDDED").is_none() {
+    // testing backend can query the element tree. Embedded + wasm stay lean.
+    if std::env::var_os("CARGO_FEATURE_EMBEDDED").is_none()
+        && std::env::var_os("CARGO_FEATURE_WASM").is_none()
+    {
         config = config.with_debug_info(true);
     }
 

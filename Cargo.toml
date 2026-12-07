@@ -4,6 +4,7 @@ members = [
     "crates/metis-mesh-core",
     "crates/metis-mesh-ui",
     "crates/metis-mesh-sim",
+    "crates/metis-mesh-web-demo",
     "crates/metis-mesh-tools",
 ]
 exclude = [

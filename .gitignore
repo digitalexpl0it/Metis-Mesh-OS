@@ -21,3 +21,7 @@ secrets/
 .cache/
 .cursor/
 keys/*.secret
+
+# Browser Try-demo WASM artifacts (built by CI / wasm-pack)
+web/demo/pkg/**
+!web/demo/pkg/.gitkeep

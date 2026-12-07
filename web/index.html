@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Metis Mesh OS — Web Flasher</title>
+    <meta
+      name="description"
+      content="Flash Metis Mesh OS to a LILYGO T-Deck Plus (ESP32-S3) over USB with Chrome or Edge."
+    />
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg0: #0b1210;
+        --bg1: #121c18;
+        --ink: #e8f2ec;
+        --muted: #9bb3a6;
+        --line: #24352d;
+        --accent: #3dd68c;
+        --warn: #e6b35a;
+        --danger: #e07a6a;
+        --card: #16211c;
+        --font: "IBM Plex Sans", "Segoe UI", sans-serif;
+        --mono: "IBM Plex Mono", ui-monospace, monospace;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        font-family: var(--font);
+        color: var(--ink);
+        background:
+          radial-gradient(900px 480px at 12% -10%, #1b3a2c 0%, transparent 55%),
+          radial-gradient(700px 420px at 100% 0%, #243018 0%, transparent 50%),
+          linear-gradient(180deg, var(--bg0), var(--bg1));
+      }
+
+      main {
+        width: min(860px, calc(100% - 2rem));
+        margin: 0 auto;
+        padding: 2.5rem 0 4rem;
+      }
+
+      .brand {
+        font-size: clamp(1.8rem, 4vw, 2.6rem);
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        margin: 0 0 0.35rem;
+      }
+
+      .lede {
+        color: var(--muted);
+        max-width: 42rem;
+        line-height: 1.5;
+        margin: 0 0 1.75rem;
+      }
+
+      .grid {
+        display: grid;
+        gap: 1rem;
+        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      }
+
+      .card {
+        background: color-mix(in srgb, var(--card) 92%, transparent);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 1.15rem 1.2rem 1.25rem;
+        backdrop-filter: blur(8px);
+      }
+
+      .card h2 {
+        margin: 0 0 0.45rem;
+        font-size: 1.15rem;
+      }
+
+      .card p {
+        margin: 0 0 1rem;
+        color: var(--muted);
+        line-height: 1.45;
+        font-size: 0.95rem;
+      }
+
+      .badge {
+        display: inline-block;
+        font-family: var(--mono);
+        font-size: 0.72rem;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        padding: 0.2rem 0.45rem;
+        border-radius: 999px;
+        border: 1px solid var(--line);
+        color: var(--accent);
+        margin-bottom: 0.65rem;
+      }
+
+      .badge.warn {
+        color: var(--warn);
+      }
+
+      esp-web-install-button {
+        display: block;
+      }
+
+      esp-web-install-button:not(:defined) {
+        visibility: hidden;
+      }
+
+      .flash-btn {
+        appearance: none;
+        border: 0;
+        border-radius: 10px;
+        padding: 0.7rem 1rem;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+        background: var(--accent);
+        color: #062116;
+        width: 100%;
+      }
+
+      .flash-btn.secondary {
+        background: transparent;
+        color: var(--ink);
+        border: 1px solid var(--line);
+      }
+
+      .flash-btn:disabled,
+      esp-web-install-button[disabled] .flash-btn {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      .notes {
+        margin-top: 1.5rem;
+        border-top: 1px solid var(--line);
+        padding-top: 1.25rem;
+        color: var(--muted);
+        font-size: 0.92rem;
+        line-height: 1.5;
+      }
+
+      .notes strong {
+        color: var(--ink);
+        font-weight: 600;
+      }
+
+      .matrix {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 0.85rem 0 0;
+        font-size: 0.85rem;
+      }
+
+      .matrix th,
+      .matrix td {
+        border: 1px solid var(--line);
+        padding: 0.45rem 0.55rem;
+        text-align: left;
+        vertical-align: top;
+      }
+
+      .matrix th {
+        color: var(--ink);
+        background: #1a2821;
+      }
+
+      .warn-text {
+        color: var(--danger);
+      }
+
+      code {
+        font-family: var(--mono);
+        font-size: 0.86em;
+      }
+
+      .unsupported {
+        display: none;
+        margin-top: 0.75rem;
+        color: var(--warn);
+        font-size: 0.9rem;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1 class="brand">Metis Mesh OS</h1>
+      <p class="lede">
+        Flash a LILYGO T-Deck Plus (ESP32-S3, 16&nbsp;MB, QIO 80&nbsp;MHz) over USB.
+        Use Chrome, Edge, or another Chromium browser with Web Serial.
+      </p>
+
+      <div class="grid">
+        <section class="card">
+          <div class="badge">Recommended for upgrades</div>
+          <h2>Update firmware only</h2>
+          <p>
+            Writes the app image to <code>ota_0</code> only. Keeps settings, node
+            name, identity, chats, and emoji.
+          </p>
+          <esp-web-install-button id="btn-update" manifest="./manifest-update.json">
+            <button class="flash-btn secondary" slot="activate">
+              Update firmware only
+            </button>
+            <span slot="unsupported" class="unsupported">
+              Web Serial is not available in this browser.
+            </span>
+          </esp-web-install-button>
+        </section>
+
+        <section class="card">
+          <div class="badge warn">New T-Deck / non-Metis firmware</div>
+          <h2>Fresh install</h2>
+          <p>
+            Installs bootloader, partition table, firmware, and emoji pack.
+            Settings are kept unless you choose Erase. Erasing wipes settings,
+            identity, and chats.
+          </p>
+          <esp-web-install-button id="btn-fresh" manifest="./manifest-fresh.json">
+            <button class="flash-btn" slot="activate">Fresh install</button>
+            <span slot="unsupported" class="unsupported">
+              Web Serial is not available in this browser.
+            </span>
+          </esp-web-install-button>
+        </section>
+
+        <section class="card">
+          <div class="badge">No hardware needed</div>
+          <h2>Try demo</h2>
+          <p>
+            Explore boot, lock screen, chat, and Market with sample data in your
+            browser. Refresh resets the demo. Not live mesh or radio.
+          </p>
+          <a class="flash-btn" href="demo/" style="display: block; text-align: center; text-decoration: none">
+            Try demo
+          </a>
+        </section>
+      </div>
+
+      <section class="notes">
+        <p>
+          <strong>USB tip:</strong> plug the T-Deck Plus in directly (avoid unpowered
+          hubs). Put the device in download mode if the port does not appear
+          (hold BOOT, tap RESET, release BOOT).
+        </p>
+        <p>
+          Prefer <strong>Update firmware only</strong> for Metis→Metis upgrades.
+          Prefer <strong>Fresh install</strong> for brand-new hardware or when
+          replacing non-Metis firmware. The flasher never erases silently — Fresh
+          asks before wipe.
+        </p>
+        <table class="matrix" aria-label="Flash wipe matrix">
+          <thead>
+            <tr>
+              <th>Mode</th>
+              <th>Written</th>
+              <th>Settings / identity</th>
+              <th>Chats / /flash</th>
+              <th>Emoji</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Update</td>
+              <td><code>ota_0</code> @ 0x60000</td>
+              <td>Kept</td>
+              <td>Kept</td>
+              <td>Kept</td>
+            </tr>
+            <tr>
+              <td>Fresh</td>
+              <td>bootloader + table + otadata + app + emoji @ 0xAC0000</td>
+              <td>Kept if you skip Erase</td>
+              <td>Message rings kept; LittleFS kept</td>
+              <td>Rewritten</td>
+            </tr>
+            <tr>
+              <td>Fresh + Erase</td>
+              <td>Whole chip, then Fresh parts</td>
+              <td class="warn-text">Wiped (new identity + random name)</td>
+              <td class="warn-text">Wiped</td>
+              <td>Seeded</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+    </main>
+
+    <script
+      type="module"
+      src="https://unpkg.com/esp-web-tools@10.1.0/dist/web/install-button.js?module"
+    ></script>
+  </body>
+</html>

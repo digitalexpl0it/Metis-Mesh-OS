@@ -1,0 +1,102 @@
+name: Web Flasher (Cloudflare Pages)
+
+# Builds Metis Mesh OS release firmware, packs web/ flash artifacts, builds the
+# browser Try-demo WASM, and deploys Cloudflare Pages (WebSerial + /demo/).
+#
+# Required repository secrets:
+#   CLOUDFLARE_API_TOKEN
+#   CLOUDFLARE_ACCOUNT_ID
+# Optional: create a Cloudflare Pages project named `metis-mesh-os` (or change
+# PAGES_PROJECT below).
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-flasher-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  PAGES_PROJECT: metis-mesh-os
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install host packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libudev-dev python3
+
+      - name: Install Rust stable (+ wasm)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Install espup + espflash + wasm-pack
+        run: |
+          cargo install espup espflash wasm-pack --locked
+          espup install
+
+      - name: Cache cargo registries & firmware target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            crates/metis-mesh-firmware/target
+            target
+          key: web-flasher-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'crates/metis-mesh-firmware/Cargo.lock') }}
+          restore-keys: |
+            web-flasher-${{ runner.os }}-
+
+      - name: Prepare web flash artifacts
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC1091
+          source "${HOME}/export-esp.sh"
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            export VERSION="${GITHUB_REF_NAME#v}"
+          else
+            export VERSION="0.1.0-${GITHUB_SHA::7}"
+          fi
+          echo "VERSION=${VERSION}"
+          ./scripts/prepare-web-flash.sh
+          ./scripts/check-firmware-size.sh
+
+      - name: Build browser Try-demo (WASM)
+        run: |
+          set -euo pipefail
+          unset LIBCLANG_PATH BINDGEN_EXTRA_CLANG_ARGS
+          # Keep target_features for wasm-bindgen (workspace release uses strip=symbols).
+          export CARGO_PROFILE_RELEASE_STRIP=none
+          (cd crates/metis-mesh-web-demo && wasm-pack build --release --target web --out-dir ../../web/demo/pkg)
+          test -f web/demo/pkg/metis_mesh_web_demo.js
+          test -f web/demo/pkg/metis_mesh_web_demo_bg.wasm
+          ls -lah web/demo/pkg/
+
+      - name: Upload web/ artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: metis-web-flasher
+          path: web/
+          if-no-files-found: error
+
+      - name: Deploy to Cloudflare Pages
+        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy web --project-name=${{ env.PAGES_PROJECT }}

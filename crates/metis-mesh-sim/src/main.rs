@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use metis_mesh_core::avatar::{accent_rgb, avatar_glyph};
+use metis_mesh_core::avatar::{accent_rgb, avatar_glyph, display_label};
 use metis_mesh_core::battery::{compute_stats, graph_path};
 use metis_mesh_core::demo::{
     initial_battery_history, initial_contacts, initial_conversations, initial_messages,
@@ -15,7 +15,7 @@ use metis_mesh_core::demo::{
 use metis_mesh_core::models::{
     ChatMessage, Contact, Conversation, ConversationKind, KeyboardBacklightMode, NodeKind,
 };
-use metis_mesh_core::parser::{format_coords, parse_message};
+use metis_mesh_core::parser::{format_coords, parse_message, strip_share_links};
 use metis_mesh_core::settings::{Settings, SettingsDebouncer};
 use metis_mesh_ui::passphrase::{
     self as passphrase_ui, EntrySlot, PendingPassphrase, Purpose, QueueSlot,
@@ -453,14 +453,14 @@ fn to_conv_item(c: &Conversation, use_24h: bool) -> ConversationItem {
     ConversationItem {
         id: c.id as i32,
         node_id: c.node_id as i32,
-        title: SharedString::from(c.title.as_str()),
+        title: SharedString::from(display_label(&c.title).as_str()),
         avatar: SharedString::from(avatar_glyph(&c.title)),
         accent: rgb_to_color(accent_rgb(c.node_id)),
         is_dm: c.kind == ConversationKind::Dm,
         is_private,
         secret: SharedString::from(secret.as_str()),
         region_scope: SharedString::from(c.region_scope.as_str()),
-        preview: SharedString::from(c.last_preview.as_str()),
+        preview: SharedString::from(strip_share_links(&c.last_preview).as_str()),
         time: SharedString::from(format_list_timestamp(&c.last_time, use_24h)),
         unread: c.unread as i32,
         has_mention: c.has_mention,
@@ -573,6 +573,7 @@ fn to_msg_item(
     } else {
         (m.body.clone(), false)
     };
+    let display_body = strip_share_links(&display_body);
 
     let split = metis_mesh_core::emoji::split_emoji_keys(&display_body);
     let mut emoji_items: Vec<slint::Image> = Vec::new();
