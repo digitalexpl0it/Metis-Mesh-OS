@@ -103,6 +103,8 @@ export component MetisMeshWindow inherits Window {
     // Top bar & Lock screen properties
     in-out property <string> node-name: "Metis";
     in-out property <string> public-key: "";
+    in property <image> contact-qr-image;
+    in property <string> contact-share-uri: "";
     in property <string> time-str: "11:16";
     in property <string> ampm-str: "AM";
     in-out property <bool> use-24h: false;
@@ -121,6 +123,7 @@ export component MetisMeshWindow inherits Window {
 
     // Quick settings state
     in-out property <bool> gps-on: true;
+    in-out property <string> gps-power-mode: "Balanced";
     in-out property <bool> wifi-on: false;
     in-out property <bool> bt-on: false;
     in-out property <string> wifi-ssid: "";
@@ -237,6 +240,9 @@ export component MetisMeshWindow inherits Window {
     in property <string> open-conversation-secret: "";
     in property <[ContactItem]> contacts;
     in property <[ContactItem]> map-contacts;
+    in-out property <int> contacts-filter-index: 0;
+    in-out property <int> contacts-sort-index: 0;
+    in-out property <string> contacts-search-query: "";
     in property <int> total-contacts: 0;
     in property <int> contacts-page-index: 0;
     in property <int> contacts-page-count: 1;
@@ -250,7 +256,6 @@ export component MetisMeshWindow inherits Window {
     in property <bool> map-has-tile-image: false;
     in-out property <string> map-tile-status: "No tiles loaded";
     in property <[string]> blocked-users;
-    in property <int> favorites-count: 0;
     in-out property <string> map-pin-label: "";
     in-out property <string> map-coords-label: "--";
     // Maps availability gate: 0 ready, 1 no Wi-Fi connection, 2 no SD card,
@@ -771,8 +776,9 @@ export component MetisMeshWindow inherits Window {
                 message-action(msg-id, act) => { root.message-action(msg-id, act); }
                 conv-action(conv-id, act) => { root.conv-action(conv-id, act); }
                 open-blocked-users => {
-                    root.settings-active-page = "profile";
-                    root.active-app = "settings";
+                    root.contacts-filter-index = 7;
+                    root.filter-contacts(7, root.contacts-sort-index, root.contacts-search-query);
+                    root.active-app = "contacts";
                 }
                 load-heard-log(msg-id) => { root.load-heard-log(msg-id); }
                 save-shared-contact(msg-id, name, key) => { root.save-shared-contact(msg-id, name, key); }
@@ -806,15 +812,25 @@ export component MetisMeshWindow inherits Window {
                 x: 0px;
                 y: Theme.top-bar-h;
                 contacts: root.contacts;
+                blocked-users: root.blocked-users;
+                filter-index <=> root.contacts-filter-index;
+                sort-index <=> root.contacts-sort-index;
+                search-query <=> root.contacts-search-query;
                 total-count: root.total-contacts;
                 page-index: root.contacts-page-index;
                 page-count: root.contacts-page-count;
-                filter-sort-changed(filt, sort, q) => { root.filter-contacts(filt, sort, q); }
+                filter-sort-changed(filt, sort, q) => {
+                    root.contacts-filter-index = filt;
+                    root.contacts-sort-index = sort;
+                    root.contacts-search-query = q;
+                    root.filter-contacts(filt, sort, q);
+                }
                 prev-page => { root.contacts-prev-page(); }
                 next-page => { root.contacts-next-page(); }
                 add-contact(name, key) => { root.add-contact(name, key); }
                 delete-contact(prefix) => { root.delete-contact(prefix); }
                 block-contact(prefix) => { root.block-contact(prefix); }
+                unblock-contact(name) => { root.unblock-user(name); }
                 open-dm(prefix) => { root.open-contact-dm(prefix); }
                 open-device-info(prefix) => { root.open-device-info(prefix); }
                 locate-on-map(lat, lon, name) => { root.open-gps-pin(lat, lon, name); }
@@ -860,6 +876,8 @@ export component MetisMeshWindow inherits Window {
                 node-name <=> root.node-name;
                 hide-device-name <=> root.hide-device-name;
                 public-key: root.public-key;
+                contact-qr-image: root.contact-qr-image;
+                contact-share-uri: root.contact-share-uri;
                 use-24h <=> root.use-24h;
                 wifi-on <=> root.wifi-on;
                 wifi-ssid <=> root.wifi-ssid;
@@ -882,9 +900,8 @@ export component MetisMeshWindow inherits Window {
                 bt-scan => { root.bt-scan(); }
                 bt-pair(name, pin) => { root.bt-pair(name, pin); }
                 gps-on <=> root.gps-on;
+                gps-power-mode <=> root.gps-power-mode;
                 dnd-on <=> root.dnd-on;
-                blocked-users: root.blocked-users;
-                favorites-count: root.favorites-count;
                 screen-timeout-idx <=> root.screen-timeout-idx;
                 lock-when-screen-off <=> root.lock-when-screen-off;
                 pin-lock-enabled <=> root.pin-lock-enabled;
@@ -936,9 +953,7 @@ export component MetisMeshWindow inherits Window {
                 factory-reset-requested => { root.factory-reset-requested(); }
                 export-backup-sd => { root.export-backup-sd(); }
                 import-backup-sd => { root.import-backup-sd(); }
-                unblock-user(name) => { root.unblock-user(name); }
                 cycle-kb-light => { root.cycle-kb-light(); }
-                pick-advert-from-map => { root.active-app = "map"; }
                 back-home => { root.active-app = "home"; }
                 tz-matches(haystack, query) => { root.tz-matches(haystack, query) }
             }

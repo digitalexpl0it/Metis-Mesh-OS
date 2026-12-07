@@ -1176,7 +1176,6 @@ fn sync_contacts(
         .collect();
     ui.set_map_contacts(ModelRc::new(VecModel::from(gps_contacts)));
     ui.set_total_contacts(state.contacts.len() as i32);
-    ui.set_favorites_count(state.contacts.iter().filter(|c| c.favorite).count() as i32);
     let blocked: Vec<SharedString> = state.blocked_users.iter().map(|s| SharedString::from(s.as_str())).collect();
     ui.set_blocked_users(ModelRc::new(VecModel::from(blocked)));
     ui.set_blocked_senders_csv(SharedString::from(
@@ -1311,6 +1310,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     apply_settings(&ui, &loaded_settings);
     sync_sim_wallpapers(&ui);
+
+    // Stable demo Ed25519 identity for Share Contact QR (mirrors firmware boot path).
+    let sim_identity = metis_mesh_core::identity::NodeIdentity::from_seed([0x42; 32]);
+    let sim_pubkey_hex = sim_identity.public_key_hex();
+    ui.set_public_key(SharedString::from(sim_identity.public_key_short_hex().as_str()));
+    {
+        let (img, uri) = metis_mesh_ui::qr_img::render_contact_qr(
+            ui.get_node_name().as_str(),
+            &sim_pubkey_hex,
+            104,
+        );
+        ui.set_contact_qr_image(img);
+        ui.set_contact_share_uri(SharedString::from(uri.as_str()));
+    }
 
     // Boot readiness rail: no real HAL — fill the mask shortly after the brand
     // animation reaches stage 4 so the sim still reaches the lock screen.
@@ -1456,6 +1469,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut last_bg_mode = loaded_settings.bg_mode.clone();
         let mut last_bg_image =
             metis_mesh_core::wallpaper::migrate_legacy_name(&loaded_settings.bg_image_name);
+        let mut last_share_name = loaded_settings.node_name.clone();
+        let sim_pubkey_hex = sim_pubkey_hex.clone();
         settings_timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
             if let Some(ui) = ui_weak.upgrade() {
                 let kb = state.borrow().kb_mode;
@@ -1465,6 +1480,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     last_bg_mode = snapshot.bg_mode.clone();
                     last_bg_image = snapshot.bg_image_name.clone();
                     sync_sim_wallpapers(&ui);
+                }
+                if snapshot.node_name != last_share_name {
+                    last_share_name = snapshot.node_name.clone();
+                    let (img, uri) = metis_mesh_ui::qr_img::render_contact_qr(
+                        &snapshot.node_name,
+                        &sim_pubkey_hex,
+                        104,
+                    );
+                    ui.set_contact_qr_image(img);
+                    ui.set_contact_share_uri(SharedString::from(uri.as_str()));
                 }
                 if let Some(to_save) = debouncer.observe(now, &snapshot) {
                     match settings_file::save(&to_save) {

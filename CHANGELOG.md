@@ -5,11 +5,16 @@ The firmware on the device is **v0.1.0**.
 
 ## Firmware v0.1.0 — 2026-12-06
 
-Current release image: **5,104,784 B** (**7,024 B / ~6 KiB under** the OTA budget cap).
+Current release image: **4,935,600 B** (**176,208 B / ~172 KiB under** the OTA budget cap).
 
 ### Changed (Settings honesty)
-- **Hide stub Settings controls** that were UI-only or persisted-but-unused (Mesh/routing/auto-advert fakes, GNSS power/USB serial, Keep Chat History, GNSS/NTP/manual clock sync, Message Toast / °F, lock preview toggles, profile advert/contact-policy stubs). Advertise auto-schedule UI hidden; manual Flood / Zero-Hop TX kept.
+- **Hide stub Settings controls** that were UI-only or persisted-but-unused (Mesh/routing/auto-advert fakes, USB serial, Keep Chat History, GNSS/NTP/manual clock sync, Message Toast / °F, lock preview toggles, profile advert/contact-policy stubs). Advertise auto-schedule UI hidden; manual Flood / Zero-Hop TX kept.
 - **Factory Reset copy** now matches firmware: restores settings defaults only; identity, contacts, chats, maps, and keys are kept.
+- **Blocked users live in Contacts:** filter **Blocked** + Unblock; Chat jumps there. Settings Profile favorites count + blocked list removed.
+- **GNSS power mode is real:** Off / Balanced / High Accuracy (persisted). Off standby via u-blox `UBX-RXM-PMREQ` + ignore fixes (battery); Balanced/High continuous NMEA (High publishes every fix).
+
+### Added (Share Contact QR)
+- **Real MeshCore contact QR:** Settings Share QR encodes the official `meshcore://contact/add?name=…&public_key=<64 lowercase hex>&type=1` URI via `qrcodegen-no-heap` into a live Slint image (refreshes when node name changes). Chat emoji picker hint row collapses when a pack is loaded so the grid sits flush under the category tabs.
 
 ### Added (Emoji Pack Market OTA)
 - **`kind: emoji` Market install:** Download cap raised to **1,152 KiB** (FlashBlob budget). Catalog ships `packs/EMOJI/EMOJI.PAC` (~1.0 MiB WADAMESH WMEP Twemoji). Install validates → `save_emoji_pack_flash` + `/flash/EMOJI.VER` + live PSRAM activate; Installed tab lists/Remove clears the blob. Hub is now 2×3 with an **Emojis** tile. Not embedded in OTA firmware.

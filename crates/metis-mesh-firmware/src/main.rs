@@ -448,6 +448,7 @@ async fn main(spawner: Spawner) {
     }
     let loaded = load.into_settings();
     apply_settings(&ui, &loaded);
+    gps::GPS_POWER_CMD.signal(loaded.gps_power_mode);
     // Sync RAM Saver flag + sticky MHz. If flash settings disagree with the CPU we
     // actually booted (e.g. first enable after upgrade), reboot *now* before the
     // curtain — never after the lock screen (that flashed and cleared badges/clock).
@@ -774,6 +775,18 @@ async fn main(spawner: Spawner) {
         }
     };
     ui.set_public_key(SharedString::from(identity.public_key_short_hex().as_str()));
+    // Full 64-hex key kept for the official MeshCore share URI / QR (UI marquee stays short).
+    let identity_pubkey_hex = identity.public_key_hex();
+    {
+        let (img, uri) = metis_mesh_ui::qr_img::render_contact_qr(
+            ui.get_node_name().as_str(),
+            &identity_pubkey_hex,
+            104,
+        );
+        ui.set_contact_qr_image(img);
+        ui.set_contact_share_uri(SharedString::from(uri.as_str()));
+    }
+    let mut last_contact_share_name = alloc::string::String::from(ui.get_node_name().as_str());
     let mut admin = admin::AdminState::load(&mut kv, &identity);
 
     // Bluetooth bring-up order matters: PIN and saved bonds are queued before the BLE session
@@ -1426,6 +1439,7 @@ async fn main(spawner: Spawner) {
     println!("Metis Mesh OS: Slint UI mounted, entering render loop");
     let mut panel_asleep = false;
     let mut last_battery_saver = loaded.battery_saver;
+    let mut last_gps_power_mode = loaded.gps_power_mode;
     let mut last_force_continuous = false;
 
     loop {
@@ -1776,17 +1790,26 @@ async fn main(spawner: Spawner) {
         // Drain GNSS before Market HostTelemetry so GPS.MAP Launch / 1 Hz ticks see the
         // latest fix (polling after market left the app stuck on "Searching...").
         if let Some(fix) = gps::GPS_FIX.try_take() {
-            latest_gps_fix = Some(fix);
-            if let Some(unix) = fix.utc_unix_secs {
-                wall_clock.set(unix, 2);
-                rtc_save_wall_clock(&rtc, unix);
-                let _ = save_wall_clock_unix(&mut kv, unix);
-                last_wall_clock_flash = Instant::now();
-                apply_clock_to_ui(&ui, unix);
+            if ui.get_gps_on() {
+                latest_gps_fix = Some(fix);
+                if let Some(unix) = fix.utc_unix_secs {
+                    wall_clock.set(unix, 2);
+                    rtc_save_wall_clock(&rtc, unix);
+                    let _ = save_wall_clock_unix(&mut kv, unix);
+                    last_wall_clock_flash = Instant::now();
+                    apply_clock_to_ui(&ui, unix);
+                }
+            } else {
+                latest_gps_fix = None;
+                latest_skyplot = None;
             }
         }
-        if let Some(sky) = gps::GPS_SKYPLOT.try_take() {
-            latest_skyplot = Some(sky);
+        if ui.get_gps_on() {
+            if let Some(sky) = gps::GPS_SKYPLOT.try_take() {
+                latest_skyplot = Some(sky);
+            }
+        } else {
+            let _ = gps::GPS_SKYPLOT.try_take();
         }
         if let Some(fix) = latest_gps_fix {
             if fix.has_fix && (!ui.get_lora_preset_locked() || gps_detect_requested.get()) {
@@ -2048,6 +2071,17 @@ async fn main(spawner: Spawner) {
             audio::set_prefs(AudioPrefs::from_settings(&snapshot));
             focus.set_scroll_speed(snapshot.trackball_scroll_speed);
 
+            if snapshot.node_name != last_contact_share_name {
+                last_contact_share_name = snapshot.node_name.clone();
+                let (img, uri) = metis_mesh_ui::qr_img::render_contact_qr(
+                    &snapshot.node_name,
+                    &identity_pubkey_hex,
+                    104,
+                );
+                ui.set_contact_qr_image(img);
+                ui.set_contact_share_uri(SharedString::from(uri.as_str()));
+            }
+
             // Live-reconfigure SX1262 whenever LoRa preset / RF settings change.
             let desired_cfg = RadioConfig::from_settings(
                 &snapshot.freq_mhz,
@@ -2092,6 +2126,15 @@ async fn main(spawner: Spawner) {
                 } else {
                     active_radio_cfg = desired_cfg;
                 }
+            }
+
+            if snapshot.gps_power_mode != last_gps_power_mode {
+                last_gps_power_mode = snapshot.gps_power_mode;
+                gps::GPS_POWER_CMD.signal(snapshot.gps_power_mode);
+                println!(
+                    "Metis Mesh OS: GNSS power mode -> {}",
+                    metis_mesh_core::settings::gps_power_mode_label(snapshot.gps_power_mode)
+                );
             }
 
             // Battery Saver: listen mode applies live; CPU MHz needs a soft reboot.

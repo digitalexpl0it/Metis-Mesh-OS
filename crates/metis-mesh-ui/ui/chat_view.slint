@@ -1265,7 +1265,10 @@ export component ChatView inherits Rectangle {
 
             // Without a pack, received/sent emojis outside the 9 built-ins cannot be
             // drawn (no emoji font on device) — tell the user how to get the full set.
+            // Collapse height when the pack is loaded so `visible:false` does not leave
+            // an empty layout row above the emoji grid.
             Text {
+                height: root.emoji-pack-loaded ? 0px : self.preferred-height;
                 visible: !root.emoji-pack-loaded;
                 text: "Full emoji set: put emoji.pack in SD /emoji/";
                 color: Theme.text-muted;

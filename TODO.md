@@ -144,8 +144,11 @@ Flash-backed `Settings` + `settings_bridge` are solid for fields firmware actual
 - [x] **Honest factory reset copy (2026-12-06):** Modal/row narrowed to settings-defaults-only (identity/contacts/chats/maps/keys kept). Full KV wipe deferred.
 - [x] **Hide SettingsView-only orphans (2026-12-06):** Removed stub Mesh/routing/auto-advert, GNSS power/USB serial, lock preview toggles, profile advert/contact-policy, clock GNSS/NTP/manual-time, Keep Chat History, Message Toast / temp units; Advertise auto-schedule hidden (manual Flood/Zero-Hop kept).
 - [x] **Persisted but unused (UI hidden 2026-12-06):** `gps_on`, `keep_chat_history`, `advert_*`, `temp_fahrenheit` remain in TLV for forward compat; no longer exposed in Settings/Advertise UI.
+- [x] **Blocked users → Contacts (2026-12-06):** Contacts filter **Blocked** lists/unblocks; Chat “Blocked Users” opens Contacts; Settings Profile favorites + blocked list removed.
+- [x] **GNSS power mode wired (2026-12-06):** Settings Off / Balanced / High Accuracy (`gps_power_mode` TLV 75). Off sends u-blox PMREQ standby + ignores fixes; Balanced/High track continuously (High publishes every fix).
 - [ ] **Bind Mesh probe UI → root `signal_auto_discover` / `signal_poll_mins`** (or expose those under Settings); advert UI → real `send-advert` + persisted `advert_*` scheduler.
 - [ ] **Misc:** `node_name` → live BLE rename while BT on; Home `region-label` from preset/GPS (not static `US-West`).
+- [x] **Share Contact QR (2026-12-06):** Official `meshcore://contact/add?name=…&public_key=<64 hex>&type=1` URI encoded to a live Slint QR image (Settings modal).
 
 ## Phase 8: Release & Web Flasher
 - [ ] **WebSerial Web Flasher (Cloudflare Pages):** Build a browser-based installer page (Chrome / Chromium / Microsoft Edge via WebSerial / `esp-web-tools`, similar to WADAMESH) hosted on Cloudflare so users can perform a one-click fresh install directly from the web page.

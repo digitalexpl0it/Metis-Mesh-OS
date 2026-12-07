@@ -28,7 +28,15 @@ pub fn read_settings(ui: &MetisMeshWindow, kb_backlight: KeyboardBacklightMode) 
     Settings {
         node_name: ui.get_node_name().to_string(),
         use_24h: ui.get_use_24h(),
-        gps_on: ui.get_gps_on(),
+        gps_power_mode: metis_mesh_core::settings::gps_power_mode_from_label(
+            ui.get_gps_power_mode().as_str(),
+        ),
+        gps_on: {
+            let mode = metis_mesh_core::settings::gps_power_mode_from_label(
+                ui.get_gps_power_mode().as_str(),
+            );
+            mode != 0
+        },
         wifi_on: ui.get_wifi_on(),
         bt_on: ui.get_bt_on(),
         dnd_on: ui.get_dnd_on(),
@@ -138,7 +146,10 @@ pub fn apply_settings(ui: &MetisMeshWindow, s: &Settings) {
 
     ui.set_node_name(SharedString::from(s.node_name.as_str()));
     ui.set_use_24h(s.use_24h);
-    ui.set_gps_on(s.gps_on);
+    ui.set_gps_power_mode(SharedString::from(
+        metis_mesh_core::settings::gps_power_mode_label(s.gps_power_mode),
+    ));
+    ui.set_gps_on(s.gps_power_mode != 0);
     ui.set_wifi_on(s.wifi_on);
     ui.set_bt_on(s.bt_on);
     ui.set_dnd_on(s.dnd_on);

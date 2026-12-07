@@ -10,6 +10,7 @@ pub mod ble;
 pub mod bonds;
 pub mod companion;
 pub mod contact_keys;
+pub mod contact_share;
 pub mod crc;
 pub mod emoji;
 pub mod emoji_pack;

@@ -52,6 +52,8 @@ pub struct Settings {
     pub node_name: String,
     pub use_24h: bool,
     pub gps_on: bool,
+    /// `0` = Off (standby), `1` = Balanced, `2` = High Accuracy. Kept in sync with `gps_on`.
+    pub gps_power_mode: u8,
     pub wifi_on: bool,
     pub bt_on: bool,
     pub dnd_on: bool,
@@ -330,6 +332,7 @@ impl Default for Settings {
             node_name: String::from("Metis"),
             use_24h: false,
             gps_on: true,
+            gps_power_mode: 1, // Balanced
             wifi_on: false,
             bt_on: false,
             dnd_on: false,
@@ -552,6 +555,27 @@ mod tag {
     pub const UNLOCK_PIN_FAILS: u8 = 72;
     pub const UNLOCK_PIN_LOCKOUT_UNTIL: u8 = 73;
     pub const BLOCKED_SENDERS_CSV: u8 = 74;
+    pub const GPS_POWER_MODE: u8 = 75;
+}
+
+/// UI / Settings labels for [`Settings::gps_power_mode`].
+pub fn gps_power_mode_label(mode: u8) -> &'static str {
+    match mode {
+        0 => "Off",
+        2 => "High Accuracy",
+        _ => "Balanced",
+    }
+}
+
+/// Parses a GNSS power-mode label into the persisted `u8` (unknown → Balanced).
+pub fn gps_power_mode_from_label(label: &str) -> u8 {
+    if label.eq_ignore_ascii_case("Off") {
+        0
+    } else if label.eq_ignore_ascii_case("High Accuracy") || label.eq_ignore_ascii_case("High") {
+        2
+    } else {
+        1
+    }
 }
 
 impl Settings {
@@ -564,6 +588,7 @@ impl Settings {
         put_str(&mut out, tag::NODE_NAME, &self.node_name, MAX_NODE_NAME);
         put_bool(&mut out, tag::USE_24H, self.use_24h);
         put_bool(&mut out, tag::GPS_ON, self.gps_on);
+        put_u8(&mut out, tag::GPS_POWER_MODE, self.gps_power_mode.min(2));
         put_bool(&mut out, tag::WIFI_ON, self.wifi_on);
         put_bool(&mut out, tag::BT_ON, self.bt_on);
         put_bool(&mut out, tag::DND_ON, self.dnd_on);
@@ -666,6 +691,7 @@ impl Settings {
         }
 
         let mut s = Settings::default();
+        let mut saw_gps_power_mode = false;
         let mut pos = 5;
         while pos + 2 <= body.len() {
             let t = body[pos];
@@ -676,7 +702,16 @@ impl Settings {
             }
             let value = &body[pos..pos + len];
             pos += len;
+            if t == tag::GPS_POWER_MODE {
+                saw_gps_power_mode = true;
+            }
             s.apply_tag(t, value);
+        }
+        // Pre-tag-75 records only had `gps_on`; derive mode from it.
+        if !saw_gps_power_mode {
+            s.gps_power_mode = if s.gps_on { 1 } else { 0 };
+        } else {
+            s.gps_on = s.gps_power_mode != 0;
         }
         Ok(s)
     }
@@ -686,6 +721,12 @@ impl Settings {
             tag::NODE_NAME => set_str(&mut self.node_name, v, MAX_NODE_NAME),
             tag::USE_24H => set_bool(&mut self.use_24h, v),
             tag::GPS_ON => set_bool(&mut self.gps_on, v),
+            tag::GPS_POWER_MODE => {
+                if let Some(m) = v.first().copied() {
+                    self.gps_power_mode = m.min(2);
+                    self.gps_on = self.gps_power_mode != 0;
+                }
+            }
             tag::WIFI_ON => set_bool(&mut self.wifi_on, v),
             tag::BT_ON => set_bool(&mut self.bt_on, v),
             tag::DND_ON => set_bool(&mut self.dnd_on, v),

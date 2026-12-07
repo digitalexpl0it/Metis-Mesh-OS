@@ -431,7 +431,7 @@ export component SdFilesView inherits Rectangle {
                 }
 
                 for entry in root.entries : Rectangle {
-                    height: 32px;
+                    height: 42px;
                     border-radius: 7px;
                     background: Theme.card-bg;
                     border-width: 1px;
@@ -440,90 +440,117 @@ export component SdFilesView inherits Rectangle {
                     HorizontalLayout {
                         padding-left: 8px;
                         padding-right: 5px;
-                        spacing: 5px;
+                        padding-top: 5px;
+                        padding-bottom: 5px;
+                        spacing: 6px;
 
-                        // Main row tap target (opens folder if dir)
+                        // Name + size (left). Tap opens folders.
+                        // Explicit width fill: MarqueeText prefers 0px, so without
+                        // width:100% the stretch slot collapses and marquee fires
+                        // after ~4 glyphs.
                         Rectangle {
                             horizontal-stretch: 1;
+                            min-width: 140px;
                             background: transparent;
-                            row-touch := TouchArea {
+                            TouchArea {
                                 clicked => {
                                     if (entry.is-dir) {
                                         root.open-dir(entry.id);
                                     }
                                 }
                             }
-                            HorizontalLayout {
-                                spacing: 6px;
+                            VerticalLayout {
+                                width: 100%;
+                                alignment: start;
+                                spacing: 1px;
+                                MarqueeText {
+                                    width: 100%;
+                                    text: entry.name;
+                                    text-color: Theme.text-primary;
+                                    font-size: 11.5px * Theme.font-scale;
+                                    font-weight: 600;
+                                }
                                 Text {
-                                    text: entry.is-dir ? "📁" : "📄";
-                                    font-size: 11px;
+                                    visible: !entry.is-dir;
+                                    height: entry.is-dir ? 0px : self.preferred-height;
+                                    text: entry.size-label;
+                                    color: Theme.text-muted;
+                                    font-size: 9.5px * Theme.font-scale;
+                                    horizontal-alignment: left;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+
+                        // Type pill + actions stay on the right, vertically centered.
+                        HorizontalLayout {
+                            horizontal-stretch: 0;
+                            spacing: 5px;
+                            alignment: center;
+
+                            Rectangle {
+                                height: 18px;
+                                border-radius: 9px;
+                                background: entry.is-dir ? Theme.accent-soft : Theme.bg-mid;
+                                border-width: 1px;
+                                border-color: entry.is-dir ? Theme.accent : Theme.card-border;
+                                HorizontalLayout {
+                                    padding-left: 7px;
+                                    padding-right: 7px;
+                                    Text {
+                                        text: entry.is-dir ? "Folder" : "File";
+                                        color: entry.is-dir ? Theme.accent : Theme.text-secondary;
+                                        font-size: 9.5px * Theme.font-scale;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                width: 24px;
+                                height: 22px;
+                                border-radius: 5px;
+                                background: Theme.bg-mid;
+                                border-width: 1px;
+                                border-color: Theme.card-border;
+                                TouchArea {
+                                    clicked => {
+                                        root.rename-target-id = entry.id;
+                                        root.rename-input = entry.name;
+                                    }
+                                }
+                                Text {
+                                    text: "✎";
+                                    color: Theme.accent;
+                                    font-size: 11.5px * Theme.font-scale;
+                                    horizontal-alignment: center;
                                     vertical-alignment: center;
                                 }
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    alignment: center;
-                                    spacing: 1px;
-                                    MarqueeText {
-                                        text: entry.name;
-                                        text-color: Theme.text-primary;
-                                        font-size: 11.5px * Theme.font-scale;
-                                        font-weight: 600;
-                                    }
-                                    Text {
-                                        text: entry.size-label;
-                                        color: Theme.text-muted;
-                                        font-size: 10px * Theme.font-scale;
-                                    }
-                                }
                             }
-                        }
 
-                        // Rename button
-                        Rectangle {
-                            width: 24px;
-                            height: 22px;
-                            border-radius: 5px;
-                            background: Theme.bg-mid;
-                            border-width: 1px;
-                            border-color: Theme.card-border;
-                            TouchArea {
-                                clicked => {
-                                    root.rename-target-id = entry.id;
-                                    root.rename-input = entry.name;
+                            Rectangle {
+                                width: 24px;
+                                height: 22px;
+                                border-radius: 5px;
+                                background: #2a0d16cc;
+                                border-width: 1px;
+                                border-color: #ef444488;
+                                TouchArea {
+                                    clicked => {
+                                        root.delete-target-id = entry.id;
+                                        root.delete-target-name = entry.name;
+                                        root.delete-target-is-dir = entry.is-dir;
+                                    }
                                 }
-                            }
-                            Text {
-                                text: "✎";
-                                color: Theme.accent;
-                                font-size: 11.5px * Theme.font-scale;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                        }
-
-                        // Delete button
-                        Rectangle {
-                            width: 24px;
-                            height: 22px;
-                            border-radius: 5px;
-                            background: #2a0d16cc;
-                            border-width: 1px;
-                            border-color: #ef444488;
-                            TouchArea {
-                                clicked => {
-                                    root.delete-target-id = entry.id;
-                                    root.delete-target-name = entry.name;
-                                    root.delete-target-is-dir = entry.is-dir;
+                                Text {
+                                    text: "✕";
+                                    color: #fca5a5;
+                                    font-size: 11.5px * Theme.font-scale;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
                                 }
-                            }
-                            Text {
-                                text: "✕";
-                                color: #fca5a5;
-                                font-size: 11.5px * Theme.font-scale;
-                                font-weight: 700;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
                             }
                         }
                     }

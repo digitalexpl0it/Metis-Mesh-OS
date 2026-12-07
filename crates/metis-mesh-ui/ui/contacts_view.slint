@@ -5,10 +5,11 @@ import { AvatarBadge, MarqueeText } from "components.slint";
 
 export component ContactsView inherits Rectangle {
     in property <[ContactItem]> contacts;
+    in property <[string]> blocked-users;
     in property <int> total-count: 0;
     in property <int> page-index: 0;
     in property <int> page-count: 1;
-    // Filter: 0=All, 1=Repeaters, 2=Companions, 3=Rooms, 4=Favorites, 5=Has Location, 6=Direct 0-Hop
+    // Filter: 0=All, 1=Repeaters, 2=Companions, 3=Rooms, 4=Favorites, 5=Has Location, 6=Direct 0-Hop, 7=Blocked
     in-out property <int> filter-index: 0;
     // Sort: 0=Name A-Z, 1=Recently Heard, 2=Recent Message, 3=Nearest First, 4=Fewest Hops
     in-out property <int> sort-index: 0;
@@ -31,6 +32,7 @@ export component ContactsView inherits Rectangle {
     callback add-contact(string, string);
     callback delete-contact(string);
     callback block-contact(string);
+    callback unblock-contact(string);
     callback open-dm(string);
     callback open-device-info(string);
     callback locate-on-map(float, float, string);
@@ -90,8 +92,9 @@ export component ContactsView inherits Rectangle {
                            root.filter-index == 2 ? "Companions" :
                            root.filter-index == 3 ? "Rooms" :
                            root.filter-index == 4 ? "Favorites ★" :
-                           root.filter-index == 5 ? "Has GPS" : "0-Hop")
-                          + " (" + root.contacts.length + ") ▾";
+                           root.filter-index == 5 ? "Has GPS" :
+                           root.filter-index == 6 ? "0-Hop" : "Blocked")
+                          + " (" + (root.filter-index == 7 ? root.blocked-users.length : root.contacts.length) + ") ▾";
                     color: Theme.text-primary;
                     font-size: 11.5px * Theme.font-scale;
                     font-weight: 700;
@@ -229,8 +232,63 @@ export component ContactsView inherits Rectangle {
                 spacing: 6px;
                 alignment: start;
 
+                if root.filter-index == 7 && root.blocked-users.length == 0 : Rectangle {
+                    height: 40px; border-radius: 8px; background: Theme.card-bg;
+                    border-width: 1px; border-color: Theme.card-border;
+                    Text {
+                        text: "No blocked users";
+                        color: Theme.text-muted;
+                        font-size: 11px * Theme.font-scale;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                for name in root.blocked-users : Rectangle {
+                    visible: root.filter-index == 7;
+                    height: root.filter-index == 7 ? 48px : 0px;
+                    border-radius: 8px;
+                    background: Theme.card-bg;
+                    border-width: 1px; border-color: Theme.card-border;
+                    HorizontalLayout {
+                        padding-left: 10px; padding-right: 10px; spacing: 9px;
+                        VerticalLayout {
+                            alignment: center;
+                            Text {
+                                text: "⊘";
+                                color: Theme.mention-gold;
+                                font-size: 18px * Theme.font-scale;
+                                horizontal-alignment: center;
+                            }
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: name;
+                            color: Theme.text-primary;
+                            font-size: 12.5px * Theme.font-scale;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Rectangle {
+                            width: 64px; height: 26px; y: 11px; border-radius: 5px;
+                            background: Theme.accent-soft; border-width: 1px; border-color: Theme.accent;
+                            TouchArea { clicked => { root.unblock-contact(name); } }
+                            Text {
+                                text: "Unblock";
+                                color: Theme.accent;
+                                font-size: 10.5px * Theme.font-scale;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
                 for c in root.contacts : Rectangle {
-                    height: 48px;
+                    visible: root.filter-index != 7;
+                    height: root.filter-index != 7 ? 48px : 0px;
                     border-radius: 8px;
                     background: root.swiped-node-id == c.node-id ? #1f131a : Theme.card-bg;
                     border-width: 1px;
@@ -555,12 +613,22 @@ export component ContactsView inherits Rectangle {
                     }
                 }
 
-                Rectangle {
-                    height: 26px; border-radius: 6px;
-                    background: root.filter-index == 6 ? Theme.accent-soft : Theme.bg-mid;
-                    border-width: root.filter-index == 6 ? 1px : 0px; border-color: Theme.accent;
-                    TouchArea { clicked => { root.filter-index = 6; root.filter-open = false; root.filter-sort-changed(6, root.sort-index, root.search-query); } }
-                    Text { text: "Direct 0-Hop"; color: Theme.good-green; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                HorizontalLayout {
+                    height: 26px; spacing: 5px;
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px;
+                        background: root.filter-index == 6 ? Theme.accent-soft : Theme.bg-mid;
+                        border-width: root.filter-index == 6 ? 1px : 0px; border-color: Theme.accent;
+                        TouchArea { clicked => { root.filter-index = 6; root.filter-open = false; root.filter-sort-changed(6, root.sort-index, root.search-query); } }
+                        Text { text: "Direct 0-Hop"; color: Theme.good-green; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1; border-radius: 6px;
+                        background: root.filter-index == 7 ? Theme.accent-soft : Theme.bg-mid;
+                        border-width: 1px; border-color: root.filter-index == 7 ? Theme.mention-gold : Theme.card-border;
+                        TouchArea { clicked => { root.filter-index = 7; root.filter-open = false; root.filter-sort-changed(7, root.sort-index, root.search-query); } }
+                        Text { text: "Blocked"; color: Theme.mention-gold; font-size: 11.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    }
                 }
             }
         }
