@@ -140,15 +140,6 @@ export component SettingsView inherits Rectangle {
     property <string> new-region-input: "";
     property <bool> scanning-regions: false;
 
-    // Signal & Auto Advert
-    in-out property <bool> buffered-rx: true;
-    in-out property <bool> retry-until-heard: false;
-    in-out property <bool> probe-auto-discover: true;
-    in-out property <string> probe-poll-min: "15";
-    in-out property <string> advert-interval: "30m";
-    property <bool> advert-open: false;
-    property <bool> advert-sent-flash: false;
-
     // Device & Battery
     in property <string> kb-light-label: "AUTO";
     in-out property <bool> battery-saver: false;
@@ -1072,7 +1063,7 @@ export component SettingsView inherits Rectangle {
                 Image {
                     x: 0px; y: 0px; width: 104px; height: 104px;
                     source: root.contact-qr-image;
-                    image-fit: contain;
+                    image-fit: fill;
                 }
             }
         }

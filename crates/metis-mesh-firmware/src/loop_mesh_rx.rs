@@ -711,6 +711,12 @@ impl MeshRx<'_, '_, '_> {
                 sync_public_messages_to_ui(ui, &ch.messages, DEFAULT_VISIBLE_MESSAGES);
             } else {
                 ch.unread = ch.unread.saturating_add(1);
+                // Drive the lock-screen / top-bar latest-RX toast (same as #Public).
+                ui.set_latest_rx_source(SharedString::from(ch.name.as_str()));
+                ui.set_latest_rx_sender(SharedString::from(grp.sender.as_str()));
+                ui.set_latest_rx_body(SharedString::from(grp.body.as_str()));
+                ui.set_latest_rx_count(ch.unread);
+                ui.set_latest_rx_is_dm(false);
             }
             println!("Metis Mesh OS: {} RX from '{}': {}", ch.name, grp.sender, grp.body);
             return true;

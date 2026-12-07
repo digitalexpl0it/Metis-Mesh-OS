@@ -87,7 +87,9 @@ pub struct Settings {
     pub color_chat_bubbles: bool,
     pub compact_messages: bool,
     pub advert_on_boot: bool,
+    /// Auto Flood advert cadence: `"Off"`, `"1 day"`, `"2 days"`, or `"3 days"`.
     pub advert_flood_interval: String,
+    /// Auto Zero-Hop advert cadence: `"Off"`, `"1 day"`, `"2 days"`, or `"3 days"`.
     pub advert_zero_hop_interval: String,
     pub show_rf_card: bool,
     pub show_nodes_card: bool,
@@ -370,8 +372,8 @@ impl Default for Settings {
             color_chat_bubbles: true,
             compact_messages: false,
             advert_on_boot: false,
-            advert_flood_interval: String::from("1 day"),
-            advert_zero_hop_interval: String::from("1 day"),
+            advert_flood_interval: String::from("Off"),
+            advert_zero_hop_interval: String::from("Off"),
             show_rf_card: true,
             show_nodes_card: true,
             show_channels_card: true,
@@ -937,6 +939,18 @@ fn kb_from_u8(b: u8) -> Option<KeyboardBacklightMode> {
     }
 }
 
+/// Parses Advertise schedule labels into seconds.
+///
+/// Returns `None` for `"Off"`, empty, or unknown labels (schedule disabled).
+pub fn advert_interval_secs(label: &str) -> Option<u64> {
+    match label.trim() {
+        "1 day" => Some(86_400),
+        "2 days" => Some(172_800),
+        "3 days" => Some(259_200),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1197,5 +1211,23 @@ mod tests {
         assert_eq!(back.bg_grad_start_argb, 0xFF22_3344);
         assert_eq!(back.bg_grad_end_argb, 0xFF05_0A10);
         assert_eq!(back.card_tint_argb, 0xCC22_1233);
+    }
+
+    #[test]
+    fn advert_interval_secs_parses_known_labels() {
+        assert_eq!(advert_interval_secs("Off"), None);
+        assert_eq!(advert_interval_secs(""), None);
+        assert_eq!(advert_interval_secs("1 day"), Some(86_400));
+        assert_eq!(advert_interval_secs("2 days"), Some(172_800));
+        assert_eq!(advert_interval_secs("3 days"), Some(259_200));
+        assert_eq!(advert_interval_secs("weekly"), None);
+    }
+
+    #[test]
+    fn advert_schedule_defaults_are_off() {
+        let s = Settings::default();
+        assert_eq!(s.advert_flood_interval, "Off");
+        assert_eq!(s.advert_zero_hop_interval, "Off");
+        assert!(!s.advert_on_boot);
     }
 }

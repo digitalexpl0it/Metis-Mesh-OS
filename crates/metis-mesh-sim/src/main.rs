@@ -1310,6 +1310,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     apply_settings(&ui, &loaded_settings);
     sync_sim_wallpapers(&ui);
+    ui.set_region_label(SharedString::from(
+        metis_mesh_core::meshcore::region_label_from_preset(loaded_settings.lora_preset.as_str()),
+    ));
 
     // Stable demo Ed25519 identity for Share Contact QR (mirrors firmware boot path).
     let sim_identity = metis_mesh_core::identity::NodeIdentity::from_seed([0x42; 32]);
@@ -1330,11 +1333,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.set_boot_status(SharedString::from("Starting services..."));
     {
         let ui_weak = ui.as_weak();
+        let advert_on_boot = loaded_settings.advert_on_boot;
         Timer::single_shot(Duration::from_millis(500), move || {
             if let Some(ui) = ui_weak.upgrade() {
                 // bit0..bit4 = storage|input|SD|LoRa|GNSS
                 ui.set_boot_svc_mask(31);
                 ui.set_boot_status(SharedString::from("Ready"));
+                if advert_on_boot {
+                    ui.invoke_send_advert(SharedString::from("flood"));
+                }
             }
         });
     }
@@ -1470,6 +1477,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut last_bg_image =
             metis_mesh_core::wallpaper::migrate_legacy_name(&loaded_settings.bg_image_name);
         let mut last_share_name = loaded_settings.node_name.clone();
+        let mut last_region_preset = loaded_settings.lora_preset.clone();
+        let mut last_flood_advert = Instant::now();
+        let mut last_zero_hop_advert = Instant::now();
         let sim_pubkey_hex = sim_pubkey_hex.clone();
         settings_timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
             if let Some(ui) = ui_weak.upgrade() {
@@ -1490,6 +1500,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     );
                     ui.set_contact_qr_image(img);
                     ui.set_contact_share_uri(SharedString::from(uri.as_str()));
+                }
+                if snapshot.lora_preset != last_region_preset {
+                    last_region_preset = snapshot.lora_preset.clone();
+                    ui.set_region_label(SharedString::from(
+                        metis_mesh_core::meshcore::region_label_from_preset(
+                            snapshot.lora_preset.as_str(),
+                        ),
+                    ));
+                }
+                // Desktop mirror of firmware advert schedule timers (toast only).
+                if let Some(secs) =
+                    metis_mesh_core::settings::advert_interval_secs(snapshot.advert_flood_interval.as_str())
+                {
+                    if last_flood_advert.elapsed() >= Duration::from_secs(secs) {
+                        last_flood_advert = Instant::now();
+                        ui.invoke_send_advert(SharedString::from("flood"));
+                    }
+                }
+                if let Some(secs) = metis_mesh_core::settings::advert_interval_secs(
+                    snapshot.advert_zero_hop_interval.as_str(),
+                ) {
+                    if last_zero_hop_advert.elapsed() >= Duration::from_secs(secs) {
+                        last_zero_hop_advert = Instant::now();
+                        ui.invoke_send_advert(SharedString::from("zero_hop"));
+                    }
                 }
                 if let Some(to_save) = debouncer.observe(now, &snapshot) {
                     match settings_file::save(&to_save) {

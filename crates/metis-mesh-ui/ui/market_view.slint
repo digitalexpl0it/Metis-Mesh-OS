@@ -37,8 +37,8 @@ export component MarketView inherits Rectangle {
     // Advertise host shell (ADV.MAP)
     in property <string> advert-node-name: "";
     in-out property <bool> advert-on-boot: false;
-    in-out property <string> advert-flood-interval: "1 day";
-    in-out property <string> advert-zero-hop-interval: "1 day";
+    in-out property <string> advert-flood-interval: "Off";
+    in-out property <string> advert-zero-hop-interval: "Off";
     callback send-advert(string);
 
     // Discover host shell (DISC.MAP)

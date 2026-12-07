@@ -172,7 +172,7 @@ export component MetisMeshWindow inherits Window {
     in property <int> battery-screen-on-pct: 0;
     in property <int> battery-sleep-pct: 0;
     out property <int> battery-pct: battery-raw-pct;
-    in property <string> region-label: "US-West";
+    in-out property <string> region-label: "USA/Canada";
     // Screen idle timeout (0=30s, 1=60s, 2=2m, 3=5m, 4=10m, 5=Never) & auto-lock on sleep
     in-out property <int> screen-timeout-idx: 1;
     in-out property <bool> lock-when-screen-off: true;
@@ -373,8 +373,8 @@ export component MetisMeshWindow inherits Window {
 
     // Advertise app state & callback
     in-out property <bool> advert-on-boot: false;
-    in-out property <string> advert-flood-interval: "1 day";
-    in-out property <string> advert-zero-hop-interval: "1 day";
+    in-out property <string> advert-flood-interval: "Off";
+    in-out property <string> advert-zero-hop-interval: "Off";
     callback send-advert(string);
 
     // Home KPI card visibility (persisted in flash settings)

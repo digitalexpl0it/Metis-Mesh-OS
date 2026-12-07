@@ -111,12 +111,12 @@ use metis_mesh_core::gps::{format_time_hm, parse_tz_offset_secs, GpsFix};
 use flash_fs::InitOutcome;
 use metis_mesh_core::identity::NodeIdentity;
 use metis_mesh_core::meshcore::{
-    preset_for_location, ChannelSecret, DedupCache, NodeAdvert, NodeRole, Packet, PayloadType,
-    RadioConfig, RouteType, MAX_PACKET_LEN,
+    preset_for_location, region_label_from_preset, ChannelSecret, DedupCache, NodeAdvert, NodeRole,
+    Packet, PayloadType, RadioConfig, RouteType, MAX_PACKET_LEN,
 };
 use metis_mesh_core::ota::Notice;
 use metis_mesh_core::records::{StoredChannel, StoredContact};
-use metis_mesh_core::settings::{Settings, SettingsDebouncer};
+use metis_mesh_core::settings::{advert_interval_secs, Settings, SettingsDebouncer};
 use metis_mesh_ui::pack_bridge::{apply_lang_pack, apply_theme_pack};
 use metis_mesh_ui::passphrase::{self as passphrase_ui, EntrySlot, Purpose, QueueSlot};
 use metis_mesh_ui::settings_bridge::{apply_settings, read_settings};
@@ -448,6 +448,9 @@ async fn main(spawner: Spawner) {
     }
     let loaded = load.into_settings();
     apply_settings(&ui, &loaded);
+    ui.set_region_label(SharedString::from(region_label_from_preset(
+        loaded.lora_preset.as_str(),
+    )));
     gps::GPS_POWER_CMD.signal(loaded.gps_power_mode);
     // Sync RAM Saver flag + sticky MHz. If flash settings disagree with the CPU we
     // actually booted (e.g. first enable after upgrade), reboot *now* before the
@@ -607,6 +610,9 @@ async fn main(spawner: Spawner) {
             let Some(ui) = ui_weak.upgrade() else { return };
             let defaults = Settings::default();
             apply_settings(&ui, &defaults);
+            ui.set_region_label(SharedString::from(region_label_from_preset(
+                defaults.lora_preset.as_str(),
+            )));
             set_backlight_mode(defaults.kb_backlight.into());
             saved_brightness.set(defaults.brightness);
             backlight.borrow_mut().set_level(defaults.brightness, &delay);
@@ -742,6 +748,8 @@ async fn main(spawner: Spawner) {
     let mut last_wifi_on = loaded.wifi_on;
     let mut last_bt_on = loaded.bt_on;
     let mut last_bt_companion = loaded.bt_companion_ble;
+    let mut last_bt_name = loaded.node_name.clone();
+    let mut last_region_preset = loaded.lora_preset.clone();
     if last_wifi_on {
         wireless::send_cmd(wireless::WirelessCmd::SetWifiEnabled {
             enabled: true,
@@ -880,6 +888,10 @@ async fn main(spawner: Spawner) {
             *pending_advert.borrow_mut() = Some(alloc::string::String::from(mode.as_str()));
         });
     }
+    // One-shot Flood after radio ready when Settings → Advert On Boot is enabled.
+    let mut boot_advert_pending = loaded.advert_on_boot;
+    let mut last_flood_advert = Instant::now();
+    let mut last_zero_hop_advert = Instant::now();
 
     // Live #Public + user-joined channels state & callbacks.
     let public_secret = ChannelSecret::public();
@@ -1822,6 +1834,8 @@ async fn main(spawner: Spawner) {
                     ui.set_cr_val(SharedString::from(preset.cr_val));
                     ui.set_tx_dbm_str(SharedString::from(preset.tx_dbm_str));
                     ui.set_lora_preset_locked(true);
+                    ui.set_region_label(SharedString::from(region_label_from_preset(preset.name)));
+                    last_region_preset = alloc::string::String::from(preset.name);
                     println!(
                         "Metis Mesh OS: GPS auto-selected preset '{}' ({} MHz)",
                         preset.name, preset.freq_mhz
@@ -1970,11 +1984,20 @@ async fn main(spawner: Spawner) {
         }
         let cur_bt_on = ui.get_bt_on();
         let cur_bt_companion = ui.get_bt_companion_ble();
-        if cur_bt_on != last_bt_on || (cur_bt_on && cur_bt_companion != last_bt_companion) {
+        let cur_bt_name = alloc::string::String::from(ui.get_node_name().as_str());
+        let bt_was_on = last_bt_on;
+        let bt_name_changed = cur_bt_on && cur_bt_name != last_bt_name;
+        if cur_bt_on != last_bt_on
+            || (cur_bt_on && cur_bt_companion != last_bt_companion)
+            || bt_name_changed
+        {
             last_bt_on = cur_bt_on;
             last_bt_companion = cur_bt_companion;
+            last_bt_name = cur_bt_name.clone();
             if cur_bt_on {
-                ui.set_bt_status(SharedString::from("Starting BLE…"));
+                if !(bt_name_changed && bt_was_on) {
+                    ui.set_bt_status(SharedString::from("Starting BLE…"));
+                }
             } else {
                 ui.set_bt_scanning(false);
                 ui.set_bt_status(SharedString::from(""));
@@ -1982,7 +2005,7 @@ async fn main(spawner: Spawner) {
             wireless::send_cmd(wireless::WirelessCmd::SetBtEnabled {
                 enabled: cur_bt_on,
                 companion_ble: cur_bt_companion,
-                device_name: alloc::string::String::from(ui.get_node_name().as_str()),
+                device_name: cur_bt_name,
             });
         }
         wireless_events::drain_wireless_events(
@@ -2080,6 +2103,13 @@ async fn main(spawner: Spawner) {
                 );
                 ui.set_contact_qr_image(img);
                 ui.set_contact_share_uri(SharedString::from(uri.as_str()));
+            }
+
+            if snapshot.lora_preset != last_region_preset {
+                last_region_preset = snapshot.lora_preset.clone();
+                ui.set_region_label(SharedString::from(region_label_from_preset(
+                    snapshot.lora_preset.as_str(),
+                )));
             }
 
             // Live-reconfigure SX1262 whenever LoRa preset / RF settings change.
@@ -2630,6 +2660,37 @@ async fn main(spawner: Spawner) {
 
         // SX1262 LoRa TX (queued Advertise) + non-blocking RX poll (single GPIO read when idle).
         // The advert stays queued while the spectrum sweep owns the radio.
+        // Auto schedule / on-boot Flood share the same queue (one advert per loop).
+        if !spec_owns_radio && radio.is_some() && pending_advert.borrow().is_none() {
+            if boot_advert_pending {
+                boot_advert_pending = false;
+                *pending_advert.borrow_mut() =
+                    Some(alloc::string::String::from("flood"));
+                println!("Metis Mesh OS: advert on boot queued (Flood)");
+            } else if !discover.scanning {
+                if let Some(secs) =
+                    advert_interval_secs(ui.get_advert_flood_interval().as_str())
+                {
+                    if last_flood_advert.elapsed() >= Duration::from_secs(secs) {
+                        last_flood_advert = Instant::now();
+                        *pending_advert.borrow_mut() =
+                            Some(alloc::string::String::from("flood"));
+                    }
+                }
+                if pending_advert.borrow().is_none() {
+                    if let Some(secs) =
+                        advert_interval_secs(ui.get_advert_zero_hop_interval().as_str())
+                    {
+                        if last_zero_hop_advert.elapsed() >= Duration::from_secs(secs) {
+                            last_zero_hop_advert = Instant::now();
+                            *pending_advert.borrow_mut() =
+                                Some(alloc::string::String::from("zero_hop"));
+                        }
+                    }
+                }
+            }
+        }
+
         if let Some(mode) = if spec_owns_radio {
             None
         } else {
@@ -2669,6 +2730,11 @@ async fn main(spawner: Spawner) {
                 &pkt,
             ) {
                 Ok(wire_len) => {
+                    if is_flood {
+                        last_flood_advert = Instant::now();
+                    } else {
+                        last_zero_hop_advert = Instant::now();
+                    }
                     let freq_mhz = radio
                         .as_ref()
                         .map(|r| r.config().freq_hz / 1_000_000)
@@ -2962,6 +3028,9 @@ async fn main(spawner: Spawner) {
                         Ok((name, restored, source)) => {
                             // Apply only after the file has authenticated and decoded.
                             apply_settings(&ui, &restored);
+                            ui.set_region_label(SharedString::from(region_label_from_preset(
+                                restored.lora_preset.as_str(),
+                            )));
                             set_backlight_mode(restored.kb_backlight.into());
                             saved_brightness.set(restored.brightness);
                             backlight.borrow_mut().set_level(restored.brightness, &delay);

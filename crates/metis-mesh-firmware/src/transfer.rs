@@ -270,7 +270,8 @@ pub(crate) fn pump_transfer(
         }
     }
     if ev.enable_bt.take() {
-        // The existing settings-diff watcher sends SetBtEnabled (node name).
+        // Turning BT on is enough — the main-loop BT watcher sends SetBtEnabled
+        // with the current node name (and restarts advertising on rename).
         ui.set_bt_on(true);
         state.status = alloc::string::String::from("Starting Bluetooth…");
     }

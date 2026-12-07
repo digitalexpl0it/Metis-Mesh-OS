@@ -106,7 +106,7 @@
     - Converted ~40 layout-safe `if cond :` Slint conditionals to `visible:` / merged ternary widgets across `chat_view.slint`, `settings_view.slint`, `contacts_view.slint`, `sd_files_view.slint`, `lock_screen.slint`, `map_view.slint`, and `main.slint` to cut `Conditional<T>` monomorphizations.
     - Eliminated the single-use `19px` bitmap font table (`boot_screen.slint` `19px` → `15px`, ~21 KB `.rodata`).
   - Remaining headroom levers (if needed for Phase 5 LoRa): bump `ota_0`/`ota_1` from 5 MB to 6 MB each in `partitions.csv` (keeps dual-slot OTA + ~2.1 MB `/flash` LittleFS).
-- [x] **Firmware size budget gate:** Implemented `scripts/check-firmware-size.sh` — runs `espflash save-image` on the release ELF and fails above `5,242,880 - 131,072 = 5,111,808` bytes (5 MiB OTA slot minus 128 KiB reserve; override via `RESERVE_BYTES`). Updated `.cursor/rules/tdeck-plus-optimization.mdc`, `crates/metis-mesh-firmware/Cargo.toml`, and `crates/metis-mesh-firmware/README.md` to reflect the 5 MiB OTA slot ceiling instead of the old 4 MB `esp-hal 0.23` figure. Last measured (2026-12-06, Settings honesty + emoji OTA): **5,104,784 B** (**7,024 B / ~6 KiB under** cap).
+- [x] **Firmware size budget gate:** Implemented `scripts/check-firmware-size.sh` — runs `espflash save-image` on the release ELF and fails above `5,242,880 - 131,072 = 5,111,808` bytes (5 MiB OTA slot minus 128 KiB reserve; override via `RESERVE_BYTES`). Updated `.cursor/rules/tdeck-plus-optimization.mdc`, `crates/metis-mesh-firmware/Cargo.toml`, and `crates/metis-mesh-firmware/README.md` to reflect the 5 MiB OTA slot ceiling instead of the old 4 MB `esp-hal 0.23` figure. Last measured (2026-12-06, Settings leftovers): **4,966,176 B** (**145,632 B / ~142 KiB under** cap).
 - [x] **Firmware `main.rs` shrink (2026-12-05 + 7b finish):** Behavior-identical source split — `pending` / `ui_wiring` / `boot` / `loop_*`, Maps / Transfer / Spectrum / Discover / Emoji, then 7b carve-outs (`contacts`, `admin_ui`, `terminal`, `wireless_events`, `host_telemetry`, `chat_ui`, `clock`). Market 1 Hz HostTelemetry strings gated by active `.mapp` id.
 - [ ] **Asset relocation:** Candidates are the NotoEmoji subset (`assets/fonts`, 114 KB TTF, about 135 KB of glyph data in `.rodata`), the 80 SVG icons, and the emoji SVGs. Each should load from `/flash` or `/sd` into PSRAM at boot instead of being compiled in, once the emoji font's use is confirmed. The font alone is larger than the current reserve shortfall.
 
@@ -146,8 +146,10 @@ Flash-backed `Settings` + `settings_bridge` are solid for fields firmware actual
 - [x] **Persisted but unused (UI hidden 2026-12-06):** `gps_on`, `keep_chat_history`, `advert_*`, `temp_fahrenheit` remain in TLV for forward compat; no longer exposed in Settings/Advertise UI.
 - [x] **Blocked users → Contacts (2026-12-06):** Contacts filter **Blocked** lists/unblocks; Chat “Blocked Users” opens Contacts; Settings Profile favorites + blocked list removed.
 - [x] **GNSS power mode wired (2026-12-06):** Settings Off / Balanced / High Accuracy (`gps_power_mode` TLV 75). Off sends u-blox PMREQ standby + ignores fixes; Balanced/High track continuously (High publishes every fix).
-- [ ] **Bind Mesh probe UI → root `signal_auto_discover` / `signal_poll_mins`** (or expose those under Settings); advert UI → real `send-advert` + persisted `advert_*` scheduler.
-- [ ] **Misc:** `node_name` → live BLE rename while BT on; Home `region-label` from preset/GPS (not static `US-West`).
+- [x] **Signal probe via SIGNAL.MAP (2026-12-06):** Auto-Discover + poll already bind root `signal_auto_discover` / `signal_poll_mins` through host syscalls; Settings Radio stub props removed.
+- [x] **Advertise scheduler (2026-12-06):** On Boot Flood + Flood/Zero-Hop intervals (`Off`/`1 day`/`2 days`/`3 days`); firmware + sim timers; defaults `Off`.
+- [x] **Live BLE rename (2026-12-06):** `node_name` change while BT on sends `SetBtEnabled` → GAP advertising restart.
+- [x] **Home `region-label` (2026-12-06):** Driven from `lora_preset` (shortened; GPS auto-detect updates it). Static `US-West` removed.
 - [x] **Share Contact QR (2026-12-06):** Official `meshcore://contact/add?name=…&public_key=<64 hex>&type=1` URI encoded to a live Slint QR image (Settings modal).
 
 ## Phase 8: Release & Web Flasher

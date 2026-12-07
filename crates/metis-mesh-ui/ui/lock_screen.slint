@@ -296,9 +296,9 @@ export component LockScreen inherits Rectangle {
         vertical-alignment: center;
     }
 
-    // Latest Incoming RX Toast Card (Channel or DM + unread count; hidden when none
-    // unread, and always hidden while PIN-locked so previews stay private)
-    if root.latest-rx-source != "" && root.latest-rx-count > 0 && !root.pin-required : Rectangle {
+    // Latest Incoming RX Toast Card (Channel or DM + unread count). Still shown when
+    // PIN is required, but the body line is redacted so message text stays private.
+    if root.latest-rx-source != "" && root.latest-rx-count > 0 : Rectangle {
         x: 62px;
         y: 94px;
         width: 244px;
@@ -360,13 +360,17 @@ export component LockScreen inherits Rectangle {
             }
         }
 
-        // Latest message preview
+        // Latest message preview (redacted when PIN lock is enabled)
         Text {
             x: 11px;
             y: 25px;
             width: 224px;
             height: 27px;
-            text: root.latest-rx-sender != "" ? (root.latest-rx-sender + ": " + root.latest-rx-body) : root.latest-rx-body;
+            text: root.pin-required
+                ? (root.latest-rx-is-dm ? "New direct message" : "New channel message")
+                : (root.latest-rx-sender != ""
+                    ? (root.latest-rx-sender + ": " + root.latest-rx-body)
+                    : root.latest-rx-body);
             color: Theme.text-primary;
             font-size: 11.5px * Theme.font-scale;
             wrap: word-wrap;

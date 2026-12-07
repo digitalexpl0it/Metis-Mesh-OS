@@ -5,13 +5,22 @@ The firmware on the device is **v0.1.0**.
 
 ## Firmware v0.1.0 — 2026-12-06
 
-Current release image: **4,935,600 B** (**176,208 B / ~172 KiB under** the OTA budget cap).
+Current release image: **4,966,176 B** (**145,632 B / ~142 KiB under** the OTA budget cap).
 
 ### Changed (Settings honesty)
 - **Hide stub Settings controls** that were UI-only or persisted-but-unused (Mesh/routing/auto-advert fakes, USB serial, Keep Chat History, GNSS/NTP/manual clock sync, Message Toast / °F, lock preview toggles, profile advert/contact-policy stubs). Advertise auto-schedule UI hidden; manual Flood / Zero-Hop TX kept.
 - **Factory Reset copy** now matches firmware: restores settings defaults only; identity, contacts, chats, maps, and keys are kept.
 - **Blocked users live in Contacts:** filter **Blocked** + Unblock; Chat jumps there. Settings Profile favorites count + blocked list removed.
 - **GNSS power mode is real:** Off / Balanced / High Accuracy (persisted). Off standby via u-blox `UBX-RXM-PMREQ` + ignore fixes (battery); Balanced/High continuous NMEA (High publishes every fix).
+
+### Fixed (Lock screen message toast)
+- **Lock-screen RX card hidden with PIN / missing for joined channels:** The latest Channel/DM toast was gated off entirely whenever a unlock PIN was configured. It shows again with a redacted body (`New channel/direct message`) while PIN is on. Joined-channel GrpTxt now updates `latest-rx-*` the same way `#Public` does (previously only `#Public` drove the toast).
+
+### Added (Settings leftovers)
+- **Advertise auto-schedule:** On Boot Flood + Flood/Zero-Hop interval chips (`Off` / `1 day` / `2 days` / `3 days`); firmware and sim timers reuse the manual send path. Interval defaults are `Off` so enabling TX is intentional.
+- **Live BLE rename:** Changing node name while Bluetooth is on restarts GAP advertising with the new name.
+- **Home region label:** RF SIGNAL row follows the active LoRa preset (shortened, e.g. `SoCal`), including GPS auto-detect — no more static `US-West`.
+- **Signal probe tidy:** Confirmed SIGNAL.MAP Auto-Discover / poll bind persisted roots; removed dead Settings Radio stub properties.
 
 ### Added (Share Contact QR)
 - **Real MeshCore contact QR:** Settings Share QR encodes the official `meshcore://contact/add?name=…&public_key=<64 lowercase hex>&type=1` URI via `qrcodegen-no-heap` into a live Slint image (refreshes when node name changes). Chat emoji picker hint row collapses when a pack is loaded so the grid sits flush under the category tabs.

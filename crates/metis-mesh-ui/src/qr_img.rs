@@ -9,7 +9,7 @@ use qrcodegen_no_heap::{QrCode, QrCodeEcc, Version};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 /// Quiet-zone modules on each side (QR spec recommends 4; 2 is still scannable
-/// at our 104 px modal size and leaves more module resolution).
+/// at our modal size and keeps more of the canvas for data modules).
 const QUIET: i32 = 2;
 
 /// Max QR version we allocate for. Version 12 holds ~366 byte-mode codewords
@@ -17,6 +17,9 @@ const QUIET: i32 = 2;
 const MAX_VER: Version = Version::new(12);
 
 /// Renders `text` as a square black-on-white QR into an `out_px × out_px` image.
+///
+/// Modules are stretched to fill the full canvas (including quiet zone), so the
+/// image matches its Slint placeholder without letterboxing from integer scale.
 ///
 /// Returns `Image::default()` if encoding fails (empty / too long) or `out_px` is 0.
 pub fn render_qr_image(text: &str, out_px: u32) -> Image {
@@ -47,10 +50,6 @@ pub fn render_qr_image(text: &str, out_px: u32) -> Image {
         return Image::default();
     }
 
-    let scale = (out_px as i32 / span).max(1);
-    let drawn = span * scale;
-    let origin = ((out_px as i32) - drawn) / 2;
-
     let mut pixel_buf = SharedPixelBuffer::<Rgba8Pixel>::new(out_px, out_px);
     let data = pixel_buf.make_mut_slice();
     let white = Rgba8Pixel::new(255, 255, 255, 255);
@@ -60,25 +59,29 @@ pub fn render_qr_image(text: &str, out_px: u32) -> Image {
         *px = white;
     }
 
-    let w = out_px as i32;
+    let out = out_px as i32;
+    // Map each module (and quiet cells) onto a contiguous pixel range so the
+    // symbol fills `out_px` exactly — integer floor/ceil avoids a shrunken
+    // centered QR with large unused borders.
     for my in 0..modules {
+        let y0 = ((my + QUIET) * out) / span;
+        let y1 = ((my + QUIET + 1) * out) / span;
+        if y1 <= y0 {
+            continue;
+        }
         for mx in 0..modules {
             if !qr.get_module(mx, my) {
                 continue;
             }
-            let x0 = origin + (mx + QUIET) * scale;
-            let y0 = origin + (my + QUIET) * scale;
-            for dy in 0..scale {
-                let yy = y0 + dy;
-                if yy < 0 || yy >= w {
-                    continue;
-                }
+            let x0 = ((mx + QUIET) * out) / span;
+            let x1 = ((mx + QUIET + 1) * out) / span;
+            if x1 <= x0 {
+                continue;
+            }
+            for yy in y0..y1 {
                 let row = (yy as u32 * out_px) as usize;
-                for dx in 0..scale {
-                    let xx = x0 + dx;
-                    if xx >= 0 && xx < w {
-                        data[row + xx as usize] = black;
-                    }
+                for xx in x0..x1 {
+                    data[row + xx as usize] = black;
                 }
             }
         }

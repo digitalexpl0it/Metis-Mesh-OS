@@ -1434,6 +1434,23 @@ pub fn parse_cli_region_home(text: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// Short Home KPI label from a LoRa community preset name.
+///
+/// Strips a trailing parenthetical (freq / Rec tags), e.g.
+/// `"SoCal (927.875)"` → `"SoCal"`, `"USA/Canada (Rec)"` → `"USA/Canada"`.
+pub fn region_label_from_preset(preset: &str) -> &str {
+    let trimmed = preset.trim();
+    if trimmed.is_empty() {
+        return "USA/Canada";
+    }
+    if let Some(open) = trimmed.rfind(" (") {
+        if trimmed.ends_with(')') && open > 0 {
+            return &trimmed[..open];
+        }
+    }
+    trimmed
+}
+
 /// The geographic community presets known to core (remote-radio picker source).
 pub fn community_presets() -> [CommunityPreset; 7] {
     [
@@ -1629,6 +1646,16 @@ mod tests {
         assert_eq!(preset_for_location(-36.8485, 174.7633).unwrap().name, "New Zealand (Rec)");
         // Invalid coordinates -> None
         assert!(preset_for_location(f64::NAN, 0.0).is_none());
+    }
+
+    #[test]
+    fn region_label_strips_parenthetical_tags() {
+        assert_eq!(region_label_from_preset("SoCal (927.875)"), "SoCal");
+        assert_eq!(region_label_from_preset("USA/Canada (Rec)"), "USA/Canada");
+        assert_eq!(region_label_from_preset("EU/UK (Narrow)"), "EU/UK");
+        assert_eq!(region_label_from_preset("Australia (NSW/QLD)"), "Australia");
+        assert_eq!(region_label_from_preset("Custom"), "Custom");
+        assert_eq!(region_label_from_preset(""), "USA/Canada");
     }
 
     #[test]
