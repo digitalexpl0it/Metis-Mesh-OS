@@ -1753,66 +1753,24 @@ export component SettingsView inherits Rectangle {
         }
     }
 
-    if root.bg-image-picker-open : ModalShell {
-        title: "Select Wallpaper";
-        card-width: 272px;
-        card-height: 168px;
+    if root.bg-image-picker-open : ListPickerModal {
+        title: root.installed-wallpaper-labels.length == 0
+            ? "No Wallpapers Yet"
+            : "Select Wallpaper";
+        first-item: "";
+        items: root.installed-wallpaper-labels;
+        selected: root.wallpaper-selected-label;
+        picked(label) => {
+            Theme.bg-mode = "Image";
+            Theme.bg-image-name =
+                label == "Alpine Mesh" ? "ALPINE.PNG" :
+                label == "Deep Orbit"  ? "ORBIT.PNG" :
+                label == "Sierra Dusk" ? "SIERRA.PNG" :
+                label == "Topo Ridge"  ? "TOPO.PNG" :
+                label == "Mesh Color"  ? "MESHCOL.PNG" :
+                (label + ".PNG");
+        }
         closed => { root.bg-image-picker-open = false; }
-
-        Text {
-            visible: root.installed-wallpaper-labels.length == 0;
-            text: "No wallpapers yet. Install from Metis Market (Wallpapers) or copy a 320x240 PNG to /sd/wpaper/.";
-            color: Theme.text-secondary;
-            font-size: 10px * Theme.font-scale;
-            wrap: word-wrap;
-        }
-
-        Flickable {
-            visible: root.installed-wallpaper-labels.length > 0;
-            vertical-stretch: 1;
-            content-width: self.width;
-            content-height: wp-list.preferred-height;
-
-            wp-list := VerticalLayout {
-                spacing: 5px;
-                padding-bottom: 4px;
-                for label[idx] in root.installed-wallpaper-labels : Rectangle {
-                    height: 34px;
-                    border-radius: 6px;
-                    background: Theme.bg-image-name == root.installed-wallpaper-files[idx] ? Theme.accent-soft : Theme.card-bg;
-                    border-width: 1px;
-                    border-color: Theme.bg-image-name == root.installed-wallpaper-files[idx] ? Theme.accent : Theme.card-border;
-                    TouchArea {
-                        clicked => {
-                            Theme.bg-mode = "Image";
-                            Theme.bg-image-name = root.installed-wallpaper-files[idx];
-                            root.bg-image-picker-open = false;
-                        }
-                    }
-                    HorizontalLayout {
-                        padding-left: 9px;
-                        padding-right: 9px;
-                        spacing: 6px;
-                        Text {
-                            horizontal-stretch: 1;
-                            text: label;
-                            color: Theme.bg-image-name == root.installed-wallpaper-files[idx] ? Theme.accent : Theme.text-primary;
-                            font-size: 11px * Theme.font-scale;
-                            font-weight: Theme.bg-image-name == root.installed-wallpaper-files[idx] ? 700 : 500;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        Text {
-                            text: Theme.bg-image-name == root.installed-wallpaper-files[idx] ? "✓" : "";
-                            color: Theme.accent;
-                            font-size: 12px * Theme.font-scale;
-                            font-weight: 700;
-                            vertical-alignment: center;
-                        }
-                    }
-                }
-            }
-        }
     }
 
     if root.pin-setup-open : ModalShell {

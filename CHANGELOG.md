@@ -5,7 +5,10 @@ The firmware on the device is **v0.1.0**.
 
 ## Firmware v0.1.0 — 2026-12-06
 
-Current release image: **5,095,344 B** (**16,464 B / ~16 KiB under** the OTA budget cap).
+Current release image: **5,103,168 B** (**8,640 B / ~8 KiB under** the OTA budget cap).
+
+### Changed (Market Hub Tiles)
+- **Market category hub:** Replaced the Category dropdown with a 2×2 tile hub (Applications / Languages / Themes / Wallpapers). Tap a tile to open that list; Back returns to the hub. Applications lists all apps (+ SD sideloads); pack tiles filter by kind. Settings Select Wallpaper picker uses `ListPickerModal` so the list starts at the top.
 
 ### Added (Wallpaper Phase B)
 - **Real PNG desktop wallpapers:** Market `kind: wallpaper` installs 320×240 RGB PNG files to `/flash/WPAPER/` (optional `/sd/wpaper` mirror). Settings Image mode lists discovered files with pretty labels while storing FAT 8.3 names (`ALPINE.PNG`, …); legacy pretty strings migrate on load. Desktop blits a PSRAM RGBA image (map-tile pattern). First catalog drop: Alpine Mesh, Deep Orbit, Sierra Dusk, Topo Ridge, Mesh Color under `market/packs/WPAPER/` (not embedded in OTA).

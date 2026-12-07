@@ -21,7 +21,7 @@ export component MarketView inherits Rectangle {
     in property <string> status-banner: "";
     in property <bool> status-is-error: false;
     in property <[string]> categories: [];
-    in property <string> category: "All";
+    in property <string> category: "";
     in property <bool> sd-mounted: false;
     in property <bool> save-to-sd: false;
 
@@ -64,8 +64,8 @@ export component MarketView inherits Rectangle {
     callback move-app(string);
 
     // Market-mode navigation state (session-only): 0 = Market, 1 = Installed.
+    // category == "" → hub tiles; otherwise drill-in list for that bucket.
     property <int> tab: 0;
-    property <bool> cat-open: false;
     // Parity host shells mount their own chrome (no Market header / widget Flickable).
     private property <bool> host-shell: root.active-app-id == "terminal" || root.active-app-id == "advertise" || root.active-app-id == "discover";
     // Host-widget apps (GPS/Spectrum/…) use a compact 22px bar; Market catalog keeps 28px.
@@ -279,55 +279,122 @@ export component MarketView inherits Rectangle {
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
-                TouchArea { clicked => { root.tab = 1; root.cat-open = false; app-list.content-y = 0; } }
+                TouchArea { clicked => { root.tab = 1; app-list.content-y = 0; } }
             }
         }
 
-        // ── Category filter (Market tab only) ──
+        // ── Hub: 2×2 category tiles (Market tab, no category selected) ──
+        // Flat rectangles (no for-loop / icons) to keep Slint Conditional/.rodata lean.
         Rectangle {
-            visible: root.tab == 0;
+            visible: root.tab == 0 && root.category == "";
             x: 6px;
             y: (root.status-banner != "" ? 34px : 6px) + 30px;
             width: 308px;
-            height: 24px;
+            height: parent.height - ((root.status-banner != "" ? 34px : 6px) + 30px) - 6px;
+            background: transparent;
+
+            Rectangle {
+                x: 0px; y: 0px; width: 150px; height: 72px;
+                border-radius: 10px; background: Theme.card-bg;
+                border-width: 1px; border-color: Theme.card-border;
+                TouchArea { clicked => { root.category-selected("Applications"); app-list.content-y = 0; } }
+                Text {
+                    x: 12px; width: 126px; height: 72px;
+                    text: "Applications"; color: Theme.text-primary;
+                    font-size: 11px * Theme.font-scale; font-weight: 700;
+                    vertical-alignment: center; overflow: elide;
+                }
+            }
+            Rectangle {
+                x: 158px; y: 0px; width: 150px; height: 72px;
+                border-radius: 10px; background: Theme.card-bg;
+                border-width: 1px; border-color: Theme.card-border;
+                TouchArea { clicked => { root.category-selected("Languages"); app-list.content-y = 0; } }
+                Text {
+                    x: 12px; width: 126px; height: 72px;
+                    text: "Languages"; color: Theme.text-primary;
+                    font-size: 11px * Theme.font-scale; font-weight: 700;
+                    vertical-alignment: center; overflow: elide;
+                }
+            }
+            Rectangle {
+                x: 0px; y: 80px; width: 150px; height: 72px;
+                border-radius: 10px; background: Theme.card-bg;
+                border-width: 1px; border-color: Theme.card-border;
+                TouchArea { clicked => { root.category-selected("Themes"); app-list.content-y = 0; } }
+                Text {
+                    x: 12px; width: 126px; height: 72px;
+                    text: "Themes"; color: Theme.text-primary;
+                    font-size: 11px * Theme.font-scale; font-weight: 700;
+                    vertical-alignment: center; overflow: elide;
+                }
+            }
+            Rectangle {
+                x: 158px; y: 80px; width: 150px; height: 72px;
+                border-radius: 10px; background: Theme.card-bg;
+                border-width: 1px; border-color: Theme.card-border;
+                TouchArea { clicked => { root.category-selected("Wallpapers"); app-list.content-y = 0; } }
+                Text {
+                    x: 12px; width: 126px; height: 72px;
+                    text: "Wallpapers"; color: Theme.text-primary;
+                    font-size: 11px * Theme.font-scale; font-weight: 700;
+                    vertical-alignment: center; overflow: elide;
+                }
+            }
+        }
+
+        // ── List chrome: Back + title (Market tab, category drill-in) ──
+        Rectangle {
+            visible: root.tab == 0 && root.category != "";
+            x: 6px;
+            y: (root.status-banner != "" ? 34px : 6px) + 30px;
+            width: 308px;
+            height: 26px;
+            background: transparent;
 
             Rectangle {
                 x: 0px;
                 y: 0px;
-                width: 176px;
-                height: 24px;
+                width: 64px;
+                height: 26px;
                 border-radius: 7px;
-                background: Theme.card-bg;
+                background: Theme.bg-mid;
                 border-width: 1px;
-                border-color: root.cat-open ? Theme.accent : Theme.card-border;
-                MarqueeText {
-                    x: 8px;
-                    y: 3px;
-                    width: 142px;
-                    text: "Category: " + root.category;
-                    text-color: Theme.text-primary;
-                    font-size: 10px * Theme.font-scale;
-                    font-weight: 600;
-                }
+                border-color: Theme.card-border;
                 Text {
-                    x: 152px;
-                    y: 0px;
-                    width: 16px;
-                    height: 24px;
-                    text: "▾";
-                    color: Theme.text-muted;
-                    font-size: 10px * Theme.font-scale;
+                    text: "‹ Back";
+                    color: Theme.text-primary;
+                    font-size: 10.5px * Theme.font-scale;
+                    font-weight: 700;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
-                TouchArea { clicked => { root.cat-open = !root.cat-open; } }
+                TouchArea {
+                    clicked => {
+                        root.category-selected("");
+                        app-list.content-y = 0;
+                    }
+                }
             }
 
             Text {
-                x: 184px;
+                x: 72px;
                 y: 0px;
-                width: 124px;
-                height: 24px;
+                width: 150px;
+                height: 26px;
+                text: root.category;
+                color: Theme.text-primary;
+                font-size: 11px * Theme.font-scale;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            Text {
+                x: 224px;
+                y: 0px;
+                width: 84px;
+                height: 26px;
                 text: root.online-apps.length + " online";
                 color: Theme.text-muted;
                 font-size: 9.5px * Theme.font-scale;
@@ -337,10 +404,14 @@ export component MarketView inherits Rectangle {
         }
 
         app-list := Flickable {
+            // Hub hides the list; list chrome (+26) only when drilled into a category.
+            visible: root.tab == 1 || (root.tab == 0 && root.category != "");
             x: 0px;
-            y: (root.status-banner != "" ? 34px : 6px) + 30px + (root.tab == 0 ? 28px : 0px);
+            y: (root.status-banner != "" ? 34px : 6px) + 30px
+                + ((root.tab == 0 && root.category != "") ? 28px : 0px);
             width: 320px;
-            height: parent.height - ((root.status-banner != "" ? 34px : 6px) + 30px + (root.tab == 0 ? 28px : 0px));
+            height: parent.height - ((root.status-banner != "" ? 34px : 6px) + 30px
+                + ((root.tab == 0 && root.category != "") ? 28px : 0px));
             content-width: 320px;
 
             VerticalLayout {
@@ -350,17 +421,17 @@ export component MarketView inherits Rectangle {
                 padding-bottom: 10px;
                 spacing: 0px;
 
-                // Catalog + SD sideloads. Height 0 on the Installed tab.
+                // Catalog + SD sideloads. Height 0 on the Installed tab / hub.
                 VerticalLayout {
-                    visible: root.tab == 0;
+                    visible: root.tab == 0 && root.category != "";
                     spacing: 8px;
-                    height: root.tab == 0 ? self.preferred-height : 0px;
+                    height: (root.tab == 0 && root.category != "") ? self.preferred-height : 0px;
 
-                // ── Ready on SD card ──
+                // ── Ready on SD card (Applications bucket only) ──
                 VerticalLayout {
-                    visible: root.tab == 0 && root.sideload-apps.length > 0;
+                    visible: root.tab == 0 && root.category == "Applications" && root.sideload-apps.length > 0;
                     spacing: 7px;
-                    height: (root.tab == 0 && root.sideload-apps.length > 0) ? self.preferred-height : 0px;
+                    height: (root.tab == 0 && root.category == "Applications" && root.sideload-apps.length > 0) ? self.preferred-height : 0px;
                     Text {
                         height: 18px;
                         text: "READY TO INSTALL FROM SD CARD";
@@ -502,9 +573,9 @@ export component MarketView inherits Rectangle {
 
                 // ── Available Online (GitHub) ──
                 VerticalLayout {
-                    visible: root.tab == 0 && root.online-apps.length > 0;
+                    visible: root.tab == 0 && root.category != "" && root.online-apps.length > 0;
                     spacing: 7px;
-                    height: (root.tab == 0 && root.online-apps.length > 0) ? self.preferred-height : 0px;
+                    height: (root.tab == 0 && root.category != "" && root.online-apps.length > 0) ? self.preferred-height : 0px;
                     Text {
                         height: 18px;
                         text: "AVAILABLE ONLINE (" + root.online-apps.length + ")";
@@ -649,13 +720,13 @@ export component MarketView inherits Rectangle {
                     }
                 }
 
-                // ── Market tab empty state (no catalog yet, or filter is empty) ──
+                // ── Market list empty state (drilled into a category) ──
                 Text {
-                    visible: root.tab == 0 && root.online-apps.length == 0 && root.sideload-apps.length == 0;
-                    height: (root.tab == 0 && root.online-apps.length == 0 && root.sideload-apps.length == 0) ? 36px : 0px;
-                    text: root.category != "All"
-                        ? "No " + root.category + " apps — try another category."
-                        : "Nothing here yet — tap Sync with Wi-Fi on to fetch apps.";
+                    visible: root.tab == 0 && root.category != "" && root.online-apps.length == 0
+                        && (root.category != "Applications" || root.sideload-apps.length == 0);
+                    height: (root.tab == 0 && root.category != "" && root.online-apps.length == 0
+                        && (root.category != "Applications" || root.sideload-apps.length == 0)) ? 40px : 0px;
+                    text: "No items in this category — Sync when Wi-Fi is on.";
                     color: Theme.text-muted;
                     font-size: 10px * Theme.font-scale;
                     wrap: word-wrap;
@@ -778,8 +849,9 @@ export component MarketView inherits Rectangle {
                                 TouchArea { clicked => { root.launch-app(app.id); } }
                             }
 
-                            if app.can-move : Rectangle {
-                                horizontal-stretch: 2;
+                            Rectangle {
+                                visible: app.can-move;
+                                horizontal-stretch: app.can-move ? 2 : 0;
                                 border-radius: 6px;
                                 background: Theme.bg-mid;
                                 border-width: 1px;
@@ -833,52 +905,6 @@ export component MarketView inherits Rectangle {
             }
         }
 
-        // ── Category dropdown overlay (drawn above the list; scrolls when tall) ──
-        Rectangle {
-            visible: root.cat-open && root.tab == 0;
-            x: 6px;
-            y: (root.status-banner != "" ? 34px : 6px) + 58px;
-            width: 176px;
-            height: min(root.categories.length * 26px + 4px, 172px);
-            border-radius: 8px;
-            background: Theme.bg-mid;
-            border-width: 1px;
-            border-color: Theme.accent;
-            clip: true;
-
-            Flickable {
-                width: parent.width;
-                height: parent.height;
-                content-width: self.width;
-                content-height: cat-col.preferred-height;
-
-                cat-col := VerticalLayout {
-                    padding: 2px;
-                    spacing: 0px;
-                    for cat in root.categories : Rectangle {
-                        height: 26px;
-                        border-radius: 6px;
-                        background: cat == root.category ? Theme.accent-soft : transparent;
-                        Text {
-                            x: 8px;
-                            width: parent.width - 12px;
-                            text: cat;
-                            color: cat == root.category ? Theme.accent : Theme.text-primary;
-                            font-size: 10.5px * Theme.font-scale;
-                            font-weight: 700;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        TouchArea {
-                            clicked => {
-                                root.cat-open = false;
-                                root.category-selected(cat);
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 
     // ── Terminal host shell (TERM.MAP) — full viewport, own chrome ────────

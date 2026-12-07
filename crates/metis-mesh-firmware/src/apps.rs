@@ -581,7 +581,7 @@ impl MarketRuntime {
             installed_packs,
             catalog: None,
             running: None,
-            category: String::from("All"),
+            category: String::new(),
             update_queue: Vec::new(),
             update_inflight: None,
             updates_applied: 0,
@@ -743,92 +743,84 @@ impl MarketRuntime {
         ui.set_market_installed_apps(ModelRc::new(VecModel::from(inst_items)));
         ui.set_market_sideload_apps(ModelRc::new(VecModel::from(side_items)));
 
-        // Category dropdown model + selection for the Market tab. The list
-        // is derived from the synced catalog; a selection that no longer
-        // exists (catalog changed) falls back to "All".
-        let mut cat_options: Vec<SharedString> = alloc::vec![SharedString::from("All")];
-        if let Some(cat) = self.catalog.as_ref() {
-            for c in metis_mesh_core::mapp::catalog_all_categories(&cat.apps, &cat.packs) {
-                cat_options.push(SharedString::from(c.as_str()));
-            }
-        }
-        let selected = if cat_options.iter().any(|c| c.as_str() == self.category) {
-            self.category.as_str()
-        } else {
-            "All"
+        // Hub tiles use fixed buckets: "" = hub, Applications | Languages | Themes | Wallpapers.
+        let selected = match self.category.as_str() {
+            "Applications" | "Languages" | "Themes" | "Wallpapers" => self.category.as_str(),
+            _ => "",
         };
         ui.set_market_category(SharedString::from(selected));
-        ui.set_market_categories(ModelRc::new(VecModel::from(cat_options)));
+        ui.set_market_categories(ModelRc::new(VecModel::<SharedString>::from(Vec::new())));
 
         let mut online_items: Vec<metis_mesh_ui::MarketAppItem> = Vec::new();
-        if let Some(cat) = self.catalog.as_ref() {
-            for entry in cat.apps.iter().filter(|entry| {
-                selected == "All" || entry.category_label() == selected
-            }) {
-                let existing = self.installed.iter().find(|i| i.manifest.id == entry.id);
-                let storage_tag = match existing {
-                    None => "GitHub",
-                    Some(inst)
-                        if metis_mesh_core::mapp::version_is_newer(
-                            &inst.manifest.version,
-                            &entry.version,
-                        ) =>
-                    {
-                        "Update"
-                    }
-                    Some(_) => continue,
-                };
-                online_items.push(metis_mesh_ui::MarketAppItem {
-                    id: SharedString::from(entry.id.as_str()),
-                    name: SharedString::from(entry.name.as_str()),
-                    version: SharedString::from(entry.version.as_str()),
-                    author: SharedString::from(entry.author.as_str()),
-                    description: SharedString::from(entry.description.as_str()),
-                    icon: SharedString::from(entry.icon.as_str()),
-                    storage: SharedString::from(storage_tag),
-                    size_label: SharedString::from(format_size(entry.size as usize).as_str()),
-                    installed: false,
-                    can_move: false,
-                });
-            }
-            for entry in cat.packs.iter().filter(|entry| {
-                selected == "All" || entry.category_label() == selected
-            }) {
-                let existing = self.find_installed_pack_for(entry);
-                let storage_tag = match existing {
-                    None => "GitHub",
-                    Some(inst) => {
-                        let have = if inst.version.is_empty() {
-                            "0.0.0"
-                        } else {
-                            inst.version.as_str()
-                        };
-                        if metis_mesh_core::mapp::version_is_newer(have, &entry.version) {
+        if selected.is_empty() {
+            // Hub: no online list until the user drills into a tile.
+        } else if let Some(cat) = self.catalog.as_ref() {
+            if selected == "Applications" {
+                for entry in cat.apps.iter() {
+                    let existing = self.installed.iter().find(|i| i.manifest.id == entry.id);
+                    let storage_tag = match existing {
+                        None => "GitHub",
+                        Some(inst)
+                            if metis_mesh_core::mapp::version_is_newer(
+                                &inst.manifest.version,
+                                &entry.version,
+                            ) =>
+                        {
                             "Update"
-                        } else {
-                            continue;
                         }
-                    }
-                };
-                let icon = if entry.is_lang() {
-                    "lang"
-                } else if entry.is_wallpaper() {
-                    "files"
-                } else {
-                    "theme"
-                };
-                online_items.push(metis_mesh_ui::MarketAppItem {
-                    id: SharedString::from(entry.id.as_str()),
-                    name: SharedString::from(entry.name.as_str()),
-                    version: SharedString::from(entry.version.as_str()),
-                    author: SharedString::from(entry.author.as_str()),
-                    description: SharedString::from(entry.description.as_str()),
-                    icon: SharedString::from(icon),
-                    storage: SharedString::from(storage_tag),
-                    size_label: SharedString::from(format_size(entry.size as usize).as_str()),
-                    installed: false,
-                    can_move: false,
-                });
+                        Some(_) => continue,
+                    };
+                    online_items.push(metis_mesh_ui::MarketAppItem {
+                        id: SharedString::from(entry.id.as_str()),
+                        name: SharedString::from(entry.name.as_str()),
+                        version: SharedString::from(entry.version.as_str()),
+                        author: SharedString::from(entry.author.as_str()),
+                        description: SharedString::from(entry.description.as_str()),
+                        icon: SharedString::from(entry.icon.as_str()),
+                        storage: SharedString::from(storage_tag),
+                        size_label: SharedString::from(format_size(entry.size as usize).as_str()),
+                        installed: false,
+                        can_move: false,
+                    });
+                }
+            } else {
+                for entry in cat.packs.iter().filter(|entry| entry.category_label() == selected) {
+                    let existing = self.find_installed_pack_for(entry);
+                    let storage_tag = match existing {
+                        None => "GitHub",
+                        Some(inst) => {
+                            let have = if inst.version.is_empty() {
+                                "0.0.0"
+                            } else {
+                                inst.version.as_str()
+                            };
+                            if metis_mesh_core::mapp::version_is_newer(have, &entry.version) {
+                                "Update"
+                            } else {
+                                continue;
+                            }
+                        }
+                    };
+                    let icon = if entry.is_lang() {
+                        "lang"
+                    } else if entry.is_wallpaper() {
+                        "files"
+                    } else {
+                        "theme"
+                    };
+                    online_items.push(metis_mesh_ui::MarketAppItem {
+                        id: SharedString::from(entry.id.as_str()),
+                        name: SharedString::from(entry.name.as_str()),
+                        version: SharedString::from(entry.version.as_str()),
+                        author: SharedString::from(entry.author.as_str()),
+                        description: SharedString::from(entry.description.as_str()),
+                        icon: SharedString::from(icon),
+                        storage: SharedString::from(storage_tag),
+                        size_label: SharedString::from(format_size(entry.size as usize).as_str()),
+                        installed: false,
+                        can_move: false,
+                    });
+                }
             }
         }
         ui.set_market_online_apps(ModelRc::new(VecModel::from(online_items)));

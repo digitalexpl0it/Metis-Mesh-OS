@@ -508,7 +508,7 @@ export component MetisMeshWindow inherits Window {
     in property <string> market-status-banner: "";
     in property <bool> market-status-is-error: false;
     in property <[string]> market-categories;
-    in property <string> market-category: "All";
+    in property <string> market-category: "";
     callback market-refresh();
     callback market-category-changed(string);
     callback market-launch-app(string);
