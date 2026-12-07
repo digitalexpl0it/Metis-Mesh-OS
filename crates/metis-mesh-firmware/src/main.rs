@@ -722,7 +722,7 @@ async fn main(spawner: Spawner) {
     let mut current_listing: alloc::vec::Vec<files::Listed> = alloc::vec::Vec::new();
     let mut format_card_next = false;
     let mut format_flash_next = false;
-    let mut market_rt = apps::MarketRuntime::new(&mut flash_fs, sd.as_mut());
+    let mut market_rt = apps::MarketRuntime::new(&mut flash_fs, &mut kv, sd.as_mut());
     market_rt.sync_models(&ui, sd.as_ref().is_some_and(|s| s.is_mounted()));
     apps::sync_drawer_apps(&ui, &launcher_apps, &market_rt.installed);
     ui_wiring::wire_common(&ui, &pending);
@@ -1866,6 +1866,8 @@ async fn main(spawner: Spawner) {
                 &ui,
                 &mut market_rt,
                 &mut flash_fs,
+                &mut kv,
+                &emoji_registry,
                 &mut sd,
                 latest_gps_fix,
                 &latest_skyplot,
@@ -1964,6 +1966,7 @@ async fn main(spawner: Spawner) {
             &ui,
             &identity,
             &mut kv,
+            &emoji_registry,
             &pending.wifi_pass,
             &mut wifi_connected_toast_sent,
             &mut market_rt,

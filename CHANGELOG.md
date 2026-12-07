@@ -5,10 +5,17 @@ The firmware on the device is **v0.1.0**.
 
 ## Firmware v0.1.0 — 2026-12-06
 
-Current release image: **5,103,168 B** (**8,640 B / ~8 KiB under** the OTA budget cap).
+Current release image: **5,104,784 B** (**7,024 B / ~6 KiB under** the OTA budget cap).
+
+### Changed (Settings honesty)
+- **Hide stub Settings controls** that were UI-only or persisted-but-unused (Mesh/routing/auto-advert fakes, GNSS power/USB serial, Keep Chat History, GNSS/NTP/manual clock sync, Message Toast / °F, lock preview toggles, profile advert/contact-policy stubs). Advertise auto-schedule UI hidden; manual Flood / Zero-Hop TX kept.
+- **Factory Reset copy** now matches firmware: restores settings defaults only; identity, contacts, chats, maps, and keys are kept.
+
+### Added (Emoji Pack Market OTA)
+- **`kind: emoji` Market install:** Download cap raised to **1,152 KiB** (FlashBlob budget). Catalog ships `packs/EMOJI/EMOJI.PAC` (~1.0 MiB WADAMESH WMEP Twemoji). Install validates → `save_emoji_pack_flash` + `/flash/EMOJI.VER` + live PSRAM activate; Installed tab lists/Remove clears the blob. Hub is now 2×3 with an **Emojis** tile. Not embedded in OTA firmware.
 
 ### Changed (Market Hub Tiles)
-- **Market category hub:** Replaced the Category dropdown with a 2×2 tile hub (Applications / Languages / Themes / Wallpapers). Tap a tile to open that list; Back returns to the hub. Applications lists all apps (+ SD sideloads); pack tiles filter by kind. Settings Select Wallpaper picker uses `ListPickerModal` so the list starts at the top.
+- **Market category hub:** Replaced the Category dropdown with a tile hub (Applications / Languages / Themes / Wallpapers / Emojis). Tap a tile to open that list; Back returns to the hub. Applications lists all apps (+ SD sideloads); pack tiles filter by kind. Settings Select Wallpaper picker uses `ListPickerModal` so the list starts at the top.
 
 ### Added (Wallpaper Phase B)
 - **Real PNG desktop wallpapers:** Market `kind: wallpaper` installs 320×240 RGB PNG files to `/flash/WPAPER/` (optional `/sd/wpaper` mirror). Settings Image mode lists discovered files with pretty labels while storing FAT 8.3 names (`ALPINE.PNG`, …); legacy pretty strings migrate on load. Desktop blits a PSRAM RGBA image (map-tile pattern). First catalog drop: Alpine Mesh, Deep Orbit, Sierra Dusk, Topo Ridge, Mesh Color under `market/packs/WPAPER/` (not embedded in OTA).

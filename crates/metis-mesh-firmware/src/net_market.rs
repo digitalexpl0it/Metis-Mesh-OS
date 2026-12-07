@@ -30,8 +30,10 @@ use esp_hal::rng::Rng;
 use esp_println::println;
 use sha2::{Digest, Sha256};
 
-/// Maximum downloaded body size (128 KiB — plenty for `catalog.json` and `.MAP` bundles).
-pub const MAX_MARKET_DOWNLOAD_BYTES: usize = 128 * 1024;
+/// Maximum downloaded body size. Matches the internal-flash emoji blob budget
+/// (`288 × 4 KiB = 1,152 KiB`) so the full WADAMESH `emoji.pack` (~1.0 MiB) can
+/// OTA via Market; apps/themes/wallpapers stay far under this ceiling.
+pub const MAX_MARKET_DOWNLOAD_BYTES: usize = 288 * 4096;
 
 /// Maximum HTTP response header slack before rejecting a response.
 const MAX_HEADER_BYTES: usize = 8 * 1024;

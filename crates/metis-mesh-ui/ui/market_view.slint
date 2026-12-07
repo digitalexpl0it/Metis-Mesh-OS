@@ -283,8 +283,9 @@ export component MarketView inherits Rectangle {
             }
         }
 
-        // ── Hub: 2×2 category tiles (Market tab, no category selected) ──
+        // ── Hub: 2×3 category tiles (Market tab, no category selected) ──
         // Flat rectangles (no for-loop / icons) to keep Slint Conditional/.rodata lean.
+        // Five buckets + empty spacer; Theme.card-bg follows Settings card tint.
         Rectangle {
             visible: root.tab == 0 && root.category == "";
             x: 6px;
@@ -294,51 +295,88 @@ export component MarketView inherits Rectangle {
             background: transparent;
 
             Rectangle {
-                x: 0px; y: 0px; width: 150px; height: 72px;
-                border-radius: 10px; background: Theme.card-bg;
+                x: 0px; y: 0px; width: 98px; height: 64px;
+                border-radius: 10px; clip: true;
+                background: Theme.card-bg;
                 border-width: 1px; border-color: Theme.card-border;
                 TouchArea { clicked => { root.category-selected("Applications"); app-list.content-y = 0; } }
+                Rectangle {
+                    x: 37px; y: 8px; width: 24px; height: 24px;
+                    border-radius: 12px; background: Theme.accent;
+                }
                 Text {
-                    x: 12px; width: 126px; height: 72px;
+                    x: 4px; y: 36px; width: 90px; height: 24px;
                     text: "Applications"; color: Theme.text-primary;
-                    font-size: 11px * Theme.font-scale; font-weight: 700;
-                    vertical-alignment: center; overflow: elide;
+                    font-size: 10px * Theme.font-scale; font-weight: 700;
+                    horizontal-alignment: center; vertical-alignment: center; overflow: elide;
                 }
             }
             Rectangle {
-                x: 158px; y: 0px; width: 150px; height: 72px;
-                border-radius: 10px; background: Theme.card-bg;
+                x: 105px; y: 0px; width: 98px; height: 64px;
+                border-radius: 10px; clip: true;
+                background: Theme.card-bg;
                 border-width: 1px; border-color: Theme.card-border;
                 TouchArea { clicked => { root.category-selected("Languages"); app-list.content-y = 0; } }
+                Rectangle {
+                    x: 37px; y: 8px; width: 24px; height: 24px;
+                    border-radius: 12px; background: Theme.good-green;
+                }
                 Text {
-                    x: 12px; width: 126px; height: 72px;
+                    x: 4px; y: 36px; width: 90px; height: 24px;
                     text: "Languages"; color: Theme.text-primary;
-                    font-size: 11px * Theme.font-scale; font-weight: 700;
-                    vertical-alignment: center; overflow: elide;
+                    font-size: 10px * Theme.font-scale; font-weight: 700;
+                    horizontal-alignment: center; vertical-alignment: center; overflow: elide;
                 }
             }
             Rectangle {
-                x: 0px; y: 80px; width: 150px; height: 72px;
-                border-radius: 10px; background: Theme.card-bg;
+                x: 210px; y: 0px; width: 98px; height: 64px;
+                border-radius: 10px; clip: true;
+                background: Theme.card-bg;
                 border-width: 1px; border-color: Theme.card-border;
                 TouchArea { clicked => { root.category-selected("Themes"); app-list.content-y = 0; } }
+                Rectangle {
+                    x: 37px; y: 8px; width: 24px; height: 24px;
+                    border-radius: 12px; background: #a855f7;
+                }
                 Text {
-                    x: 12px; width: 126px; height: 72px;
+                    x: 4px; y: 36px; width: 90px; height: 24px;
                     text: "Themes"; color: Theme.text-primary;
-                    font-size: 11px * Theme.font-scale; font-weight: 700;
-                    vertical-alignment: center; overflow: elide;
+                    font-size: 10px * Theme.font-scale; font-weight: 700;
+                    horizontal-alignment: center; vertical-alignment: center; overflow: elide;
                 }
             }
             Rectangle {
-                x: 158px; y: 80px; width: 150px; height: 72px;
-                border-radius: 10px; background: Theme.card-bg;
+                x: 0px; y: 72px; width: 98px; height: 64px;
+                border-radius: 10px; clip: true;
+                background: Theme.card-bg;
                 border-width: 1px; border-color: Theme.card-border;
                 TouchArea { clicked => { root.category-selected("Wallpapers"); app-list.content-y = 0; } }
+                Rectangle {
+                    x: 37px; y: 8px; width: 24px; height: 24px;
+                    border-radius: 12px; background: Theme.warn-amber;
+                }
                 Text {
-                    x: 12px; width: 126px; height: 72px;
+                    x: 4px; y: 36px; width: 90px; height: 24px;
                     text: "Wallpapers"; color: Theme.text-primary;
-                    font-size: 11px * Theme.font-scale; font-weight: 700;
-                    vertical-alignment: center; overflow: elide;
+                    font-size: 10px * Theme.font-scale; font-weight: 700;
+                    horizontal-alignment: center; vertical-alignment: center; overflow: elide;
+                }
+            }
+            Rectangle {
+                x: 105px; y: 72px; width: 98px; height: 64px;
+                border-radius: 10px; clip: true;
+                background: Theme.card-bg;
+                border-width: 1px; border-color: Theme.card-border;
+                TouchArea { clicked => { root.category-selected("Emojis"); app-list.content-y = 0; } }
+                Rectangle {
+                    x: 37px; y: 8px; width: 24px; height: 24px;
+                    border-radius: 12px; background: #f472b6;
+                }
+                Text {
+                    x: 4px; y: 36px; width: 90px; height: 24px;
+                    text: "Emojis"; color: Theme.text-primary;
+                    font-size: 10px * Theme.font-scale; font-weight: 700;
+                    horizontal-alignment: center; vertical-alignment: center; overflow: elide;
                 }
             }
         }

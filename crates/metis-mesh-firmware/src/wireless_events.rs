@@ -20,6 +20,7 @@ use metis_mesh_ui::{
 use slint::{ModelRc, SharedString, VecModel};
 
 use crate::apps::{self, MarketRuntime};
+use crate::display::EmojiRegistry;
 use crate::flash_fs::FlashFs;
 use crate::history::SdAppendCursor;
 use crate::maps;
@@ -108,6 +109,8 @@ fn handle_market_event(
     market_banner_until: &mut Option<Instant>,
     launcher_apps: &Rc<RefCell<Vec<AppShortcut>>>,
     flash_fs: &mut FlashFs,
+    kv: &mut InternalFlash,
+    emoji_registry: &RefCell<EmojiRegistry>,
     sd: &mut Option<SdService>,
 ) {
     const BANNER_OK: Duration = Duration::from_secs(4);
@@ -151,6 +154,26 @@ fn handle_market_event(
                         packs::pack_kind_from_file(&file).map(|k| (k, String::from("1.0.0")))
                     });
                 match resolved {
+                    Some((packs::PackKind::Emoji, version)) => {
+                        match packs::install_downloaded_emoji(
+                            &bytes,
+                            &version,
+                            ui.get_save_to_sd(),
+                            flash_fs,
+                            kv,
+                            sd.as_mut(),
+                        ) {
+                            Ok((msg, pack)) => {
+                                emoji_registry.borrow_mut().set_pack(pack);
+                                ui.set_emoji_pack_loaded(true);
+                                ui.set_emoji_picker_cat(0);
+                                let entries = emoji_registry.borrow().picker_entries(0);
+                                ui.set_emoji_picker_items(ModelRc::new(VecModel::from(entries)));
+                                Ok(msg)
+                            }
+                            Err(e) => Err(e),
+                        }
+                    }
                     Some((k, version)) => packs::install_downloaded_pack(
                         &file,
                         &bytes,
@@ -175,7 +198,7 @@ fn handle_market_event(
             let was_pack = packs::is_pack_download(&file);
             match install_result {
                 Ok(msg) => {
-                    market_rt.rescan_and_sync(ui, launcher_apps, flash_fs, sd.as_mut());
+                    market_rt.rescan_and_sync(ui, launcher_apps, flash_fs, kv, sd.as_mut());
                     if was_pack {
                         crate::loop_storage_hotplug::refresh_installed_packs(
                             ui,
@@ -277,6 +300,7 @@ pub(crate) fn drain_wireless_events(
     ui: &MetisMeshWindow,
     identity: &NodeIdentity,
     kv: &mut InternalFlash,
+    emoji_registry: &RefCell<EmojiRegistry>,
     pending_wifi_pass: &Rc<RefCell<Option<String>>>,
     wifi_connected_toast_sent: &mut bool,
     market_rt: &mut MarketRuntime,
@@ -322,6 +346,8 @@ pub(crate) fn drain_wireless_events(
                     market_banner_until,
                     launcher_apps,
                     flash_fs,
+                    kv,
+                    emoji_registry,
                     sd,
                 );
             }

@@ -153,6 +153,11 @@ impl EmojiRegistry {
         self.pack = Some(pack);
     }
 
+    /// Drops the loaded Market/SD pack and falls back to the built-in reaction set.
+    pub fn clear_pack(&mut self) {
+        self.pack = None;
+    }
+
     pub fn lookup_image(&self, key: u32) -> Option<slint::Image> {
         if let Some(pack) = &self.pack {
             if let Some((px, rgba)) = pack.decode_rgba8(key) {

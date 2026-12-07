@@ -16,11 +16,20 @@ use metis_mesh_core::wallpaper;
 
 use crate::flash_fs::FlashFs;
 use crate::sd::SdService;
+use crate::storage::{
+    clear_emoji_pack_flash, peek_emoji_pack_flash, save_emoji_pack_flash, InternalFlash,
+};
 
 pub const LANG_DIR: &str = "LANG";
 pub const THEME_DIR: &str = "THEMES";
 pub const WPAPER_FLASH_DIR: &str = wallpaper::FLASH_DIR;
 pub const WPAPER_SD_DIR: &str = wallpaper::SD_DIR;
+/// LittleFS version sidecar for the FlashBlob-backed emoji pack (`/flash/EMOJI.VER`).
+pub const EMOJI_VER_FILE: &str = "EMOJI.VER";
+/// Canonical Market / SD emoji pack filename (FAT 8.3).
+pub const EMOJI_PACK_FILENAME: &str = "EMOJI.PAC";
+/// Optional SD mirror directory (matches existing SD discover path).
+pub const EMOJI_SD_DIR: &str = "emoji";
 
 /// Built-in starter packs (about 4 KB total) compiled into the firmware. [`seed_builtin_packs`]
 /// writes them to `/flash` at boot, so a fresh device has them without a microSD card.
@@ -333,6 +342,7 @@ pub enum PackKind {
     Lang,
     Theme,
     Wallpaper,
+    Emoji,
 }
 
 /// A language or theme pack already present under `/flash`.
@@ -347,13 +357,16 @@ pub struct InstalledPack {
     pub display_name: String,
 }
 
-/// True when `file` looks like a Market language/theme/wallpaper path (not a `.MAP`).
+/// True when `file` looks like a Market language/theme/wallpaper/emoji path (not a `.MAP`).
 pub fn is_pack_download(file: &str) -> bool {
     let base = file.rsplit('/').next().unwrap_or(file);
     has_ext_ignore_case(base, ".lpk")
         || has_ext_ignore_case(base, ".the")
         || has_ext_ignore_case(base, ".theme")
         || has_ext_ignore_case(base, ".png")
+        || has_ext_ignore_case(base, ".pac")
+        || has_ext_ignore_case(base, ".pck")
+        || base.eq_ignore_ascii_case("emoji.pack")
 }
 
 /// Lists valid packs on flash with optional Market `.VER` sidecars for version gates.
@@ -362,6 +375,35 @@ pub fn scan_installed_packs(fs: &mut FlashFs) -> Vec<InstalledPack> {
     scan_pack_dir(fs, LANG_DIR, PackKind::Lang, &mut out);
     scan_pack_dir(fs, THEME_DIR, PackKind::Theme, &mut out);
     scan_pack_dir(fs, WPAPER_FLASH_DIR, PackKind::Wallpaper, &mut out);
+    out
+}
+
+/// Lists installed packs plus the FlashBlob emoji cache when present (via `/flash/EMOJI.VER`
+/// and/or a valid blob peek).
+pub fn scan_installed_packs_with_emoji(
+    fs: &mut FlashFs,
+    kv: &mut InternalFlash,
+) -> Vec<InstalledPack> {
+    let mut out = scan_installed_packs(fs);
+    if peek_emoji_pack_flash(kv).is_some() {
+        let version = fs
+            .read(EMOJI_VER_FILE)
+            .ok()
+            .flatten()
+            .and_then(|raw| {
+                core::str::from_utf8(&raw)
+                    .ok()
+                    .map(|s| String::from(s.trim()))
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_default();
+        out.push(InstalledPack {
+            filename: String::from(EMOJI_PACK_FILENAME),
+            kind: PackKind::Emoji,
+            version,
+            display_name: String::from("Twemoji Pack"),
+        });
+    }
     out
 }
 
@@ -377,6 +419,7 @@ fn scan_pack_dir(fs: &mut FlashFs, dir: &str, kind: PackKind, out: &mut Vec<Inst
             PackKind::Lang => has_ext_ignore_case(&e.name, ".lpk"),
             PackKind::Theme => is_theme_ext(&e.name),
             PackKind::Wallpaper => has_ext_ignore_case(&e.name, ".png"),
+            PackKind::Emoji => false, // scanned via FlashBlob, not LittleFS dir
         };
         if !ok {
             continue;
@@ -400,6 +443,7 @@ fn scan_pack_dir(fs: &mut FlashFs, dir: &str, kind: PackKind, out: &mut Vec<Inst
                 }
                 wallpaper::pretty_label(&e.name)
             }
+            PackKind::Emoji => continue,
         };
         let version = read_ver_sidecar(fs, dir, &e.name).unwrap_or_default();
         out.push(InstalledPack {
@@ -414,6 +458,8 @@ fn scan_pack_dir(fs: &mut FlashFs, dir: &str, kind: PackKind, out: &mut Vec<Inst
 /// Decodes a Market download and writes it under `/flash/LANG`, `/flash/THEMES`, or `/flash/WPAPER`.
 /// Refuses to replace an existing flash pack unless `catalog_version` is strictly newer
 /// than the sibling `.VER` (missing `.VER` is treated as `0.0.0`). Optionally mirrors to SD.
+///
+/// Emoji packs must use [`install_downloaded_emoji`] (FlashBlob, not LittleFS).
 pub fn install_downloaded_pack(
     file: &str,
     raw: &[u8],
@@ -423,6 +469,11 @@ pub fn install_downloaded_pack(
     fs: &mut FlashFs,
     mut sd: Option<&mut SdService<'_, '_>>,
 ) -> Result<String, String> {
+    if matches!(kind, PackKind::Emoji) {
+        return Err(String::from(
+            "Emoji packs install via FlashBlob — use install_downloaded_emoji",
+        ));
+    }
     let filename = pack_flash_filename(file, kind)?;
     let (dir, display, sd_dir) = match kind {
         PackKind::Lang => {
@@ -445,6 +496,7 @@ pub fn install_downloaded_pack(
             let label = wallpaper::pretty_label(&filename);
             (WPAPER_FLASH_DIR, label, WPAPER_SD_DIR)
         }
+        PackKind::Emoji => unreachable!(),
     };
 
     let dst = format!("{dir}/{filename}");
@@ -485,6 +537,86 @@ pub fn install_downloaded_pack(
     Ok(format!("Installed {display} to {where_}"))
 }
 
+/// Validates and caches a Market `emoji.pack` into the internal FlashBlob slot, writes
+/// `/flash/EMOJI.VER`, optionally mirrors to SD `/emoji/emoji.pack`, and returns the
+/// decoded pack for immediate PSRAM activation.
+pub fn install_downloaded_emoji(
+    raw: &[u8],
+    catalog_version: &str,
+    save_to_sd: bool,
+    fs: &mut FlashFs,
+    kv: &mut InternalFlash,
+    mut sd: Option<&mut SdService<'_, '_>>,
+) -> Result<(String, metis_mesh_core::emoji_pack::EmojiPack), String> {
+    if raw.len() > metis_mesh_core::emoji_pack::MAX_PACK_BYTES {
+        return Err(String::from("Emoji pack too large"));
+    }
+    let pack = metis_mesh_core::emoji_pack::EmojiPack::from_bytes(raw.to_vec())
+        .map_err(|e| format!("Invalid emoji.pack ({e:?})"))?;
+
+    if peek_emoji_pack_flash(kv).is_some() {
+        let have = fs
+            .read(EMOJI_VER_FILE)
+            .ok()
+            .flatten()
+            .and_then(|b| {
+                core::str::from_utf8(&b)
+                    .ok()
+                    .map(|s| String::from(s.trim()))
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| String::from("0.0.0"));
+        if !mapp::version_is_newer(&have, catalog_version) {
+            return Err(format!("Twemoji Pack is already up to date ({have})"));
+        }
+    }
+
+    save_emoji_pack_flash(kv, pack.as_bytes())
+        .map_err(|e| format!("Emoji flash save failed: {e:?}"))?;
+    let _ = fs.write(EMOJI_VER_FILE, catalog_version.as_bytes());
+
+    if save_to_sd {
+        if let Some(sd) = sd.as_deref_mut() {
+            if sd.is_mounted() {
+                let sd_path = format!("{EMOJI_SD_DIR}/emoji.pack");
+                if let Err(e) = sd.write_file(&sd_path, pack.as_bytes()) {
+                    println!("packs: SD mirror of {sd_path} failed ({e:?})");
+                }
+            }
+        }
+    }
+
+    let where_ = if save_to_sd && sd.as_ref().is_some_and(|s| s.is_mounted()) {
+        "Flash (+ SD mirror)"
+    } else {
+        "Flash"
+    };
+    Ok((
+        format!(
+            "Installed Twemoji Pack ({} glyphs) to {where_}",
+            pack.glyph_count()
+        ),
+        pack,
+    ))
+}
+
+/// Clears the FlashBlob emoji cache + `/flash/EMOJI.VER` (and optional SD mirror).
+pub fn remove_emoji_pack(
+    fs: &mut FlashFs,
+    kv: &mut InternalFlash,
+    mut sd: Option<&mut SdService<'_, '_>>,
+) -> Result<String, String> {
+    clear_emoji_pack_flash(kv).map_err(|e| format!("Emoji flash clear failed: {e:?}"))?;
+    let _ = fs.remove(EMOJI_VER_FILE);
+    if let Some(sd) = sd.as_deref_mut() {
+        if sd.is_mounted() {
+            let _ = sd.remove_file(&format!("{EMOJI_SD_DIR}/emoji.pack"));
+            let _ = sd.remove_file("emoji.pack");
+        }
+    }
+    Ok(String::from("Removed Twemoji Pack — using built-in emojis"))
+}
+
 /// Resolves catalog `kind` string to [`PackKind`].
 pub fn pack_kind_from_catalog(kind: &str) -> Option<PackKind> {
     if kind.eq_ignore_ascii_case("lang") {
@@ -493,6 +625,8 @@ pub fn pack_kind_from_catalog(kind: &str) -> Option<PackKind> {
         Some(PackKind::Theme)
     } else if kind.eq_ignore_ascii_case("wallpaper") {
         Some(PackKind::Wallpaper)
+    } else if kind.eq_ignore_ascii_case("emoji") {
+        Some(PackKind::Emoji)
     } else {
         None
     }
@@ -507,6 +641,11 @@ pub fn pack_kind_from_file(file: &str) -> Option<PackKind> {
         Some(PackKind::Theme)
     } else if has_ext_ignore_case(base, ".png") {
         Some(PackKind::Wallpaper)
+    } else if has_ext_ignore_case(base, ".pac")
+        || has_ext_ignore_case(base, ".pck")
+        || base.eq_ignore_ascii_case("emoji.pack")
+    {
+        Some(PackKind::Emoji)
     } else {
         None
     }
@@ -522,6 +661,11 @@ fn pack_flash_filename(file: &str, kind: PackKind) -> Result<String, String> {
         PackKind::Lang => has_ext_ignore_case(&upper, ".lpk"),
         PackKind::Theme => is_theme_ext(&upper),
         PackKind::Wallpaper => has_ext_ignore_case(&upper, ".png"),
+        PackKind::Emoji => {
+            has_ext_ignore_case(&upper, ".pac")
+                || has_ext_ignore_case(&upper, ".pck")
+                || upper == "EMOJI.PACK"
+        }
     };
     if !ok {
         return Err(String::from("Pack filename extension mismatch"));
@@ -535,6 +679,7 @@ fn pack_flash_filename(file: &str, kind: PackKind) -> Result<String, String> {
         PackKind::Lang => "LPK",
         PackKind::Theme => "THE",
         PackKind::Wallpaper => "PNG",
+        PackKind::Emoji => "PAC",
     };
     Ok(format!("{stem}.{ext}"))
 }

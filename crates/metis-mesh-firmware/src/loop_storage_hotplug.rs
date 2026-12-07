@@ -91,7 +91,7 @@ pub fn on_sd_mounted(
     crate::wallpapers::refresh_wallpaper_image(ui, flash_fs, Some(&mut *service));
     // Refresh Metis Market & App Drawer so SD-hosted apps, Move to SD/Flash
     // buttons, and /sd/MARKET/ sideloads appear immediately on SD mount.
-    market_rt.rescan_and_sync(ui, launcher_apps, flash_fs, Some(service));
+    market_rt.rescan_and_sync(ui, launcher_apps, flash_fs, kv, Some(service));
 }
 
 /// microSD heartbeat (every 3 s): mounts a newly inserted card, drops a removed one, keeps
@@ -158,7 +158,7 @@ pub fn poll_sd(
                 sd_contact_archive.reset();
                 ui.set_sd_card_mounted(false);
                 publish_sd_usage(ui, None);
-                market_rt.rescan_and_sync(ui, launcher_apps, flash_fs, None);
+                market_rt.rescan_and_sync(ui, launcher_apps, flash_fs, kv, None);
             }
             SdEvent::NoChange => {}
         }

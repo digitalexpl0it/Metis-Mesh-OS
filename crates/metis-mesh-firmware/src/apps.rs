@@ -569,12 +569,16 @@ pub struct MarketRuntime {
 
 impl MarketRuntime {
     #[inline(never)]
-    pub fn new(fs: &mut FlashFs, sd: Option<&mut SdService<'_, '_>>) -> Self {
+    pub fn new(
+        fs: &mut FlashFs,
+        kv: &mut crate::storage::InternalFlash,
+        sd: Option<&mut SdService<'_, '_>>,
+    ) -> Self {
         let (installed, sideloads) = match sd {
             Some(s) => (scan_installed(fs, Some(s)), scan_sd_sideloads(Some(s))),
             None => (scan_installed(fs, None), Vec::new()),
         };
-        let installed_packs = packs::scan_installed_packs(fs);
+        let installed_packs = packs::scan_installed_packs_with_emoji(fs, kv);
         Self {
             installed,
             sideloads,
@@ -705,7 +709,7 @@ impl MarketRuntime {
     #[inline(never)]
     pub fn sync_models(&self, ui: &metis_mesh_ui::MetisMeshWindow, sd_mounted: bool) {
         use slint::{ModelRc, SharedString, VecModel};
-        let inst_items: Vec<metis_mesh_ui::MarketAppItem> = self
+        let mut inst_items: Vec<metis_mesh_ui::MarketAppItem> = self
             .installed
             .iter()
             .map(|a| metis_mesh_ui::MarketAppItem {
@@ -721,6 +725,31 @@ impl MarketRuntime {
                 can_move: sd_mounted,
             })
             .collect();
+        for pack in self
+            .installed_packs
+            .iter()
+            .filter(|p| p.kind == packs::PackKind::Emoji)
+        {
+            let ver = if pack.version.is_empty() {
+                "—"
+            } else {
+                pack.version.as_str()
+            };
+            inst_items.push(metis_mesh_ui::MarketAppItem {
+                id: SharedString::from("emoji.twemoji"),
+                name: SharedString::from(pack.display_name.as_str()),
+                version: SharedString::from(ver),
+                author: SharedString::from("Metis"),
+                description: SharedString::from(
+                    "Full Twemoji set for chat bubbles and the emoji picker",
+                ),
+                icon: SharedString::from("emoji"),
+                storage: SharedString::from("Flash"),
+                size_label: SharedString::from("~1.0 MB"),
+                installed: true,
+                can_move: false,
+            });
+        }
         // A bundle still sitting in /sd/MARKET/ is only "ready to install" until an app with the
         // same ID is installed; after that it is shown in the Installed list instead.
         let side_items: Vec<metis_mesh_ui::MarketAppItem> = self
@@ -743,9 +772,11 @@ impl MarketRuntime {
         ui.set_market_installed_apps(ModelRc::new(VecModel::from(inst_items)));
         ui.set_market_sideload_apps(ModelRc::new(VecModel::from(side_items)));
 
-        // Hub tiles use fixed buckets: "" = hub, Applications | Languages | Themes | Wallpapers.
+        // Hub tiles: "" = hub, Applications | Languages | Themes | Wallpapers | Emojis.
         let selected = match self.category.as_str() {
-            "Applications" | "Languages" | "Themes" | "Wallpapers" => self.category.as_str(),
+            "Applications" | "Languages" | "Themes" | "Wallpapers" | "Emojis" => {
+                self.category.as_str()
+            }
             _ => "",
         };
         ui.set_market_category(SharedString::from(selected));
@@ -805,6 +836,8 @@ impl MarketRuntime {
                         "lang"
                     } else if entry.is_wallpaper() {
                         "files"
+                    } else if entry.is_emoji() {
+                        "emoji"
                     } else {
                         "theme"
                     };
@@ -834,12 +867,13 @@ impl MarketRuntime {
         ui: &metis_mesh_ui::MetisMeshWindow,
         launcher_apps: &alloc::rc::Rc<core::cell::RefCell<Vec<metis_mesh_ui::AppShortcut>>>,
         fs: &mut FlashFs,
+        kv: &mut crate::storage::InternalFlash,
         mut sd: Option<&mut SdService<'_, '_>>,
     ) {
         let sd_mounted = sd.as_ref().is_some_and(|s| s.is_mounted());
         self.installed = scan_installed(fs, sd.as_deref_mut());
         self.sideloads = scan_sd_sideloads(sd);
-        self.installed_packs = packs::scan_installed_packs(fs);
+        self.installed_packs = packs::scan_installed_packs_with_emoji(fs, kv);
         self.sync_models(ui, sd_mounted);
         sync_drawer_apps(ui, launcher_apps, &self.installed);
     }
@@ -1828,6 +1862,8 @@ pub fn handle_action(
     action: MarketAction,
     ui: &metis_mesh_ui::MetisMeshWindow,
     fs: &mut FlashFs,
+    kv: &mut crate::storage::InternalFlash,
+    emoji_registry: &core::cell::RefCell<crate::display::EmojiRegistry>,
     mut sd: Option<&mut SdService<'_, '_>>,
     host: &mut HostTelemetry,
 ) -> (bool, bool) {
@@ -1980,7 +2016,30 @@ pub fn handle_action(
             }
         }
         MarketAction::Remove(app_id) => {
-            if let Some(app) = rt.installed.iter().find(|a| a.manifest.id == app_id).cloned() {
+            if app_id == "emoji.twemoji"
+                || rt
+                    .installed_packs
+                    .iter()
+                    .any(|p| p.kind == packs::PackKind::Emoji && app_id == "emoji.twemoji")
+            {
+                match packs::remove_emoji_pack(fs, kv, sd.as_deref_mut()) {
+                    Ok(msg) => {
+                        emoji_registry.borrow_mut().clear_pack();
+                        ui.set_emoji_pack_loaded(false);
+                        ui.set_emoji_picker_cat(-1);
+                        let entries = emoji_registry.borrow().picker_entries(-1);
+                        ui.set_emoji_picker_items(ModelRc::new(VecModel::from(entries)));
+                        ui.set_market_status_banner(SharedString::from(msg.as_str()));
+                        ui.set_market_status_is_error(false);
+                        needs_rescan = true;
+                    }
+                    Err(msg) => {
+                        ui.set_market_status_banner(SharedString::from(msg.as_str()));
+                        ui.set_market_status_is_error(true);
+                    }
+                }
+            } else if let Some(app) = rt.installed.iter().find(|a| a.manifest.id == app_id).cloned()
+            {
                 match remove_installed(&app, fs, sd.as_deref_mut()) {
                     Ok(msg) => {
                         ui.set_market_status_banner(SharedString::from(msg.as_str()));
@@ -2015,7 +2074,7 @@ pub fn handle_action(
         let sd_mounted = sd.as_ref().is_some_and(|s| s.is_mounted());
         rt.installed = scan_installed(fs, sd.as_deref_mut());
         rt.sideloads = scan_sd_sideloads(sd);
-        rt.installed_packs = packs::scan_installed_packs(fs);
+        rt.installed_packs = packs::scan_installed_packs_with_emoji(fs, kv);
         rt.sync_models(ui, sd_mounted);
     }
 

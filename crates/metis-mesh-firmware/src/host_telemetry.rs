@@ -91,6 +91,8 @@ pub(crate) fn run_market_action(
     ui: &MetisMeshWindow,
     market_rt: &mut MarketRuntime,
     flash_fs: &mut FlashFs,
+    kv: &mut crate::storage::InternalFlash,
+    emoji_registry: &RefCell<crate::display::EmojiRegistry>,
     sd: &mut Option<SdService>,
     latest_gps_fix: Option<GpsFix>,
     latest_skyplot: &Option<metis_mesh_core::gps::GpsSkyplot>,
@@ -401,8 +403,16 @@ pub(crate) fn run_market_action(
     if apps::market_action_needs_disc(&action, market_rt) {
         apps::fill_disc_snapshot(&mut host, ui);
     }
-    let (rescanned, want_advert) =
-        apps::handle_action(market_rt, action, ui, flash_fs, sd.as_mut(), &mut host);
+    let (rescanned, want_advert) = apps::handle_action(
+        market_rt,
+        action,
+        ui,
+        flash_fs,
+        kv,
+        emoji_registry,
+        sd.as_mut(),
+        &mut host,
+    );
     if host.xfer_scan {
         transfer_events.scan.set(true);
     }

@@ -463,6 +463,17 @@ pub fn save_emoji_pack_flash(
     res
 }
 
+/// Invalidates the cached `emoji.pack` blob (Market Remove / factory-style clear).
+pub fn clear_emoji_pack_flash(
+    flash: &mut InternalFlash,
+) -> Result<(), BlobError<FlashStorageError>> {
+    let res = EMOJI_PACK_BLOB.clear(flash);
+    if let Err(ref e) = res {
+        println!("storage: emoji.pack clear failed ({e:?})");
+    }
+    res
+}
+
 /// Power-cut-safe, wear-leveled chat message store backed by internal NOR flash.
 pub struct MessageStore {
     log: FlashRingLog,

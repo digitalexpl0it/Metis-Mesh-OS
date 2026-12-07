@@ -139,95 +139,11 @@ export component AdvertiseView inherits Rectangle {
                     }
                 }
 
-                // Automatic Adverts section
                 Text {
-                    text: "AUTOMATIC ADVERTS";
-                    color: Theme.text-secondary;
-                    font-size: 10px * Theme.font-scale;
-                    font-weight: 700;
-                }
-
-                PillToggleCard {
-                    height: 52px;
-                    title: "On Boot";
-                    subtitle: "Broadcast advert automatically at startup";
-                    checked: root.advert-on-boot;
-                    pill-on-color: Theme.good-green;
-                    toggled => { root.advert-on-boot = !root.advert-on-boot; }
-                }
-
-                // Flood Often (1 day, 2 days, 3 days)
-                Rectangle {
-                    border-radius: 7px;
-                    background: Theme.card-bg;
-                    border-width: 1px;
-                    border-color: Theme.card-border;
-                    VerticalLayout {
-                        padding: 8px;
-                        spacing: 5px;
-                        HorizontalLayout {
-                            alignment: space-between;
-                            Text { text: "Flood Interval"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
-                            Text { text: root.flood-interval; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
-                        }
-                        HorizontalLayout {
-                            height: 28px;
-                            spacing: 4px;
-                            for opt in ["1 day", "2 days", "3 days"] : Rectangle {
-                                horizontal-stretch: 1;
-                                border-radius: 5px;
-                                background: root.flood-interval == opt ? Theme.accent-soft : Theme.bg-mid;
-                                border-width: 1px;
-                                border-color: root.flood-interval == opt ? Theme.accent : Theme.card-border;
-                                TouchArea { clicked => { root.flood-interval = opt; } }
-                                Text {
-                                    text: opt;
-                                    color: root.flood-interval == opt ? Theme.accent : Theme.text-secondary;
-                                    font-size: 10.5px * Theme.font-scale;
-                                    font-weight: 700;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Zero-Hop Interval (1 day, 2 days, 3 days)
-                Rectangle {
-                    border-radius: 7px;
-                    background: Theme.card-bg;
-                    border-width: 1px;
-                    border-color: Theme.card-border;
-                    VerticalLayout {
-                        padding: 8px;
-                        spacing: 5px;
-                        HorizontalLayout {
-                            alignment: space-between;
-                            Text { text: "Zero-Hop Interval"; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
-                            Text { text: root.zero-hop-interval; color: Theme.good-green; font-size: 10.5px * Theme.font-scale; font-weight: 700; vertical-alignment: center; }
-                        }
-                        HorizontalLayout {
-                            height: 28px;
-                            spacing: 4px;
-                            for opt in ["1 day", "2 days", "3 days"] : Rectangle {
-                                horizontal-stretch: 1;
-                                border-radius: 5px;
-                                background: root.zero-hop-interval == opt ? Theme.accent-soft : Theme.bg-mid;
-                                border-width: 1px;
-                                border-color: root.zero-hop-interval == opt ? Theme.good-green : Theme.card-border;
-                                TouchArea { clicked => { root.zero-hop-interval = opt; } }
-                                Text {
-                                    text: opt;
-                                    color: root.zero-hop-interval == opt ? Theme.good-green : Theme.text-secondary;
-                                    font-size: 10.5px * Theme.font-scale;
-                                    font-weight: 700;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                            }
-                        }
-                    }
+                    text: "Use Flood or Zero-Hop above to send now. Automatic schedules are not available yet.";
+                    color: Theme.text-muted;
+                    font-size: 9.5px * Theme.font-scale;
+                    wrap: word-wrap;
                 }
             }
         }

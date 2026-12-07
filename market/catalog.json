@@ -300,6 +300,17 @@
       "file": "packs/WPAPER/MESHCOL.PNG",
       "size": 51723,
       "category": "Wallpapers"
+    },
+    {
+      "id": "emoji.twemoji",
+      "kind": "emoji",
+      "name": "Twemoji Pack",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "Full-color Twemoji set for chat bubbles and the emoji picker (~1.0 MB).",
+      "file": "packs/EMOJI/EMOJI.PAC",
+      "size": 1058066,
+      "category": "Emojis"
     }
   ]
 }
