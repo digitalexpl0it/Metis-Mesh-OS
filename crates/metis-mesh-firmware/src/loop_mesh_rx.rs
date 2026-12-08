@@ -416,7 +416,7 @@ impl MeshRx<'_, '_, '_> {
             }
             if stored.claimed
                 || self.admin.claims.iter().any(|e| {
-                    e.pubkey == adv.public_key || e.pubkey[..8] == adv.public_key[..8]
+                    metis_mesh_core::contact_keys::keys_match_secure(&e.pubkey, &adv.public_key).is_some()
                 })
             {
                 admin::sync_claimed_list(self.ui, self.heard_contacts, &self.admin.claims);

@@ -45,9 +45,15 @@ jobs:
           targets: wasm32-unknown-unknown
 
       - name: Install espup + espflash + wasm-pack
+        env:
+          # espup queries api.github.com for the Xtensa Rust release; unauthenticated
+          # shared-runner IPs hit the 60/hr limit. The workflow token raises it.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cargo install espup espflash wasm-pack --locked
-          espup install
+          # Prefer a non-empty token; an empty Authorization header makes espup 401.
+          if [[ -z "${GITHUB_TOKEN:-}" ]]; then unset GITHUB_TOKEN; fi
+          espup install --targets esp32s3
 
       - name: Cache cargo registries & firmware target
         uses: actions/cache@v4

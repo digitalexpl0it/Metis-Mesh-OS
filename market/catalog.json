@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "base_url": "https://raw.githubusercontent.com/digitalexpl0it/Metis-Mesh-OS/main/market/",
   "apps": [
     {
@@ -11,7 +11,8 @@
       "icon": "gps",
       "category": "Navigation",
       "file": "apps/GPS.MAP",
-      "size": 308
+      "size": 372,
+      "sha256": "f760f5b2c4038fe8e8c4f5bab5c95d62f8d20f206aed53cbdbdde2e4f12705a0"
     },
     {
       "id": "spectrum",
@@ -22,7 +23,8 @@
       "icon": "spectrum",
       "category": "Radio",
       "file": "apps/SPECTRUM.MAP",
-      "size": 707
+      "size": 771,
+      "sha256": "3403b3ab982308e1360fbaad10e06126c0a3ab0b4d0e34338219891118686ecc"
     },
     {
       "id": "contact_exchange",
@@ -33,7 +35,8 @@
       "icon": "transfer",
       "category": "Social",
       "file": "apps/XFER.MAP",
-      "size": 1202
+      "size": 1266,
+      "sha256": "8f9ce8f475c1aa3527e9a07d5fe91624ce567d9da4a3dfdd326db43a5fe829c6"
     },
     {
       "id": "node_diag",
@@ -44,7 +47,8 @@
       "icon": "signal",
       "category": "Utilities",
       "file": "apps/NODEDIAG.MAP",
-      "size": 355
+      "size": 419,
+      "sha256": "e804e0eed006c050e837b5f6471e8d30498c86358ca416d6ef9c4e74b2282f3e"
     },
     {
       "id": "beacon_tool",
@@ -55,7 +59,8 @@
       "icon": "advertise",
       "category": "Utilities",
       "file": "apps/PINGTOOL.MAP",
-      "size": 378
+      "size": 442,
+      "sha256": "7580ba5f7159a81d6dd07e23f23e9a6663346b9d5083f2052dae3d3350f7d95f"
     },
     {
       "id": "signal",
@@ -66,7 +71,8 @@
       "icon": "signal",
       "category": "Radio",
       "file": "apps/SIGNAL.MAP",
-      "size": 834
+      "size": 898,
+      "sha256": "1dfd6f0d00bbbede0c81ee9915696a28473bb74fd3b47d543cec66312247871d"
     },
     {
       "id": "airtime",
@@ -77,7 +83,8 @@
       "icon": "airtime",
       "category": "Radio",
       "file": "apps/AIR.MAP",
-      "size": 384
+      "size": 448,
+      "sha256": "8a4c04da862f433ebb9022b90c5388c564630222ee56aa568663db7af0acf264"
     },
     {
       "id": "terminal",
@@ -88,7 +95,8 @@
       "icon": "terminal",
       "category": "Utilities",
       "file": "apps/TERM.MAP",
-      "size": 205
+      "size": 269,
+      "sha256": "33813a1a4beaf8d180abb383296f1ded557f29e31d7869c34ff026cc4c9a5344"
     },
     {
       "id": "advertise",
@@ -99,7 +107,8 @@
       "icon": "advertise",
       "category": "Radio",
       "file": "apps/ADV.MAP",
-      "size": 211
+      "size": 275,
+      "sha256": "97a374a4f4258b0392088b60d1a457ad3dec744c0f6563a588c6a6a889304060"
     },
     {
       "id": "discover",
@@ -110,7 +119,8 @@
       "icon": "discover",
       "category": "Radio",
       "file": "apps/DISC.MAP",
-      "size": 215
+      "size": 279,
+      "sha256": "4481dc4d1e6c7b800a7f9e2ee38e63f6cd6546204361a0b2ba3f5c809b923243"
     }
   ],
   "packs": [
@@ -123,7 +133,8 @@
       "description": "Black/green CRT terminal look.",
       "file": "packs/THEMES/TERM.THE",
       "size": 128,
-      "category": "Themes"
+      "category": "Themes",
+      "sha256": "f0e77c0b5276b8097dc1928e5ca156bb06e2a1072a8aa2bce3be83722757cff0"
     },
     {
       "id": "theme.galaxy_cyan",
@@ -134,7 +145,8 @@
       "description": "Black deep BG with cyan→purple gradient and luminous borders.",
       "file": "packs/THEMES/GALCYN.THE",
       "size": 121,
-      "category": "Themes"
+      "category": "Themes",
+      "sha256": "f9225fd02b9b396a2449bbae3220a1eb0854da99a255f7946116b070f5654ec4"
     },
     {
       "id": "theme.galaxy_pink",
@@ -145,7 +157,8 @@
       "description": "Black BG with pink→magenta galaxy gradient.",
       "file": "packs/THEMES/GALPNK.THE",
       "size": 121,
-      "category": "Themes"
+      "category": "Themes",
+      "sha256": "c11f43c70ffe298accc9fb64584e8e4db12ac64a45bb28c9190927e917e952e2"
     },
     {
       "id": "theme.galaxy_violet",
@@ -156,7 +169,8 @@
       "description": "Black BG with violet→indigo galaxy gradient.",
       "file": "packs/THEMES/GALVLT.THE",
       "size": 123,
-      "category": "Themes"
+      "category": "Themes",
+      "sha256": "88d65e0b762086190c28abec0c6daabd4d9139507b89044299d8ef9bdf948cf5"
     },
     {
       "id": "theme.sakura",
@@ -167,7 +181,8 @@
       "description": "Soft dark rose/ink palette with pink accent.",
       "file": "packs/THEMES/SAKURA.THE",
       "size": 116,
-      "category": "Themes"
+      "category": "Themes",
+      "sha256": "5035de34baa86af57d8ee86a2cc145bc6839dbd3d6f35b3ce7e41dc29a09d603"
     },
     {
       "id": "theme.neon_anime",
@@ -178,7 +193,8 @@
       "description": "Deep navy with hot pink and electric cyan accents.",
       "file": "packs/THEMES/NEONJP.THE",
       "size": 120,
-      "category": "Themes"
+      "category": "Themes",
+      "sha256": "7e915b2e857b83c3a15bd395bca8211d4a3735202aa0c3ae81f910ef440cb781"
     },
     {
       "id": "theme.radio",
@@ -189,7 +205,8 @@
       "description": "Olive/amber military-radio HUD chrome.",
       "file": "packs/THEMES/RADIO.THE",
       "size": 125,
-      "category": "Themes"
+      "category": "Themes",
+      "sha256": "a769446f50afac0b330a257b4de6b2ef42a8afe42dd8160f751d1d51460eb64f"
     },
     {
       "id": "theme.night_ops",
@@ -200,7 +217,8 @@
       "description": "Near-black special-ops night with muted green accent.",
       "file": "packs/THEMES/OPS.THE",
       "size": 127,
-      "category": "Themes"
+      "category": "Themes",
+      "sha256": "001aa8b94a0038616619e063f8a390cbdbe1a7064af856b23b85844916990013"
     },
     {
       "id": "lang.pt",
@@ -211,7 +229,8 @@
       "description": "Portuguese UI language pack.",
       "file": "packs/LANG/PT.LPK",
       "size": 1308,
-      "category": "Languages"
+      "category": "Languages",
+      "sha256": "03366e030607f3a84e5cf6f88c160b1b7d7ba4f46736d6402d2b258b5c782c95"
     },
     {
       "id": "lang.it",
@@ -222,7 +241,8 @@
       "description": "Italian UI language pack.",
       "file": "packs/LANG/IT.LPK",
       "size": 1316,
-      "category": "Languages"
+      "category": "Languages",
+      "sha256": "f1ba2c8cf336bf66689859f18125fed679200da1f999a8adff66ae53b8324513"
     },
     {
       "id": "lang.ja",
@@ -233,7 +253,8 @@
       "description": "Japanese language entry (Latin UI labels until CJK font packs).",
       "file": "packs/LANG/JA.LPK",
       "size": 1257,
-      "category": "Languages"
+      "category": "Languages",
+      "sha256": "f1a74c899e033c335ed38391a73d92e8a54469eb822c264fa3d2f92a6057a5c6"
     },
     {
       "id": "lang.nl",
@@ -244,7 +265,8 @@
       "description": "Dutch UI language pack.",
       "file": "packs/LANG/NL.LPK",
       "size": 1357,
-      "category": "Languages"
+      "category": "Languages",
+      "sha256": "f73fd04c521d17bf9a7aeee7d793f9400053853e0fdded35b5e123e4019a449f"
     },
     {
       "id": "wallpaper.alpine",
@@ -255,7 +277,8 @@
       "description": "320x240 alpine mesh desktop wallpaper.",
       "file": "packs/WPAPER/ALPINE.PNG",
       "size": 49547,
-      "category": "Wallpapers"
+      "category": "Wallpapers",
+      "sha256": "458f0d2920650fe4aca29676254dbb68599f77efe33877dd0c230a70d02120fe"
     },
     {
       "id": "wallpaper.orbit",
@@ -266,7 +289,8 @@
       "description": "320x240 deep orbit desktop wallpaper.",
       "file": "packs/WPAPER/ORBIT.PNG",
       "size": 50778,
-      "category": "Wallpapers"
+      "category": "Wallpapers",
+      "sha256": "00735dfc0c5bac695c13525ca96de728642f45bf77e52c60d8464c545d6c1f1d"
     },
     {
       "id": "wallpaper.sierra",
@@ -277,7 +301,8 @@
       "description": "320x240 sierra dusk desktop wallpaper.",
       "file": "packs/WPAPER/SIERRA.PNG",
       "size": 51823,
-      "category": "Wallpapers"
+      "category": "Wallpapers",
+      "sha256": "da690d0937d70a9313a9b0718bb6650f4a95d66cda187de4535f5a0ade908723"
     },
     {
       "id": "wallpaper.topo",
@@ -288,7 +313,8 @@
       "description": "320x240 topo ridge desktop wallpaper.",
       "file": "packs/WPAPER/TOPO.PNG",
       "size": 61750,
-      "category": "Wallpapers"
+      "category": "Wallpapers",
+      "sha256": "a15adbdaeaea17d4bef08f5d6246dcdb33c24ffd61eeeccbe6c619140980ef63"
     },
     {
       "id": "wallpaper.meshcolor",
@@ -299,7 +325,8 @@
       "description": "320x240 mesh color desktop wallpaper.",
       "file": "packs/WPAPER/MESHCOL.PNG",
       "size": 51723,
-      "category": "Wallpapers"
+      "category": "Wallpapers",
+      "sha256": "e3e055f45ea325b49821ebf1c7cc181c6b778c29affbe8805bf27386e00643ad"
     },
     {
       "id": "emoji.twemoji",
@@ -310,7 +337,8 @@
       "description": "Full-color Twemoji set for chat bubbles and the emoji picker (~1.0 MB).",
       "file": "packs/EMOJI/EMOJI.PAC",
       "size": 1058066,
-      "category": "Emojis"
+      "category": "Emojis",
+      "sha256": "dbeea9f88f1a9c743439e841a229c2120c4dd706469a9ba2df9d094dc3d6c899"
     }
   ]
 }

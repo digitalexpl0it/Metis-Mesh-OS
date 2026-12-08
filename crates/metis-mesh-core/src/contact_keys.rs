@@ -97,6 +97,15 @@ pub fn keys_match_storage(a: &[u8; 32], b: &[u8; 32]) -> bool {
     keys_match_secure(a, b).is_some()
 }
 
+/// True for Discover fallback labels like `Node-AD412ECC` (no Advert name yet).
+pub fn is_placeholder_node_name(name: &str) -> bool {
+    let rest = match name.strip_prefix("Node-") {
+        Some(r) if !r.is_empty() => r,
+        _ => return false,
+    };
+    rest.len() <= 16 && rest.chars().all(|c| c.is_ascii_hexdigit())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,5 +140,14 @@ mod tests {
         let mut pk = [0u8; 32];
         pk[..4].copy_from_slice(&(-5i32).to_le_bytes());
         assert_eq!(node_id_from_pubkey(&pk), (-5i32).wrapping_abs());
+    }
+
+    #[test]
+    fn placeholder_node_names() {
+        assert!(is_placeholder_node_name("Node-AD412ECC"));
+        assert!(is_placeholder_node_name("Node-ab"));
+        assert!(!is_placeholder_node_name("Node-"));
+        assert!(!is_placeholder_node_name("SummitR1"));
+        assert!(!is_placeholder_node_name("Node-notahex!!"));
     }
 }

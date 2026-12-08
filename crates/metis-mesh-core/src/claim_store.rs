@@ -20,10 +20,19 @@ pub const CLAIMS_VERSION: u8 = 1;
 pub const CLAIM_NONCE_LEN: usize = 12;
 const CLAIM_KEY_DOMAIN: &[u8] = b"metis-claim-v1";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ClaimEntry {
     pub pubkey: [u8; 32],
     pub password: String,
+}
+
+impl core::fmt::Debug for ClaimEntry {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("ClaimEntry")
+            .field("pubkey", &self.pubkey)
+            .field("password", &"<redacted>")
+            .finish()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

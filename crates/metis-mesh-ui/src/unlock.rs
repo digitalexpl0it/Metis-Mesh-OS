@@ -10,6 +10,11 @@
 //! button backs out to the idle lock screen). This controller owns the entry
 //! stage, the buffer, the dot feedback, verification, and a failure lockout.
 //!
+//! **Auto-submit:** once the typed length matches the stored `unlock_pin_len`
+//! (4–8), verification runs immediately — same hash check, fail counter, and
+//! exponential lockout as Enter. Length is not a secret (the range is public);
+//! guessing still requires the full passcode and trips lockout after failures.
+//!
 //! The logic is shared by the firmware frame loop and the desktop simulator,
 //! driven by a per-frame clock ([`UnlockController::tick`]).
 
@@ -100,7 +105,7 @@ fn verify_pin(inner: &Rc<RefCell<Inner>>, ui: &MetisMeshWindow) {
         {
             return;
         }
-        let ok = state.pin_buffer.len() >= PIN_MIN_LEN
+        let ok = state.pin_buffer.chars().count() >= PIN_MIN_LEN
             && metis_mesh_core::settings::unlock_pin_matches(
                 &state.pin_hash,
                 &state.pin_salt,
@@ -187,12 +192,14 @@ impl UnlockController {
                     if !state.pin_required()
                         || !state.pin_entry_active
                         || state.lockout_remaining_ms() > 0
-                        || state.pin_buffer.len() >= PIN_MAX_LEN
+                        || state.pin_buffer.chars().count() >= PIN_MAX_LEN
                     {
                         return;
                     }
                     state.pin_buffer.push(ch);
-                    let len = state.pin_buffer.len();
+                    // Character count (not bytes) — matches Settings setup /
+                    // `unlock_pin_len` so auto-submit fires at the real length.
+                    let len = state.pin_buffer.chars().count();
                     // Auto-submit once the typed length matches the stored PIN
                     // length (or at the hard max when length is unknown/legacy).
                     let target = if (PIN_MIN_LEN..=PIN_MAX_LEN).contains(&state.pin_len) {

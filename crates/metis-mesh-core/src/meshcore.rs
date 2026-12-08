@@ -581,8 +581,14 @@ pub const PUBLIC_CHANNEL_KEY: [u8; 16] = [
 ];
 
 /// A 16-byte MeshCore group/channel secret (AES-128 key + HMAC-SHA256 key).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ChannelSecret(pub [u8; 16]);
+
+impl core::fmt::Debug for ChannelSecret {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("ChannelSecret(<redacted>)")
+    }
+}
 
 impl ChannelSecret {
     /// The global MeshCore `#Public` channel secret.

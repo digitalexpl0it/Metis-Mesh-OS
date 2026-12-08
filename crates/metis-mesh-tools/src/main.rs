@@ -27,6 +27,8 @@ USAGE:
   sign-firmware build-packs --out <DIR> [--market-out <DIR>]
   sign-firmware build-sample-apps --out <DIR> [--secret <FILE>]
   sign-firmware verify-app --in <FILE> [--public <HEX-OR-FILE>]
+  sign-firmware sign-catalog --secret <FILE> --catalog <JSON> [--out <SIG>] [--force]
+  sign-firmware verify-catalog --public <HEX-OR-FILE> --catalog <JSON> --sig <SIG>
 
 The secret key file is created with mode 0600 and must stay outside the repository.
 Do not commit firmware .bin files or secret keys.
@@ -61,6 +63,8 @@ fn run(argv: &[String]) -> Result<(), String> {
         "build-packs" => build_packs(&Args::parse(rest)?),
         "build-sample-apps" => build_sample_apps(&Args::parse(rest)?),
         "verify-app" => verify_app(&Args::parse(rest)?),
+        "sign-catalog" => sign_catalog(&Args::parse(rest)?),
+        "verify-catalog" => verify_catalog_cmd(&Args::parse(rest)?),
         other => Err(format!("unknown command `{other}`\n\n{USAGE}")),
     }
 }
@@ -162,6 +166,64 @@ fn verify(args: &Args) -> Result<(), String> {
     verify_parts(&public, len, &digest, &sig_bytes)?;
     println!("OK: {} matches {}", image_path.display(), sig_path.display());
     println!("sha256: {}", hex_encode(&digest));
+    Ok(())
+}
+
+fn sign_catalog(args: &Args) -> Result<(), String> {
+    use metis_mesh_core::mapp::{
+        catalog_signing_message, encode_catalog_sig_file, parse_catalog_json,
+        verify_catalog_signature,
+    };
+    use sha2::{Digest, Sha256};
+
+    let secret_path = PathBuf::from(args.require("secret")?);
+    let catalog_path = PathBuf::from(args.require("catalog")?);
+    let out_path = PathBuf::from(args.value("out").unwrap_or("catalog.json.sig"));
+
+    let seed = read_secret(&secret_path)?;
+    let kp = KeyPair::from_seed(Seed::new(seed));
+    let json = fs::read(&catalog_path)
+        .map_err(|e| format!("read {}: {e}", catalog_path.display()))?;
+    let text = core::str::from_utf8(&json).map_err(|_| "catalog is not UTF-8".to_string())?;
+    let cat = parse_catalog_json(text).map_err(|e| format!("catalog parse: {e:?}"))?;
+    if cat.schema < 2 {
+        return Err("catalog schema must be 2+ with per-entry sha256 before signing".into());
+    }
+
+    let digest: [u8; 32] = Sha256::digest(&json).into();
+    let len = u32::try_from(json.len()).map_err(|_| "catalog too large".to_string())?;
+    let signature = kp.sk.sign(catalog_signing_message(len, &digest), None);
+    let mut raw = [0u8; 64];
+    raw.copy_from_slice(signature.as_ref());
+    let file = encode_catalog_sig_file(&raw);
+    verify_catalog_signature(&*kp.pk, &json, &file)
+        .map_err(|e| format!("self-check failed: {e:?}"))?;
+    write_output(&out_path, &file, args.force)?;
+    println!("signed {} ({} bytes)", catalog_path.display(), json.len());
+    println!("sha256: {}", hex_encode(&digest));
+    println!("wrote {}", out_path.display());
+    Ok(())
+}
+
+fn verify_catalog_cmd(args: &Args) -> Result<(), String> {
+    use metis_mesh_core::mapp::verify_catalog_signature;
+    use sha2::{Digest, Sha256};
+
+    let public = parse_public(args.require("public")?)?;
+    let catalog_path = PathBuf::from(args.require("catalog")?);
+    let sig_path = PathBuf::from(args.require("sig")?);
+    let json = fs::read(&catalog_path)
+        .map_err(|e| format!("read {}: {e}", catalog_path.display()))?;
+    let sig = fs::read(&sig_path).map_err(|e| format!("read {}: {e}", sig_path.display()))?;
+    verify_catalog_signature(&public, &json, &sig)
+        .map_err(|e| format!("catalog signature invalid: {e:?}"))?;
+    let digest = Sha256::digest(&json);
+    println!(
+        "OK: {} matches {}",
+        catalog_path.display(),
+        sig_path.display()
+    );
+    println!("sha256: {}", hex_encode(digest.as_slice()));
     Ok(())
 }
 

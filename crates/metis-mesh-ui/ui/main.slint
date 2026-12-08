@@ -56,8 +56,8 @@ export component MetisMeshWindow inherits Window {
     // Lock-screen PIN (Settings → Display & Lock). The hash + length live here so
     // the settings bridge can persist them; the plaintext PIN is never stored —
     // the setup modal hands it to the host via `set-unlock-pin` exactly once.
-    // `unlock-pin-len` (4–8, or 0 when unset) lets entry auto-submit at the
-    // matching character count without revealing the PIN.
+    // `unlock-pin-len` (4–8, or 0 when unset) auto-submits at that length via
+    // the same lockout path as Enter; length is not a secret (range is public).
     in-out property <bool> pin-lock-enabled: false;
     in-out property <string> unlock-pin-hash: "";
     in-out property <int> unlock-pin-len: 0;

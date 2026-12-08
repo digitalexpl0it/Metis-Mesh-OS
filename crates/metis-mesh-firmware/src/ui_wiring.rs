@@ -610,7 +610,8 @@ pub fn wire_chat(
     public_secret: ChannelSecret,
     emoji_registry: &Rc<RefCell<EmojiRegistry>>,
 ) {
-    wire_conversations(ui, chat, public_secret);
+    let _public_secret = public_secret; // mesh RX decrypt uses the host-held copy
+    wire_conversations(ui, chat);
     wire_join_channel(ui, chat);
     wire_composer(ui, chat, emoji_registry);
     wire_message_actions(ui, chat);
@@ -632,7 +633,7 @@ fn wire_blocked_users(ui: &MetisMeshWindow, chat: &ChatCells) {
     });
 }
 
-fn wire_conversations(ui: &MetisMeshWindow, chat: &ChatCells, public_secret: ChannelSecret) {
+fn wire_conversations(ui: &MetisMeshWindow, chat: &ChatCells) {
     {
         let ui_weak = ui.as_weak();
         let public_messages = chat.public_messages.clone();
@@ -654,9 +655,9 @@ fn wire_conversations(ui: &MetisMeshWindow, chat: &ChatCells, public_secret: Cha
                 ui.set_open_conversation_id(0);
                 ui.set_open_conversation_title(SharedString::from("#Public"));
                 ui.set_open_conversation_scope(SharedString::from("Flood"));
-                ui.set_open_conversation_secret(SharedString::from(
-                    public_secret.to_hex().as_str(),
-                ));
+                // #Public uses the well-known MeshCore key — do not park it in
+                // Slint props. Hashtag invites omit the secret.
+                ui.set_open_conversation_secret(SharedString::new());
                 sync_public_messages_to_ui(
                     &ui,
                     &public_messages.borrow(),

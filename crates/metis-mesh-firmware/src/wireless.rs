@@ -43,19 +43,23 @@ use metis_mesh_core::transfer::{
 };
 use trouble_host::prelude::*;
 
-/// Default Bluetooth PIN when the Settings value is missing or invalid.
+/// Factory / invalid Bluetooth PIN. Never apply this silently after a random
+/// PIN has been assigned — callers must keep the previous good PIN or
+/// re-randomize via [`crate::randomize_bt_pin`].
 pub const DEFAULT_BT_PIN: u32 = 123_456;
 
 /// Highest TX power the SX1262 front end is rated for, reported to the companion app.
 const MAX_TX_DBM: u8 = 22;
 
 /// Parses the Settings Bluetooth PIN (exactly six digits).
-pub(crate) fn parse_bt_pin(raw: &str) -> u32 {
+/// Returns `None` for empty/invalid input so the host can keep the last good PIN
+/// instead of falling back to the well-known factory `123456`.
+pub(crate) fn parse_bt_pin(raw: &str) -> Option<u32> {
     let trimmed = raw.trim();
     if trimmed.len() == 6 && trimmed.bytes().all(|b| b.is_ascii_digit()) {
-        trimmed.parse().unwrap_or(DEFAULT_BT_PIN)
+        trimmed.parse().ok().filter(|&p| (0..=999_999).contains(&p))
     } else {
-        DEFAULT_BT_PIN
+        None
     }
 }
 
@@ -480,6 +484,9 @@ async fn session_cmd_loop(
                     )));
                     continue;
                 }
+                // Fetch catalog.json then catalog.json.sig. When the publisher
+                // key is configured, refuse unsigned / tampered indexes so a
+                // TLS MITM cannot rewrite pack hashes or point at malware.
                 match crate::net_market::fetch_https(
                     stack,
                     metis_mesh_core::mapp::DEFAULT_MARKET_CATALOG_URL,
@@ -487,28 +494,67 @@ async fn session_cmd_loop(
                 )
                 .await
                 {
-                    Ok(bytes) => match core::str::from_utf8(&bytes) {
-                        Ok(text) => match metis_mesh_core::mapp::parse_catalog_json(text) {
-                            Ok(cat) => {
-                                println!(
-                                    "Metis Mesh OS: Market catalog synced ({} apps)",
-                                    cat.apps.len()
-                                );
-                                emit(WirelessEvent::MarketCatalog(cat));
+                    Ok(json_bytes) => {
+                        let sig_result = crate::net_market::fetch_https(
+                            stack,
+                            metis_mesh_core::mapp::DEFAULT_MARKET_CATALOG_SIG_URL,
+                            256,
+                        )
+                        .await;
+                        match (core::str::from_utf8(&json_bytes), sig_result) {
+                            (Ok(text), Ok(sig_bytes)) => {
+                                if let Some(pk) = crate::apps::MARKET_PUBLISHER_PUBLIC_KEY {
+                                    if let Err(e) = metis_mesh_core::mapp::verify_catalog_signature(
+                                        &pk, &json_bytes, &sig_bytes,
+                                    ) {
+                                        println!(
+                                            "Metis Mesh OS: Market catalog signature failed ({e:?})"
+                                        );
+                                        emit(WirelessEvent::MarketNetError(String::from(
+                                            "Catalog signature invalid",
+                                        )));
+                                        continue;
+                                    }
+                                }
+                                match metis_mesh_core::mapp::parse_catalog_json(text) {
+                                    Ok(cat) => {
+                                        if cat.schema < 2 {
+                                            emit(WirelessEvent::MarketNetError(String::from(
+                                                "Catalog too old (need schema 2 + hashes)",
+                                            )));
+                                            continue;
+                                        }
+                                        println!(
+                                            "Metis Mesh OS: Market catalog synced ({} apps, signed)",
+                                            cat.apps.len()
+                                        );
+                                        emit(WirelessEvent::MarketCatalog(cat));
+                                    }
+                                    Err(e) => {
+                                        println!(
+                                            "Metis Mesh OS: Market catalog parse error ({e:?})"
+                                        );
+                                        emit(WirelessEvent::MarketNetError(String::from(
+                                            "Catalog JSON invalid",
+                                        )));
+                                    }
+                                }
                             }
-                            Err(e) => {
-                                println!("Metis Mesh OS: Market catalog parse error ({:?})", e);
+                            (Err(_), _) => {
                                 emit(WirelessEvent::MarketNetError(String::from(
-                                    "Catalog JSON invalid",
+                                    "Catalog not UTF-8",
                                 )));
                             }
-                        },
-                        Err(_) => {
-                            emit(WirelessEvent::MarketNetError(String::from(
-                                "Catalog not UTF-8",
-                            )));
+                            (Ok(_), Err(err)) => {
+                                println!(
+                                    "Metis Mesh OS: Market catalog.sig fetch failed: {err}"
+                                );
+                                emit(WirelessEvent::MarketNetError(String::from(
+                                    "Catalog signature missing",
+                                )));
+                            }
                         }
-                    },
+                    }
                     Err(err) => {
                         println!("Metis Mesh OS: Market sync failed: {}", err);
                         emit(WirelessEvent::MarketNetError(format!("Sync: {err}")));

@@ -10,6 +10,7 @@ use esp_println::println;
 use slint::{ModelRc, SharedString, VecModel};
 
 use metis_mesh_core::claim_store::{decode_claims_blob, encode_claims_blob, ClaimEntry};
+use metis_mesh_core::contact_keys::{is_placeholder_node_name, keys_match_secure, node_id_from_pubkey};
 use metis_mesh_core::identity::{bytes_to_hex_upper, NodeIdentity};
 use metis_mesh_core::meshcore::{
     cli_reply_value, community_presets, encode_anon_login_payload, is_admin_password_changed_reply,
@@ -335,7 +336,7 @@ impl AdminState {
     pub fn password(&self, pk: &[u8; 32]) -> Option<&str> {
         self.claims
             .iter()
-            .find(|e| e.pubkey == *pk || e.pubkey[..8] == pk[..8])
+            .find(|e| keys_match_secure(&e.pubkey, pk).is_some())
             .map(|e| e.password.as_str())
     }
 
@@ -360,7 +361,7 @@ impl AdminState {
         let mut next = self.claims.clone();
         if let Some(e) = next
             .iter_mut()
-            .find(|e| e.pubkey == pk || e.pubkey[..8] == pk[..8])
+            .find(|e| keys_match_secure(&e.pubkey, &pk).is_some())
         {
             e.pubkey = pk; // upgrade prefix-only claim keys to full Ed25519
             e.password = String::from(password);
@@ -386,12 +387,12 @@ impl AdminState {
         if !self
             .claims
             .iter()
-            .any(|e| e.pubkey == *pk || e.pubkey[..8] == pk[..8])
+            .any(|e| keys_match_secure(&e.pubkey, pk).is_some())
         {
             return Ok(());
         }
         let mut next = self.claims.clone();
-        next.retain(|e| e.pubkey != *pk && e.pubkey[..8] != pk[..8]);
+        next.retain(|e| keys_match_secure(&e.pubkey, pk).is_none());
         persist(kv, identity, &next, salt)?;
         self.claims = next;
         Ok(())
@@ -500,7 +501,7 @@ impl AdminState {
                             || self
                                 .claims
                                 .iter()
-                                .any(|e| e.pubkey == c.public_key || e.pubkey[..8] == c.public_key[..8]))
+                                .any(|e| keys_match_secure(&e.pubkey, &c.public_key).is_some()))
                 })
                 .map(|(c, _, _)| c.public_key)
         }) else {
@@ -509,7 +510,7 @@ impl AdminState {
         };
         let name = heard
             .iter()
-            .find(|(c, _, _)| c.public_key == pk || c.public_key[..8] == pk[..8])
+            .find(|(c, _, _)| keys_match_secure(&c.public_key, &pk).is_some())
             .map(|(c, _, _)| c.name.clone())
             .unwrap_or_else(|| format!("Node-{}", short_hex(&pk)));
         let changed = self.selected != Some(pk);
@@ -2012,7 +2013,7 @@ fn device_local_blurb(
         return String::from("No node selected.");
     };
     let contact = heard.iter().find(|(c, _, _)| {
-        !c.deleted && (c.public_key == *pk || c.public_key[..8] == pk[..8])
+        !c.deleted && (keys_match_secure(&c.public_key, pk).is_some())
     });
     let mut lines = Vec::new();
     if let Some((c, item, seen)) = contact {
@@ -2060,18 +2061,11 @@ fn short_hex(pk: &[u8; 32]) -> String {
     bytes_to_hex_upper(&pk[..4])
 }
 
-fn is_placeholder_name(name: &str) -> bool {
-    let rest = match name.strip_prefix("Node-") {
-        Some(r) if !r.is_empty() => r,
-        _ => return false,
-    };
-    rest.len() <= 16 && rest.chars().all(|c| c.is_ascii_hexdigit())
-}
 
 /// Updates a matching contact's display name; returns true when it changed.
 fn apply_contact_name(heard: &mut Heard, pk: &[u8; 32], name: &str) -> bool {
     let Some((c, item, _)) = heard.iter_mut().find(|(c, _, _)| {
-        !c.deleted && (c.public_key == *pk || c.public_key[..8] == pk[..8])
+        !c.deleted && (keys_match_secure(&c.public_key, pk).is_some())
     }) else {
         return false;
     };
@@ -2096,9 +2090,6 @@ fn clear_sections(ui: &MetisMeshWindow) {
     ui.set_admin_regions(ModelRc::new(VecModel::from(Vec::<AdminRegion>::new())));
 }
 
-fn node_id_from_pubkey(pk: &[u8; 32]) -> i32 {
-    i32::from_le_bytes([pk[0], pk[1], pk[2], pk[3]]).wrapping_abs()
-}
 
 /// Pushes the claimed-node list for the Admin app.
 ///
@@ -2114,9 +2105,9 @@ pub fn sync_claimed_list(ui: &MetisMeshWindow, heard: &Heard, claims: &[ClaimEnt
         let contact = heard
             .iter()
             .filter(|(c, _, _)| {
-                !c.deleted && (c.public_key == e.pubkey || c.public_key[..8] == e.pubkey[..8])
+                !c.deleted && (keys_match_secure(&c.public_key, &e.pubkey).is_some())
             })
-            .max_by_key(|(c, _, _)| !c.name.is_empty() && !is_placeholder_name(&c.name));
+            .max_by_key(|(c, _, _)| !c.name.is_empty() && !is_placeholder_node_name(&c.name));
         let (name, role, node_id) = if let Some((c, item, _)) = contact {
             (c.name.as_str(), item.kind_label.as_str(), item.node_id)
         } else {
@@ -2127,7 +2118,7 @@ pub fn sync_claimed_list(ui: &MetisMeshWindow, heard: &Heard, claims: &[ClaimEnt
                 node_id_from_pubkey(&e.pubkey),
             )
         };
-        let display = if name.is_empty() || is_placeholder_name(name) {
+        let display = if name.is_empty() || is_placeholder_node_name(name) {
             // Keep placeholder only when we truly have nothing better yet.
             if name.is_empty() {
                 format!("Node-{}", short_hex(&e.pubkey))
@@ -2150,7 +2141,7 @@ pub fn sync_claimed_list(ui: &MetisMeshWindow, heard: &Heard, claims: &[ClaimEnt
             continue;
         }
         let already = claims.iter().any(|e| {
-            e.pubkey == c.public_key || e.pubkey[..8] == c.public_key[..8]
+            keys_match_secure(&e.pubkey, &c.public_key).is_some()
         });
         if already {
             continue;
@@ -2177,7 +2168,7 @@ pub fn reconcile_claimed_bits(heard: &mut Heard, claims: &[ClaimEntry]) -> usize
     let mut n = 0;
     for e in claims.iter() {
         if let Some((c, item, _)) = heard.iter_mut().find(|(c, _, _)| {
-            !c.deleted && (c.public_key == e.pubkey || c.public_key[..8] == e.pubkey[..8])
+            !c.deleted && (keys_match_secure(&c.public_key, &e.pubkey).is_some())
         }) {
             // Prefer the full claim pubkey when the contact only had an 8-byte prefix.
             if c.public_key != e.pubkey {

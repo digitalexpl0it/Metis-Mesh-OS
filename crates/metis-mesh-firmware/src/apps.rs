@@ -372,6 +372,12 @@ fn dispatch_market_download(
     use slint::SharedString;
     // Always use the baked catalog origin — never trust JSON `base_url`.
     let url = mapp::market_download_url(file);
+    if url.is_empty() {
+        ui.set_market_syncing(false);
+        ui.set_market_status_banner(SharedString::from("Invalid Market file path."));
+        ui.set_market_status_is_error(true);
+        return;
+    }
     ui.set_market_syncing(true);
     ui.set_market_status_banner(SharedString::from(
         format!("{verb} {name}…").as_str(),
@@ -699,6 +705,22 @@ impl MarketRuntime {
             .packs
             .iter()
             .find(|e| e.file == file)
+    }
+
+    /// Looks up a catalog app entry by download `file` path.
+    pub fn catalog_app_for_file(&self, file: &str) -> Option<&mapp::CatalogEntry> {
+        self.catalog
+            .as_ref()?
+            .apps
+            .iter()
+            .find(|e| e.file == file)
+    }
+
+    /// Expected content SHA-256 hex for a Market download path (app or pack).
+    pub fn expected_sha256_for_file(&self, file: &str) -> Option<&str> {
+        self.catalog_pack_for_file(file)
+            .map(|e| e.sha256.as_str())
+            .or_else(|| self.catalog_app_for_file(file).map(|e| e.sha256.as_str()))
     }
 
     pub fn update_already_scheduled(&self, app_id: &str) -> bool {

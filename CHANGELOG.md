@@ -17,6 +17,14 @@ Current release image: **4,966,496 B** (**145,312 B / ~141 KiB under** the OTA b
 - **Hardened Pages headers:** CSP (`script-src 'self' 'wasm-unsafe-eval'`), `Permissions-Policy: serial=(self)`, dropped `Access-Control-Allow-Origin: *`.
 - **Channel invite PSK parse:** path-form `meshcore://channel/<name>/<key>` requires the same 32-hex secret as the query form (non-hex / wrong length dropped).
 
+### Security (Firmware)
+- **Claim/contact key matching:** admin/claim/terminal paths use `keys_match_secure` (no equating two full keys that only share an 8-byte prefix).
+- **BT PIN:** factory reset re-randomizes; invalid Settings PIN no longer silently falls back to `123456`.
+- **Unlock PIN:** constant-time hash compare; auto-submit at stored length uses the same fail/lockout path as Enter; lock-screen hint updated.
+- **Secret `Debug`:** `Settings` / `ClaimEntry` / `ChannelSecret` redact secrets; `#Public` key no longer parked in Slint; open conversation secret cleared on auto-lock.
+- **Market path sanitization:** `market_download_url` rejects `..` / schemes / odd chars (TLS CertificateVerify still a documented flash-budget limit).
+- **Market catalog integrity:** schema 2 + per-file `sha256`; devices verify `catalog.json.sig` (Ed25519) then hash-check downloads before install. TLS pin matches the **leaf** only. Sign with `sign-firmware sign-catalog` / `./scripts/sign-market-catalog.sh`.
+
 ### Changed (Settings honesty)
 - **Hide stub Settings controls** that were UI-only or persisted-but-unused (Mesh/routing/auto-advert fakes, USB serial, Keep Chat History, GNSS/NTP/manual clock sync, Message Toast / °F, lock preview toggles, profile advert/contact-policy stubs). Advertise auto-schedule UI hidden; manual Flood / Zero-Hop TX kept.
 - **Factory Reset copy** now matches firmware: restores settings defaults only; identity, contacts, chats, maps, and keys are kept.

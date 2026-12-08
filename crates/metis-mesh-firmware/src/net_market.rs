@@ -3,11 +3,12 @@
 //! All large TCP and TLS 1.3 record buffers are heap-allocated (PSRAM) only for the
 //! duration of an active request and freed immediately afterward, so idle RAM usage is 0 B.
 //!
-//! TLS authenticity uses a budget-safe **certificate digest pin** (SHA-256 of any
-//! cert in the presented chain must match [`PINNED_CERT_SHA256`]). Full rustpki/RSA
-//! CertificateVerify is deferred (OTA size); Market install trust is Ed25519
-//! `.mapp` signatures. Rotate pins when GitHub / OSM change intermediates — see
-//! comments on the pin table.
+//! TLS authenticity uses a budget-safe **leaf certificate digest pin** (SHA-256 of
+//! the first presented cert must match [`PINNED_CERT_SHA256`]). Full CertificateVerify
+//! is deferred (OTA size). Market integrity does **not** rely on TLS alone:
+//! `catalog.json` is Ed25519-signed (`catalog.json.sig`) and every app/pack entry
+//! carries a content `sha256` checked before install. `.mapp` bundles keep their
+//! own Ed25519 trailer. OSM map tiles remain TLS-pin-only (visual; not executable).
 //!
 //! Allowed hosts: `raw.githubusercontent.com`, `tile.openstreetmap.org`.
 
@@ -115,7 +116,7 @@ fn host_allowed(host: &str) -> bool {
         || host.eq_ignore_ascii_case("tile.openstreetmap.org")
 }
 
-/// TLS verifier that accepts a chain iff any presented cert's SHA-256 matches a pin.
+/// TLS verifier that accepts a chain iff the **leaf** (first) cert's SHA-256 matches a pin.
 struct PinnedCertVerifier<CipherSuite: TlsCipherSuite> {
     pinned_ok: bool,
     _marker: PhantomData<CipherSuite>,
@@ -144,23 +145,31 @@ where
         cert: CertificateRef<'_>,
     ) -> Result<(), TlsError> {
         self.pinned_ok = false;
-        for entry in cert.entries.iter() {
-            let der = match entry {
-                CertificateEntryRef::X509(der) | CertificateEntryRef::RawPublicKey(der) => *der,
-            };
-            let digest = Sha256::digest(der);
-            if PINNED_CERT_SHA256.iter().any(|pin| pin.as_slice() == digest.as_slice()) {
-                self.pinned_ok = true;
-                return Ok(());
-            }
+        // Leaf only — pinning an intermediate/root DER must not satisfy the
+        // handshake without that CA's private key for CertificateVerify.
+        let Some(entry) = cert.entries.first() else {
+            return Err(TlsError::InvalidCertificate);
+        };
+        let der = match entry {
+            CertificateEntryRef::X509(der) | CertificateEntryRef::RawPublicKey(der) => *der,
+        };
+        let digest = Sha256::digest(der);
+        if PINNED_CERT_SHA256
+            .iter()
+            .any(|pin| pin.as_slice() == digest.as_slice())
+        {
+            self.pinned_ok = true;
+            Ok(())
+        } else {
+            Err(TlsError::InvalidCertificate)
         }
-        Err(TlsError::InvalidCertificate)
     }
 
     fn verify_signature(&mut self, _verify: CertificateVerifyRef<'_>) -> Result<(), TlsError> {
-        // Full CertificateVerify (RSA/ECDSA over transcript) needs rustpki+rsa (~large).
-        // We already refused unpinned chains above; Market payloads additionally require
-        // Ed25519 .mapp signatures. Accept once the pin matched.
+        // SECURITY LIMIT (flash budget): CertificateVerify (RSA/ECDSA over the
+        // handshake transcript) is not verified here. Market apps/packs are
+        // protected by signed `catalog.json` + per-file sha256 (+ `.mapp`
+        // Ed25519). Map tiles remain best-effort under the leaf pin only.
         if self.pinned_ok {
             Ok(())
         } else {

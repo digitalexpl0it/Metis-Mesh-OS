@@ -574,11 +574,7 @@ impl ContactStore {
     /// latest-wins ring replay then reverted a learned repeater name on
     /// every reboot.
     fn is_placeholder_name(name: &str) -> bool {
-        let rest = match name.strip_prefix("Node-") {
-            Some(r) if !r.is_empty() => r,
-            _ => return false,
-        };
-        rest.len() <= 16 && rest.chars().all(|c| c.is_ascii_hexdigit())
+        metis_mesh_core::contact_keys::is_placeholder_node_name(name)
     }
 
     /// Restore priority: claimed contacts always win a window slot, then

@@ -143,6 +143,38 @@ fn handle_market_event(
         }
         wireless::WirelessEvent::MarketDownloaded { file, bytes } => {
             let from_queue = market_rt.download_is_inflight(&file);
+            // Bind the bytes to the signed catalog hash before any install.
+            let hash_fail = if let Some(expected) = market_rt.expected_sha256_for_file(&file) {
+                if !metis_mesh_core::mapp::content_sha256_matches(expected, &bytes) {
+                    Some(String::from("Download hash mismatch (tampered?)"))
+                } else {
+                    None
+                }
+            } else if crate::apps::MARKET_PUBLISHER_PUBLIC_KEY.is_some() {
+                // Publisher key configured: refuse installs not listed in the
+                // signed catalog (no hash to check).
+                Some(String::from("Download not in signed catalog"))
+            } else {
+                None
+            };
+            if let Some(msg) = hash_fail {
+                println!("Metis Mesh OS: Market {msg} for {file}");
+                if from_queue {
+                    market_rt.updates_failed = market_rt.updates_failed.saturating_add(1);
+                    market_rt.update_inflight = None;
+                    if !market_rt.begin_next_update(ui) {
+                        let summary = apps::update_queue_summary(market_rt);
+                        ui.set_market_syncing(false);
+                        set_market_banner(ui, &summary, true, market_banner_until, BANNER_ERR);
+                        show_toast(ui, "error", "Metis Market", &summary);
+                    }
+                } else {
+                    ui.set_market_syncing(false);
+                    set_market_banner(ui, &msg, true, market_banner_until, BANNER_ERR);
+                    show_toast(ui, "error", "Metis Market", &msg);
+                }
+                return;
+            }
             let install_result = if packs::is_pack_download(&file) {
                 let resolved = market_rt
                     .catalog_pack_for_file(&file)

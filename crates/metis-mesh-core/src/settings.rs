@@ -47,7 +47,7 @@ pub const BRIGHTNESS_MAX: u8 = 16;
 /// Screen timeout index: `0=30s, 1=60s, 2=2m, 3=5m, 4=10m, 5=Never`.
 pub const SCREEN_TIMEOUT_MAX_IDX: u8 = 5;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Settings {
     pub node_name: String,
     pub use_24h: bool,
@@ -159,6 +159,50 @@ pub struct Settings {
     pub unlock_pin_lockout_until: u32,
 }
 
+impl core::fmt::Debug for Settings {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        // Never print Wi-Fi / BT / unlock secrets via `{:?}`.
+        f.debug_struct("Settings")
+            .field("node_name", &self.node_name)
+            .field("wifi_ssid", &self.wifi_ssid)
+            .field(
+                "wifi_passphrase",
+                &if self.wifi_passphrase.is_empty() {
+                    ""
+                } else {
+                    "<redacted>"
+                },
+            )
+            .field(
+                "bt_pin",
+                &if self.bt_pin.is_empty() {
+                    ""
+                } else {
+                    "<redacted>"
+                },
+            )
+            .field(
+                "unlock_pin_hash",
+                &if self.unlock_pin_hash.is_empty() {
+                    ""
+                } else {
+                    "<set>"
+                },
+            )
+            .field(
+                "unlock_pin_salt",
+                &if self.unlock_pin_salt.is_empty() {
+                    ""
+                } else {
+                    "<set>"
+                },
+            )
+            .field("unlock_pin_len", &self.unlock_pin_len)
+            .field("pin_lock_enabled", &self.pin_lock_enabled)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Unlock passcode length bounds (characters), shared by Settings setup and
 /// lock-screen entry so they can never drift apart.
 pub const UNLOCK_PIN_MIN_LEN: usize = 4;
@@ -206,15 +250,33 @@ fn pin_hash_hex(domain: &[u8], salt: &[u8], pin: &[u8]) -> String {
     out
 }
 
+/// Constant-time equality for equal-length ASCII hex digests (PIN hashes).
+fn ct_eq_ascii(a: &str, b: &str) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.bytes().zip(b.bytes()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 /// True when `candidate` matches the stored hash, trying v2(salt) then legacy.
+/// Hash compares are length-checked then constant-time so a wrong PIN does not
+/// short-circuit on the first differing nibble.
 pub fn unlock_pin_matches(stored_hash: &str, salt_hex: &str, pin: &str) -> bool {
     if stored_hash.is_empty() {
         return false;
     }
-    if !salt_hex.is_empty() && unlock_pin_hash_v2(salt_hex, pin) == stored_hash {
-        return true;
+    if !salt_hex.is_empty() {
+        let v2 = unlock_pin_hash_v2(salt_hex, pin);
+        if ct_eq_ascii(&v2, stored_hash) {
+            return true;
+        }
     }
-    unlock_pin_hash(pin) == stored_hash
+    let legacy = unlock_pin_hash(pin);
+    ct_eq_ascii(&legacy, stored_hash)
 }
 
 /// Returns `true` if `csv` (comma-separated decimal IDs) contains `id`.

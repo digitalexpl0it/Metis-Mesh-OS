@@ -642,8 +642,12 @@ async fn main(spawner: Spawner) {
         let backlight = backlight.clone();
         ui.on_factory_reset_requested(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let defaults = Settings::default();
+            let mut defaults = Settings::default();
+            // Never leave the well-known BT PIN live after reset — same path as
+            // first boot. Unlock PIN stays cleared (defaults).
+            randomize_bt_pin_settings(&mut defaults);
             apply_settings(&ui, &defaults);
+            ui.set_bt_pin(SharedString::from(defaults.bt_pin.as_str()));
             ui.set_region_label(SharedString::from(region_label_from_preset(
                 defaults.lora_preset.as_str(),
             )));
@@ -836,14 +840,11 @@ async fn main(spawner: Spawner) {
     // Replace the factory default `123456` with a random 6-digit PIN on first boot.
     let mut loaded = loaded;
     if loaded.bt_pin.trim().is_empty() || loaded.bt_pin.trim() == "123456" {
-        let mut raw = [0u8; 4];
-        hw_rng::fill_bytes(&mut raw);
-        let pin = 100_000 + (u32::from_le_bytes(raw) % 900_000);
-        loaded.bt_pin = alloc::format!("{pin:06}");
+        randomize_bt_pin_settings(&mut loaded);
         ui.set_bt_pin(SharedString::from(loaded.bt_pin.as_str()));
         println!("Metis Mesh OS: randomized BT PIN (was default 123456)");
     }
-    let mut last_bt_pin = wireless::parse_bt_pin(&loaded.bt_pin);
+    let mut last_bt_pin = wireless::parse_bt_pin(&loaded.bt_pin).unwrap_or(100_000);
     wireless::send_cmd(wireless::WirelessCmd::SetBtPin { pin: last_bt_pin });
     let saved_bonds = storage::load_ble_bonds(&mut kv);
     ui.set_bt_bond_count(wireless_events::bond_count(&saved_bonds));
@@ -1187,7 +1188,7 @@ async fn main(spawner: Spawner) {
             // Persist only contacts that were just upgraded / re-flagged.
             for e in admin.claims.iter() {
                 if let Some((c, _, _)) = heard_contacts.iter().find(|(c, _, _)| {
-                    c.claimed && (c.public_key == e.pubkey || c.public_key[..8] == e.pubkey[..8])
+                    c.claimed && metis_mesh_core::contact_keys::keys_match_secure(&c.public_key, &e.pubkey).is_some()
                 }) {
                     let _ = contact_store.upsert(&mut kv, c);
                 }
@@ -1199,7 +1200,7 @@ async fn main(spawner: Spawner) {
         // placeholder row (the real name replaces it on the next Device Refresh).
         for e in admin.claims.iter() {
             let known = heard_contacts.iter().any(|(c, _, _)| {
-                !c.deleted && (c.public_key == e.pubkey || c.public_key[..8] == e.pubkey[..8])
+                !c.deleted && metis_mesh_core::contact_keys::keys_match_secure(&c.public_key, &e.pubkey).is_some()
             });
             if known {
                 continue;
@@ -1610,6 +1611,8 @@ async fn main(spawner: Spawner) {
             let auto_lock = ui.get_lock_when_screen_off();
             if auto_lock {
                 ui.set_locked(true);
+                // Drop any private-channel hex parked in Slint while locked.
+                ui.set_open_conversation_secret(SharedString::new());
                 ui.set_shade_open(false);
                 ui.set_drawer_open(false);
                 focus.clear_focus();
@@ -2011,10 +2014,13 @@ async fn main(spawner: Spawner) {
                 wallpapers::refresh_wallpaper_image(&ui, &mut flash_fs, sd.as_mut());
             }
         }
-        let cur_bt_pin = wireless::parse_bt_pin(ui.get_bt_pin().as_str());
-        if cur_bt_pin != last_bt_pin {
-            last_bt_pin = cur_bt_pin;
-            wireless::send_cmd(wireless::WirelessCmd::SetBtPin { pin: cur_bt_pin });
+        // Invalid / empty PIN strings keep the last good value — never silently
+        // re-apply the factory `123456` fallback.
+        if let Some(cur_bt_pin) = wireless::parse_bt_pin(ui.get_bt_pin().as_str()) {
+            if cur_bt_pin != last_bt_pin {
+                last_bt_pin = cur_bt_pin;
+                wireless::send_cmd(wireless::WirelessCmd::SetBtPin { pin: cur_bt_pin });
+            }
         }
         let cur_bt_on = ui.get_bt_on();
         let cur_bt_companion = ui.get_bt_companion_ble();
@@ -3294,6 +3300,14 @@ async fn main(spawner: Spawner) {
 }
 
 /// Restarts the device via `esp_hal::system::software_reset` (diverging `!` return).
+/// Assigns a random 6-digit Bluetooth PIN (100000–999999) into Settings.
+fn randomize_bt_pin_settings(settings: &mut Settings) {
+    let mut raw = [0u8; 4];
+    hw_rng::fill_bytes(&mut raw);
+    let pin = 100_000 + (u32::from_le_bytes(raw) % 900_000);
+    settings.bt_pin = alloc::format!("{pin:06}");
+}
+
 fn restart() -> ! {
     esp_hal::system::software_reset()
 }

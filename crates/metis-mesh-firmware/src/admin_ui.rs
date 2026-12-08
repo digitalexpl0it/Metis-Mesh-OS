@@ -559,7 +559,7 @@ pub(crate) fn set_claim_state(
             // Forget/unclaim: match exact or prefix so prefix-only rows clear too.
             let matched_pk = heard
                 .iter()
-                .find(|(c, _, _)| c.public_key == *pk || c.public_key[..8] == pk[..8])
+                .find(|(c, _, _)| metis_mesh_core::contact_keys::keys_match_secure(&c.public_key, pk).is_some())
                 .map(|(c, _, _)| c.public_key)
                 .unwrap_or(*pk);
             admin.remove_claim(kv, identity, &matched_pk, salt[0])?;

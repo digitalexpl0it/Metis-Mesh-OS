@@ -152,6 +152,16 @@ Flash-backed `Settings` + `settings_bridge` are solid for fields firmware actual
 - [x] **Home `region-label` (2026-12-06):** Driven from `lora_preset` (shortened; GPS auto-detect updates it). Static `US-West` removed.
 - [x] **Share Contact QR (2026-12-06):** Official `meshcore://contact/add?name=…&public_key=<64 hex>&type=1` URI encoded to a live Slint QR image (Settings modal).
 
+## Security hardening (firmware)
+- [x] **`keys_match_secure` for admin/claim/terminal** — stop equating two full pubkeys that only share `[..8]`.
+- [x] **BT PIN** — re-randomize on factory reset; never silently apply `123456` on parse failure.
+- [x] **Unlock PIN auto-submit** — at `unlock_pin_len` via same verify/lockout path; constant-time hash compare.
+- [x] **Redact secret `Debug`** + clear open-conversation secret on lock; Market download path sanitization.
+- [x] **Market catalog signing (MITM harden):** schema 2 `sha256` per app/pack; `catalog.json.sig` (Ed25519 / MMCS) verified before sync; download hash checked before install; TLS pin is leaf-only. OSM tiles remain pin-only (visual). Publish with `./scripts/sign-market-catalog.sh --secret …`.
+- [ ] **Market TLS CertificateVerify** — still deferred (flash budget); integrity for Market apps/packs is catalog sig + hashes, not CertificateVerify.
+- [ ] **Flash encryption / secure boot** — physical dumps still expose `kv` secrets (documented).
+- [ ] **BLE GATT link-encryption gate** for NUS/Xfer writes.
+
 ## Phase 8: Release & Web Flasher
 - [x] **WebSerial Web Flasher (Cloudflare Pages):** `web/` hosts a dual-button installer (Chrome / Edge / Chromium + WebSerial / vendored `esp-web-tools@10.1.0` under `web/vendor/`). CI builds firmware, runs `scripts/prepare-web-flash.sh`, and deploys `web/` (+ binaries) to Cloudflare Pages (`.github/workflows/web-flasher.yml`). Headers: CSP + `Permissions-Policy: serial=(self)` (no CDN script, no `Access-Control-Allow-Origin: *`).
   - **Update firmware only** → `manifest-update.json`: writes `ota_0` @ `0x60000` only. Keeps settings, node name, identity, chats, emoji.

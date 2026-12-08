@@ -25,6 +25,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use ed25519_compact::{PublicKey, Signature};
+use sha2::{Digest, Sha256};
 
 use crate::crc::crc32;
 
@@ -402,6 +403,10 @@ mod tests {
             market_download_url("clock.MAP"),
             "https://raw.githubusercontent.com/digitalexpl0it/Metis-Mesh-OS/main/market/clock.MAP"
         );
+        assert!(is_safe_market_file_path("apps/GPS.MAP"));
+        assert!(market_download_url("../etc/passwd").is_empty());
+        assert!(market_download_url("https://evil.example/x").is_empty());
+        assert!(market_download_url("apps/../../secret").is_empty());
         assert_eq!(cat.apps.len(), 2);
         assert_eq!(cat.apps[0].id, "gps");
         assert_eq!(cat.apps[0].file, "apps/GPS.MAP");
@@ -528,6 +533,34 @@ mod tests {
         assert_eq!(parse_catalog_json(""), Err(CatalogError::Malformed));
         assert_eq!(parse_catalog_json("{\"schema\": 99, \"apps\": []}"), Err(CatalogError::UnsupportedSchema));
         assert_eq!(parse_catalog_json("{\"schema\": 1, \"apps\": [{\"id\": \"x\"}"), Err(CatalogError::Malformed));
+        // Schema 2 without per-entry sha256 is refused.
+        assert_eq!(
+            parse_catalog_json(r#"{"schema":2,"apps":[{"id":"a","file":"apps/A.MAP"}],"packs":[]}"#),
+            Err(CatalogError::MissingContentHash)
+        );
+    }
+
+    #[test]
+    fn catalog_signature_round_trip_and_tamper() {
+        use ed25519_compact::{KeyPair, Seed};
+        let kp = KeyPair::from_seed(Seed::new([7u8; 32]));
+        let json = br#"{"schema":2,"apps":[],"packs":[]}"#;
+        let digest: [u8; 32] = Sha256::digest(json).into();
+        let len = json.len() as u32;
+        let msg = catalog_signing_message(len, &digest);
+        let signature = kp.sk.sign(msg, None);
+        let mut raw = [0u8; 64];
+        raw.copy_from_slice(signature.as_ref());
+        let sig_file = encode_catalog_sig_file(&raw);
+        assert!(verify_catalog_signature(&*kp.pk, json, &sig_file).is_ok());
+        let mut bad = json.to_vec();
+        bad[2] ^= 0x01;
+        assert_eq!(
+            verify_catalog_signature(&*kp.pk, &bad, &sig_file),
+            Err(CatalogSigError::BadSignature)
+        );
+        assert!(content_sha256_matches(&content_sha256_hex(json), json));
+        assert!(!content_sha256_matches(&content_sha256_hex(json), &bad));
     }
 }
 
@@ -539,16 +572,44 @@ mod tests {
 pub const DEFAULT_MARKET_CATALOG_URL: &str =
     "https://raw.githubusercontent.com/digitalexpl0it/Metis-Mesh-OS/main/market/catalog.json";
 
+/// True when a catalog `file` path is safe to append under the Market origin
+/// (no scheme, host, `..`, or odd characters).
+pub fn is_safe_market_file_path(file: &str) -> bool {
+    let file = file.trim().trim_start_matches('/');
+    if file.is_empty() || file.len() > 180 {
+        return false;
+    }
+    if file.contains("://") || file.starts_with('\\') {
+        return false;
+    }
+    for segment in file.split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return false;
+        }
+        if !segment
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        {
+            return false;
+        }
+    }
+    true
+}
+
 /// Builds a Market download URL under the trusted catalog origin.
 ///
 /// Ignores any `base_url` from catalog JSON so a forged catalog cannot redirect
 /// downloads to a different host (TLS pin + signed `.mapp` then apply).
+/// Returns an empty string when `file` fails [`is_safe_market_file_path`].
 pub fn market_download_url(file: &str) -> alloc::string::String {
+    if !is_safe_market_file_path(file) {
+        return alloc::string::String::new();
+    }
     let dir = DEFAULT_MARKET_CATALOG_URL
         .rsplit_once('/')
         .map(|(d, _)| d)
         .unwrap_or("https://raw.githubusercontent.com/digitalexpl0it/Metis-Mesh-OS/main/market");
-    let file = file.trim_start_matches('/');
+    let file = file.trim().trim_start_matches('/');
     alloc::format!("{dir}/{file}")
 }
 
@@ -566,6 +627,8 @@ pub struct CatalogEntry {
     /// Market tab grouping (e.g. "Radio", "Navigation"). May be empty in
     /// older catalogs; see [`CatalogEntry::category_label`].
     pub category: String,
+    /// Lowercase hex SHA-256 of the downloadable file (required for schema ≥ 2).
+    pub sha256: String,
 }
 
 impl CatalogEntry {
@@ -606,6 +669,8 @@ pub struct CatalogPackEntry {
     pub size: u32,
     /// Market tab grouping (e.g. "Themes", "Languages").
     pub category: String,
+    /// Lowercase hex SHA-256 of the downloadable file (required for schema ≥ 2).
+    pub sha256: String,
 }
 
 impl CatalogPackEntry {
@@ -666,6 +731,131 @@ pub struct Catalog {
 pub enum CatalogError {
     Malformed,
     UnsupportedSchema,
+    /// Schema ≥ 2 entry missing a valid 64-hex `sha256`.
+    MissingContentHash,
+}
+
+/// Magic for `market/catalog.json.sig` (same layout as firmware `MMFS` sig files).
+pub const CATALOG_SIG_MAGIC: [u8; 4] = *b"MMCS";
+pub const CATALOG_SIG_VERSION: u8 = 1;
+pub const CATALOG_SIG_FILE_LEN: usize = 4 + 1 + 3 + 64;
+/// Domain separation for Market catalog signatures.
+pub const CATALOG_SIGNING_CONTEXT: &[u8] = b"metis-mesh-os market catalog v1";
+pub const CATALOG_SIGNING_MESSAGE_LEN: usize = CATALOG_SIGNING_CONTEXT.len() + 4 + 32;
+
+/// Default URL for the Ed25519 catalog signature sidecar.
+pub const DEFAULT_MARKET_CATALOG_SIG_URL: &str =
+    "https://raw.githubusercontent.com/digitalexpl0it/Metis-Mesh-OS/main/market/catalog.json.sig";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CatalogSigError {
+    Truncated,
+    BadMagic,
+    UnsupportedVersion(u8),
+    BadSignature,
+}
+
+/// SHA-256 of `bytes` as 64 lowercase hex chars.
+pub fn content_sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    bytes_to_hex_lower(digest.as_slice())
+}
+
+/// True when `expected_hex` is exactly 64 ASCII hex digits matching SHA-256(`bytes`).
+pub fn content_sha256_matches(expected_hex: &str, bytes: &[u8]) -> bool {
+    if !is_sha256_hex(expected_hex) {
+        return false;
+    }
+    let got = content_sha256_hex(bytes);
+    // Constant-time-ish compare for equal-length hex digests.
+    let mut diff = 0u8;
+    for (a, b) in got.bytes().zip(expected_hex.bytes()) {
+        diff |= a ^ b;
+    }
+    diff == 0
+}
+
+fn is_sha256_hex(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn bytes_to_hex_lower(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(DIGITS[(b >> 4) as usize] as char);
+        out.push(DIGITS[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+/// Message signed for a Market catalog: context || LE length || SHA-256(json).
+pub fn catalog_signing_message(json_len: u32, digest: &[u8; 32]) -> [u8; CATALOG_SIGNING_MESSAGE_LEN] {
+    let mut out = [0u8; CATALOG_SIGNING_MESSAGE_LEN];
+    let c = CATALOG_SIGNING_CONTEXT.len();
+    out[..c].copy_from_slice(CATALOG_SIGNING_CONTEXT);
+    out[c..c + 4].copy_from_slice(&json_len.to_le_bytes());
+    out[c + 4..].copy_from_slice(digest);
+    out
+}
+
+/// Parses a `catalog.json.sig` file into the 64-byte Ed25519 signature.
+pub fn parse_catalog_sig_file(bytes: &[u8]) -> Result<[u8; 64], CatalogSigError> {
+    if bytes.len() < CATALOG_SIG_FILE_LEN {
+        return Err(CatalogSigError::Truncated);
+    }
+    if bytes[..4] != CATALOG_SIG_MAGIC {
+        return Err(CatalogSigError::BadMagic);
+    }
+    if bytes[4] != CATALOG_SIG_VERSION {
+        return Err(CatalogSigError::UnsupportedVersion(bytes[4]));
+    }
+    let mut sig = [0u8; 64];
+    sig.copy_from_slice(&bytes[8..8 + 64]);
+    Ok(sig)
+}
+
+/// Encodes an Ed25519 signature as `catalog.json.sig`.
+pub fn encode_catalog_sig_file(signature: &[u8; 64]) -> [u8; CATALOG_SIG_FILE_LEN] {
+    let mut out = [0u8; CATALOG_SIG_FILE_LEN];
+    out[..4].copy_from_slice(&CATALOG_SIG_MAGIC);
+    out[4] = CATALOG_SIG_VERSION;
+    out[8..].copy_from_slice(signature);
+    out
+}
+
+/// Verifies `catalog.json` bytes against a publisher public key and `catalog.json.sig`.
+pub fn verify_catalog_signature(
+    public_key: &[u8; 32],
+    json_bytes: &[u8],
+    sig_file: &[u8],
+) -> Result<(), CatalogSigError> {
+    let sig_raw = parse_catalog_sig_file(sig_file)?;
+    let digest: [u8; 32] = Sha256::digest(json_bytes).into();
+    let len = u32::try_from(json_bytes.len()).map_err(|_| CatalogSigError::BadSignature)?;
+    let key = PublicKey::new(*public_key);
+    let sig = Signature::new(sig_raw);
+    let message = catalog_signing_message(len, &digest);
+    key.verify(message, &sig)
+        .map_err(|_| CatalogSigError::BadSignature)
+}
+
+/// Schema ≥ 2 must carry a valid content hash on every app and pack entry.
+pub fn catalog_requires_content_hashes(cat: &Catalog) -> Result<(), CatalogError> {
+    if cat.schema < 2 {
+        return Ok(());
+    }
+    for e in &cat.apps {
+        if !is_sha256_hex(&e.sha256) {
+            return Err(CatalogError::MissingContentHash);
+        }
+    }
+    for e in &cat.packs {
+        if !is_sha256_hex(&e.sha256) {
+            return Err(CatalogError::MissingContentHash);
+        }
+    }
+    Ok(())
 }
 
 struct JsonCursor<'a> {
@@ -855,6 +1045,7 @@ impl<'a> JsonCursor<'a> {
             file: String::new(),
             size: 0,
             category: String::new(),
+            sha256: String::new(),
         };
         if self.peek() == Some(b'}') {
             self.pos += 1;
@@ -873,6 +1064,7 @@ impl<'a> JsonCursor<'a> {
                 "file" => entry.file = self.parse_string()?,
                 "size" => entry.size = self.parse_u32()?,
                 "category" => entry.category = self.parse_string()?,
+                "sha256" => entry.sha256 = self.parse_string()?,
                 _ => self.skip_value(0)?,
             }
             match self.peek() {
@@ -899,6 +1091,7 @@ impl<'a> JsonCursor<'a> {
             file: String::new(),
             size: 0,
             category: String::new(),
+            sha256: String::new(),
         };
         if self.peek() == Some(b'}') {
             self.pos += 1;
@@ -917,6 +1110,7 @@ impl<'a> JsonCursor<'a> {
                 "file" => entry.file = self.parse_string()?,
                 "size" => entry.size = self.parse_u32()?,
                 "category" => entry.category = self.parse_string()?,
+                "sha256" => entry.sha256 = self.parse_string()?,
                 _ => self.skip_value(0)?,
             }
             match self.peek() {
@@ -1040,13 +1234,15 @@ pub fn parse_catalog_json(input: &str) -> Result<Catalog, CatalogError> {
         }
     }
 
-    if schema != 1 {
+    if schema != 1 && schema != 2 {
         return Err(CatalogError::UnsupportedSchema);
     }
-    Ok(Catalog {
+    let cat = Catalog {
         schema,
         base_url,
         apps,
         packs,
-    })
+    };
+    catalog_requires_content_hashes(&cat)?;
+    Ok(cat)
 }

@@ -404,14 +404,7 @@ pub(crate) fn sync_contacts_to_ui(
     ui.set_contacts(ModelRc::new(VecModel::from(page_items)));
 }
 
-/// True for Discover fallback labels like `Node-AD412ECC` (no Advert name yet).
-pub(crate) fn is_placeholder_node_name(name: &str) -> bool {
-    let rest = match name.strip_prefix("Node-") {
-        Some(r) if !r.is_empty() => r,
-        _ => return false,
-    };
-    rest.len() <= 16 && rest.chars().all(|c| c.is_ascii_hexdigit())
-}
+pub(crate) use metis_mesh_core::contact_keys::is_placeholder_node_name;
 
 /// Best known display name for a pubkey prefix / full key from contacts (skip placeholders).
 pub(crate) fn resolve_contact_name(

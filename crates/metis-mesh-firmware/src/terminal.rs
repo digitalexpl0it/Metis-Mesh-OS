@@ -86,7 +86,7 @@ pub(crate) fn handle_terminal(
                         .iter()
                         .find(|(c, _, _)| {
                             !c.deleted
-                                && (c.public_key == pk || c.public_key[..8] == pk[..8])
+                                && metis_mesh_core::contact_keys::keys_match_secure(&c.public_key, &pk).is_some()
                                 && !is_placeholder_node_name(&c.name)
                         })
                         .map(|(c, _, _)| c.name.clone())
