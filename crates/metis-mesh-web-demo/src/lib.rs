@@ -1233,9 +1233,9 @@ pub fn run_demo() -> Result<(), slint::PlatformError> {
     ui.on_market_category_changed(|_cat| {});
     ui.on_market_app_action(|_id| {});
 
-    // Keep timers alive for the window lifetime.
-    std::mem::forget(focus_timer);
-    std::mem::forget(settings_timer);
+    // Timers stay in scope for the duration of ui.run() (same pattern as sim).
+    let _focus_timer = focus_timer;
+    let _settings_timer = settings_timer;
 
     ui.run()
 }

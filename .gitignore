@@ -25,3 +25,5 @@ keys/*.secret
 # Browser Try-demo WASM artifacts (built by CI / wasm-pack)
 web/demo/pkg/**
 !web/demo/pkg/.gitkeep
+# Copied from assets/devices/ by scripts/prepare-web-demo.sh
+web/demo/tdeck_mmos.png

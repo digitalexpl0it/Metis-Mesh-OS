@@ -78,12 +78,11 @@ jobs:
       - name: Build browser Try-demo (WASM)
         run: |
           set -euo pipefail
-          unset LIBCLANG_PATH BINDGEN_EXTRA_CLANG_ARGS
-          # Keep target_features for wasm-bindgen (workspace release uses strip=symbols).
-          export CARGO_PROFILE_RELEASE_STRIP=none
-          (cd crates/metis-mesh-web-demo && wasm-pack build --release --target web --out-dir ../../web/demo/pkg)
+          ./scripts/prepare-web-demo.sh
           test -f web/demo/pkg/metis_mesh_web_demo.js
           test -f web/demo/pkg/metis_mesh_web_demo_bg.wasm
+          test -f web/demo/tdeck_mmos.png
+          test -f web/vendor/esp-web-tools/install-button.js
           ls -lah web/demo/pkg/
 
       - name: Upload web/ artifact

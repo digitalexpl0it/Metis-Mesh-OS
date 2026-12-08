@@ -450,12 +450,16 @@ async fn main(spawner: Spawner) {
         ),
     }
     let mut loaded = load.into_settings();
-    // True first settings boot (empty/missing `kv`): pick a unique Metis-XXXX name from
-    // HW RNG and persist immediately. Firmware-only upgrades keep SettingsLoad::Loaded.
+    // True first settings boot (empty/missing `kv`): pick a unique Metis-XXXXXXXX
+    // name from 32 bits of HW RNG and persist immediately. Firmware-only upgrades
+    // keep SettingsLoad::Loaded.
     if first_boot {
-        let mut raw = [0u8; 2];
+        let mut raw = [0u8; 4];
         hw_rng::fill_bytes(&mut raw);
-        loaded.node_name = format!("Metis-{:02X}{:02X}", raw[0], raw[1]);
+        loaded.node_name = format!(
+            "Metis-{:02X}{:02X}{:02X}{:02X}",
+            raw[0], raw[1], raw[2], raw[3]
+        );
         println!(
             "Metis Mesh OS: first-boot node name set to {}",
             loaded.node_name.as_str()

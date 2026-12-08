@@ -21,9 +21,17 @@ fi
 
 rustup target add wasm32-unknown-unknown >/dev/null
 
+DEVICE_PNG="$REPO_ROOT/assets/devices/tdeck_mmos.png"
+if [[ ! -f "$DEVICE_PNG" ]]; then
+  echo "ERROR: device frame missing: $DEVICE_PNG" >&2
+  exit 2
+fi
+echo "==> Copy device frame into web/demo/"
+cp -f "$DEVICE_PNG" "$REPO_ROOT/web/demo/tdeck_mmos.png"
+
 echo "==> wasm-pack build metis-mesh-web-demo"
 (cd crates/metis-mesh-web-demo && wasm-pack build --release --target web --out-dir ../../web/demo/pkg)
 
 echo "==> Demo artifacts"
-ls -lah web/demo/pkg/
+ls -lah web/demo/pkg/ web/demo/tdeck_mmos.png
 echo "Serve with: python3 -m http.server -d web 8080"

@@ -141,12 +141,9 @@ pub fn parse_message(body: &str, local_node_name: &str) -> ParsedMessage {
                         {
                             result.shared_channel_name = Some(decode_share_name(n));
                         }
-                        // Only hex secrets ride along; base64 secrets from
-                        // other apps are dropped (hashtag join).
-                        if let Some(s) = q
-                            .secret
-                            .filter(|s| s.bytes().all(|b| b.is_ascii_hexdigit()))
-                        {
+                        // Only 32-hex secrets ride along; base64 / short /
+                        // non-hex secrets from other apps are dropped.
+                        if let Some(s) = q.secret.filter(|s| is_channel_psk_hex(s)) {
                             result.shared_channel_secret = Some(String::from(s));
                         }
                     }
@@ -158,8 +155,9 @@ pub fn parse_message(body: &str, local_node_name: &str) -> ParsedMessage {
                     // Require at least one letter/digit so a bare "#" is not an invite.
                     if name.chars().any(|c| c.is_alphanumeric()) {
                         result.shared_channel_name = Some(String::from(name));
+                        // Path-form PSK must match query-form: exactly 32 hex.
                         result.shared_channel_secret =
-                            key.filter(|k| !k.is_empty()).map(String::from);
+                            key.filter(|k| is_channel_psk_hex(k)).map(String::from);
                     }
                 }
             }
@@ -181,6 +179,13 @@ pub fn parse_message(body: &str, local_node_name: &str) -> ParsedMessage {
 /// being mistaken for contact keys.
 fn is_pubkey_hex(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Private-channel PSK share: exactly 16 bytes as 32 ASCII hex digits.
+/// Path-form and query-form invites both use this so join never sees a
+/// half-parsed or base64 secret from the parser.
+fn is_channel_psk_hex(s: &str) -> bool {
+    s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// Decodes a name carried by a share link: `%20` and legacy `_` separators.
@@ -376,6 +381,14 @@ mod tests {
         // Empty invite payload is ignored.
         let p = parse_message("meshcore://channel/ meshcore://channel/#", "Metis");
         assert_eq!(p.shared_channel_name, None);
+
+        // Path-form non-hex / wrong-length secrets are dropped (name still joins).
+        let p = parse_message("meshcore://channel/OpsRoom/not-a-hex-secret!!", "Metis");
+        assert_eq!(p.shared_channel_name.as_deref(), Some("OpsRoom"));
+        assert_eq!(p.shared_channel_secret, None);
+        let p = parse_message("meshcore://channel/OpsRoom/abcd", "Metis");
+        assert_eq!(p.shared_channel_name.as_deref(), Some("OpsRoom"));
+        assert_eq!(p.shared_channel_secret, None);
     }
 
     #[test]

@@ -1,0 +1,4 @@
+esp-web-tools@10.1.0
+source: https://registry.npmjs.org/esp-web-tools/-/esp-web-tools-10.1.0.tgz
+sha256: 61a1c3c374fe0b43adb0d6b6dd1c31342777f0bfc9859ea823cc81f01523571a
+extracted: package/dist/web/*
