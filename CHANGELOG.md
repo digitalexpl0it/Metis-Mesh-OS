@@ -24,6 +24,7 @@ Current release image: **4,966,496 B** (**145,312 B / ~141 KiB under** the OTA b
 - **Secret `Debug`:** `Settings` / `ClaimEntry` / `ChannelSecret` redact secrets; `#Public` key no longer parked in Slint; open conversation secret cleared on auto-lock.
 - **Market path sanitization:** `market_download_url` rejects `..` / schemes / odd chars (TLS CertificateVerify still a documented flash-budget limit).
 - **Market catalog integrity:** schema 2 + per-file `sha256`; devices verify `catalog.json.sig` (Ed25519) then hash-check downloads before install. TLS pin matches the **leaf** only. Sign with `sign-firmware sign-catalog` / `./scripts/sign-market-catalog.sh`.
+- **Open (deferred) security work:** (1) Market TLS CertificateVerify / stronger chain check once flash allows; (2) eFuse flash encryption + secure boot against physical `kv` dumps; (3) BLE GATT link-encryption gate so NUS/Xfer **writes** require an encrypted (preferably authenticated) link. Tracked in `TODO.md` Security hardening.
 
 ### Changed (Settings honesty)
 - **Hide stub Settings controls** that were UI-only or persisted-but-unused (Mesh/routing/auto-advert fakes, USB serial, Keep Chat History, GNSS/NTP/manual clock sync, Message Toast / °F, lock preview toggles, profile advert/contact-policy stubs). Advertise auto-schedule UI hidden; manual Flood / Zero-Hop TX kept.

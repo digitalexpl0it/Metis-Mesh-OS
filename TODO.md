@@ -158,9 +158,9 @@ Flash-backed `Settings` + `settings_bridge` are solid for fields firmware actual
 - [x] **Unlock PIN auto-submit** — at `unlock_pin_len` via same verify/lockout path; constant-time hash compare.
 - [x] **Redact secret `Debug`** + clear open-conversation secret on lock; Market download path sanitization.
 - [x] **Market catalog signing (MITM harden):** schema 2 `sha256` per app/pack; `catalog.json.sig` (Ed25519 / MMCS) verified before sync; download hash checked before install; TLS pin is leaf-only. OSM tiles remain pin-only (visual). Publish with `./scripts/sign-market-catalog.sh --secret …`.
-- [ ] **Market TLS CertificateVerify** — still deferred (flash budget); integrity for Market apps/packs is catalog sig + hashes, not CertificateVerify.
-- [ ] **Flash encryption / secure boot** — physical dumps still expose `kv` secrets (documented).
-- [ ] **BLE GATT link-encryption gate** for NUS/Xfer writes.
+- [ ] **Market TLS CertificateVerify** — `embedded-tls` leaf SHA-256 pin only (no full chain CertificateVerify) to stay in the 5 MiB OTA budget. Market apps/packs trust is `catalog.json.sig` + per-file `sha256` (and `.mapp` Ed25519 trailer for apps). OSM tiles stay pin-only (visual). Track when flash headroom allows enabling CertificateVerify or a lighter chain check; keep `scripts/refresh-tls-pins.sh` when GitHub/OSM leaves rotate.
+- [ ] **Flash encryption / secure boot** — eFuse flash encryption + secure boot so physical dumps cannot read `kv` (identity seed, channel PSKs, Wi-Fi/BT secrets, BLE LTKs). Documented today in firmware README “Physical access & flash dumps” + SPEC Persistence known-limits; still unimplemented.
+- [ ] **BLE GATT link-encryption gate** — refuse NUS companion and Xfer Contact/Status **writes** unless the link is at least `Encrypted` (prefer `EncryptedAuthenticated` / bonded+MITM). Today companion **replies** already redact PIN/private secrets until `EncryptedAuthenticated`; inbound GATT writes are not yet gated the same way.
 
 ## Phase 8: Release & Web Flasher
 - [x] **WebSerial Web Flasher (Cloudflare Pages):** `web/` hosts a dual-button installer (Chrome / Edge / Chromium + WebSerial / vendored `esp-web-tools@10.1.0` under `web/vendor/`). CI builds firmware, runs `scripts/prepare-web-flash.sh`, and deploys `web/` (+ binaries) to Cloudflare Pages (`.github/workflows/web-flasher.yml`). Headers: CSP + `Permissions-Policy: serial=(self)` (no CDN script, no `Access-Control-Allow-Origin: *`).

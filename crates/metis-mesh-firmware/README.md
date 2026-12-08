@@ -90,7 +90,15 @@ The `kv` DualSlot map (see `src/storage.rs`) is especially sensitive:
 
 `/flash` (LittleFS) and microSD are **not encrypted at rest**. Message/contact archives, `.mapp` installs, map tiles, and (when `save_to_sd` is on) SD mirrors are readable from a dump or a removed card. Encrypted `.MBK` backups remain protected by the user passphrase (PBKDF2-HMAC-SHA256 + ChaCha20-Poly1305). Signed OTA images still need a valid Ed25519 signature to install through the SD installer; a physical attacker can also rewrite OTA slots directly.
 
-**Non-goal for now:** eFuse flash encryption / secure boot is the real fix and is deferred. This section documents the limit; it does not add dump tooling.
+**Non-goal for now:** eFuse flash encryption / secure boot is the real fix and is deferred (open TODO). This section documents the limit; it does not add dump tooling.
+
+## Deferred security (open TODO)
+
+Tracked under **Security hardening (firmware)** in root `TODO.md`:
+
+1. **Market TLS CertificateVerify** — downloads use a **leaf** SHA-256 pin (`net_market.rs`) plus origin checks. Full CertificateVerify is skipped for flash budget. Apps/packs still require signed catalog hashes (and `.mapp` Ed25519 for apps); rotate pins with `scripts/refresh-tls-pins.sh` when GitHub/OSM leaves change. See `market/README.md`.
+2. **Flash encryption / secure boot** — see “Physical access & flash dumps” above.
+3. **BLE GATT link-encryption gate** — companion code already withholds PIN / private channel secrets from NUS **replies** until `SecurityLevel::EncryptedAuthenticated`. Still open: reject inbound NUS and Xfer Contact/Status **writes** unless the link is encrypted (prefer bonded+MITM).
 
 ## Firmware Installer
 
