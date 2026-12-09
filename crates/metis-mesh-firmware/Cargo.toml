@@ -1,6 +1,6 @@
 [package]
 name = "metis-mesh-firmware"
-version = "0.1.0"
+version = "0.1.10"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Bare-metal ESP32-S3 (LILYGO T-Deck Plus) firmware for Metis Mesh OS"

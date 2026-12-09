@@ -79,7 +79,7 @@ jobs:
           if [[ "${{ github.ref_type }}" == "tag" ]]; then
             export VERSION="${GITHUB_REF_NAME#v}"
           else
-            export VERSION="0.1.0-${GITHUB_SHA::7}"
+            export VERSION="0.1.10-${GITHUB_SHA::7}"
           fi
           echo "VERSION=${VERSION}"
           ./scripts/prepare-web-flash.sh

@@ -1,7 +1,19 @@
 # Changelog
 
 All notable changes to **Metis Mesh OS** are documented here.
-The firmware on the device is **v0.1.0**.
+The firmware on the device is **v0.1.10**.
+
+## Firmware v0.1.10 — 2026-12-08
+
+### Fixed
+- **Boot panic** `overflow when subtracting duration from instant`: GPS task no longer does `Instant::now() - 10s` before 10 s uptime.
+- **Blocked senders still in chat:** match/purge use wire `sender-raw` + canonical `sender_block_key` (emoji-safe).
+- **Chat trackball scroll:** manual scroll pauses Auto; wake dispatches Steps.
+- **Wallpaper after power-off:** theme pack boot load no longer overwrites Settings background.
+- **Web flasher CI:** deploy via Workers `wrangler deploy` (not Pages) to `metis-mesh-os`.
+
+### Notes
+- Web flasher builds this version when tagged `v0.1.10` (or on `main` as `0.1.10-<sha>`).
 
 ## Firmware v0.1.0 — 2026-12-06
 
@@ -16,21 +28,6 @@ Current release image: **4,966,496 B** (**145,312 B / ~141 KiB under** the OTA b
 - **Self-hosted flasher JS:** `esp-web-tools@10.1.0` vendored under `web/vendor/esp-web-tools/` (pinned npm tarball SHA-256 via `scripts/vendor-esp-web-tools.sh`); no unpkg/CDN script tag.
 - **Hardened Pages headers:** CSP (`script-src 'self' 'wasm-unsafe-eval'`), `Permissions-Policy: serial=(self)`, dropped `Access-Control-Allow-Origin: *`.
 - **Channel invite PSK parse:** path-form `meshcore://channel/<name>/<key>` requires the same 32-hex secret as the query form (non-hex / wrong length dropped).
-
-### Fixed (Web flasher CI deploy)
-- **Cloudflare deploy 8000007 “Project not found”:** `metis-mesh-os` in the dashboard is a **Worker** (static assets / `workers/services/view/...`), not a classic Pages project. CI was calling `wrangler pages deploy`, which only looks under `/pages/projects`. Switched to `wrangler deploy` + root `wrangler.toml` `[assets] directory = "./web"`.
-
-### Fixed (Boot panic)
-- **`overflow when subtracting duration from instant` after flash:** `gps_task` initialized `last_publish` with `Instant::now() - 10s`, which panics when the task first runs before 10 s of uptime. Now uses `Instant::from_ticks(0)` so the first fix still publishes immediately.
-
-### Fixed (Block sender)
-- **Blocked devices still appeared in chat:** Block compared the emoji-stripped **display** `sender-name` to the raw MeshCore wire name on RX, so names with emoji (and display-only keys) never matched. Added `MessageItem.sender-raw`, canonical `sender_block_key` matching, purge on Contacts block, and boot-time filter of restored history.
-
-### Fixed (Chat trackball scroll)
-- **Trackball scroll in busy threads felt stuck:** default **Auto** kept snapping `msg-flick` to the bottom on every message update, undoing roll-to-scroll. Manual scroll (trackball or finger) away from the bottom now turns Auto off; re-enable via the header toggle. Also: the first trackball **Step** after screen-timeout wake is dispatched (only Click wakes are swallowed).
-
-### Fixed (Wallpaper persistence)
-- **Selected Image wallpaper reverted after power-off:** Boot (and SD/Market pack refresh) re-applied the active theme pack including its default `bg_mode` (usually Gradient), overwriting Settings `bg_mode` / `bg_image_name` that `apply_settings` had already restored. Theme pack load now takes `apply_background`: `false` on boot/refresh (palette only), `true` only when the user switches theme packs.
 
 ### Security (Firmware)
 - **Claim/contact key matching:** admin/claim/terminal paths use `keys_match_secure` (no equating two full keys that only share an 8-byte prefix).
