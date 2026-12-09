@@ -48,7 +48,10 @@ pub async fn gps_task(mut uart: Uart<'static, Async>) {
     let mut last_has_fix = false;
     let mut probe_started = Instant::now();
     let mut mode: u8 = 1; // Balanced until Settings applies
-    let mut last_publish = Instant::now() - Duration::from_secs(10);
+    // Epoch so the first Balanced fix publishes immediately. Do NOT use
+    // `Instant::now() - 10s` — embassy panics if uptime is still under 10s when
+    // this task first runs (common: spawned early, first polled after boot yield).
+    let mut last_publish = Instant::from_ticks(0);
 
     loop {
         if mode == 0 {

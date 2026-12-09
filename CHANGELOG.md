@@ -20,6 +20,9 @@ Current release image: **4,966,496 B** (**145,312 B / ~141 KiB under** the OTA b
 ### Fixed (Web flasher CI deploy)
 - **Cloudflare deploy 8000007 “Project not found”:** `metis-mesh-os` in the dashboard is a **Worker** (static assets / `workers/services/view/...`), not a classic Pages project. CI was calling `wrangler pages deploy`, which only looks under `/pages/projects`. Switched to `wrangler deploy` + root `wrangler.toml` `[assets] directory = "./web"`.
 
+### Fixed (Boot panic)
+- **`overflow when subtracting duration from instant` after flash:** `gps_task` initialized `last_publish` with `Instant::now() - 10s`, which panics when the task first runs before 10 s of uptime. Now uses `Instant::from_ticks(0)` so the first fix still publishes immediately.
+
 ### Fixed (Block sender)
 - **Blocked devices still appeared in chat:** Block compared the emoji-stripped **display** `sender-name` to the raw MeshCore wire name on RX, so names with emoji (and display-only keys) never matched. Added `MessageItem.sender-raw`, canonical `sender_block_key` matching, purge on Contacts block, and boot-time filter of restored history.
 
