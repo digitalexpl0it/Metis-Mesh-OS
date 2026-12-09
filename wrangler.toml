@@ -1,0 +1,8 @@
+# Cloudflare Workers static-assets deploy for the WebSerial flasher + Try-demo.
+# The dash project `metis-mesh-os` is a Worker (workers/services/view/...), not a
+# classic Pages project — use `wrangler deploy`, not `wrangler pages deploy`.
+name = "metis-mesh-os"
+compatibility_date = "2026-12-08"
+
+[assets]
+directory = "./web"

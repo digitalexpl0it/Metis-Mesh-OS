@@ -269,7 +269,8 @@ pub(crate) fn refresh_installed_packs(
     let active_lang = packs::load_lang_pack(flash_fs, last_language);
     apply_lang_pack(ui, active_lang.as_ref());
     let active_theme = packs::load_theme_pack(flash_fs, last_theme_pack);
-    apply_theme_pack(ui, active_theme.as_ref());
+    // Refresh palette only — do not clobber the user's Display background / wallpaper.
+    apply_theme_pack(ui, active_theme.as_ref(), false);
 }
 
 /// Refresh wallpaper picker + image after Market wallpaper install (no SD required).

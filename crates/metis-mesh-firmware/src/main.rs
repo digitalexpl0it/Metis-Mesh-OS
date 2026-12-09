@@ -498,7 +498,8 @@ async fn main(spawner: Spawner) {
         let active_lang = packs::load_lang_pack(&mut flash_fs, &loaded.language);
         apply_lang_pack(&ui, active_lang.as_ref());
         let active_theme = packs::load_theme_pack(&mut flash_fs, &loaded.theme_pack);
-        apply_theme_pack(&ui, active_theme.as_ref());
+        // Keep Settings bg_mode / wallpaper — pack palette only on boot.
+        apply_theme_pack(&ui, active_theme.as_ref(), false);
         wallpapers::publish_wallpaper_models(&ui, &mut flash_fs, None);
         wallpapers::refresh_wallpaper_image(&ui, &mut flash_fs, None);
     }
@@ -1994,7 +1995,8 @@ async fn main(spawner: Spawner) {
         if cur_theme_pack.as_str() != last_theme_pack.as_str() {
             last_theme_pack = alloc::string::String::from(cur_theme_pack.as_str());
             let pack = packs::load_theme_pack(&mut flash_fs, &last_theme_pack);
-            apply_theme_pack(&ui, pack.as_ref());
+            // User picked a new pack — apply its default background too.
+            apply_theme_pack(&ui, pack.as_ref(), true);
         }
         {
             use metis_mesh_ui::Theme;

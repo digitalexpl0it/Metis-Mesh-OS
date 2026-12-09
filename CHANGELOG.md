@@ -17,6 +17,12 @@ Current release image: **4,966,496 B** (**145,312 B / ~141 KiB under** the OTA b
 - **Hardened Pages headers:** CSP (`script-src 'self' 'wasm-unsafe-eval'`), `Permissions-Policy: serial=(self)`, dropped `Access-Control-Allow-Origin: *`.
 - **Channel invite PSK parse:** path-form `meshcore://channel/<name>/<key>` requires the same 32-hex secret as the query form (non-hex / wrong length dropped).
 
+### Fixed (Web flasher CI deploy)
+- **Cloudflare deploy 8000007 “Project not found”:** `metis-mesh-os` in the dashboard is a **Worker** (static assets / `workers/services/view/...`), not a classic Pages project. CI was calling `wrangler pages deploy`, which only looks under `/pages/projects`. Switched to `wrangler deploy` + root `wrangler.toml` `[assets] directory = "./web"`.
+
+### Fixed (Wallpaper persistence)
+- **Selected Image wallpaper reverted after power-off:** Boot (and SD/Market pack refresh) re-applied the active theme pack including its default `bg_mode` (usually Gradient), overwriting Settings `bg_mode` / `bg_image_name` that `apply_settings` had already restored. Theme pack load now takes `apply_background`: `false` on boot/refresh (palette only), `true` only when the user switches theme packs.
+
 ### Security (Firmware)
 - **Claim/contact key matching:** admin/claim/terminal paths use `keys_match_secure` (no equating two full keys that only share an 8-byte prefix).
 - **BT PIN:** factory reset re-randomizes; invalid Settings PIN no longer silently falls back to `123456`.

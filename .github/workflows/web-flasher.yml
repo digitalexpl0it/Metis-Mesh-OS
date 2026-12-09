@@ -1,13 +1,17 @@
-name: Web Flasher (Cloudflare Pages)
+name: Web Flasher (Cloudflare)
 
 # Builds Metis Mesh OS release firmware, packs web/ flash artifacts, builds the
-# browser Try-demo WASM, and deploys Cloudflare Pages (WebSerial + /demo/).
+# browser Try-demo WASM, and deploys to the Cloudflare Worker `metis-mesh-os`
+# (static assets — WebSerial + /demo/). Dash URL shape is
+# workers/services/view/metis-mesh-os (not a classic Pages project).
 #
 # Required repository secrets:
-#   CLOUDFLARE_API_TOKEN
+#   CLOUDFLARE_API_TOKEN  (Edit Cloudflare Workers template is enough)
 #   CLOUDFLARE_ACCOUNT_ID
-# Optional: create a Cloudflare Pages project named `metis-mesh-os` (or change
-# PAGES_PROJECT below).
+#
+# Deploy uses `wrangler deploy` + root wrangler.toml ([assets] → ./web).
+# Do NOT use `wrangler pages deploy` — that hits /pages/projects and fails with
+# code 8000007 when the project only exists as a Worker.
 
 on:
   push:
@@ -24,7 +28,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  PAGES_PROJECT: metis-mesh-os
+  CF_WORKER_NAME: metis-mesh-os
 
 jobs:
   build-and-deploy:
@@ -98,10 +102,12 @@ jobs:
           path: web/
           if-no-files-found: error
 
-      - name: Deploy to Cloudflare Pages
+      - name: Deploy to Cloudflare (Workers static assets)
         if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy web --project-name=${{ env.PAGES_PROJECT }}
+          # Matches dash Worker `metis-mesh-os` (see wrangler.toml). --assets is
+          # belt-and-suspenders with [assets].directory; --name keeps CI explicit.
+          command: deploy --name=${{ env.CF_WORKER_NAME }} --assets=./web

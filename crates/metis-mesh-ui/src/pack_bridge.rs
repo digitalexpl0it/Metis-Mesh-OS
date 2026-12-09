@@ -78,7 +78,12 @@ pub fn apply_lang_pack(ui: &MetisMeshWindow, pack: Option<&LangPack>) {
 
 /// Applies a [`ThemePack`] to the `Theme` Slint global. Passing `None` disables custom pack
 /// overrides so the built-in OS theme takes effect.
-pub fn apply_theme_pack(ui: &MetisMeshWindow, pack: Option<&ThemePack>) {
+///
+/// When `apply_background` is `false` (boot / pack-list refresh), palette colors still update
+/// but Settings-owned `bg_mode` / wallpaper / solid+gradient colors are left alone — otherwise
+/// every theme pack's default `Gradient` would wipe the user's Image wallpaper after reboot.
+/// Pass `true` only when the user just selected a different theme pack.
+pub fn apply_theme_pack(ui: &MetisMeshWindow, pack: Option<&ThemePack>, apply_background: bool) {
     let theme = ui.global::<Theme>();
     let Some(p) = pack else {
         theme.set_custom_pack_active(false);
@@ -94,22 +99,24 @@ pub fn apply_theme_pack(ui: &MetisMeshWindow, pack: Option<&ThemePack>) {
     if let Some(v) = p.card_gradient {
         theme.set_card_gradient(v);
     }
-    if let Some(ref s) = p.bg_mode {
-        theme.set_bg_mode(SharedString::from(s.as_str()));
-    }
-    if let Some(ref s) = p.bg_image_name {
-        theme.set_bg_image_name(SharedString::from(
-            metis_mesh_core::wallpaper::migrate_legacy_name(s.as_str()).as_str(),
-        ));
-    }
-    if let Some(c) = p.bg_solid {
-        theme.set_bg_solid_color(Color::from_argb_encoded(c));
-    }
-    if let Some(c) = p.bg_grad_start {
-        theme.set_bg_grad_start(Color::from_argb_encoded(c));
-    }
-    if let Some(c) = p.bg_grad_end {
-        theme.set_bg_grad_end(Color::from_argb_encoded(c));
+    if apply_background {
+        if let Some(ref s) = p.bg_mode {
+            theme.set_bg_mode(SharedString::from(s.as_str()));
+        }
+        if let Some(ref s) = p.bg_image_name {
+            theme.set_bg_image_name(SharedString::from(
+                metis_mesh_core::wallpaper::migrate_legacy_name(s.as_str()).as_str(),
+            ));
+        }
+        if let Some(c) = p.bg_solid {
+            theme.set_bg_solid_color(Color::from_argb_encoded(c));
+        }
+        if let Some(c) = p.bg_grad_start {
+            theme.set_bg_grad_start(Color::from_argb_encoded(c));
+        }
+        if let Some(c) = p.bg_grad_end {
+            theme.set_bg_grad_end(Color::from_argb_encoded(c));
+        }
     }
     if let Some(c) = p.card_tint {
         theme.set_card_tint_color(Color::from_argb_encoded(c));
