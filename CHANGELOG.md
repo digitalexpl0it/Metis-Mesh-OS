@@ -20,6 +20,12 @@ Current release image: **4,966,496 B** (**145,312 B / ~141 KiB under** the OTA b
 ### Fixed (Web flasher CI deploy)
 - **Cloudflare deploy 8000007 “Project not found”:** `metis-mesh-os` in the dashboard is a **Worker** (static assets / `workers/services/view/...`), not a classic Pages project. CI was calling `wrangler pages deploy`, which only looks under `/pages/projects`. Switched to `wrangler deploy` + root `wrangler.toml` `[assets] directory = "./web"`.
 
+### Fixed (Block sender)
+- **Blocked devices still appeared in chat:** Block compared the emoji-stripped **display** `sender-name` to the raw MeshCore wire name on RX, so names with emoji (and display-only keys) never matched. Added `MessageItem.sender-raw`, canonical `sender_block_key` matching, purge on Contacts block, and boot-time filter of restored history.
+
+### Fixed (Chat trackball scroll)
+- **Trackball scroll in busy threads felt stuck:** default **Auto** kept snapping `msg-flick` to the bottom on every message update, undoing roll-to-scroll. Manual scroll (trackball or finger) away from the bottom now turns Auto off; re-enable via the header toggle. Also: the first trackball **Step** after screen-timeout wake is dispatched (only Click wakes are swallowed).
+
 ### Fixed (Wallpaper persistence)
 - **Selected Image wallpaper reverted after power-off:** Boot (and SD/Market pack refresh) re-applied the active theme pack including its default `bg_mode` (usually Gradient), overwriting Settings `bg_mode` / `bg_image_name` that `apply_settings` had already restored. Theme pack load now takes `apply_background`: `false` on boot/refresh (palette only), `true` only when the user switches theme packs.
 

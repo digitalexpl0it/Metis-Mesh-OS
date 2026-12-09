@@ -133,6 +133,7 @@ pub(crate) fn stored_message_to_item(
     MessageItem {
         id: m.id as i32,
         sender_name: sender_name_ui,
+        sender_raw: SharedString::from(m.sender_name.as_str()),
         avatar: SharedString::from(avatar_glyph(&m.sender_name).as_str()),
         accent: rgb_color_u32(accent_rgb_for_name(&m.sender_name)),
         body: SharedString::from(display_text.as_str()),

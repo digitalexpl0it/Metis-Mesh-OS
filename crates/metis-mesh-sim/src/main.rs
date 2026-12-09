@@ -609,6 +609,7 @@ fn to_msg_item(
     MessageItem {
         id: m.id as i32,
         sender_name: SharedString::from(sender_split.text.as_str()),
+        sender_raw: SharedString::from(m.sender_name.as_str()),
         avatar: SharedString::from(avatar_glyph(&m.sender_name)),
         accent: rgb_to_color(accent_rgb(m.sender_node_id)),
         body: SharedString::from(body_text.as_str()),

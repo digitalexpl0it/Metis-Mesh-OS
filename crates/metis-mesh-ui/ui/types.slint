@@ -25,6 +25,9 @@ export struct RxHeardEntry {
 export struct MessageItem {
     id: int,
     sender-name: string,
+    // Wire MeshCore sender (may include emoji). Block/filter must use this, not
+    // sender-name — display strips emoji into sender-emoji-images.
+    sender-raw: string,
     avatar: string,
     accent: color,
     body: string,

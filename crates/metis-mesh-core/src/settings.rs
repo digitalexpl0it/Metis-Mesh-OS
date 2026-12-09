@@ -306,10 +306,25 @@ pub fn csv_set_id(csv: &str, id: i32, present: bool) -> String {
     out
 }
 
-/// Returns `true` if `name` is in the in-RAM blocked-sender list (exact match).
+/// Canonical key for blocked-sender matching: trim + strip emoji scalars so the
+/// chat UI display name (`sender-name`, emoji moved to images) still matches the
+/// raw MeshCore wire name used on RX.
+pub fn sender_block_key(name: &str) -> String {
+    let stripped = crate::emoji::split_emoji_keys(name).text;
+    let trimmed = stripped.trim();
+    if !trimmed.is_empty() {
+        return String::from(trimmed);
+    }
+    // Emoji-only (or empty-after-strip) names: keep the raw trimmed form so we
+    // can still block and match on the wire string.
+    String::from(name.trim())
+}
+
+/// Returns `true` if `name` matches an entry in the blocked-sender list.
 #[inline]
 pub fn is_blocked_sender(list: &[String], name: &str) -> bool {
-    !name.is_empty() && list.iter().any(|s| s == name)
+    let key = sender_block_key(name);
+    !key.is_empty() && list.iter().any(|s| sender_block_key(s) == key)
 }
 
 /// Parses `blocked_senders_csv` into a capped name list (trims tokens, drops empties).
@@ -364,27 +379,29 @@ pub fn blocked_senders_to_csv(names: &[String]) -> String {
 /// Adds `name` to the blocked-sender CSV (no-op for empty / already present / over cap).
 pub fn blocked_senders_csv_add(csv: &str, name: &str) -> String {
     let mut list = blocked_senders_from_csv(csv);
-    let trimmed = name.trim();
-    if trimmed.is_empty() {
+    let key = sender_block_key(name);
+    if key.is_empty() {
         return blocked_senders_to_csv(&list);
     }
-    let clamped = if trimmed.len() > MAX_BLOCKED_NAME {
-        &trimmed[..MAX_BLOCKED_NAME]
+    let clamped = if key.len() > MAX_BLOCKED_NAME {
+        String::from(&key[..MAX_BLOCKED_NAME])
     } else {
-        trimmed
+        key
     };
-    if !list.iter().any(|s| s == clamped) && list.len() < MAX_BLOCKED_SENDERS {
-        list.push(String::from(clamped));
+    if !list.iter().any(|s| sender_block_key(s) == sender_block_key(&clamped))
+        && list.len() < MAX_BLOCKED_SENDERS
+    {
+        list.push(clamped);
     }
     blocked_senders_to_csv(&list)
 }
 
 /// Removes `name` from the blocked-sender CSV.
 pub fn blocked_senders_csv_remove(csv: &str, name: &str) -> String {
-    let trimmed = name.trim();
+    let key = sender_block_key(name);
     let list: Vec<String> = blocked_senders_from_csv(csv)
         .into_iter()
-        .filter(|s| s != trimmed)
+        .filter(|s| sender_block_key(s) != key)
         .collect();
     blocked_senders_to_csv(&list)
 }
@@ -1232,6 +1249,12 @@ mod tests {
         let list = blocked_senders_from_csv(&s.blocked_senders_csv);
         assert!(is_blocked_sender(&list, "Alice"));
         assert!(!is_blocked_sender(&list, "Carol"));
+        // Display name (emoji stripped) must still match a wire name with emoji.
+        assert!(is_blocked_sender(
+            &blocked_senders_from_csv("Alice"),
+            "Alice\u{1F600}"
+        ));
+        assert_eq!(sender_block_key("Alice\u{1F600}"), "Alice");
 
         let back = Settings::decode(&s.encode()).expect("valid record");
         assert_eq!(back.blocked_senders_csv, "Alice,Bob");

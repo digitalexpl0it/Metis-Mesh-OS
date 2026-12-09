@@ -1102,6 +1102,12 @@ async fn main(spawner: Spawner) {
                     max_ts = m.timestamp_s;
                 }
                 if m.conversation_id == 0 {
+                    if metis_mesh_core::settings::is_blocked_sender(
+                        &blocked_senders.borrow(),
+                        &m.sender_name,
+                    ) {
+                        continue;
+                    }
                     let local_name = ui.get_node_name();
                     let mut item = stored_message_to_item(m, &emoji_registry.borrow(), local_name.as_str());
                     let display_t = if m.timestamp_s >= 1_700_000_000 {
@@ -1587,7 +1593,14 @@ async fn main(spawner: Spawner) {
                     .set_level(saved_brightness.get().max(1), &delay);
                 ui.set_screen_asleep(false);
                 println!("Metis Mesh OS: wake from screen timeout (trackball)");
-                continue;
+                // Swallow click-only wakes so a press does not also activate a control;
+                // Steps still dispatch so the first roll after sleep scrolls/navigates.
+                if matches!(
+                    event,
+                    TrackballEvent::ClickDown | TrackballEvent::ClickUp
+                ) {
+                    continue;
+                }
             }
             match event {
                 TrackballEvent::Step(_) => steps_total = steps_total.wrapping_add(1),
@@ -2434,7 +2447,35 @@ async fn main(spawner: Spawner) {
                     show_toast(&ui, "warn", "Block", "Ambiguous contact — open Device Info");
                 } else if let Some(&pos) = matches.first() {
                     let name = heard_contacts[pos].0.name.clone();
-                    if ui_wiring::block_sender_name(&ui, &blocked_senders, &name) {
+                    let added = ui_wiring::block_sender_name(&ui, &blocked_senders, &name);
+                    ui_wiring::purge_blocked_messages(
+                        &public_messages,
+                        &extra_channels,
+                        &blocked_senders.borrow(),
+                    );
+                    if ui.get_open_conversation_id() == 0 {
+                        crate::chat_ui::sync_public_messages_to_ui(
+                            &ui,
+                            &public_messages.borrow(),
+                            public_visible_limit.get(),
+                        );
+                    } else if let Some(ch) = extra_channels
+                        .borrow()
+                        .iter()
+                        .find(|c| c.id == ui.get_open_conversation_id())
+                    {
+                        crate::chat_ui::sync_public_messages_to_ui(
+                            &ui,
+                            &ch.messages,
+                            DEFAULT_VISIBLE_MESSAGES,
+                        );
+                    }
+                    if added
+                        || metis_mesh_core::settings::is_blocked_sender(
+                            &blocked_senders.borrow(),
+                            &name,
+                        )
+                    {
                         show_toast(&ui, "warn", "Sender Blocked", &name);
                     }
                 } else {

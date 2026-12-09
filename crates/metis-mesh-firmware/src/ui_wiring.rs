@@ -233,17 +233,20 @@ pub fn sync_blocked_users_ui(ui: &MetisMeshWindow, blocked: &[String]) {
 }
 
 /// Adds `name` to the blocklist (capped), syncs UI/CSV, returns `true` if newly added.
+///
+/// Stores a canonical [`metis_mesh_core::settings::sender_block_key`] so chat display
+/// names (emoji stripped) still match MeshCore wire names on RX.
 pub fn block_sender_name(
     ui: &MetisMeshWindow,
     blocked_senders: &RefCell<Vec<String>>,
     name: &str,
 ) -> bool {
-    let trimmed = name.trim();
-    if trimmed.is_empty() {
+    let key = metis_mesh_core::settings::sender_block_key(name);
+    if key.is_empty() {
         return false;
     }
     let mut blocked = blocked_senders.borrow_mut();
-    if is_blocked_sender(&blocked, trimmed) {
+    if is_blocked_sender(&blocked, &key) {
         sync_blocked_users_ui(ui, &blocked);
         return false;
     }
@@ -251,9 +254,37 @@ pub fn block_sender_name(
         show_toast(ui, "warn", "Block List Full", "Unblock someone first");
         return false;
     }
-    blocked.push(String::from(trimmed));
+    blocked.push(key);
     sync_blocked_users_ui(ui, &blocked);
     true
+}
+
+/// Drops in-RAM messages whose sender matches the blocklist (public + joined channels).
+pub fn purge_blocked_messages(
+    public_messages: &RefCell<Vec<MessageItem>>,
+    extra_channels: &RefCell<Vec<ExtraChannel>>,
+    blocked: &[String],
+) {
+    public_messages.borrow_mut().retain(|m| {
+        let raw = m.sender_raw.as_str();
+        let name = if raw.is_empty() {
+            m.sender_name.as_str()
+        } else {
+            raw
+        };
+        !is_blocked_sender(blocked, name)
+    });
+    for ch in extra_channels.borrow_mut().iter_mut() {
+        ch.messages.retain(|m| {
+            let raw = m.sender_raw.as_str();
+            let name = if raw.is_empty() {
+                m.sender_name.as_str()
+            } else {
+                raw
+            };
+            !is_blocked_sender(blocked, name)
+        });
+    }
 }
 
 /// Settings > Connections: Wi-Fi / BLE commands go straight to the non-blocking wireless
@@ -624,9 +655,10 @@ fn wire_blocked_users(ui: &MetisMeshWindow, chat: &ChatCells) {
     ui.on_unblock_user(move |name| {
         let Some(ui) = ui_weak.upgrade() else { return };
         let target = String::from(name.as_str());
+        let key = metis_mesh_core::settings::sender_block_key(&target);
         {
             let mut blocked = blocked_senders.borrow_mut();
-            blocked.retain(|b| b != &target);
+            blocked.retain(|b| metis_mesh_core::settings::sender_block_key(b) != key);
             sync_blocked_users_ui(&ui, &blocked);
         }
         show_toast(&ui, "info", "Sender Unblocked", &target);
@@ -956,17 +988,6 @@ fn wire_message_actions(ui: &MetisMeshWindow, chat: &ChatCells) {
                     sync_public_messages_to_ui(&ui, &ch.messages, DEFAULT_VISIBLE_MESSAGES);
                 }
             };
-            let find_sender = |public: &Vec<MessageItem>, extras: &RefCell<Vec<ExtraChannel>>| -> Option<String> {
-                if let Some(m) = public.iter().find(|m| m.id == msg_id) {
-                    return Some(String::from(m.sender_name.as_str()));
-                }
-                for ch in extras.borrow().iter() {
-                    if let Some(m) = ch.messages.iter().find(|m| m.id == msg_id) {
-                        return Some(String::from(m.sender_name.as_str()));
-                    }
-                }
-                None
-            };
             match action.as_str() {
                 "delete" => {
                     if open_id == 0 {
@@ -1022,17 +1043,39 @@ fn wire_message_actions(ui: &MetisMeshWindow, chat: &ChatCells) {
                     show_toast(&ui, "success", "Marked ACK", "Message acknowledged");
                 }
                 "block" => {
-                    let sender = find_sender(&public_messages.borrow(), &extra_channels);
-                    if let Some(name) = sender {
-                        if block_sender_name(&ui, &blocked_senders, &name) {
-                            public_messages
-                                .borrow_mut()
-                                .retain(|m| m.sender_name.as_str() != name.as_str());
-                            for ch in extra_channels.borrow_mut().iter_mut() {
-                                ch.messages
-                                    .retain(|m| m.sender_name.as_str() != name.as_str());
+                    let find_raw = |public: &Vec<MessageItem>, extras: &RefCell<Vec<ExtraChannel>>| {
+                        if let Some(m) = public.iter().find(|m| m.id == msg_id) {
+                            let raw = m.sender_raw.as_str();
+                            return Some(if raw.is_empty() {
+                                String::from(m.sender_name.as_str())
+                            } else {
+                                String::from(raw)
+                            });
+                        }
+                        for ch in extras.borrow().iter() {
+                            if let Some(m) = ch.messages.iter().find(|m| m.id == msg_id) {
+                                let raw = m.sender_raw.as_str();
+                                return Some(if raw.is_empty() {
+                                    String::from(m.sender_name.as_str())
+                                } else {
+                                    String::from(raw)
+                                });
                             }
-                            refresh_open(&public_messages.borrow(), &extra_channels);
+                        }
+                        None
+                    };
+                    if let Some(name) = find_raw(&public_messages.borrow(), &extra_channels) {
+                        let added = block_sender_name(&ui, &blocked_senders, &name);
+                        // Always purge — even when already on the list (display-name mismatch).
+                        purge_blocked_messages(
+                            &public_messages,
+                            &extra_channels,
+                            &blocked_senders.borrow(),
+                        );
+                        refresh_open(&public_messages.borrow(), &extra_channels);
+                        if added {
+                            show_toast(&ui, "warn", "Sender Blocked", &name);
+                        } else if is_blocked_sender(&blocked_senders.borrow(), &name) {
                             show_toast(&ui, "warn", "Sender Blocked", &name);
                         }
                     }

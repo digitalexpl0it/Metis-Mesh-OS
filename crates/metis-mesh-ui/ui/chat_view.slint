@@ -180,6 +180,8 @@ export component ChatView inherits Rectangle {
     property <int> last-msg-count: -1;
     property <int> last-conv-id: -1;
     property <bool> pending-scroll-bottom: false;
+    // True while the Auto timer writes content-y so we don't treat that as a user scroll.
+    property <bool> applying-auto-scroll: false;
     in property <int> channels-unread: 0;
     in property <int> dms-unread: 0;
 
@@ -604,6 +606,15 @@ export component ChatView inherits Rectangle {
             content-width: 304px;
             content-height: max(self.height, msg-list.preferred-height + 16px);
 
+            // Trackball / finger scroll away from bottom pauses Auto so live RX cannot yank the viewport back.
+            changed content-y => {
+                if (!root.applying-auto-scroll && root.auto-scroll && root.open-conversation-id >= 0
+                    && self.content-y > min(0px, self.height - self.content-height) + 8px) {
+                    root.auto-scroll = false;
+                    root.pending-scroll-bottom = false;
+                }
+            }
+
             // Auto-scroll watcher: only runs when a thread open or new message actually needs scrolling
             auto-scroll-timer := Timer {
                 interval: 100ms;
@@ -614,7 +625,9 @@ export component ChatView inherits Rectangle {
                         || root.open-conversation-id != root.last-conv-id);
                 triggered => {
                     if (root.pending-scroll-bottom) {
+                        root.applying-auto-scroll = true;
                         msg-flick.content-y = min(0px, msg-flick.height - msg-flick.content-height);
+                        root.applying-auto-scroll = false;
                         root.pending-scroll-bottom = false;
                     } else if (root.messages.length != root.last-msg-count || root.open-conversation-id != root.last-conv-id) {
                         root.last-msg-count = root.messages.length;
