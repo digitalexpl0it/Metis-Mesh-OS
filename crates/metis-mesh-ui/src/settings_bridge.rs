@@ -91,6 +91,7 @@ pub fn read_settings(ui: &MetisMeshWindow, kb_backlight: KeyboardBacklightMode) 
         cr_val: ui.get_cr_val().to_string(),
         tx_dbm_str: ui.get_tx_dbm_str().to_string(),
         lora_preset_locked: ui.get_lora_preset_locked(),
+        path_hash_bytes: ui.get_path_hash_bytes().clamp(1, 3) as u8,
         muted_convs_csv: ui.get_muted_convs_csv().to_string(),
         muted_mentions_csv: ui.get_muted_mentions_csv().to_string(),
         blocked_senders_csv: ui.get_blocked_senders_csv().to_string(),
@@ -203,6 +204,7 @@ pub fn apply_settings(ui: &MetisMeshWindow, s: &Settings) {
     ui.set_cr_val(SharedString::from(s.cr_val.as_str()));
     ui.set_tx_dbm_str(SharedString::from(s.tx_dbm_str.as_str()));
     ui.set_lora_preset_locked(s.lora_preset_locked);
+    ui.set_path_hash_bytes(i32::from(s.path_hash_bytes.clamp(1, 3)));
     ui.set_muted_convs_csv(SharedString::from(s.muted_convs_csv.as_str()));
     ui.set_muted_mentions_csv(SharedString::from(s.muted_mentions_csv.as_str()));
     ui.set_blocked_senders_csv(SharedString::from(s.blocked_senders_csv.as_str()));

@@ -706,7 +706,7 @@ impl AdminState {
             logged_in: false,
             is_admin: false,
             out_path: Vec::new(),
-            out_path_hash_size: 1,
+            out_path_hash_size: preferred_path_hash_bytes(k.ui),
             has_out_path: false,
             route_stale: false,
         });
@@ -787,7 +787,7 @@ impl AdminState {
                     logged_in: false,
                     is_admin: false,
                     out_path: Vec::new(),
-                    out_path_hash_size: 1,
+                    out_path_hash_size: preferred_path_hash_bytes(k.ui),
                     has_out_path: false,
                     route_stale: false,
                 });
@@ -1778,7 +1778,10 @@ impl AdminState {
                     logged_in: false,
                     is_admin: false,
                     out_path: old.as_ref().map(|s| s.out_path.clone()).unwrap_or_default(),
-                    out_path_hash_size: old.as_ref().map(|s| s.out_path_hash_size).unwrap_or(1),
+                    out_path_hash_size: old
+                        .as_ref()
+                        .map(|s| s.out_path_hash_size)
+                        .unwrap_or_else(|| preferred_path_hash_bytes(k.ui)),
                     has_out_path: old.as_ref().is_some_and(|s| s.has_out_path),
                     route_stale: old.as_ref().is_some_and(|s| s.route_stale),
                 });
@@ -1903,6 +1906,12 @@ fn persist(
         println!("admin: claim flash write failed ({e:?})");
         "Flash write failed"
     })
+}
+
+/// Preferred Direct path hash size from Settings → Radio (clamped `1..=3`).
+#[inline]
+fn preferred_path_hash_bytes(ui: &MetisMeshWindow) -> u8 {
+    ui.get_path_hash_bytes().clamp(1, 3) as u8
 }
 
 #[inline(never)]

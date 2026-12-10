@@ -106,6 +106,9 @@ pub struct Settings {
     pub tx_dbm_str: String,
     /// `true` once a LoRa preset has been auto-detected via GPS or manually chosen by the user.
     pub lora_preset_locked: bool,
+    /// Preferred MeshCore Direct path hash size in bytes (`1..=3`). Matches repeater
+    /// `path.hash.mode` + 1; used when seeding outbound Direct routes before a PATH reply.
+    pub path_hash_bytes: u8,
     /// Comma-separated conversation IDs whose message alerts are muted (e.g. `"0,3"`).
     pub muted_convs_csv: String,
     /// Comma-separated channel IDs whose `@mention` alerts are muted (e.g. `"0"`).
@@ -466,6 +469,8 @@ impl Default for Settings {
             cr_val: String::from("5"),
             tx_dbm_str: String::from("22"),
             lora_preset_locked: false,
+            // Prefer 3-byte hashes to reduce Flood/Direct 1-byte collisions on busy meshes.
+            path_hash_bytes: 3,
             muted_convs_csv: String::new(),
             muted_mentions_csv: String::new(),
             blocked_senders_csv: String::new(),
@@ -613,6 +618,7 @@ mod tag {
     pub const CR_VAL: u8 = 48;
     pub const TX_DBM_STR: u8 = 49;
     pub const LORA_PRESET_LOCKED: u8 = 50;
+    pub const PATH_HASH_BYTES: u8 = 76;
     pub const MUTED_CONVS_CSV: u8 = 51;
     pub const MUTED_MENTIONS_CSV: u8 = 52;
     pub const HIDE_DEVICE_NAME: u8 = 53;
@@ -718,6 +724,11 @@ impl Settings {
         put_str(&mut out, tag::CR_VAL, &self.cr_val, MAX_HISTORY);
         put_str(&mut out, tag::TX_DBM_STR, &self.tx_dbm_str, MAX_HISTORY);
         put_bool(&mut out, tag::LORA_PRESET_LOCKED, self.lora_preset_locked);
+        put_u8(
+            &mut out,
+            tag::PATH_HASH_BYTES,
+            self.path_hash_bytes.clamp(1, 3),
+        );
         put_str(&mut out, tag::MUTED_CONVS_CSV, &self.muted_convs_csv, MAX_PINNED_CSV);
         put_str(&mut out, tag::MUTED_MENTIONS_CSV, &self.muted_mentions_csv, MAX_PINNED_CSV);
         put_str(
@@ -894,6 +905,13 @@ impl Settings {
             tag::CR_VAL => set_str(&mut self.cr_val, v, MAX_HISTORY),
             tag::TX_DBM_STR => set_str(&mut self.tx_dbm_str, v, MAX_HISTORY),
             tag::LORA_PRESET_LOCKED => set_bool(&mut self.lora_preset_locked, v),
+            tag::PATH_HASH_BYTES => {
+                if let Some(b) = one_byte(v) {
+                    if (1..=3).contains(&b) {
+                        self.path_hash_bytes = b;
+                    }
+                }
+            }
             tag::MUTED_CONVS_CSV => set_str(&mut self.muted_convs_csv, v, MAX_PINNED_CSV),
             tag::MUTED_MENTIONS_CSV => set_str(&mut self.muted_mentions_csv, v, MAX_PINNED_CSV),
             tag::BLOCKED_SENDERS_CSV => set_str(&mut self.blocked_senders_csv, v, MAX_BLOCKED_CSV),
@@ -1060,6 +1078,7 @@ mod tests {
             pin_lock_enabled: true,
             unlock_pin_hash: unlock_pin_hash("246810"),
             unlock_pin_len: 6,
+            path_hash_bytes: 2,
             ..Settings::default()
         }
     }
@@ -1156,6 +1175,7 @@ mod tests {
         body.extend_from_slice(&[tag::SCREEN_TIMEOUT, 1, 42]); // invalid index: default kept
         body.extend_from_slice(&[tag::KB_BACKLIGHT, 1, 9]); // invalid mode: default kept
         body.extend_from_slice(&[tag::LANGUAGE, 2, 0xFF, 0xFE]); // invalid UTF-8: default kept
+        body.extend_from_slice(&[tag::PATH_HASH_BYTES, 1, 9]); // invalid: default kept
         let crc = crc32(&body);
         body.extend_from_slice(&crc.to_le_bytes());
 
@@ -1164,6 +1184,7 @@ mod tests {
         assert_eq!(s.screen_timeout_idx, Settings::default().screen_timeout_idx);
         assert_eq!(s.kb_backlight, Settings::default().kb_backlight);
         assert_eq!(s.language, Settings::default().language);
+        assert_eq!(s.path_hash_bytes, Settings::default().path_hash_bytes);
     }
 
     #[test]

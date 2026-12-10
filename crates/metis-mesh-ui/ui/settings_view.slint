@@ -389,6 +389,49 @@ export component SettingsView inherits Rectangle {
                         }
                     }
 
+                    // Path hash size for Direct routes (MeshCore path.hash.mode + 1).
+                    Rectangle {
+                        border-radius: 7px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        VerticalLayout {
+                            padding: 7px; spacing: 5px;
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text {
+                                    text: "Path Hash";
+                                    color: Theme.text-primary;
+                                    font-size: 11px * Theme.font-scale;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: "Direct route hash size";
+                                    color: Theme.text-secondary;
+                                    font-size: 9px * Theme.font-scale;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            HorizontalLayout {
+                                height: 24px; spacing: 4px;
+                                for b in [1, 2, 3] : Rectangle {
+                                    horizontal-stretch: 1; border-radius: 5px;
+                                    background: root.path-hash-bytes == b ? Theme.accent-soft : Theme.bg-mid;
+                                    border-width: 1px;
+                                    border-color: root.path-hash-bytes == b ? Theme.accent : Theme.card-border;
+                                    TouchArea { clicked => { root.path-hash-bytes = b; } }
+                                    Text {
+                                        text: b + "B";
+                                        color: root.path-hash-bytes == b ? Theme.accent : Theme.text-secondary;
+                                        font-size: 10.5px * Theme.font-scale;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                 }
 
                 // =============================================================
