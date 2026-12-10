@@ -14,6 +14,7 @@ mod board;
 mod boot;
 mod chat_ui;
 mod clock;
+mod companion_bridge;
 mod contacts;
 mod discover;
 mod display;
@@ -51,7 +52,7 @@ mod wireless_events;
 // required by esp-hal 1.x's `linkall.x` and the ESP-IDF 2nd-stage bootloader.
 esp_bootloader_esp_idf::esp_app_desc!();
 
-use alloc::{format, rc::Rc};
+use alloc::{format, rc::Rc, vec::Vec};
 use boot::{format_bytes_label, publish_flash_usage, publish_sd_usage};
 use contacts::{
     add_manual_contact, archive_contact_if_enabled, delete_contact, evict_stalest_disposable,
@@ -242,7 +243,7 @@ fn dispatch_key(window: &MinimalSoftwareWindow, byte: u8) -> bool {
 }
 
 /// A user-joined chat channel (beyond #Public) with its in-RAM message window.
-struct ExtraChannel {
+pub(crate) struct ExtraChannel {
     id: i32,
     name: alloc::string::String,
     secret: ChannelSecret,
@@ -882,6 +883,9 @@ async fn main(spawner: Spawner) {
         &active_radio_cfg,
         0,
         wireless::companion_channels(&ChannelSecret::public(), &[]),
+        Vec::new(),
+        0,
+        ui.get_path_hash_bytes().clamp(1, 3) as u8,
     );
     let mut radio = match Sx1262Radio::new(
         &shared_spi,
@@ -996,7 +1000,7 @@ async fn main(spawner: Spawner) {
     let ui_wiring::ChatCells {
         public_messages,
         extra_channels,
-        next_channel_id: _,
+        next_channel_id,
         channels_dirty,
         public_visible_limit,
         public_unread,
@@ -2063,28 +2067,66 @@ async fn main(spawner: Spawner) {
                 device_name: cur_bt_name,
             });
         }
-        wireless_events::drain_wireless_events(
-            &ui,
-            &identity,
-            &mut kv,
-            &emoji_registry,
-            &pending.wifi_pass,
-            &mut wifi_connected_toast_sent,
-            &mut market_rt,
-            &mut market_banner_until,
-            &launcher_apps,
-            &mut flash_fs,
-            &mut sd,
-            &mut transfer_state,
-            &mut map_state,
-            &mut contact_store,
-            &mut sd_contact_archive,
-            &mut heard_contacts,
-            contacts_filter,
-            contacts_sort,
-            &contacts_search,
-            &mut contacts_page,
-        );
+        {
+            let mut companion_intents = Vec::new();
+            wireless_events::drain_wireless_events(
+                &ui,
+                &identity,
+                &mut kv,
+                &emoji_registry,
+                &pending.wifi_pass,
+                &mut wifi_connected_toast_sent,
+                &mut market_rt,
+                &mut market_banner_until,
+                &launcher_apps,
+                &mut flash_fs,
+                &mut sd,
+                &mut transfer_state,
+                &mut map_state,
+                &mut contact_store,
+                &mut sd_contact_archive,
+                &mut heard_contacts,
+                contacts_filter,
+                contacts_sort,
+                &contacts_search,
+                &mut contacts_page,
+                &mut companion_intents,
+            );
+            if !companion_intents.is_empty() {
+                let mut companion_ctx = companion_bridge::CompanionBridgeCtx {
+                    ui: &ui,
+                    identity: &identity,
+                    rtc: &rtc,
+                    wall_clock: &mut wall_clock,
+                    kv: &mut kv,
+                    heard_contacts: &mut heard_contacts,
+                    heard_nodes: &mut heard_nodes,
+                    contact_store: &mut contact_store,
+                    extra_channels: &extra_channels,
+                    public_messages: &public_messages,
+                    public_unread: &public_unread,
+                    next_channel_id: &next_channel_id,
+                    channels_dirty: &channels_dirty,
+                    public_secret: &public_secret,
+                    pending_advert: &pending_advert,
+                    pending_chat_tx: &pending_chat_tx,
+                    active_radio_cfg: &mut active_radio_cfg,
+                    admin: &mut admin,
+                    rng: &mut rng,
+                    contacts_dirty: &mut contacts_dirty,
+                    contacts_filter,
+                    contacts_sort,
+                    contacts_search: &contacts_search,
+                    contacts_page: &mut contacts_page,
+                };
+                companion_bridge::apply_intents(
+                    &mut companion_ctx,
+                    companion_intents,
+                    &mut sd,
+                    &mut sd_contact_archive,
+                );
+            }
+        }
 
         // Battery history: record every 2 minutes, OR immediately (rate-limited to 15 s)
         // when charging state changes or battery percentage moves by >= 5% so unplug/plug
@@ -2911,6 +2953,34 @@ async fn main(spawner: Spawner) {
                     &contacts_search,
                     &mut contacts_page,
                 );
+                let mv = u32::try_from(ui.get_battery_resting_mv().max(0)).unwrap_or(0);
+                let mut companion_ctx = companion_bridge::CompanionBridgeCtx {
+                    ui: &ui,
+                    identity: &identity,
+                    rtc: &rtc,
+                    wall_clock: &mut wall_clock,
+                    kv: &mut kv,
+                    heard_contacts: &mut heard_contacts,
+                    heard_nodes: &mut heard_nodes,
+                    contact_store: &mut contact_store,
+                    extra_channels: &extra_channels,
+                    public_messages: &public_messages,
+                    public_unread: &public_unread,
+                    next_channel_id: &next_channel_id,
+                    channels_dirty: &channels_dirty,
+                    public_secret: &public_secret,
+                    pending_advert: &pending_advert,
+                    pending_chat_tx: &pending_chat_tx,
+                    active_radio_cfg: &mut active_radio_cfg,
+                    admin: &mut admin,
+                    rng: &mut rng,
+                    contacts_dirty: &mut contacts_dirty,
+                    contacts_filter,
+                    contacts_sort,
+                    contacts_search: &contacts_search,
+                    contacts_page: &mut contacts_page,
+                };
+                companion_bridge::refresh_companion_snapshot(&companion_ctx, mv);
             }
         }
 
@@ -3344,14 +3414,14 @@ async fn main(spawner: Spawner) {
 
 /// Restarts the device via `esp_hal::system::software_reset` (diverging `!` return).
 /// Assigns a random 6-digit Bluetooth PIN (100000–999999) into Settings.
-fn randomize_bt_pin_settings(settings: &mut Settings) {
+pub(crate) fn randomize_bt_pin_settings(settings: &mut Settings) {
     let mut raw = [0u8; 4];
     hw_rng::fill_bytes(&mut raw);
     let pin = 100_000 + (u32::from_le_bytes(raw) % 900_000);
     settings.bt_pin = alloc::format!("{pin:06}");
 }
 
-fn restart() -> ! {
+pub(crate) fn restart() -> ! {
     esp_hal::system::software_reset()
 }
 

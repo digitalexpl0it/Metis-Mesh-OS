@@ -107,7 +107,7 @@ Exposes the firmware Discover engine (same data as `DiscoverView`).
 | I32 | 45 | `DISC_COUNT` | RX | filtered count |
 | I32 | 46 | `DISC_SCANNING` | RX | 0/1 |
 | I32 | 47 | `DISC_SECS_LEFT` | RX | countdown |
-| I32 | 48 | `DISC_I32_AT` | RX | **pops** packed `(field << 16) \| (index & 0xFFFF)` then pushes value. Fields: `0` rssi_dbm, `1` snr_x10, `2` role (0 companion / 1 repeater / 2 room), `3` favorite, `4` saved |
+| I32 | 48 | `DISC_I32_AT` | RX | **pops** packed `(field << 16) \| (index & 0xFFFF)` then pushes value. Fields: `0` rssi_dbm, `1` snr_x10 (local RX), `2` role (0 companion / 1 repeater / 2 room), `3` favorite, `4` saved, `5` remote_snr_x10 (peer-reported ×10; `0` if unknown). Route class stays in `DISC_STR_AT` field `1` |
 | STR_AT | 42 | `DISC_STR_AT` | RX | arg packs `(field << 16) \| index`; fields: `0` name, `1` route, `2` pubkey8, `3` role_label |
 | ACT | 25 | `DISC_SCAN_NOW` | TX | same as UI Scan Now |
 | ACT_AT | 26 | `DISC_SET_FILTER` | RX | `0` = all, `1` = repeaters-only |
@@ -138,6 +138,23 @@ Multi-arg via registers (avoids deep stacks):
 |------|----|------|-----------|
 | I32 | 52 | `GEO_DISTANCE_M` | R0=lat1_e6, R1=lon1_e6, R2=lat2_e6, R3=lon2_e6 → metres |
 | I32 | 53 | `GEO_BEARING_DEG` | same → degrees `0`–`359` |
+| I32 | 54 | `UNIX_SECS` | Wall / GNSS Unix epoch seconds; `0` if unknown |
+| I32 | 55 | `SD_MOUNTED` | `1` when microSD is mounted |
+| I32 | 56 | `BATTERY_SAVER` | `1` when Settings Battery Saver is on |
+| I32 | 57 | `WARD_PROBE_DUE` | GPS+TX | `1` when ≥20 s or ≥15 m since `WARD_MARK_PROBE` (and fix + SD + not Battery Saver) |
+
+### Log helpers / Maps trail / consent upload
+
+| Kind | ID | Name | Perm | Notes |
+|------|----|------|------|-------|
+| ACT_AT | 28 | `LOG_APPEND_DISC` | STORAGE+RX | Arg = Discover index; host appends one CSV row (`unix,lat_e6,lon_e6,alt_m,name,pubkey8,role,rssi_dbm,snr_x10,remote_snr_x10,route`) and dedupes by `pubkey8` for the open log |
+| ACT | 29 | `MAP_TRAIL_CLEAR` | GPS | Clears the in-RAM Maps trail ring (160 pts) |
+| ACT | 30 | `MAP_TRAIL_PUSH` | GPS | R0=lat_e6, R1=lon_e6, R2=accent → push trail point (drained by Maps pins) |
+| ACT | 31 | `OPEN_MAPS` | — | Switches host UI to the Maps screen |
+| ACT | 32 | `NETWORK_UPLOAD` | NETWORK | Consent HTTPS upload request; host must never auto-upload. Phase 3 stub toasts until MeshCore map API lands |
+| ACT | 33 | `WARD_MARK_PROBE` | GPS+TX | Records current uptime + lat/lon for `WARD_PROBE_DUE` |
+
+Opcode **`STR_CAT` (`0x36`)**: pops rhs then lhs string handles → pushes concatenated handle.
 
 ## Storage layout & quotas
 
@@ -162,8 +179,8 @@ Multi-arg via registers (avoids deep stacks):
 
 - Settings get/set by TLV (Settings UI stays firmware).
 - Contacts / messages / packet-log list APIs.
-- Consent-gated HTTPS POST (`NETWORK`).
-- Map pin / open-track intents.
+- Consent-gated HTTPS POST body to MeshCore public map (`NETWORK` + `NETWORK_UPLOAD` — host stub exists; real POST TBD).
+- Richer map trail styling (accent-colored pins / polyline).
 - `BLE_XFER` chunked file pipe.
 - TextField / Progress / Choice widgets.
 - Background Discover session while app closed (`DISC_SESSION_*`).

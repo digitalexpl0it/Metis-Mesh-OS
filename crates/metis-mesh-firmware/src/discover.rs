@@ -319,6 +319,11 @@ pub(crate) fn sync_discover_to_ui(
                 avatar,
                 accent,
                 rssi_dbm: i32::from(e.rssi_dbm),
+                snr_x10: i32::from(e.local_snr_x10),
+                remote_snr_x10: e
+                    .remote_snr_db
+                    .map(|db| db.saturating_mul(10))
+                    .unwrap_or(0),
                 distance: SharedString::new(),
                 route,
                 role: SharedString::from(role_str),

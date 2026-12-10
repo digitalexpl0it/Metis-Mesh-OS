@@ -1577,6 +1577,34 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
         .map_err(|e| format!("write {}: {e}", demo_path.display()))?;
     println!("wrote {} ({} bytes)", demo_path.display(), demo_bytes.len());
 
+    // 12. Wardrive (`WARD.MAP`) — Market-only Discover+GPS CSV logger (not seeded).
+    let ward_manifest = MappManifest {
+        id: "ward".into(),
+        name: "Wardrive".into(),
+        version: "1.0.0".into(),
+        author: "Metis".into(),
+        description: "Probe Discover while moving; log GPS + bilateral RF to SD CSV; Maps trail.".into(),
+        icon: "discover".into(),
+        runtime: RuntimeKind::MetisBytecodeV1,
+        permissions: perm::GPS
+            | perm::RADIO_RX
+            | perm::RADIO_TX
+            | perm::STORAGE
+            | perm::NETWORK,
+        min_os_api: CURRENT_OS_API,
+        signed: signing_seed.is_some(),
+    };
+    let ward_bytes = mapp::encode(
+        &ward_manifest,
+        &metis_mesh_core::mapp_vm::wardrive_bytecode(),
+        signing_seed.as_ref(),
+    )
+    .map_err(|e| format!("encode ward: {e:?}"))?;
+    let ward_path = apps_dir.join("WARD.MAP");
+    fs::write(&ward_path, &ward_bytes)
+        .map_err(|e| format!("write {}: {e}", ward_path.display()))?;
+    println!("wrote {} ({} bytes)", ward_path.display(), ward_bytes.len());
+
     Ok(())
 }
 

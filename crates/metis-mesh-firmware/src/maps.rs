@@ -36,6 +36,51 @@ pub const AVAIL_NO_CENTER: i32 = 4;
 
 const TILE_BYTES: usize = 256 * 256 * 2;
 
+/// In-RAM Wardrive / Market trail overlay (~WadaMesh-sized ring).
+pub const MAP_TRAIL_CAP: usize = 160;
+
+#[derive(Clone, Copy)]
+pub struct MapTrailPoint {
+    pub lat_e6: i32,
+    pub lon_e6: i32,
+    pub accent: i32,
+}
+
+/// Trail points live in PSRAM via the global allocator; only touched on the UI core.
+#[allow(static_mut_refs)]
+fn trail_buf() -> &'static mut Vec<MapTrailPoint> {
+    use core::sync::atomic::{AtomicBool, Ordering};
+    static INIT: AtomicBool = AtomicBool::new(false);
+    static mut BUF: core::mem::MaybeUninit<Vec<MapTrailPoint>> = core::mem::MaybeUninit::uninit();
+    // SAFETY: single-threaded embassy main initializes once then mutates.
+    unsafe {
+        if !INIT.swap(true, Ordering::Relaxed) {
+            BUF.write(Vec::with_capacity(MAP_TRAIL_CAP));
+        }
+        BUF.assume_init_mut()
+    }
+}
+
+pub fn map_trail_clear() {
+    trail_buf().clear();
+}
+
+pub fn map_trail_push(lat_e6: i32, lon_e6: i32, accent: i32) {
+    let buf = trail_buf();
+    if buf.len() >= MAP_TRAIL_CAP {
+        buf.remove(0);
+    }
+    buf.push(MapTrailPoint {
+        lat_e6,
+        lon_e6,
+        accent,
+    });
+}
+
+fn map_trail_snapshot() -> Vec<MapTrailPoint> {
+    trail_buf().clone()
+}
+
 pub struct MapState {
     pub was_open: bool,
     pub availability: i32,
@@ -345,6 +390,35 @@ pub fn sync_contacts_and_pins(
                 x,
                 y,
                 favorite: c.favorite,
+                is_self: false,
+            });
+        }
+    }
+    let trail = map_trail_snapshot();
+    let trail_n = trail.len();
+    for (i, pt) in trail.into_iter().enumerate() {
+        let (x, y) = map_tiles::project_to_viewport(
+            center.0,
+            center.1,
+            f64::from(pt.lat_e6) / 1_000_000.0,
+            f64::from(pt.lon_e6) / 1_000_000.0,
+            zoom,
+            map_tiles::MAP_W,
+            map_tiles::MAP_H,
+        );
+        if (-70..=390).contains(&x) && (-20..=236).contains(&y) {
+            // Prefer trailing dots over contact names; latest gets a short label.
+            let name = if i + 1 == trail_n {
+                SharedString::from("•")
+            } else {
+                SharedString::new()
+            };
+            let _ = pt.accent; // reserved for colored trail when MapPin gains accent
+            pins.push(MapPin {
+                name,
+                x,
+                y,
+                favorite: false,
                 is_self: false,
             });
         }

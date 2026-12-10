@@ -121,6 +121,18 @@
       "file": "apps/DISC.MAP",
       "size": 279,
       "sha256": "4481dc4d1e6c7b800a7f9e2ee38e63f6cd6546204361a0b2ba3f5c809b923243"
+    },
+    {
+      "id": "ward",
+      "name": "Wardrive",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "Probe Discover while moving; log GPS + bilateral RF to SD CSV; Maps trail.",
+      "icon": "discover",
+      "category": "Navigation",
+      "file": "apps/WARD.MAP",
+      "size": 963,
+      "sha256": "52a8e0a8b50be54ccaf6633a7f31df8b253a8c9114f98eea115ea3f6525fcd1c"
     }
   ],
   "packs": [

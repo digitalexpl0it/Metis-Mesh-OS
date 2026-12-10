@@ -135,6 +135,10 @@ export struct DiscoveredNode {
     avatar: string,
     accent: color,
     rssi-dbm: int,
+    /// Local RX SNR × 10 (same scale as LoRa host telemetry).
+    snr-x10: int,
+    /// Remote peer's reported SNR × 10 (`NODE_DISCOVER_RESP`); 0 if unknown.
+    remote-snr-x10: int,
     distance: string,
     route: string,
     role: string,

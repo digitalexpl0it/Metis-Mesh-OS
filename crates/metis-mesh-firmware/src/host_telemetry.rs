@@ -382,6 +382,7 @@ pub(crate) fn run_market_action(
         disc_secs_left: ui.get_discover_refresh_secs(),
         disc_rssi: Vec::new(),
         disc_snr_x10: Vec::new(),
+        disc_remote_snr_x10: Vec::new(),
         disc_role: Vec::new(),
         disc_favorite: Vec::new(),
         disc_saved: Vec::new(),
@@ -399,6 +400,21 @@ pub(crate) fn run_market_action(
         gps_heading_deg: fix
             .filter(|f| f.has_fix)
             .map_or(-1, |f| (f.course_deg as i32).rem_euclid(360)),
+        unix_secs: fix
+            .and_then(|f| f.utc_unix_secs)
+            .map(|u| u as i32)
+            .unwrap_or(0),
+        sd_mounted: sd.as_ref().is_some_and(|s| s.is_mounted()),
+        battery_saver: ui.get_battery_saver(),
+        log_append_disc: None,
+        log_disc_seen: Vec::new(),
+        map_trail_clear: false,
+        map_trail_push: None,
+        open_maps: false,
+        network_upload_request: false,
+        ward_last_probe_uptime: -1,
+        ward_last_lat_e6: 0,
+        ward_last_lon_e6: 0,
     };
     if apps::market_action_needs_disc(&action, market_rt) {
         apps::fill_disc_snapshot(&mut host, ui);
@@ -460,5 +476,22 @@ pub(crate) fn run_market_action(
             "flood"
         };
         *pending_advert.borrow_mut() = Some(String::from(mode));
+    }
+    if host.map_trail_clear {
+        crate::maps::map_trail_clear();
+    }
+    if let Some((lat, lon, accent)) = host.map_trail_push {
+        crate::maps::map_trail_push(lat, lon, accent);
+    }
+    if host.open_maps {
+        ui.set_active_app(SharedString::from("map"));
+    }
+    if host.network_upload_request {
+        crate::show_toast(
+            ui,
+            "info",
+            "Wardrive Upload",
+            "HTTPS map upload needs API v2.1 — not sent",
+        );
     }
 }

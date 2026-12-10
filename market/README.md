@@ -26,3 +26,9 @@ The secret must match `keys/market_publisher.public` (never commit it).
 | OSM map tiles | TLS leaf pin only (visual; not signed) |
 
 After rotating `MARKET_PUBLISHER_PUBLIC_KEY`, re-sign the catalog and reinstall apps on devices (old `.mapp` trailers will fail verify). Packs only need a Market reinstall if the catalog hash changed.
+
+## Wardrive (`apps/WARD.MAP`)
+
+Market-only (not flash-seeded). Needs GPS fix + microSD. **Start** opens `/sd/LOGS/ward/WARD<unix>.CSV`, probes Discover every 20 s or ≥15 m, appends bilateral RF rows, lists sightings, **Map** shows the trail, **Upload** is a consent stub until MeshCore map HTTPS lands.
+
+Device check: insert SD → get a fix → Market → Wardrive → Start → wait for probes → confirm CSV grows → Stop → open the file in Files.

@@ -15,7 +15,7 @@ use crate::mapp::perm;
 pub const MAX_STEPS: usize = 4_096;
 pub const MAX_STACK: usize = 64;
 pub const NUM_REGS: usize = 16;
-pub const MAX_STRINGS: usize = 64;
+pub const MAX_STRINGS: usize = 96;
 pub const MAX_WIDGETS: usize = 24;
 pub const MAX_LIST_ROWS: usize = 32;
 pub const STORE_QUOTA_BYTES: i32 = 8 * 1024;
@@ -208,12 +208,22 @@ pub trait HostContext {
     fn on_spec_set_view(&mut self, _view: i32) {}
     fn on_store_put(&mut self, _key: &str, _val: &str) {}
     fn on_store_del(&mut self, _key: &str) {}
+    fn unix_secs(&self) -> i32 { 0 }
+    fn sd_mounted(&self) -> bool { false }
+    fn battery_saver(&self) -> bool { false }
     fn on_log_open(&mut self, _path: &str) {}
     fn on_log_append(&mut self, _line: &str) {}
     fn on_log_close(&mut self) {}
+    fn on_log_append_disc(&mut self, _idx: i32) {}
     fn on_disc_scan_now(&mut self) {}
     fn on_disc_set_filter(&mut self, _repeaters_only: bool) {}
     fn on_send_advert_mode(&mut self, _zero_hop: bool) {}
+    fn on_map_trail_clear(&mut self) {}
+    fn on_map_trail_push(&mut self, _lat_e6: i32, _lon_e6: i32, _accent: i32) {}
+    fn on_open_maps(&mut self) {}
+    fn on_network_upload(&mut self) {}
+    fn ward_probe_due(&self) -> bool { false }
+    fn on_ward_mark_probe(&mut self) {}
 }
 
 /// Host syscall IDs for `SysI32`, `SysStr`, and `SysAct`.
@@ -271,6 +281,14 @@ pub mod sys {
     pub const GEO_DISTANCE_M: u8 = 52;
     /// Reads R0..R3; pushes bearing degrees 0..359.
     pub const GEO_BEARING_DEG: u8 = 53;
+    /// Wall-clock / GNSS Unix epoch seconds (`0` if unknown).
+    pub const UNIX_SECS: u8 = 54;
+    /// `1` when microSD is mounted.
+    pub const SD_MOUNTED: u8 = 55;
+    /// `1` when Settings Battery Saver is on.
+    pub const BATTERY_SAVER: u8 = 56;
+    /// `1` when Wardrive should fire `DISC_SCAN_NOW` (20s or ≥15 m since last mark).
+    pub const WARD_PROBE_DUE: u8 = 57;
 
     // String queries (`SysStr`)
     pub const NODE_NAME: u8 = 1;
@@ -343,6 +361,16 @@ pub mod sys {
     pub const DISC_SCAN_NOW: u8 = 25;
     pub const DISC_SET_FILTER: u8 = 26;
     pub const SEND_ADVERT_MODE: u8 = 27;
+    /// Append one Wardrive CSV row for Discover index (host builds line + dedupes).
+    pub const LOG_APPEND_DISC: u8 = 28;
+    pub const MAP_TRAIL_CLEAR: u8 = 29;
+    /// Reads R0=lat_e6, R1=lon_e6, R2=accent; pushes a Maps trail point.
+    pub const MAP_TRAIL_PUSH: u8 = 30;
+    pub const OPEN_MAPS: u8 = 31;
+    /// Consent HTTPS upload request (NETWORK); Phase 3 host may toast/stub.
+    pub const NETWORK_UPLOAD: u8 = 32;
+    /// Record current GPS + uptime as the last Wardrive probe point.
+    pub const WARD_MARK_PROBE: u8 = 33;
 }
 
 /// Bytecode opcodes for `RuntimeKind::MetisBytecodeV1`.
@@ -374,6 +402,7 @@ pub mod op {
     pub const FMT_INT: u8 = 0x33; // u16 prefix_str, u16 suffix_str; pops i32 -> pushes str handle
     pub const SYS_STR_AT: u8 = 0x34; // u8 sys id; pops i32 index -> pushes str handle
     pub const SYS_ACT_AT: u8 = 0x35; // u8 sys id; pops i32 argument -> executes action
+    pub const STR_CAT: u8 = 0x36; // pops rhs, lhs string handles → pushes concat handle
 
     pub const EMIT_SECTION: u8 = 0x40; // u16 str
     pub const EMIT_KPI: u8 = 0x41; // pops v2, l2, v1, l1 (str handles)
@@ -697,6 +726,13 @@ pub fn run_tick(
                             state.regs[3],
                         )
                     }
+                    sys::UNIX_SECS => host.unix_secs(),
+                    sys::SD_MOUNTED => i32::from(host.sd_mounted()),
+                    sys::BATTERY_SAVER => i32::from(host.battery_saver()),
+                    sys::WARD_PROBE_DUE => {
+                        require_perm(state.permissions, perm::GPS | perm::RADIO_TX)?;
+                        i32::from(host.ward_probe_due())
+                    }
                     _ => 0,
                 };
                 push(&mut stack, v)?;
@@ -872,6 +908,25 @@ pub fn run_tick(
                         require_perm(state.permissions, perm::RADIO_TX)?;
                         host.on_disc_scan_now();
                     }
+                    sys::MAP_TRAIL_CLEAR => {
+                        require_perm(state.permissions, perm::GPS)?;
+                        host.on_map_trail_clear();
+                    }
+                    sys::MAP_TRAIL_PUSH => {
+                        require_perm(state.permissions, perm::GPS)?;
+                        host.on_map_trail_push(state.regs[0], state.regs[1], state.regs[2]);
+                    }
+                    sys::OPEN_MAPS => {
+                        host.on_open_maps();
+                    }
+                    sys::NETWORK_UPLOAD => {
+                        require_perm(state.permissions, perm::NETWORK)?;
+                        host.on_network_upload();
+                    }
+                    sys::WARD_MARK_PROBE => {
+                        require_perm(state.permissions, perm::GPS | perm::RADIO_TX)?;
+                        host.on_ward_mark_probe();
+                    }
                     _ => {}
                 }
             }
@@ -962,6 +1017,10 @@ pub fn run_tick(
                         require_perm(state.permissions, perm::RADIO_TX)?;
                         host.on_send_advert_mode(arg != 0);
                     }
+                    sys::LOG_APPEND_DISC => {
+                        require_perm(state.permissions, perm::STORAGE | perm::RADIO_RX)?;
+                        host.on_log_append_disc(arg);
+                    }
                     _ => {}
                 }
             }
@@ -973,6 +1032,12 @@ pub fn run_tick(
                 let suffix = get_string(&strings, suffix_id)?;
                 let formatted = format!("{prefix}{val}{suffix}");
                 let idx = push_string(&mut strings, formatted)?;
+                push(&mut stack, idx)?;
+            }
+            op::STR_CAT => {
+                let rhs = get_string(&strings, pop(&mut stack)?)?;
+                let lhs = get_string(&strings, pop(&mut stack)?)?;
+                let idx = push_string(&mut strings, format!("{lhs}{rhs}"))?;
                 push(&mut stack, idx)?;
             }
             op::EMIT_SECTION => {
@@ -1260,6 +1325,7 @@ impl ProgramBuilder {
 
     pub fn add(&mut self) { self.code.push(op::ADD); }
     pub fn sub(&mut self) { self.code.push(op::SUB); }
+    pub fn mul(&mut self) { self.code.push(op::MUL); }
     pub fn eq(&mut self) { self.code.push(op::EQ); }
     pub fn lt(&mut self) { self.code.push(op::LT); }
     pub fn not(&mut self) { self.code.push(op::NOT); }
@@ -1291,6 +1357,18 @@ impl ProgramBuilder {
         self.code.push(op::FMT_INT);
         self.code.extend_from_slice(&p.to_le_bytes());
         self.code.extend_from_slice(&s.to_le_bytes());
+    }
+
+    /// Pops rhs then lhs string handles and pushes `lhs + rhs`.
+    pub fn str_cat(&mut self) {
+        self.code.push(op::STR_CAT);
+    }
+
+    /// Emits `EMIT_LIST_ROW` expecting primary/secondary/meta already on the stack.
+    pub fn emit_list_row_dyn(&mut self, action_id: i32, accent: bool) {
+        self.code.push(op::EMIT_LIST_ROW);
+        self.code.extend_from_slice(&action_id.to_le_bytes());
+        self.code.push(u8::from(accent));
     }
 
     pub fn jump_if_zero_placeholder(&mut self) -> usize {
@@ -1425,6 +1503,214 @@ pub fn list_demo_bytecode() -> Vec<u8> {
     x.halt();
     x.finish()
 }
+
+/// Wardrive Market app: Start/Stop Discover+GPS CSV logging on SD.
+///
+/// Runtime state: R15 = running (0/1), R14 = repeaters-only filter (0/1).
+pub fn wardrive_bytecode() -> Vec<u8> {
+    let mut x = ProgramBuilder::new();
+
+    // --- Event dispatch ---
+    x.load_event();
+    x.push_i32(1);
+    x.eq();
+    let not_start = x.jump_if_zero_placeholder();
+    x.push_i32(1);
+    x.store_reg(15);
+    x.sys_i32(sys::SD_MOUNTED);
+    let no_sd_start = x.jump_if_zero_placeholder();
+    x.push_str("LOGS/WARD");
+    x.sys_i32(sys::UNIX_SECS);
+    x.fmt_int("", ".CSV");
+    x.str_cat();
+    x.sys_act_at(sys::LOG_OPEN);
+    x.push_str(
+        "unix,lat_e6,lon_e6,alt_m,name,pubkey8,role,rssi_dbm,snr_x10,remote_snr_x10,route",
+    );
+    x.sys_act_at(sys::LOG_APPEND);
+    x.sys_act(sys::MAP_TRAIL_CLEAR);
+    x.patch_jump(no_sd_start);
+    let after_ev = x.jump_placeholder();
+    x.patch_jump(not_start);
+
+    x.load_event();
+    x.push_i32(2);
+    x.eq();
+    let not_stop = x.jump_if_zero_placeholder();
+    x.push_i32(0);
+    x.store_reg(15);
+    x.sys_act(sys::LOG_CLOSE);
+    let after_stop = x.jump_placeholder();
+    x.patch_jump(not_stop);
+
+    x.load_event();
+    x.push_i32(3);
+    x.eq();
+    let not_filter = x.jump_if_zero_placeholder();
+    x.load_reg(14);
+    let to_rpt = x.jump_if_zero_placeholder();
+    // currently 1 → all
+    x.push_i32(0);
+    x.store_reg(14);
+    x.push_i32(0);
+    x.sys_act_at(sys::DISC_SET_FILTER);
+    let after_filt = x.jump_placeholder();
+    x.patch_jump(to_rpt);
+    x.push_i32(1);
+    x.store_reg(14);
+    x.push_i32(1);
+    x.sys_act_at(sys::DISC_SET_FILTER);
+    x.patch_jump(after_filt);
+    let after_filter = x.jump_placeholder();
+    x.patch_jump(not_filter);
+
+    x.load_event();
+    x.push_i32(4);
+    x.eq();
+    let not_map = x.jump_if_zero_placeholder();
+    x.sys_act(sys::OPEN_MAPS);
+    let after_map = x.jump_placeholder();
+    x.patch_jump(not_map);
+
+    x.load_event();
+    x.push_i32(5);
+    x.eq();
+    let not_up = x.jump_if_zero_placeholder();
+    x.sys_act(sys::NETWORK_UPLOAD);
+    x.patch_jump(not_up);
+
+    x.patch_jump(after_ev);
+    x.patch_jump(after_stop);
+    x.patch_jump(after_filter);
+    x.patch_jump(after_map);
+
+    // --- Probe / log while running ---
+    x.load_reg(15);
+    let not_running = x.jump_if_zero_placeholder();
+
+    x.sys_i32(sys::WARD_PROBE_DUE);
+    let not_due = x.jump_if_zero_placeholder();
+    x.sys_i32(sys::DISC_SCANNING);
+    let already = x.jump_if_zero_placeholder();
+    let after_probe = x.jump_placeholder();
+    x.patch_jump(already);
+    x.sys_act(sys::DISC_SCAN_NOW);
+    x.sys_act(sys::WARD_MARK_PROBE);
+    x.sys_i32(sys::GPS_LAT_E6);
+    x.store_reg(0);
+    x.sys_i32(sys::GPS_LON_E6);
+    x.store_reg(1);
+    x.push_i32(0x00_38_BD_F8);
+    x.store_reg(2);
+    x.sys_act(sys::MAP_TRAIL_PUSH);
+    x.patch_jump(after_probe);
+    x.patch_jump(not_due);
+
+    x.push_i32(0);
+    x.store_reg(8);
+    let loop_head = x.pc();
+    x.load_reg(8);
+    x.sys_i32(sys::DISC_COUNT);
+    x.lt();
+    let loop_done = x.jump_if_zero_placeholder();
+    x.load_reg(8);
+    x.push_i32(12);
+    x.lt();
+    let loop_cap = x.jump_if_zero_placeholder();
+
+    x.load_reg(8);
+    x.sys_act_at(sys::LOG_APPEND_DISC);
+
+    x.push_i32(0);
+    x.push_i32(65536);
+    x.mul();
+    x.load_reg(8);
+    x.add();
+    x.sys_str_at(sys::DISC_STR_AT);
+
+    x.push_i32(0);
+    x.push_i32(65536);
+    x.mul();
+    x.load_reg(8);
+    x.add();
+    x.sys_i32(sys::DISC_I32_AT);
+    x.fmt_int("", " dBm");
+
+    x.push_i32(1);
+    x.push_i32(65536);
+    x.mul();
+    x.load_reg(8);
+    x.add();
+    x.sys_i32(sys::DISC_I32_AT);
+    x.fmt_int("SNR ", "");
+    x.emit_list_row_dyn(0, true);
+
+    x.load_reg(8);
+    x.push_i32(1);
+    x.add();
+    x.store_reg(8);
+    x.jump_to(loop_head);
+    x.patch_jump(loop_done);
+    x.patch_jump(loop_cap);
+    x.patch_jump(not_running);
+
+    // --- UI ---
+    x.emit_section("WARDRIVE");
+    x.load_reg(15);
+    let show_stop = x.jump_if_zero_placeholder();
+    x.push_i32(1);
+    x.push_i32(0);
+    x.push_i32(0);
+    x.emit_button_row(&[(2, "Stop"), (3, "Filter"), (4, "Map")]);
+    let after_btns = x.jump_placeholder();
+    x.patch_jump(show_stop);
+    x.push_i32(1);
+    x.push_i32(0);
+    x.push_i32(0);
+    x.emit_button_row(&[(1, "Start"), (3, "Filter"), (5, "Upload")]);
+    x.patch_jump(after_btns);
+
+    x.push_str("Fix");
+    x.sys_i32(sys::GPS_HAS_FIX);
+    x.fmt_int("", "");
+    x.push_str("Samples");
+    x.sys_i32(sys::LOG_LINES);
+    x.fmt_int("", "");
+    x.emit_kpi();
+
+    x.push_str("Scan");
+    x.sys_i32(sys::DISC_SECS_LEFT);
+    x.fmt_int("", "s");
+    x.push_str("RSSI");
+    x.sys_i32(sys::LORA_RSSI);
+    x.fmt_int("", "");
+    x.emit_kpi();
+
+    x.sys_i32(sys::SD_MOUNTED);
+    let sd_ok = x.jump_if_zero_placeholder();
+    x.sys_i32(sys::GPS_HAS_FIX);
+    let fix_ok = x.jump_if_zero_placeholder();
+    x.sys_i32(sys::BATTERY_SAVER);
+    let saver_off = x.jump_if_zero_placeholder();
+    x.emit_banner(0, "Paused: Battery Saver", "OK", false);
+    let after_st = x.jump_placeholder();
+    x.patch_jump(saver_off);
+    x.emit_banner(0, "Logging to SD", "OK", true);
+    let after_st2 = x.jump_placeholder();
+    x.patch_jump(fix_ok);
+    x.emit_banner(0, "Need GPS fix", "OK", false);
+    let after_st3 = x.jump_placeholder();
+    x.patch_jump(sd_ok);
+    x.emit_banner(0, "Insert SD card", "OK", false);
+    x.patch_jump(after_st);
+    x.patch_jump(after_st2);
+    x.patch_jump(after_st3);
+
+    x.emit_list("Sightings");
+    x.halt();
+    x.finish()
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -1577,9 +1863,16 @@ mod tests {
             match (field, idx) {
                 (0, 0) => -70,
                 (0, 1) => -90,
+                (1, 0) => 85,
+                (1, 1) => 40,
+                (5, 0) => 70,
+                (5, 1) => 30,
                 _ => 0,
             }
         }
+        fn sd_mounted(&self) -> bool { true }
+        fn unix_secs(&self) -> i32 { 1_700_000_000 }
+        fn ward_probe_due(&self) -> bool { true }
         fn on_disc_scan_now(&mut self) { self.disc_scan = true; }
         fn on_send_advert_mode(&mut self, zero_hop: bool) {
             self.advert_zero = Some(zero_hop);
@@ -1648,6 +1941,42 @@ mod tests {
         assert!(host.disc_scan);
         assert_eq!(host.advert_zero, Some(true));
         assert_eq!(state.regs[1], -70);
+    }
+
+    #[test]
+    fn wardrive_bytecode_starts_and_lists() {
+        extern crate std;
+        use crate::mapp::{self, MappManifest, RuntimeKind, CURRENT_OS_API};
+
+        let payload = wardrive_bytecode();
+        let perms = perm::GPS
+            | perm::RADIO_RX
+            | perm::RADIO_TX
+            | perm::STORAGE
+            | perm::NETWORK;
+        let mut host = mock_host();
+        let mut state = VmState::new(perms);
+        let widgets = run_tick(&payload, &mut state, 1, &mut host).unwrap();
+        assert_eq!(state.regs[15], 1);
+        assert!(host.disc_scan);
+        assert!(widgets.iter().any(|w| matches!(w, HostWidget::List { title, .. } if title == "Sightings")));
+        assert!(widgets.iter().any(|w| matches!(w, HostWidget::SectionHeader { text } if text == "WARDRIVE")));
+
+        let manifest = MappManifest {
+            id: String::from("ward"),
+            name: String::from("Wardrive"),
+            version: String::from("1.0.0"),
+            author: String::from("Metis"),
+            description: String::from("Wardrive"),
+            icon: String::from("discover"),
+            runtime: RuntimeKind::MetisBytecodeV1,
+            permissions: perms,
+            min_os_api: CURRENT_OS_API,
+            signed: false,
+        };
+        let bytes = mapp::encode(&manifest, &payload, None).expect("encode");
+        assert!(bytes.len() < 4096, "WARD.MAP should stay lean (got {} B)", bytes.len());
+        let _ = std::env::var("METIS_WRITE_WARD");
     }
 
     #[test]

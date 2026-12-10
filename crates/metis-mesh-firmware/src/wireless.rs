@@ -35,7 +35,10 @@ use metis_mesh_core::ble::{
     XFER_SERVICE_UUID_LE,
 };
 use metis_mesh_core::bonds::{self, BondRecord};
-use metis_mesh_core::companion::{self, ChannelSlot, CompanionSnapshot};
+use metis_mesh_core::companion::{
+    self, encode_push_msg_waiting, ChannelSlot, CompanionContact, CompanionCtx, CompanionSnapshot,
+    OfflineMsgQueue,
+};
 use metis_mesh_core::identity::NodeIdentity;
 use metis_mesh_core::meshcore::{ChannelSecret, RadioConfig};
 use metis_mesh_core::transfer::{
@@ -89,12 +92,16 @@ pub(crate) fn send_companion_snapshot(
     radio: &RadioConfig,
     battery_mv: u32,
     channels: Vec<ChannelSlot>,
+    contacts: Vec<CompanionContact>,
+    unix_time: u32,
+    path_hash_bytes: u8,
 ) {
+    let extras = crate::companion_bridge::snapshot_tuning_fields();
     send_cmd(WirelessCmd::SetCompanionInfo(Box::new(CompanionSnapshot {
         node_name: String::from(node_name),
         public_key: identity.public_key_bytes(),
-        latitude_e6: 0,
-        longitude_e6: 0,
+        latitude_e6: extras.lat_e6,
+        longitude_e6: extras.lon_e6,
         tx_power_dbm: radio.tx_dbm.clamp(0, 127) as u8,
         max_tx_power_dbm: MAX_TX_DBM,
         radio_frequency_khz: radio.freq_hz / 1000,
@@ -104,8 +111,17 @@ pub(crate) fn send_companion_snapshot(
         battery_mv: u16::try_from(battery_mv).unwrap_or(u16::MAX),
         storage_used_kb: 0,
         storage_total_kb: 0,
-        max_contacts: 0,
+        max_contacts: 128,
         channels,
+        contacts,
+        unix_time,
+        path_hash_bytes: path_hash_bytes.clamp(1, 3),
+        af: extras.af,
+        rx_delay: extras.rx_delay,
+        tx_delay_factor: extras.tx_delay_factor,
+        flood_scope_name: extras.flood_scope_name,
+        flood_scope_key: extras.flood_scope_key,
+        autoadd_config: extras.autoadd_config,
     })));
 }
 
@@ -172,6 +188,10 @@ pub enum WirelessCmd {
     },
     /// Transfer app: receiver's decision for a pending incoming contact.
     XferDecision(bool),
+    /// MeshCore companion: queue an outbound offline message frame for the phone app.
+    CompanionEnqueueMsg(Vec<u8>),
+    /// MeshCore companion: push-notify one frame on the active NUS TX link (phone connected).
+    CompanionNotify(Vec<u8>),
 }
 
 /// One discovered 2.4 GHz Wi-Fi access point.
@@ -248,6 +268,8 @@ pub enum WirelessEvent {
     XferSendResult(bool, String),
     /// Transfer app: human-readable state for the screen status line.
     XferState(String),
+    /// MeshCore companion: actions for the main loop after an authenticated NUS dispatch.
+    CompanionIntents(Vec<companion::CompanionIntent>),
 }
 
 /// Wi-Fi commands (routed to [`wifi_task`]).
@@ -920,6 +942,10 @@ struct BleConfig {
     pin: u32,
     bonds: Vec<BondRecord>,
     snapshot: Option<CompanionSnapshot>,
+    /// Outbound companion frames waiting for `SYNC_NEXT_MESSAGE` while the link is down.
+    offline: OfflineMsgQueue,
+    /// True while [`serve_connection`] holds an active MeshCore app link.
+    phone_connected: bool,
     /// Transfer Receive screen is open: advertise the Xfer service UUID.
     xfer_receive: bool,
     /// Queued Transfer send (addr, random, envelope) awaiting the central flow.
@@ -935,6 +961,8 @@ impl BleConfig {
             pin: DEFAULT_BT_PIN,
             bonds: Vec::new(),
             snapshot: None,
+            offline: OfflineMsgQueue::new(),
+            phone_connected: false,
             xfer_receive: false,
             pending_xfer_send: None,
         }
@@ -1108,6 +1136,11 @@ fn apply_command(cmd: WirelessCmd, cfg: &mut BleConfig) -> Flow {
         // The decision is applied by `serve_connection`, which owns the live
         // GATT connection; anywhere else there is no sender waiting on it.
         WirelessCmd::XferDecision(_) => Flow::Continue,
+        WirelessCmd::CompanionEnqueueMsg(frame) => {
+            cfg.offline.push(frame);
+            Flow::Continue
+        }
+        WirelessCmd::CompanionNotify(_) => Flow::Continue,
         // Wi-Fi commands are routed to `wifi_task`.
         _ => Flow::Continue,
     }
@@ -1338,6 +1371,7 @@ async fn serve_connection(
         println!("Metis Mesh OS: could not enable bonding for this connection");
     }
     println!("Metis Mesh OS: BLE app connected ({peer})");
+    cfg.phone_connected = true;
     emit(WirelessEvent::BtState {
         status: format!("Connected: {peer}"),
         connected: true,
@@ -1356,6 +1390,7 @@ async fn serve_connection(
             Either::First(event) => match event {
                 GattConnectionEvent::Disconnected { .. } => {
                     println!("Metis Mesh OS: BLE app disconnected");
+                    cfg.phone_connected = false;
                     return None;
                 }
                 GattConnectionEvent::PassKeyDisplay(_) => {
@@ -1388,6 +1423,29 @@ async fn serve_connection(
                 _ => {}
             },
             Either::Second(cmd) => match cmd {
+                WirelessCmd::CompanionNotify(frame) => {
+                    if server
+                        .nus
+                        .tx
+                        .notify_raw(&gatt, &frame, false)
+                        .await
+                        .is_err()
+                    {
+                        println!("Metis Mesh OS: companion notify not delivered");
+                    }
+                }
+                WirelessCmd::CompanionEnqueueMsg(frame) => {
+                    let _ = apply_command(WirelessCmd::CompanionEnqueueMsg(frame), cfg);
+                    if server
+                        .nus
+                        .tx
+                        .notify_raw(&gatt, &encode_push_msg_waiting(), false)
+                        .await
+                        .is_err()
+                    {
+                        println!("Metis Mesh OS: companion MSG_WAITING not delivered");
+                    }
+                }
                 // The receiver's decision goes straight to the waiting sender.
                 WirelessCmd::XferDecision(accepted) => {
                     let v = if accepted {
@@ -1432,15 +1490,25 @@ async fn serve_connection(
     }
 }
 
+/// True when the GATT link is bonded + MITM (`EncryptedAuthenticated`).
+#[inline]
+fn link_authenticated(gatt: &GattConnection<'_, '_, DefaultPacketPool>) -> bool {
+    gatt.raw()
+        .security_level()
+        .map(|lvl| lvl.authenticated())
+        .unwrap_or(false)
+}
+
 /// Handles one GATT request from the app. Writes to the RX characteristic are companion frames.
 async fn handle_gatt_event<'stack, 'server>(
     server: &CompanionServer<'_>,
     gatt: &GattConnection<'stack, 'server, DefaultPacketPool>,
     event: GattEvent<'stack, 'server, DefaultPacketPool>,
-    cfg: &BleConfig,
+    cfg: &mut BleConfig,
 ) {
     match event {
         GattEvent::Write(write) if write.handle() == server.xfer.contact.handle => {
+            // Xfer stays ungated: Contact Exchange has no SMP today. Gate after Xfer pairing.
             let mut frame: Vec<u8> = Vec::new();
             write.with_data(|_, data| frame.extend_from_slice(data));
             if let Ok(reply) = write.accept() {
@@ -1461,31 +1529,47 @@ async fn handle_gatt_event<'stack, 'server>(
             ));
         }
         GattEvent::Write(write) if write.handle() == server.nus.rx.handle => {
+            // Companion NUS: refuse plaintext / unauthenticated writes so the phone
+            // stack can start PIN pairing (ATT Insufficient Authentication).
+            if !link_authenticated(gatt) {
+                println!("Metis Mesh OS: companion write refused: link not authenticated");
+                if let Ok(reply) = write.reject(AttErrorCode::INSUFFICIENT_AUTHENTICATION) {
+                    reply.send().await;
+                }
+                return;
+            }
+
             let mut frame: Vec<u8> = Vec::new();
             write.with_data(|_, data| frame.extend_from_slice(data));
             if let Ok(reply) = write.accept() {
                 reply.send().await;
             }
 
-            // Only EncryptedAuthenticated (bonded + MITM) may receive PIN / private secrets.
-            let authenticated = gatt
-                .raw()
-                .security_level()
-                .map(|lvl| lvl.authenticated())
-                .unwrap_or(false);
-
-            let response = match &cfg.snapshot {
-                Some(snapshot) => companion::respond(&frame, snapshot, cfg.pin, authenticated),
-                None => companion::encode_error(companion::err::BAD_STATE),
+            let result = match cfg.snapshot.as_ref() {
+                Some(snapshot) => {
+                    let mut ctx = CompanionCtx {
+                        snapshot,
+                        ble_pin: cfg.pin,
+                        authenticated: true,
+                        offline: &mut cfg.offline,
+                    };
+                    companion::dispatch(&frame, &mut ctx)
+                }
+                None => companion::CompanionResult::single_error(companion::err::BAD_STATE),
             };
-            if server
-                .nus
-                .tx
-                .notify_raw(gatt, &response, false)
-                .await
-                .is_err()
-            {
-                println!("Metis Mesh OS: companion reply not delivered (app not subscribed?)");
+            for reply in result.replies {
+                if server
+                    .nus
+                    .tx
+                    .notify_raw(gatt, &reply, false)
+                    .await
+                    .is_err()
+                {
+                    println!("Metis Mesh OS: companion reply not delivered (app not subscribed?)");
+                }
+            }
+            if !result.intents.is_empty() {
+                emit(WirelessEvent::CompanionIntents(result.intents));
             }
         }
         other => {

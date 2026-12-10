@@ -352,6 +352,8 @@ fn sync_discovered_nodes(ui: &MetisMeshWindow, state: &SimState) {
             avatar: SharedString::from(avatar_glyph(&n.name)),
             accent: rgb_to_color(accent_rgb(n.node_id)),
             rssi_dbm: n.rssi_dbm,
+            snr_x10: ((n.rssi_dbm + 120) * 2).clamp(0, 200),
+            remote_snr_x10: ((n.rssi_dbm + 110) * 2).clamp(0, 200),
             distance: SharedString::from(n.distance.as_str()),
             route: SharedString::from(n.route.as_str()),
             role: SharedString::from(if n.name.contains("Rpt") || n.name.contains("Relay") || n.name.contains("Net") { "Repeater" } else { "Companion" }),

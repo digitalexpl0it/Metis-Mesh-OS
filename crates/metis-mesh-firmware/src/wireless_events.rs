@@ -349,6 +349,7 @@ pub(crate) fn drain_wireless_events(
     contacts_sort: i32,
     contacts_search: &str,
     contacts_page: &mut usize,
+    companion_intents_out: &mut Vec<metis_mesh_core::companion::CompanionIntent>,
 ) {
     while let Ok(ev) = wireless::WIRELESS_EVENTS.try_receive() {
         if let wireless::WirelessEvent::BtBondsChanged(blob) = &ev {
@@ -356,6 +357,10 @@ pub(crate) fn drain_wireless_events(
                 Ok(()) => println!("Metis Mesh OS: BLE bonds saved ({} bytes)", blob.len()),
                 Err(e) => println!("Metis Mesh OS: BLE bond save failed ({e:?})"),
             }
+        }
+        if let wireless::WirelessEvent::CompanionIntents(intents) = ev {
+            companion_intents_out.extend(intents);
+            continue;
         }
         match &ev {
             wireless::WirelessEvent::WifiState { .. }
@@ -424,6 +429,8 @@ pub(crate) fn drain_wireless_events(
                     contacts_page,
                 );
             }
+            // Handled above with `continue` before this match.
+            wireless::WirelessEvent::CompanionIntents(_) => {}
         }
     }
 }

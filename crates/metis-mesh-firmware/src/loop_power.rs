@@ -148,5 +148,8 @@ pub fn poll_battery(
         active_radio_cfg,
         bat_mv,
         crate::wireless::companion_channels(public_secret, &rows),
+        Vec::new(),
+        0,
+        ui.get_path_hash_bytes().clamp(1, 3) as u8,
     );
 }

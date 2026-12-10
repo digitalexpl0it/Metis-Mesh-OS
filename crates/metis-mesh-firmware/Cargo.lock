@@ -3846,7 +3846,7 @@ dependencies = [
 
 [[package]]
 name = "metis-mesh-core"
-version = "0.1.0"
+version = "0.1.10"
 dependencies = [
  "aes",
  "chacha20poly1305",
@@ -3861,7 +3861,7 @@ dependencies = [
 
 [[package]]
 name = "metis-mesh-firmware"
-version = "0.1.0"
+version = "0.1.10"
 dependencies = [
  "bt-hci",
  "display-interface-spi",
@@ -3903,7 +3903,7 @@ dependencies = [
 
 [[package]]
 name = "metis-mesh-ui"
-version = "0.1.0"
+version = "0.1.10"
 dependencies = [
  "metis-mesh-core",
  "qrcodegen-no-heap",

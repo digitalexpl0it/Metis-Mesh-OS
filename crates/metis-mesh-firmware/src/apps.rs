@@ -569,8 +569,13 @@ pub struct MarketRuntime {
     pub app_store_id: String,
     pub app_log_path: String,
     pub app_log_lines: i32,
+    pub app_log_disc_seen: Vec<String>,
     pub app_last_error: i32,
     pub app_last_error_str: String,
+    /// Wardrive last probe mark (uptime secs + lat/lon e6); `uptime < 0` = never.
+    pub ward_last_probe_uptime: i32,
+    pub ward_last_lat_e6: i32,
+    pub ward_last_lon_e6: i32,
 }
 
 impl MarketRuntime {
@@ -600,8 +605,12 @@ impl MarketRuntime {
             app_store_id: String::new(),
             app_log_path: String::new(),
             app_log_lines: 0,
+            app_log_disc_seen: Vec::new(),
             app_last_error: 0,
             app_last_error_str: String::new(),
+            ward_last_probe_uptime: -1,
+            ward_last_lat_e6: 0,
+            ward_last_lon_e6: 0,
         }
     }
 
@@ -1076,6 +1085,7 @@ pub struct HostTelemetry {
     /// Packed field lookups answered from these parallel arrays (index-aligned).
     pub disc_rssi: Vec<i32>,
     pub disc_snr_x10: Vec<i32>,
+    pub disc_remote_snr_x10: Vec<i32>,
     pub disc_role: Vec<i32>,
     pub disc_favorite: Vec<i32>,
     pub disc_saved: Vec<i32>,
@@ -1089,6 +1099,23 @@ pub struct HostTelemetry {
     pub gps_alt_m: i32,
     pub gps_speed_x10: i32,
     pub gps_heading_deg: i32,
+    /// Wall-clock / GNSS Unix seconds for CSV timestamps (`0` if unknown).
+    pub unix_secs: i32,
+    pub sd_mounted: bool,
+    pub battery_saver: bool,
+    /// Queue Discover indices to append as Wardrive CSV rows (deduped by pubkey8).
+    pub log_append_disc: Option<i32>,
+    /// Pubkeys already written to the open log this session.
+    pub log_disc_seen: Vec<String>,
+    pub map_trail_clear: bool,
+    /// Pending trail push: (lat_e6, lon_e6, accent_rgb888).
+    pub map_trail_push: Option<(i32, i32, i32)>,
+    pub open_maps: bool,
+    /// Consent HTTPS upload request (Phase 3 stub until MeshCore map API lands).
+    pub network_upload_request: bool,
+    pub ward_last_probe_uptime: i32,
+    pub ward_last_lat_e6: i32,
+    pub ward_last_lon_e6: i32,
 }
 
 impl Default for HostTelemetry {
@@ -1185,6 +1212,7 @@ impl Default for HostTelemetry {
             disc_secs_left: 0,
             disc_rssi: Vec::new(),
             disc_snr_x10: Vec::new(),
+            disc_remote_snr_x10: Vec::new(),
             disc_role: Vec::new(),
             disc_favorite: Vec::new(),
             disc_saved: Vec::new(),
@@ -1198,6 +1226,18 @@ impl Default for HostTelemetry {
             gps_alt_m: 0,
             gps_speed_x10: 0,
             gps_heading_deg: -1,
+            unix_secs: 0,
+            sd_mounted: false,
+            battery_saver: false,
+            log_append_disc: None,
+            log_disc_seen: Vec::new(),
+            map_trail_clear: false,
+            map_trail_push: None,
+            open_maps: false,
+            network_upload_request: false,
+            ward_last_probe_uptime: -1,
+            ward_last_lat_e6: 0,
+            ward_last_lon_e6: 0,
         }
     }
 }
@@ -1322,6 +1362,7 @@ impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
             2 => self.disc_role.get(idx).copied().unwrap_or(0),
             3 => self.disc_favorite.get(idx).copied().unwrap_or(0),
             4 => self.disc_saved.get(idx).copied().unwrap_or(0),
+            5 => self.disc_remote_snr_x10.get(idx).copied().unwrap_or(0),
             _ => 0,
         }
     }
@@ -1345,6 +1386,9 @@ impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
     fn on_store_del(&mut self, key: &str) {
         self.store_del = Some(String::from(key));
     }
+    fn unix_secs(&self) -> i32 { self.unix_secs }
+    fn sd_mounted(&self) -> bool { self.sd_mounted }
+    fn battery_saver(&self) -> bool { self.battery_saver }
     fn on_log_open(&mut self, path: &str) {
         self.log_open = Some(String::from(path));
     }
@@ -1353,6 +1397,9 @@ impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
     }
     fn on_log_close(&mut self) {
         self.log_close = true;
+    }
+    fn on_log_append_disc(&mut self, idx: i32) {
+        self.log_append_disc = Some(idx);
     }
     fn on_disc_scan_now(&mut self) {
         self.disc_scan_now = true;
@@ -1363,6 +1410,42 @@ impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
     fn on_send_advert_mode(&mut self, zero_hop: bool) {
         self.advert_mode_zero_hop = Some(zero_hop);
         self.requested_advert = true;
+    }
+    fn on_map_trail_clear(&mut self) {
+        self.map_trail_clear = true;
+    }
+    fn on_map_trail_push(&mut self, lat_e6: i32, lon_e6: i32, accent: i32) {
+        self.map_trail_push = Some((lat_e6, lon_e6, accent));
+    }
+    fn on_open_maps(&mut self) {
+        self.open_maps = true;
+    }
+    fn on_network_upload(&mut self) {
+        self.network_upload_request = true;
+    }
+    fn ward_probe_due(&self) -> bool {
+        if !self.gps_has_fix || self.battery_saver || !self.sd_mounted {
+            return false;
+        }
+        if self.ward_last_probe_uptime < 0 {
+            return true;
+        }
+        let dt = self.uptime_secs.saturating_sub(self.ward_last_probe_uptime);
+        if dt >= 20 {
+            return true;
+        }
+        let dist = metis_mesh_core::mapp_vm::geo_distance_m(
+            self.ward_last_lat_e6,
+            self.ward_last_lon_e6,
+            self.gps_lat_e6,
+            self.gps_lon_e6,
+        );
+        dist >= 15
+    }
+    fn on_ward_mark_probe(&mut self) {
+        self.ward_last_probe_uptime = self.uptime_secs;
+        self.ward_last_lat_e6 = self.gps_lat_e6;
+        self.ward_last_lon_e6 = self.gps_lon_e6;
     }
 }
 
@@ -1393,6 +1476,7 @@ pub fn fill_disc_snapshot(host: &mut HostTelemetry, ui: &metis_mesh_ui::MetisMes
     host.disc_count = n as i32;
     host.disc_rssi.clear();
     host.disc_snr_x10.clear();
+    host.disc_remote_snr_x10.clear();
     host.disc_role.clear();
     host.disc_favorite.clear();
     host.disc_saved.clear();
@@ -1405,7 +1489,8 @@ pub fn fill_disc_snapshot(host: &mut HostTelemetry, ui: &metis_mesh_ui::MetisMes
             continue;
         };
         host.disc_rssi.push(node.rssi_dbm);
-        host.disc_snr_x10.push(0);
+        host.disc_snr_x10.push(node.snr_x10);
+        host.disc_remote_snr_x10.push(node.remote_snr_x10);
         host.disc_role.push(match node.role.as_str() {
             "Repeater" => 1,
             "Room" => 2,
@@ -1426,16 +1511,85 @@ fn lend_app_session(rt: &mut MarketRuntime, host: &mut HostTelemetry) {
     host.store_kv = mem::take(&mut rt.app_store_kv);
     host.log_path = mem::take(&mut rt.app_log_path);
     host.log_lines = rt.app_log_lines;
+    host.log_disc_seen = mem::take(&mut rt.app_log_disc_seen);
     host.last_error = rt.app_last_error;
     host.last_error_str = mem::take(&mut rt.app_last_error_str);
+    host.ward_last_probe_uptime = rt.ward_last_probe_uptime;
+    host.ward_last_lat_e6 = rt.ward_last_lat_e6;
+    host.ward_last_lon_e6 = rt.ward_last_lon_e6;
 }
 
 fn reclaim_app_session(rt: &mut MarketRuntime, host: &mut HostTelemetry) {
     rt.app_store_kv = mem::take(&mut host.store_kv);
     rt.app_log_path = mem::take(&mut host.log_path);
     rt.app_log_lines = host.log_lines;
+    rt.app_log_disc_seen = mem::take(&mut host.log_disc_seen);
     rt.app_last_error = host.last_error;
     rt.app_last_error_str = mem::take(&mut host.last_error_str);
+    rt.ward_last_probe_uptime = host.ward_last_probe_uptime;
+    rt.ward_last_lat_e6 = host.ward_last_lat_e6;
+    rt.ward_last_lon_e6 = host.ward_last_lon_e6;
+}
+
+/// CSV row for Wardrive / Discover logging (matches docs schema).
+fn format_disc_csv_row(host: &HostTelemetry, idx: usize) -> Option<String> {
+    let name = host.disc_name.get(idx)?;
+    let pubkey8 = host.disc_pubkey8.get(idx)?;
+    let role = host.disc_role_label.get(idx).map_or("?", |s| s.as_str());
+    let route = host.disc_route.get(idx).map_or("", |s| s.as_str());
+    let rssi = host.disc_rssi.get(idx).copied().unwrap_or(0);
+    let snr = host.disc_snr_x10.get(idx).copied().unwrap_or(0);
+    let remote = host.disc_remote_snr_x10.get(idx).copied().unwrap_or(0);
+    // Escape commas in names by replacing with space (CSV stays single-line).
+    let safe_name: String = name.chars().map(|c| if c == ',' { ' ' } else { c }).collect();
+    let safe_route: String = route.chars().map(|c| if c == ',' { ' ' } else { c }).collect();
+    Some(format!(
+        "{},{},{},{},{},{},{},{},{},{},{}",
+        host.unix_secs,
+        host.gps_lat_e6,
+        host.gps_lon_e6,
+        host.gps_alt_m,
+        safe_name,
+        pubkey8,
+        role,
+        rssi,
+        snr,
+        remote,
+        safe_route
+    ))
+}
+
+fn append_log_line(host: &mut HostTelemetry, sd: &mut SdService<'_, '_>, line: &str) {
+    if host.log_path.is_empty() {
+        host.last_error = 4;
+        host.last_error_str = String::from("log not open");
+        return;
+    }
+    if line.len() > 512 {
+        host.last_error = 5;
+        host.last_error_str = String::from("line too long");
+        return;
+    }
+    if !sd.is_mounted() {
+        host.last_error = 7;
+        host.last_error_str = String::from("no SD");
+        return;
+    }
+    let rel = host.log_path.strip_prefix("/sd/").unwrap_or(host.log_path.as_str());
+    let mut buf = Vec::with_capacity(line.len() + 1);
+    buf.extend_from_slice(line.as_bytes());
+    buf.push(b'\n');
+    match sd.append_file(rel, &buf) {
+        Ok(()) => {
+            host.log_lines = host.log_lines.saturating_add(1);
+            host.last_error = 0;
+            host.last_error_str.clear();
+        }
+        Err(_) => {
+            host.last_error = 4;
+            host.last_error_str = String::from("log io");
+        }
+    }
 }
 
 fn store_key_safe(key: &str) -> bool {
@@ -1625,9 +1779,11 @@ pub fn drain_v2_local_intents(
                     host.last_error = 7;
                     host.last_error_str = String::from("no SD");
                     host.log_path.clear();
+                    host.log_disc_seen.clear();
                 } else {
                     host.log_path = format!("/sd/{abs}");
                     host.log_lines = 0;
+                    host.log_disc_seen.clear();
                     host.last_error = 0;
                     host.last_error_str.clear();
                 }
@@ -1636,47 +1792,47 @@ pub fn drain_v2_local_intents(
                 host.last_error = code;
                 host.last_error_str = String::from("bad log path");
                 host.log_path.clear();
+                host.log_disc_seen.clear();
             }
         }
     }
     if let Some(line) = host.log_append.take() {
-        if host.log_path.is_empty() {
-            host.last_error = 4;
-            host.last_error_str = String::from("log not open");
-        } else if line.len() > 512 {
+        let Some(sd) = sd.as_deref_mut() else {
+            host.last_error = 7;
+            host.last_error_str = String::from("no SD");
+            return;
+        };
+        append_log_line(host, sd, &line);
+    }
+    if let Some(idx) = host.log_append_disc.take() {
+        let Some(sd) = sd.as_deref_mut() else {
+            host.last_error = 7;
+            host.last_error_str = String::from("no SD");
+            return;
+        };
+        let i = idx as usize;
+        let Some(pk) = host.disc_pubkey8.get(i).cloned() else {
             host.last_error = 5;
-            host.last_error_str = String::from("line too long");
-        } else {
-            let Some(sd) = sd.as_deref_mut() else {
-                host.last_error = 7;
-                host.last_error_str = String::from("no SD");
-                return;
-            };
-            if !sd.is_mounted() {
-                host.last_error = 7;
-                host.last_error_str = String::from("no SD");
-            } else {
-                let rel = host.log_path.strip_prefix("/sd/").unwrap_or(host.log_path.as_str());
-                let mut buf = Vec::with_capacity(line.len() + 1);
-                buf.extend_from_slice(line.as_bytes());
-                buf.push(b'\n');
-                match sd.append_file(rel, &buf) {
-                    Ok(()) => {
-                        host.log_lines = host.log_lines.saturating_add(1);
-                        host.last_error = 0;
-                        host.last_error_str.clear();
-                    }
-                    Err(_) => {
-                        host.last_error = 4;
-                        host.last_error_str = String::from("log io");
-                    }
-                }
+            host.last_error_str = String::from("bad disc idx");
+            return;
+        };
+        if host.log_disc_seen.iter().any(|s| s == &pk) {
+            host.last_error = 0;
+            host.last_error_str.clear();
+        } else if let Some(line) = format_disc_csv_row(host, i) {
+            append_log_line(host, sd, &line);
+            if host.last_error == 0 {
+                host.log_disc_seen.push(pk);
             }
+        } else {
+            host.last_error = 5;
+            host.last_error_str = String::from("bad disc idx");
         }
     }
     if host.log_close {
         host.log_close = false;
         host.log_path.clear();
+        host.log_disc_seen.clear();
         host.last_error = 0;
         host.last_error_str.clear();
     }
@@ -1932,6 +2088,10 @@ pub fn handle_action(
                                 rt.app_store_kv = load_app_store(fs, &rt.app_store_id);
                                 rt.app_log_path.clear();
                                 rt.app_log_lines = 0;
+                                rt.app_log_disc_seen.clear();
+                                rt.ward_last_probe_uptime = -1;
+                                rt.ward_last_lat_e6 = 0;
+                                rt.ward_last_lon_e6 = 0;
                                 rt.app_last_error = 0;
                                 rt.app_last_error_str.clear();
                             }

@@ -652,6 +652,14 @@ impl MeshRx<'_, '_, '_> {
             audio::play(Cue::ChannelMessage);
         }
         println!("Metis Mesh OS: #Public RX from '{}': {}", grp.sender, grp.body);
+        let snr_x4 = (meta.snr_x10 / 2).clamp(-128, 127) as i8;
+        crate::companion_bridge::enqueue_channel_rx_for_companion(
+            0,
+            snr_x4,
+            msg_ts,
+            grp.sender.as_str(),
+            grp.body.as_str(),
+        );
         RxFlow::Proceed
     }
 
@@ -662,7 +670,7 @@ impl MeshRx<'_, '_, '_> {
         };
         let ui = self.ui;
         let mut chs = self.extra_channels.borrow_mut();
-        for ch in chs.iter_mut() {
+        for (idx, ch) in chs.iter_mut().enumerate() {
             if ch.secret.channel_hash() != hdr_hash {
                 continue;
             }
@@ -719,6 +727,15 @@ impl MeshRx<'_, '_, '_> {
                 ui.set_latest_rx_is_dm(false);
             }
             println!("Metis Mesh OS: {} RX from '{}': {}", ch.name, grp.sender, grp.body);
+            let channel_idx = u8::try_from(idx.saturating_add(1)).unwrap_or(255);
+            let snr_x4 = (meta.snr_x10 / 2).clamp(-128, 127) as i8;
+            crate::companion_bridge::enqueue_channel_rx_for_companion(
+                channel_idx,
+                snr_x4,
+                grp.timestamp,
+                grp.sender.as_str(),
+                grp.body.as_str(),
+            );
             return true;
         }
         false

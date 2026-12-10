@@ -29,6 +29,9 @@ Current release image: **4,966,496 B** (**145,312 B / ~141 KiB under** the OTA b
 - **Hardened Pages headers:** CSP (`script-src 'self' 'wasm-unsafe-eval'`), `Permissions-Policy: serial=(self)`, dropped `Access-Control-Allow-Origin: *`.
 - **Channel invite PSK parse:** path-form `meshcore://channel/<name>/<key>` requires the same 32-hex secret as the query form (non-hex / wrong length dropped).
 
+### Added (Market)
+- **Wardrive (`WARD.MAP` 1.0.0):** Market-only Discover+GPS CSV logger (963 B). Start/Stop, 20 s / 15 m probe gate, bilateral SNR via `DISC_I32_AT` field 5 + `LOG_APPEND_DISC`, Maps trail (`MAP_TRAIL_*` / **Map**), consent **Upload** stub (`NETWORK_UPLOAD`). Catalog entry signed; not seeded into OTA flash.
+
 ### Security (Firmware)
 - **Claim/contact key matching:** admin/claim/terminal paths use `keys_match_secure` (no equating two full keys that only share an 8-byte prefix).
 - **BT PIN:** factory reset re-randomizes; invalid Settings PIN no longer silently falls back to `123456`.
@@ -36,7 +39,9 @@ Current release image: **4,966,496 B** (**145,312 B / ~141 KiB under** the OTA b
 - **Secret `Debug`:** `Settings` / `ClaimEntry` / `ChannelSecret` redact secrets; `#Public` key no longer parked in Slint; open conversation secret cleared on auto-lock.
 - **Market path sanitization:** `market_download_url` rejects `..` / schemes / odd chars (TLS CertificateVerify still a documented flash-budget limit).
 - **Market catalog integrity:** schema 2 + per-file `sha256`; devices verify `catalog.json.sig` (Ed25519) then hash-check downloads before install. TLS pin matches the **leaf** only. Sign with `sign-firmware sign-catalog` / `./scripts/sign-market-catalog.sh`.
-- **Open (deferred) security work:** (1) Market TLS CertificateVerify / stronger chain check once flash allows; (2) eFuse flash encryption + secure boot against physical `kv` dumps; (3) BLE GATT link-encryption gate so NUS/Xfer **writes** require an encrypted (preferably authenticated) link. Tracked in `TODO.md` Security hardening.
+- **BLE NUS write gate:** companion NUS RX writes are rejected with ATT `INSUFFICIENT_AUTHENTICATION` until `EncryptedAuthenticated` (bonded + MITM PIN); replies already redact secrets the same way.
+- **MeshCore companion protocol bridge:** `dispatch` multi-frame replies + intents (`metis-mesh-core/src/companion/`); phone can sync contacts/channels/time, send channel text, self-advert, and pull offline RX. Private-key export/import stay disabled. Docs: `docs/companion_protocol.md`. DM TX and deep repeater Admin bridge remain follow-ups.
+- **Open (deferred) security work:** (1) Market TLS CertificateVerify / stronger chain check once flash allows; (2) eFuse flash encryption + secure boot against physical `kv` dumps; (3) BLE Xfer Contact write gate (after Xfer SMP). Tracked in `TODO.md` Security hardening.
 
 ### Changed (Settings honesty)
 - **Hide stub Settings controls** that were UI-only or persisted-but-unused (Mesh/routing/auto-advert fakes, USB serial, Keep Chat History, GNSS/NTP/manual clock sync, Message Toast / °F, lock preview toggles, profile advert/contact-policy stubs). Advertise auto-schedule UI hidden; manual Flood / Zero-Hop TX kept.
