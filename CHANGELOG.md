@@ -3,7 +3,13 @@
 All notable changes to **Metis Mesh OS** are documented here.
 The firmware on the device is **v0.1.10**.
 
-## Firmware v0.1.10 — 2026-12-08
+## Firmware v0.1.10 — 2026-12-09
+
+Current image (API v2.2): **5,063,200 B** (**48,608 B / ~47 KiB under** the OTA budget cap).
+
+### Added (`.mapp` host API)
+- **API v2.1 (`CURRENT_OS_API` = 3):** Wardrive consent MeshMapper DISC HTTPS upload (`NETWORK_UPLOAD*` + Settings URL/key + leaf pin); host widgets `TextField` / `Progress` / `ChoiceRow`. Normative: [`docs/mapp-api-v2.md`](docs/mapp-api-v2.md).
+- **API v2.2 (`CURRENT_OS_API` = 4):** Read-only list syscalls mirroring Discover’s packed `(field<<16)|index` — `CONTACT_*` (from `heard_contacts`, ≤128), `MSG_*` (**#Public RAM window only**, ≤64), `PKT_*` (ephemeral 32-entry RX ring). `CONTACTS_COUNT` now returns the live non-deleted contact total (not the Slint page ≤16). `LISTDEMO.MAP` smoke prefers contacts / packet rows when present.
 
 ### Fixed
 - **Boot panic** `overflow when subtracting duration from instant`: GPS task no longer does `Instant::now() - 10s` before 10 s uptime.
@@ -11,6 +17,7 @@ The firmware on the device is **v0.1.10**.
 - **Chat trackball scroll:** manual scroll pauses Auto; wake dispatches Steps.
 - **Wallpaper after power-off:** theme pack boot load no longer overwrites Settings background.
 - **Web flasher CI:** deploy via Workers `wrangler deploy` (not Pages) to `metis-mesh-os`.
+- **Web flasher CI apt failure:** pin `runs-on: ubuntu-24.04` — `ubuntu-latest` briefly resolved to a broken 26.04 image that could not locate `libudev-dev`.
 
 ### Notes
 - Web flasher builds this version when tagged `v0.1.10` (or on `main` as `0.1.10-<sha>`).
