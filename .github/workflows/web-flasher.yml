@@ -32,7 +32,10 @@ env:
 
 jobs:
   build-and-deploy:
-    runs-on: ubuntu-latest
+    # Pin 24.04: ubuntu-latest briefly resolved to a broken 26.04 image
+    # (20261207.23) whose apt mirrors omitted Ubuntu archives, so
+    # `libudev-dev` failed with exit 100. Revisit when 26.04 is stable.
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - name: Checkout
