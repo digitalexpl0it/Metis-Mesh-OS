@@ -102,6 +102,24 @@ pub enum HostWidget {
         title: String,
         rows: Vec<HostListRow>,
     },
+    /// Single-line text input (v2.1). At most one per tick; ↵ submits draft + `app-action`.
+    TextField {
+        action_id: i32,
+        label: String,
+        placeholder: String,
+        value: String,
+    },
+    /// Progress bar (v2.1). `pct` is clamped to `0..=100` in the VM.
+    Progress {
+        label: String,
+        pct: i32,
+        caption: String,
+    },
+    /// Choice chips (v2.1). `selected` is the accented option `action_id` (or `-1`).
+    ChoiceRow {
+        options: Vec<(i32, String)>,
+        selected: i32,
+    },
 }
 
 /// Read-only + permission-gated host environment provided by firmware or simulator.
@@ -189,6 +207,16 @@ pub trait HostContext {
     fn disc_secs_left(&self) -> i32 { 0 }
     fn disc_i32_at(&self, _packed: i32) -> i32 { 0 }
     fn disc_str_at(&self, _packed: i32) -> &str { "" }
+    /// Contacts list: packed `(field<<16)|index` (API v2.2).
+    fn contact_i32_at(&self, _packed: i32) -> i32 { 0 }
+    fn contact_str_at(&self, _packed: i32) -> &str { "" }
+    /// #Public messages list: packed `(field<<16)|index` (API v2.2).
+    fn msg_i32_at(&self, _packed: i32) -> i32 { 0 }
+    fn msg_str_at(&self, _packed: i32) -> &str { "" }
+    /// Recent RX packet ring: count + packed `(field<<16)|index` (API v2.2).
+    fn pkt_count(&self) -> i32 { 0 }
+    fn pkt_i32_at(&self, _packed: i32) -> i32 { 0 }
+    fn pkt_str_at(&self, _packed: i32) -> &str { "" }
     fn gps_alt_m(&self) -> i32 { 0 }
     fn gps_speed_x10(&self) -> i32 { 0 }
     fn gps_heading_deg(&self) -> i32 { -1 }
@@ -222,8 +250,14 @@ pub trait HostContext {
     fn on_map_trail_push(&mut self, _lat_e6: i32, _lon_e6: i32, _accent: i32) {}
     fn on_open_maps(&mut self) {}
     fn on_network_upload(&mut self) {}
+    fn on_network_upload_confirm(&mut self) {}
+    fn on_network_upload_cancel(&mut self) {}
     fn ward_probe_due(&self) -> bool { false }
     fn on_ward_mark_probe(&mut self) {}
+    /// Sample count while Wardrive upload confirm is armed (`0` = idle).
+    fn ward_upload_pending(&self) -> i32 { 0 }
+    /// Last TextField submit draft (cleared by host after `TEXTFIELD_VALUE` read).
+    fn textfield_value(&mut self) -> String { String::new() }
 }
 
 /// Host syscall IDs for `SysI32`, `SysStr`, and `SysAct`.
@@ -289,6 +323,16 @@ pub mod sys {
     pub const BATTERY_SAVER: u8 = 56;
     /// `1` when Wardrive should fire `DISC_SCAN_NOW` (20s or ≥15 m since last mark).
     pub const WARD_PROBE_DUE: u8 = 57;
+    /// Wardrive consent upload: sample count while confirm is armed (`0` = idle).
+    pub const WARD_UPLOAD_PENDING: u8 = 58;
+    /// Contacts list: pops packed `(field<<16)|index`.
+    pub const CONTACT_I32_AT: u8 = 59;
+    /// #Public messages: pops packed `(field<<16)|index`.
+    pub const MSG_I32_AT: u8 = 60;
+    /// Recent RX packet ring length (newest-first).
+    pub const PKT_COUNT: u8 = 61;
+    /// Packet ring: pops packed `(field<<16)|index`.
+    pub const PKT_I32_AT: u8 = 62;
 
     // String queries (`SysStr`)
     pub const NODE_NAME: u8 = 1;
@@ -334,6 +378,14 @@ pub mod sys {
     // Indexed: STORE_GET / DISC_STR_AT use SYS_STR_AT.
     pub const STORE_GET: u8 = 40;
     pub const DISC_STR_AT: u8 = 42;
+    /// Draft from the last TextField submit (cleared after read).
+    pub const TEXTFIELD_VALUE: u8 = 43;
+    /// Contacts list string field (SYS_STR_AT).
+    pub const CONTACT_STR_AT: u8 = 44;
+    /// #Public message string field (SYS_STR_AT).
+    pub const MSG_STR_AT: u8 = 45;
+    /// Packet ring string field (SYS_STR_AT).
+    pub const PKT_STR_AT: u8 = 46;
 
     // Side-effect actions (`SysAct`)
     pub const PLAY_CHIME: u8 = 1;
@@ -367,10 +419,14 @@ pub mod sys {
     /// Reads R0=lat_e6, R1=lon_e6, R2=accent; pushes a Maps trail point.
     pub const MAP_TRAIL_PUSH: u8 = 30;
     pub const OPEN_MAPS: u8 = 31;
-    /// Consent HTTPS upload request (NETWORK); Phase 3 host may toast/stub.
+    /// Consent HTTPS upload request (NETWORK): arms confirm; never auto-POSTs.
     pub const NETWORK_UPLOAD: u8 = 32;
     /// Record current GPS + uptime as the last Wardrive probe point.
     pub const WARD_MARK_PROBE: u8 = 33;
+    /// Confirm pending Wardrive HTTPS upload (host builds JSON + enqueues POST).
+    pub const NETWORK_UPLOAD_CONFIRM: u8 = 34;
+    /// Cancel pending Wardrive HTTPS upload confirm.
+    pub const NETWORK_UPLOAD_CANCEL: u8 = 35;
 }
 
 /// Bytecode opcodes for `RuntimeKind::MetisBytecodeV1`.
@@ -418,6 +474,9 @@ pub mod op {
     pub const EMIT_BANNER: u8 = 0x4B; // i32 action_id, u16 message, u16 button, u8 accent
     pub const EMIT_LIST: u8 = 0x4C; // u16 title; consumes pending list rows
     pub const EMIT_LIST_ROW: u8 = 0x4D; // i32 action_id, u8 accent; pops meta, secondary, primary str
+    pub const EMIT_TEXTFIELD: u8 = 0x4E; // i32 action_id, u16 label, u16 placeholder, u16 value
+    pub const EMIT_PROGRESS: u8 = 0x4F; // u16 label, u16 caption; pops pct i32 (clamped 0..=100)
+    pub const EMIT_CHOICE_ROW: u8 = 0x50; // i32 selected, u8 count; per option i32 action_id, u16 label
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -487,6 +546,7 @@ pub fn run_tick(
     let mut stack: Vec<i32> = Vec::with_capacity(16);
     let mut widgets: Vec<HostWidget> = Vec::with_capacity(8);
     let mut pending_list_rows: Vec<HostListRow> = Vec::new();
+    let mut textfield_emits: usize = 0;
 
     while pc < code.len() {
         steps += 1;
@@ -568,7 +628,10 @@ pub fn run_tick(
                         require_perm(state.permissions, perm::CONTACTS)?;
                         host.contacts_count()
                     }
-                    sys::MESSAGES_COUNT => host.messages_count(),
+                    sys::MESSAGES_COUNT => {
+                        require_perm(state.permissions, perm::CONTACTS)?;
+                        host.messages_count()
+                    }
                     sys::GPS_HAS_FIX => {
                         require_perm(state.permissions, perm::GPS)?;
                         i32::from(host.gps_has_fix())
@@ -696,6 +759,25 @@ pub fn run_tick(
                         let packed = pop(&mut stack)?;
                         host.disc_i32_at(packed)
                     }
+                    sys::CONTACT_I32_AT => {
+                        require_perm(state.permissions, perm::CONTACTS)?;
+                        let packed = pop(&mut stack)?;
+                        host.contact_i32_at(packed)
+                    }
+                    sys::MSG_I32_AT => {
+                        require_perm(state.permissions, perm::CONTACTS)?;
+                        let packed = pop(&mut stack)?;
+                        host.msg_i32_at(packed)
+                    }
+                    sys::PKT_COUNT => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        host.pkt_count()
+                    }
+                    sys::PKT_I32_AT => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        let packed = pop(&mut stack)?;
+                        host.pkt_i32_at(packed)
+                    }
                     sys::GPS_ALT_M => {
                         require_perm(state.permissions, perm::GPS)?;
                         host.gps_alt_m()
@@ -732,6 +814,10 @@ pub fn run_tick(
                     sys::WARD_PROBE_DUE => {
                         require_perm(state.permissions, perm::GPS | perm::RADIO_TX)?;
                         i32::from(host.ward_probe_due())
+                    }
+                    sys::WARD_UPLOAD_PENDING => {
+                        require_perm(state.permissions, perm::NETWORK)?;
+                        host.ward_upload_pending()
                     }
                     _ => 0,
                 };
@@ -868,6 +954,7 @@ pub fn run_tick(
                         require_perm(state.permissions, perm::STORAGE)?;
                         String::from(host.log_path())
                     }
+                    sys::TEXTFIELD_VALUE => host.textfield_value(),
                     _ => String::new(),
                 };
                 let idx = push_string(&mut strings, s)?;
@@ -927,6 +1014,14 @@ pub fn run_tick(
                         require_perm(state.permissions, perm::GPS | perm::RADIO_TX)?;
                         host.on_ward_mark_probe();
                     }
+                    sys::NETWORK_UPLOAD_CONFIRM => {
+                        require_perm(state.permissions, perm::NETWORK)?;
+                        host.on_network_upload_confirm();
+                    }
+                    sys::NETWORK_UPLOAD_CANCEL => {
+                        require_perm(state.permissions, perm::NETWORK)?;
+                        host.on_network_upload_cancel();
+                    }
                     _ => {}
                 }
             }
@@ -950,6 +1045,18 @@ pub fn run_tick(
                     sys::DISC_STR_AT => {
                         require_perm(state.permissions, perm::RADIO_RX)?;
                         String::from(host.disc_str_at(idx))
+                    }
+                    sys::CONTACT_STR_AT => {
+                        require_perm(state.permissions, perm::CONTACTS)?;
+                        String::from(host.contact_str_at(idx))
+                    }
+                    sys::MSG_STR_AT => {
+                        require_perm(state.permissions, perm::CONTACTS)?;
+                        String::from(host.msg_str_at(idx))
+                    }
+                    sys::PKT_STR_AT => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        String::from(host.pkt_str_at(idx))
                     }
                     _ => String::new(),
                 };
@@ -1169,6 +1276,55 @@ pub fn run_tick(
                 let title = get_string(&strings, i32::from(read_u16(code, &mut pc)?))?;
                 let rows = core::mem::take(&mut pending_list_rows);
                 push_widget(&mut widgets, HostWidget::List { title, rows })?;
+            }
+            op::EMIT_TEXTFIELD => {
+                if textfield_emits >= 1 {
+                    return Err(VmError::BadProgram);
+                }
+                let action_id = read_i32(code, &mut pc)?;
+                let label = get_string(&strings, i32::from(read_u16(code, &mut pc)?))?;
+                let placeholder = get_string(&strings, i32::from(read_u16(code, &mut pc)?))?;
+                let value = get_string(&strings, i32::from(read_u16(code, &mut pc)?))?;
+                push_widget(
+                    &mut widgets,
+                    HostWidget::TextField {
+                        action_id,
+                        label,
+                        placeholder,
+                        value,
+                    },
+                )?;
+                textfield_emits += 1;
+            }
+            op::EMIT_PROGRESS => {
+                let label = get_string(&strings, i32::from(read_u16(code, &mut pc)?))?;
+                let caption = get_string(&strings, i32::from(read_u16(code, &mut pc)?))?;
+                let pct = pop(&mut stack)?.clamp(0, 100);
+                push_widget(
+                    &mut widgets,
+                    HostWidget::Progress {
+                        label,
+                        pct,
+                        caption,
+                    },
+                )?;
+            }
+            op::EMIT_CHOICE_ROW => {
+                let selected = read_i32(code, &mut pc)?;
+                let count = usize::from(read_u8(code, &mut pc)?);
+                if count == 0 || count > 6 {
+                    return Err(VmError::BadProgram);
+                }
+                let mut options: Vec<(i32, String)> = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let action_id = read_i32(code, &mut pc)?;
+                    let label = get_string(&strings, i32::from(read_u16(code, &mut pc)?))?;
+                    options.push((action_id, label));
+                }
+                push_widget(
+                    &mut widgets,
+                    HostWidget::ChoiceRow { options, selected },
+                )?;
             }
             other => return Err(VmError::UnknownOpcode(other)),
         }
@@ -1468,6 +1624,45 @@ impl ProgramBuilder {
         self.code.extend_from_slice(&t.to_le_bytes());
     }
 
+    /// Emits a TextField (≤1 per tick). `value` is the initial draft shown in the field.
+    pub fn emit_textfield(
+        &mut self,
+        action_id: i32,
+        label: &str,
+        placeholder: &str,
+        value: &str,
+    ) {
+        let l = self.intern(label);
+        let p = self.intern(placeholder);
+        let v = self.intern(value);
+        self.code.push(op::EMIT_TEXTFIELD);
+        self.code.extend_from_slice(&action_id.to_le_bytes());
+        self.code.extend_from_slice(&l.to_le_bytes());
+        self.code.extend_from_slice(&p.to_le_bytes());
+        self.code.extend_from_slice(&v.to_le_bytes());
+    }
+
+    /// Emits Progress; pops `pct` from the stack (clamped 0..=100 in the VM).
+    pub fn emit_progress(&mut self, label: &str, caption: &str) {
+        let l = self.intern(label);
+        let c = self.intern(caption);
+        self.code.push(op::EMIT_PROGRESS);
+        self.code.extend_from_slice(&l.to_le_bytes());
+        self.code.extend_from_slice(&c.to_le_bytes());
+    }
+
+    /// Emits ChoiceRow. `selected` is the accented option `action_id` (`-1` = none).
+    pub fn emit_choice_row(&mut self, selected: i32, options: &[(i32, &str)]) {
+        self.code.push(op::EMIT_CHOICE_ROW);
+        self.code.extend_from_slice(&selected.to_le_bytes());
+        self.code.push(options.len() as u8);
+        for (id, label) in options {
+            let s = self.intern(label);
+            self.code.extend_from_slice(&id.to_le_bytes());
+            self.code.extend_from_slice(&s.to_le_bytes());
+        }
+    }
+
     pub fn halt(&mut self) { self.code.push(op::HALT); }
 
     pub fn finish(self) -> Vec<u8> {
@@ -1482,7 +1677,7 @@ impl ProgramBuilder {
     }
 }
 
-/// Non-seeded `LISTDEMO.MAP` bytecode (API v2 smoke: store, Discover, list).
+/// Non-seeded `LISTDEMO.MAP` bytecode (API v2.2 smoke: store, Discover, contacts/pkt list).
 pub fn list_demo_bytecode() -> Vec<u8> {
     let mut x = ProgramBuilder::new();
     x.emit_section("API V2");
@@ -1497,8 +1692,99 @@ pub fn list_demo_bytecode() -> Vec<u8> {
     x.push_str("demo");
     x.sys_act_at(sys::STORE_PUT);
     x.sys_act(sys::DISC_SCAN_NOW);
+
+    // Prefer contacts when host has any; else packet ring; else static hint rows.
+    x.sys_i32(sys::CONTACTS_COUNT);
+    let no_contacts = x.jump_if_zero_placeholder();
+    x.push_i32(0);
+    x.store_reg(8);
+    let c_loop = x.pc();
+    x.load_reg(8);
+    x.sys_i32(sys::CONTACTS_COUNT);
+    x.lt();
+    let c_done = x.jump_if_zero_placeholder();
+    x.load_reg(8);
+    x.push_i32(8);
+    x.lt();
+    let c_cap = x.jump_if_zero_placeholder();
+    x.push_i32(0);
+    x.push_i32(65536);
+    x.mul();
+    x.load_reg(8);
+    x.add();
+    x.sys_str_at(sys::CONTACT_STR_AT);
+    x.push_i32(2);
+    x.push_i32(65536);
+    x.mul();
+    x.load_reg(8);
+    x.add();
+    x.sys_str_at(sys::CONTACT_STR_AT);
+    x.push_i32(4);
+    x.push_i32(65536);
+    x.mul();
+    x.load_reg(8);
+    x.add();
+    x.sys_i32(sys::CONTACT_I32_AT);
+    x.fmt_int("", " dBm");
+    x.emit_list_row_dyn(0, true);
+    x.load_reg(8);
+    x.push_i32(1);
+    x.add();
+    x.store_reg(8);
+    x.jump_to(c_loop);
+    x.patch_jump(c_done);
+    x.patch_jump(c_cap);
+    let after_lists = x.jump_placeholder();
+    x.patch_jump(no_contacts);
+
+    x.sys_i32(sys::PKT_COUNT);
+    let no_pkt = x.jump_if_zero_placeholder();
+    x.push_i32(0);
+    x.store_reg(8);
+    let p_loop = x.pc();
+    x.load_reg(8);
+    x.sys_i32(sys::PKT_COUNT);
+    x.lt();
+    let p_done = x.jump_if_zero_placeholder();
+    x.load_reg(8);
+    x.push_i32(8);
+    x.lt();
+    let p_cap = x.jump_if_zero_placeholder();
+    x.push_i32(0);
+    x.push_i32(65536);
+    x.mul();
+    x.load_reg(8);
+    x.add();
+    x.sys_str_at(sys::PKT_STR_AT);
+    x.push_i32(2);
+    x.push_i32(65536);
+    x.mul();
+    x.load_reg(8);
+    x.add();
+    x.sys_str_at(sys::PKT_STR_AT);
+    x.push_i32(1);
+    x.push_i32(65536);
+    x.mul();
+    x.load_reg(8);
+    x.add();
+    x.sys_i32(sys::PKT_I32_AT);
+    x.fmt_int("", " dBm");
+    x.emit_list_row_dyn(0, true);
+    x.load_reg(8);
+    x.push_i32(1);
+    x.add();
+    x.store_reg(8);
+    x.jump_to(p_loop);
+    x.patch_jump(p_done);
+    x.patch_jump(p_cap);
+    let after_pkt = x.jump_placeholder();
+    x.patch_jump(no_pkt);
+
     x.emit_list_row(1, "Tap Scan", "host fills", "DISC_*", true);
     x.emit_list_row(2, "Store", "demo=ok", "STORAGE", false);
+    x.patch_jump(after_lists);
+    x.patch_jump(after_pkt);
+
     x.emit_list("List Demo");
     x.halt();
     x.finish()
@@ -1577,12 +1863,30 @@ pub fn wardrive_bytecode() -> Vec<u8> {
     x.eq();
     let not_up = x.jump_if_zero_placeholder();
     x.sys_act(sys::NETWORK_UPLOAD);
+    let after_up = x.jump_placeholder();
     x.patch_jump(not_up);
+
+    x.load_event();
+    x.push_i32(6);
+    x.eq();
+    let not_confirm = x.jump_if_zero_placeholder();
+    x.sys_act(sys::NETWORK_UPLOAD_CONFIRM);
+    let after_confirm = x.jump_placeholder();
+    x.patch_jump(not_confirm);
+
+    x.load_event();
+    x.push_i32(7);
+    x.eq();
+    let not_cancel = x.jump_if_zero_placeholder();
+    x.sys_act(sys::NETWORK_UPLOAD_CANCEL);
+    x.patch_jump(not_cancel);
 
     x.patch_jump(after_ev);
     x.patch_jump(after_stop);
     x.patch_jump(after_filter);
     x.patch_jump(after_map);
+    x.patch_jump(after_up);
+    x.patch_jump(after_confirm);
 
     // --- Probe / log while running ---
     x.load_reg(15);
@@ -1656,6 +1960,20 @@ pub fn wardrive_bytecode() -> Vec<u8> {
 
     // --- UI ---
     x.emit_section("WARDRIVE");
+
+    // Consent confirm strip (armed by Upload → NETWORK_UPLOAD).
+    x.sys_i32(sys::WARD_UPLOAD_PENDING);
+    let no_pending = x.jump_if_zero_placeholder();
+    x.push_str("Upload?");
+    x.sys_i32(sys::WARD_UPLOAD_PENDING);
+    x.fmt_int("Send ", " points over Wi-Fi");
+    x.emit_card();
+    x.emit_banner(6, "Confirm upload", "Send", true);
+    x.push_i32(0);
+    x.emit_button_row(&[(7, "Cancel")]);
+    let after_pending_ui = x.jump_placeholder();
+    x.patch_jump(no_pending);
+
     x.load_reg(15);
     let show_stop = x.jump_if_zero_placeholder();
     x.push_i32(1);
@@ -1669,6 +1987,7 @@ pub fn wardrive_bytecode() -> Vec<u8> {
     x.push_i32(0);
     x.emit_button_row(&[(1, "Start"), (3, "Filter"), (5, "Upload")]);
     x.patch_jump(after_btns);
+    x.patch_jump(after_pending_ui);
 
     x.push_str("Fix");
     x.sys_i32(sys::GPS_HAS_FIX);
@@ -1870,6 +2189,70 @@ mod tests {
                 _ => 0,
             }
         }
+        fn contact_i32_at(&self, packed: i32) -> i32 {
+            let field = (packed >> 16) & 0xFFFF;
+            let idx = packed & 0xFFFF;
+            match (field, idx) {
+                (0, 0) => 1, // role repeater
+                (4, 0) => -55,
+                (5, 0) => 72,
+                _ => 0,
+            }
+        }
+        fn contact_str_at(&self, packed: i32) -> &str {
+            let field = (packed >> 16) & 0xFFFF;
+            let idx = packed & 0xFFFF;
+            match (field, idx) {
+                (0, 0) => "Relay-A",
+                (1, 0) => "AABBCCDD",
+                (2, 0) => "Repeater",
+                _ => "",
+            }
+        }
+        fn msg_i32_at(&self, packed: i32) -> i32 {
+            let field = (packed >> 16) & 0xFFFF;
+            let idx = packed & 0xFFFF;
+            match (field, idx) {
+                (0, 0) => 0,
+                (3, 0) => -80,
+                (6, 0) => 1,
+                _ => 0,
+            }
+        }
+        fn msg_str_at(&self, packed: i32) -> &str {
+            let field = (packed >> 16) & 0xFFFF;
+            let idx = packed & 0xFFFF;
+            match (field, idx) {
+                (0, 0) => "Ada",
+                (1, 0) => "hello #Public",
+                (2, 0) => "12:01",
+                (3, 0) => "#Public",
+                _ => "",
+            }
+        }
+        fn pkt_count(&self) -> i32 { 1 }
+        fn pkt_i32_at(&self, packed: i32) -> i32 {
+            let field = (packed >> 16) & 0xFFFF;
+            let idx = packed & 0xFFFF;
+            match (field, idx) {
+                (0, 0) => 1, // advert
+                (1, 0) => -62,
+                (2, 0) => 40,
+                (3, 0) => 0,
+                (4, 0) => 1_700_000_001,
+                _ => 0,
+            }
+        }
+        fn pkt_str_at(&self, packed: i32) -> &str {
+            let field = (packed >> 16) & 0xFFFF;
+            let idx = packed & 0xFFFF;
+            match (field, idx) {
+                (0, 0) => "NodeX",
+                (1, 0) => "11223344",
+                (2, 0) => "advert",
+                _ => "",
+            }
+        }
         fn sd_mounted(&self) -> bool { true }
         fn unix_secs(&self) -> i32 { 1_700_000_000 }
         fn ward_probe_due(&self) -> bool { true }
@@ -1944,6 +2327,64 @@ mod tests {
     }
 
     #[test]
+    fn api_v22_contact_msg_pkt_packed_at() {
+        let mut p = ProgramBuilder::new();
+        // contact name @0
+        p.push_i32(0);
+        p.sys_str_at(sys::CONTACT_STR_AT);
+        p.store_reg(1);
+        // contact rssi field 4 @0
+        p.push_i32((4 << 16) | 0);
+        p.sys_i32(sys::CONTACT_I32_AT);
+        p.store_reg(2);
+        // msg body field 1 @0
+        p.push_i32((1 << 16) | 0);
+        p.sys_str_at(sys::MSG_STR_AT);
+        p.store_reg(3);
+        p.sys_i32(sys::PKT_COUNT);
+        p.store_reg(4);
+        p.push_i32((1 << 16) | 0); // rssi
+        p.sys_i32(sys::PKT_I32_AT);
+        p.store_reg(5);
+        p.halt();
+        let mut host = mock_host();
+        let mut state = VmState::new(perm::CONTACTS | perm::RADIO_RX);
+        run_tick(&p.finish(), &mut state, 0, &mut host).unwrap();
+        assert_eq!(state.regs[2], -55);
+        assert_eq!(state.regs[4], 1);
+        assert_eq!(state.regs[5], -62);
+        // empty out-of-range stays safe zeros / empty (no trap)
+        let mut p2 = ProgramBuilder::new();
+        p2.push_i32((0 << 16) | 99);
+        p2.sys_i32(sys::CONTACT_I32_AT);
+        p2.store_reg(0);
+        p2.push_i32((0 << 16) | 99);
+        p2.sys_str_at(sys::PKT_STR_AT);
+        p2.store_reg(1);
+        p2.halt();
+        let mut st2 = VmState::new(perm::CONTACTS | perm::RADIO_RX);
+        run_tick(&p2.finish(), &mut st2, 0, &mut host).unwrap();
+        assert_eq!(st2.regs[0], 0);
+    }
+
+    #[test]
+    fn api_v22_list_demo_prefers_contacts() {
+        let payload = list_demo_bytecode();
+        let mut host = mock_host();
+        let mut state = VmState::new(
+            perm::STORAGE | perm::RADIO_RX | perm::RADIO_TX | perm::CONTACTS,
+        );
+        let widgets = run_tick(&payload, &mut state, 0, &mut host).unwrap();
+        assert!(host.disc_scan);
+        assert!(widgets.iter().any(|w| matches!(
+            w,
+            HostWidget::List { title, rows }
+                if title == "List Demo" && !rows.is_empty()
+                    && rows[0].primary == "Relay-A"
+        )));
+    }
+
+    #[test]
     fn wardrive_bytecode_starts_and_lists() {
         extern crate std;
         use crate::mapp::{self, MappManifest, RuntimeKind, CURRENT_OS_API};
@@ -1965,7 +2406,7 @@ mod tests {
         let manifest = MappManifest {
             id: String::from("ward"),
             name: String::from("Wardrive"),
-            version: String::from("1.0.0"),
+            version: String::from("1.1.0"),
             author: String::from("Metis"),
             description: String::from("Wardrive"),
             icon: String::from("discover"),
@@ -1976,7 +2417,51 @@ mod tests {
         };
         let bytes = mapp::encode(&manifest, &payload, None).expect("encode");
         assert!(bytes.len() < 4096, "WARD.MAP should stay lean (got {} B)", bytes.len());
-        let _ = std::env::var("METIS_WRITE_WARD");
+        if let Ok(path) = std::env::var("METIS_WRITE_WARD") {
+            std::fs::write(&path, &bytes).unwrap_or_else(|e| panic!("write {path}: {e}"));
+        }
+    }
+
+    #[test]
+    fn emit_textfield_progress_choice_row() {
+        let mut p = ProgramBuilder::new();
+        p.emit_textfield(9, "Name", "type here", "Ada");
+        p.push_i32(150); // clamped to 100
+        p.emit_progress("Upload", "sending");
+        p.emit_choice_row(2, &[(1, "A"), (2, "B"), (3, "C")]);
+        p.halt();
+        let mut host = mock_host();
+        let mut state = VmState::new(0);
+        let widgets = run_tick(&p.finish(), &mut state, 0, &mut host).unwrap();
+        assert!(widgets.iter().any(|w| matches!(
+            w,
+            HostWidget::TextField {
+                action_id: 9,
+                label,
+                placeholder,
+                value,
+            } if label == "Name" && placeholder == "type here" && value == "Ada"
+        )));
+        assert!(widgets.iter().any(|w| matches!(
+            w,
+            HostWidget::Progress {
+                label,
+                pct: 100,
+                caption,
+            } if label == "Upload" && caption == "sending"
+        )));
+        assert!(widgets.iter().any(|w| matches!(
+            w,
+            HostWidget::ChoiceRow { options, selected: 2 }
+                if options.len() == 3 && options[1] == (2, String::from("B"))
+        )));
+
+        // Second TextField in one tick must fail.
+        let mut p2 = ProgramBuilder::new();
+        p2.emit_textfield(1, "A", "", "");
+        p2.emit_textfield(2, "B", "", "");
+        p2.halt();
+        assert!(run_tick(&p2.finish(), &mut VmState::new(0), 0, &mut host).is_err());
     }
 
     #[test]
@@ -1986,7 +2471,8 @@ mod tests {
 
         let payload = list_demo_bytecode();
         let mut host = mock_host();
-        let mut state = VmState::new(perm::STORAGE | perm::RADIO_RX | perm::RADIO_TX);
+        let perms = perm::STORAGE | perm::RADIO_RX | perm::RADIO_TX | perm::CONTACTS;
+        let mut state = VmState::new(perms);
         let widgets = run_tick(&payload, &mut state, 0, &mut host).unwrap();
         assert!(host.disc_scan);
         assert_eq!(host.store_get("demo"), "ok");
@@ -1997,10 +2483,10 @@ mod tests {
             name: String::from("List Demo"),
             version: String::from("1.0.0"),
             author: String::from("Metis"),
-            description: String::from("API v2 smoke: store, Discover scan, EMIT_LIST."),
+            description: String::from("API v2.2 smoke: store, Discover, contacts/pkt list."),
             icon: String::from("discover"),
             runtime: RuntimeKind::MetisBytecodeV1,
-            permissions: perm::STORAGE | perm::RADIO_RX | perm::RADIO_TX,
+            permissions: perms,
             min_os_api: CURRENT_OS_API,
             signed: false,
         };

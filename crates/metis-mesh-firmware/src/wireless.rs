@@ -157,6 +157,12 @@ pub enum WirelessCmd {
     },
     /// Maps app: fetch a batch of tile PNGs from the public tile servers.
     MapTilesFetch { tiles: Vec<MapTileReq> },
+    /// Consent HTTPS JSON POST (Wardrive / NETWORK). Host builds body; allowlisted URL only.
+    HttpsPost {
+        url: String,
+        body: String,
+        api_key: String,
+    },
     /// Turns Bluetooth LE on or off. `companion_ble` controls advertising for the MeshCore app.
     SetBtEnabled {
         enabled: bool,
@@ -249,6 +255,8 @@ pub enum WirelessEvent {
     },
     /// Maps app: a tile batch finished (`ok` decoded-pending tiles, `failed` fetch errors).
     MapTilesFetchDone { ok: u32, failed: u32 },
+    /// HTTPS POST finished (`ok` = 2xx).
+    HttpsPostDone { ok: bool, status: u16, detail: String },
     /// Bluetooth LE status line for the UI. `connected` is true while a phone holds the link.
     BtState {
         status: String,
@@ -290,7 +298,8 @@ pub fn send_cmd(cmd: WirelessCmd) {
         | WirelessCmd::WifiDisconnect
         | WirelessCmd::MarketSync
         | WirelessCmd::MarketDownload { .. }
-        | WirelessCmd::MapTilesFetch { .. } => WIFI_CMDS.try_send(cmd).map_err(|_| "Wi-Fi"),
+        | WirelessCmd::MapTilesFetch { .. }
+        | WirelessCmd::HttpsPost { .. } => WIFI_CMDS.try_send(cmd).map_err(|_| "Wi-Fi"),
         _ => BLE_CMDS.try_send(cmd).map_err(|_| "BLE"),
     };
     if result.is_err() {
@@ -336,6 +345,13 @@ pub async fn wifi_task(wifi: WIFI<'static>) {
                 emit(WirelessEvent::MarketNetError(String::from(
                     "Connect Wi-Fi first",
                 )));
+            }
+            WirelessCmd::HttpsPost { .. } => {
+                emit(WirelessEvent::HttpsPostDone {
+                    ok: false,
+                    status: 0,
+                    detail: String::from("Connect Wi-Fi first"),
+                });
             }
             first_cmd => {
                 run_wifi_session(&wifi, first_cmd).await;
@@ -609,6 +625,49 @@ async fn session_cmd_loop(
                     Err(err) => {
                         println!("Metis Mesh OS: download '{}' failed: {}", file, err);
                         emit(WirelessEvent::MarketNetError(format!("Download: {err}")));
+                    }
+                }
+            }
+
+            WirelessCmd::HttpsPost { url, body, api_key } => {
+                if !stack.is_config_up() {
+                    emit(WirelessEvent::HttpsPostDone {
+                        ok: false,
+                        status: 0,
+                        detail: String::from("No Wi-Fi IP yet"),
+                    });
+                    continue;
+                }
+                if !crate::net_market::https_url_allowed(&url) {
+                    emit(WirelessEvent::HttpsPostDone {
+                        ok: false,
+                        status: 0,
+                        detail: String::from("Host not allowlisted"),
+                    });
+                    continue;
+                }
+                match crate::net_market::post_https_json(
+                    stack,
+                    &url,
+                    &body,
+                    &api_key,
+                    crate::net_market::MAX_HTTPS_POST_RESP,
+                )
+                .await
+                {
+                    Ok((status, _)) => {
+                        emit(WirelessEvent::HttpsPostDone {
+                            ok: true,
+                            status,
+                            detail: format!("HTTP {status}"),
+                        });
+                    }
+                    Err(err) => {
+                        emit(WirelessEvent::HttpsPostDone {
+                            ok: false,
+                            status: 0,
+                            detail: err,
+                        });
                     }
                 }
             }

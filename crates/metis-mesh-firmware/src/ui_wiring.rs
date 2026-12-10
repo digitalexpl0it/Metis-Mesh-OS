@@ -119,6 +119,15 @@ pub fn wire_market(
     }
     {
         let p = pending.clone();
+        ui.on_market_app_textfield(move |act, text| {
+            *p.borrow_mut() = Some(MarketAction::TextFieldSubmit {
+                action_id: act,
+                text: String::from(text.as_str()),
+            });
+        });
+    }
+    {
+        let p = pending.clone();
         ui.on_market_install_sideload(move |file| {
             *p.borrow_mut() = Some(MarketAction::InstallSideload(String::from(file.as_str())));
         });

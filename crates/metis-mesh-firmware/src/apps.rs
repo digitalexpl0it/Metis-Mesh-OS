@@ -541,6 +541,8 @@ pub enum MarketAction {
     Launch(String),
     Close,
     AppEvent(i32),
+    /// TextField ↵: stash draft then run one tick with `action_id`.
+    TextFieldSubmit { action_id: i32, text: String },
     InstallSideload(String),
     InstallOnline(String),
     Remove(String),
@@ -576,6 +578,16 @@ pub struct MarketRuntime {
     pub ward_last_probe_uptime: i32,
     pub ward_last_lat_e6: i32,
     pub ward_last_lon_e6: i32,
+    /// Last closed/open Wardrive CSV path (`/sd/...`) for consent upload.
+    pub ward_last_log_path: String,
+    /// Line count for [`Self::ward_last_log_path`] (includes header).
+    pub ward_last_log_lines: i32,
+    /// Armed consent upload sample count (`0` = idle).
+    pub ward_upload_pending: i32,
+    /// HTTPS POST in flight (toast on `HttpsPostDone`).
+    pub ward_upload_busy: bool,
+    /// Last TextField submit draft (consumed by `SYS_STR TEXTFIELD_VALUE`).
+    pub app_textfield_draft: String,
 }
 
 impl MarketRuntime {
@@ -611,6 +623,11 @@ impl MarketRuntime {
             ward_last_probe_uptime: -1,
             ward_last_lat_e6: 0,
             ward_last_lon_e6: 0,
+            ward_last_log_path: String::new(),
+            ward_last_log_lines: 0,
+            ward_upload_pending: 0,
+            ward_upload_busy: false,
+            app_textfield_draft: String::new(),
         }
     }
 
@@ -1096,6 +1113,43 @@ pub struct HostTelemetry {
     pub disc_scan_now: bool,
     pub disc_set_filter: Option<bool>,
     pub advert_mode_zero_hop: Option<bool>,
+    // API v2.2 contacts list (heard_contacts snapshot).
+    pub contact_role: Vec<i32>,
+    pub contact_favorite: Vec<i32>,
+    pub contact_saved: Vec<i32>,
+    pub contact_claimed: Vec<i32>,
+    pub contact_rssi: Vec<i32>,
+    pub contact_snr_x10: Vec<i32>,
+    pub contact_hops: Vec<i32>,
+    pub contact_last_seen: Vec<i32>,
+    pub contact_has_loc: Vec<i32>,
+    pub contact_lat_e6: Vec<i32>,
+    pub contact_lon_e6: Vec<i32>,
+    pub contact_name: Vec<String>,
+    pub contact_pubkey8: Vec<String>,
+    pub contact_role_label: Vec<String>,
+    // API v2.2 #Public messages.
+    pub msg_outgoing: Vec<i32>,
+    pub msg_tx_ok: Vec<i32>,
+    pub msg_hops: Vec<i32>,
+    pub msg_rssi: Vec<i32>,
+    pub msg_snr_x10: Vec<i32>,
+    pub msg_timestamp_s: Vec<i32>,
+    pub msg_mention: Vec<i32>,
+    pub msg_sender: Vec<String>,
+    pub msg_body: Vec<String>,
+    pub msg_time_label: Vec<String>,
+    pub msg_channel_tag: Vec<String>,
+    // API v2.2 packet ring.
+    pub pkt_count: i32,
+    pub pkt_kind: Vec<i32>,
+    pub pkt_rssi: Vec<i32>,
+    pub pkt_snr_x10: Vec<i32>,
+    pub pkt_hops: Vec<i32>,
+    pub pkt_unix: Vec<i32>,
+    pub pkt_name: Vec<String>,
+    pub pkt_pubkey8: Vec<String>,
+    pub pkt_detail: Vec<String>,
     pub gps_alt_m: i32,
     pub gps_speed_x10: i32,
     pub gps_heading_deg: i32,
@@ -1111,11 +1165,19 @@ pub struct HostTelemetry {
     /// Pending trail push: (lat_e6, lon_e6, accent_rgb888).
     pub map_trail_push: Option<(i32, i32, i32)>,
     pub open_maps: bool,
-    /// Consent HTTPS upload request (Phase 3 stub until MeshCore map API lands).
+    /// Consent HTTPS upload: arm confirm (NETWORK_UPLOAD).
     pub network_upload_request: bool,
+    /// Consent HTTPS upload: user confirmed — host should POST.
+    pub network_upload_confirm: bool,
+    /// Consent HTTPS upload: user cancelled confirm.
+    pub network_upload_cancel: bool,
+    /// Sample count while confirm is armed (mirrors MarketRuntime).
+    pub ward_upload_pending: i32,
     pub ward_last_probe_uptime: i32,
     pub ward_last_lat_e6: i32,
     pub ward_last_lon_e6: i32,
+    /// TextField draft for `TEXTFIELD_VALUE` (cleared on read).
+    pub textfield_draft: String,
 }
 
 impl Default for HostTelemetry {
@@ -1223,6 +1285,40 @@ impl Default for HostTelemetry {
             disc_scan_now: false,
             disc_set_filter: None,
             advert_mode_zero_hop: None,
+            contact_role: Vec::new(),
+            contact_favorite: Vec::new(),
+            contact_saved: Vec::new(),
+            contact_claimed: Vec::new(),
+            contact_rssi: Vec::new(),
+            contact_snr_x10: Vec::new(),
+            contact_hops: Vec::new(),
+            contact_last_seen: Vec::new(),
+            contact_has_loc: Vec::new(),
+            contact_lat_e6: Vec::new(),
+            contact_lon_e6: Vec::new(),
+            contact_name: Vec::new(),
+            contact_pubkey8: Vec::new(),
+            contact_role_label: Vec::new(),
+            msg_outgoing: Vec::new(),
+            msg_tx_ok: Vec::new(),
+            msg_hops: Vec::new(),
+            msg_rssi: Vec::new(),
+            msg_snr_x10: Vec::new(),
+            msg_timestamp_s: Vec::new(),
+            msg_mention: Vec::new(),
+            msg_sender: Vec::new(),
+            msg_body: Vec::new(),
+            msg_time_label: Vec::new(),
+            msg_channel_tag: Vec::new(),
+            pkt_count: 0,
+            pkt_kind: Vec::new(),
+            pkt_rssi: Vec::new(),
+            pkt_snr_x10: Vec::new(),
+            pkt_hops: Vec::new(),
+            pkt_unix: Vec::new(),
+            pkt_name: Vec::new(),
+            pkt_pubkey8: Vec::new(),
+            pkt_detail: Vec::new(),
             gps_alt_m: 0,
             gps_speed_x10: 0,
             gps_heading_deg: -1,
@@ -1235,9 +1331,13 @@ impl Default for HostTelemetry {
             map_trail_push: None,
             open_maps: false,
             network_upload_request: false,
+            network_upload_confirm: false,
+            network_upload_cancel: false,
+            ward_upload_pending: 0,
             ward_last_probe_uptime: -1,
             ward_last_lat_e6: 0,
             ward_last_lon_e6: 0,
+            textfield_draft: String::new(),
         }
     }
 }
@@ -1377,6 +1477,82 @@ impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
             _ => "",
         }
     }
+    fn contact_i32_at(&self, packed: i32) -> i32 {
+        let field = (packed >> 16) & 0xFFFF;
+        let idx = (packed & 0xFFFF) as usize;
+        match field {
+            0 => self.contact_role.get(idx).copied().unwrap_or(0),
+            1 => self.contact_favorite.get(idx).copied().unwrap_or(0),
+            2 => self.contact_saved.get(idx).copied().unwrap_or(0),
+            3 => self.contact_claimed.get(idx).copied().unwrap_or(0),
+            4 => self.contact_rssi.get(idx).copied().unwrap_or(0),
+            5 => self.contact_snr_x10.get(idx).copied().unwrap_or(0),
+            6 => self.contact_hops.get(idx).copied().unwrap_or(0),
+            7 => self.contact_last_seen.get(idx).copied().unwrap_or(0),
+            8 => self.contact_has_loc.get(idx).copied().unwrap_or(0),
+            9 => self.contact_lat_e6.get(idx).copied().unwrap_or(0),
+            10 => self.contact_lon_e6.get(idx).copied().unwrap_or(0),
+            _ => 0,
+        }
+    }
+    fn contact_str_at(&self, packed: i32) -> &str {
+        let field = (packed >> 16) & 0xFFFF;
+        let idx = (packed & 0xFFFF) as usize;
+        match field {
+            0 => self.contact_name.get(idx).map_or("", |s| s.as_str()),
+            1 => self.contact_pubkey8.get(idx).map_or("", |s| s.as_str()),
+            2 => self.contact_role_label.get(idx).map_or("", |s| s.as_str()),
+            _ => "",
+        }
+    }
+    fn msg_i32_at(&self, packed: i32) -> i32 {
+        let field = (packed >> 16) & 0xFFFF;
+        let idx = (packed & 0xFFFF) as usize;
+        match field {
+            0 => self.msg_outgoing.get(idx).copied().unwrap_or(0),
+            1 => self.msg_tx_ok.get(idx).copied().unwrap_or(0),
+            2 => self.msg_hops.get(idx).copied().unwrap_or(0),
+            3 => self.msg_rssi.get(idx).copied().unwrap_or(0),
+            4 => self.msg_snr_x10.get(idx).copied().unwrap_or(0),
+            5 => self.msg_timestamp_s.get(idx).copied().unwrap_or(0),
+            6 => self.msg_mention.get(idx).copied().unwrap_or(0),
+            _ => 0,
+        }
+    }
+    fn msg_str_at(&self, packed: i32) -> &str {
+        let field = (packed >> 16) & 0xFFFF;
+        let idx = (packed & 0xFFFF) as usize;
+        match field {
+            0 => self.msg_sender.get(idx).map_or("", |s| s.as_str()),
+            1 => self.msg_body.get(idx).map_or("", |s| s.as_str()),
+            2 => self.msg_time_label.get(idx).map_or("", |s| s.as_str()),
+            3 => self.msg_channel_tag.get(idx).map_or("", |s| s.as_str()),
+            _ => "",
+        }
+    }
+    fn pkt_count(&self) -> i32 { self.pkt_count }
+    fn pkt_i32_at(&self, packed: i32) -> i32 {
+        let field = (packed >> 16) & 0xFFFF;
+        let idx = (packed & 0xFFFF) as usize;
+        match field {
+            0 => self.pkt_kind.get(idx).copied().unwrap_or(0),
+            1 => self.pkt_rssi.get(idx).copied().unwrap_or(0),
+            2 => self.pkt_snr_x10.get(idx).copied().unwrap_or(0),
+            3 => self.pkt_hops.get(idx).copied().unwrap_or(0),
+            4 => self.pkt_unix.get(idx).copied().unwrap_or(0),
+            _ => 0,
+        }
+    }
+    fn pkt_str_at(&self, packed: i32) -> &str {
+        let field = (packed >> 16) & 0xFFFF;
+        let idx = (packed & 0xFFFF) as usize;
+        match field {
+            0 => self.pkt_name.get(idx).map_or("", |s| s.as_str()),
+            1 => self.pkt_pubkey8.get(idx).map_or("", |s| s.as_str()),
+            2 => self.pkt_detail.get(idx).map_or("", |s| s.as_str()),
+            _ => "",
+        }
+    }
     fn gps_alt_m(&self) -> i32 { self.gps_alt_m }
     fn gps_speed_x10(&self) -> i32 { self.gps_speed_x10 }
     fn gps_heading_deg(&self) -> i32 { self.gps_heading_deg }
@@ -1423,6 +1599,18 @@ impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
     fn on_network_upload(&mut self) {
         self.network_upload_request = true;
     }
+    fn on_network_upload_confirm(&mut self) {
+        self.network_upload_confirm = true;
+    }
+    fn on_network_upload_cancel(&mut self) {
+        self.network_upload_cancel = true;
+    }
+    fn ward_upload_pending(&self) -> i32 {
+        self.ward_upload_pending
+    }
+    fn textfield_value(&mut self) -> String {
+        core::mem::take(&mut self.textfield_draft)
+    }
     fn ward_probe_due(&self) -> bool {
         if !self.gps_has_fix || self.battery_saver || !self.sd_mounted {
             return false;
@@ -1452,19 +1640,187 @@ impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
 const APPS_DATA_DIR: &str = "APPS_DATA";
 const LOGS_DIR: &str = "LOGS";
 
-/// True when the upcoming Market action will run bytecode that may read Discover.
-pub fn market_action_needs_disc(action: &MarketAction, rt: &MarketRuntime) -> bool {
+fn market_action_needs_perm(action: &MarketAction, rt: &MarketRuntime, bit: u32) -> bool {
     match action {
         MarketAction::Launch(id) => rt
             .installed
             .iter()
             .find(|a| a.manifest.id == *id)
-            .is_some_and(|a| a.manifest.permissions & perm::RADIO_RX != 0),
-        MarketAction::AppEvent(_) => rt
+            .is_some_and(|a| a.manifest.permissions & bit != 0),
+        MarketAction::AppEvent(_) | MarketAction::TextFieldSubmit { .. } => rt
             .running
             .as_ref()
-            .is_some_and(|(b, _, _)| b.manifest.permissions & perm::RADIO_RX != 0),
+            .is_some_and(|(b, _, _)| b.manifest.permissions & bit != 0),
         _ => false,
+    }
+}
+
+/// True when the upcoming Market action will run bytecode that may read Discover / pkt log.
+pub fn market_action_needs_disc(action: &MarketAction, rt: &MarketRuntime) -> bool {
+    market_action_needs_perm(action, rt, perm::RADIO_RX)
+}
+
+/// True when the app may read contacts / #Public messages lists.
+pub fn market_action_needs_contacts(action: &MarketAction, rt: &MarketRuntime) -> bool {
+    market_action_needs_perm(action, rt, perm::CONTACTS)
+}
+
+/// Copy `heard_contacts` into host syscall arrays (skip tombstones; cap 128).
+#[inline(never)]
+pub fn fill_contact_snapshot(
+    host: &mut HostTelemetry,
+    heard: &[(
+        metis_mesh_core::records::StoredContact,
+        metis_mesh_ui::ContactItem,
+        Option<embassy_time::Instant>,
+    )],
+) {
+    host.contact_role.clear();
+    host.contact_favorite.clear();
+    host.contact_saved.clear();
+    host.contact_claimed.clear();
+    host.contact_rssi.clear();
+    host.contact_snr_x10.clear();
+    host.contact_hops.clear();
+    host.contact_last_seen.clear();
+    host.contact_has_loc.clear();
+    host.contact_lat_e6.clear();
+    host.contact_lon_e6.clear();
+    host.contact_name.clear();
+    host.contact_pubkey8.clear();
+    host.contact_role_label.clear();
+    let mut n = 0i32;
+    for (c, _, _) in heard.iter() {
+        if c.deleted {
+            continue;
+        }
+        if n >= 128 {
+            break;
+        }
+        host.contact_role.push(i32::from(c.role));
+        host.contact_favorite.push(i32::from(c.favorite));
+        host.contact_saved.push(i32::from(c.saved));
+        host.contact_claimed.push(i32::from(c.claimed));
+        host.contact_rssi.push(i32::from(c.rssi_dbm));
+        host.contact_snr_x10.push(i32::from(c.snr_x10));
+        host.contact_hops.push(i32::from(c.hops));
+        host.contact_last_seen.push(c.last_seen_ts as i32);
+        let (has, lat, lon) = match c.location_e6 {
+            Some((la, lo)) => (1, la, lo),
+            None => (0, 0, 0),
+        };
+        host.contact_has_loc.push(has);
+        host.contact_lat_e6.push(lat);
+        host.contact_lon_e6.push(lon);
+        host.contact_name.push(c.name.clone());
+        let pk8: String = c
+            .public_key
+            .iter()
+            .take(4)
+            .map(|b| alloc::format!("{b:02X}"))
+            .collect();
+        host.contact_pubkey8.push(pk8);
+        host.contact_role_label.push(String::from(match c.role {
+            1 => "Repeater",
+            2 => "Room",
+            _ => "Companion",
+        }));
+        n += 1;
+    }
+    host.contacts_count = n;
+}
+
+/// Copy #Public `MessageItem`s into host syscall arrays (body truncated to 96).
+#[inline(never)]
+pub fn fill_msg_snapshot(host: &mut HostTelemetry, messages: &[metis_mesh_ui::MessageItem]) {
+    host.msg_outgoing.clear();
+    host.msg_tx_ok.clear();
+    host.msg_hops.clear();
+    host.msg_rssi.clear();
+    host.msg_snr_x10.clear();
+    host.msg_timestamp_s.clear();
+    host.msg_mention.clear();
+    host.msg_sender.clear();
+    host.msg_body.clear();
+    host.msg_time_label.clear();
+    host.msg_channel_tag.clear();
+    for m in messages.iter().take(64) {
+        host.msg_outgoing.push(i32::from(m.outgoing));
+        let status = m.status.as_str();
+        let tx_ok = if m.outgoing {
+            i32::from(!status.eq_ignore_ascii_case("failed") && !status.eq_ignore_ascii_case("fail"))
+        } else {
+            1
+        };
+        host.msg_tx_ok.push(tx_ok);
+        host.msg_hops.push(m.hops);
+        host.msg_rssi.push(m.rssi);
+        host.msg_snr_x10.push(parse_snr_label_x10(m.snr.as_str()));
+        host.msg_timestamp_s.push(0);
+        host.msg_mention.push(i32::from(m.has_self_mention));
+        host.msg_sender.push(String::from(m.sender_raw.as_str()));
+        let body = m.body.as_str();
+        let mut end = body.len().min(96);
+        while end > 0 && !body.is_char_boundary(end) {
+            end -= 1;
+        }
+        host.msg_body.push(String::from(&body[..end]));
+        host.msg_time_label.push(String::from(m.timestamp.as_str()));
+        host.msg_channel_tag
+            .push(String::from(m.channel_tag.as_str()));
+    }
+    host.messages_count = host.msg_outgoing.len() as i32;
+}
+
+fn parse_snr_label_x10(s: &str) -> i32 {
+    // Expect forms like "+7.5 dB" / "-1.0 dB".
+    let t = s.trim().trim_end_matches(" dB").trim_end_matches("dB").trim();
+    if t.is_empty() {
+        return 0;
+    }
+    let neg = t.starts_with('-');
+    let t = t.trim_start_matches(['+', '-']);
+    let mut parts = t.split('.');
+    let whole: i32 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    let frac: i32 = parts
+        .next()
+        .and_then(|p| p.chars().next())
+        .and_then(|c| c.to_digit(10))
+        .map(|d| d as i32)
+        .unwrap_or(0);
+    let v = whole.saturating_mul(10).saturating_add(frac);
+    if neg {
+        -v
+    } else {
+        v
+    }
+}
+
+/// Copy packet ring newest-first into host syscall arrays.
+#[inline(never)]
+pub fn fill_pkt_snapshot(host: &mut HostTelemetry, ring: &crate::pkt_log::PktLogRing) {
+    host.pkt_kind.clear();
+    host.pkt_rssi.clear();
+    host.pkt_snr_x10.clear();
+    host.pkt_hops.clear();
+    host.pkt_unix.clear();
+    host.pkt_name.clear();
+    host.pkt_pubkey8.clear();
+    host.pkt_detail.clear();
+    let n = ring.len();
+    host.pkt_count = n as i32;
+    for i in 0..n {
+        let Some(e) = ring.get_newest(i) else {
+            break;
+        };
+        host.pkt_kind.push(e.kind);
+        host.pkt_rssi.push(e.rssi_dbm);
+        host.pkt_snr_x10.push(e.snr_x10);
+        host.pkt_hops.push(e.hops);
+        host.pkt_unix.push(e.unix_secs);
+        host.pkt_name.push(e.name.clone());
+        host.pkt_pubkey8.push(e.pubkey8.clone());
+        host.pkt_detail.push(e.detail.clone());
     }
 }
 
@@ -1517,6 +1873,8 @@ fn lend_app_session(rt: &mut MarketRuntime, host: &mut HostTelemetry) {
     host.ward_last_probe_uptime = rt.ward_last_probe_uptime;
     host.ward_last_lat_e6 = rt.ward_last_lat_e6;
     host.ward_last_lon_e6 = rt.ward_last_lon_e6;
+    host.ward_upload_pending = rt.ward_upload_pending;
+    host.textfield_draft = mem::take(&mut rt.app_textfield_draft);
 }
 
 fn reclaim_app_session(rt: &mut MarketRuntime, host: &mut HostTelemetry) {
@@ -1529,6 +1887,12 @@ fn reclaim_app_session(rt: &mut MarketRuntime, host: &mut HostTelemetry) {
     rt.ward_last_probe_uptime = host.ward_last_probe_uptime;
     rt.ward_last_lat_e6 = host.ward_last_lat_e6;
     rt.ward_last_lon_e6 = host.ward_last_lon_e6;
+    rt.app_textfield_draft = mem::take(&mut host.textfield_draft);
+    // Keep last CSV path/lines for consent upload after Stop closes the log.
+    if !rt.app_log_path.is_empty() {
+        rt.ward_last_log_path = rt.app_log_path.clone();
+        rt.ward_last_log_lines = rt.app_log_lines;
+    }
 }
 
 /// CSV row for Wardrive / Discover logging (matches docs schema).
@@ -1831,11 +2195,85 @@ pub fn drain_v2_local_intents(
     }
     if host.log_close {
         host.log_close = false;
+        // Path/lines already mirrored to MarketRuntime via reclaim after this drain.
         host.log_path.clear();
         host.log_disc_seen.clear();
         host.last_error = 0;
         host.last_error_str.clear();
     }
+}
+
+/// Cap for one MeshMapper-compatible Wardrive HTTPS batch.
+pub const WARD_UPLOAD_BATCH_MAX: usize = 50;
+
+/// Build `{"data":[DISC…]}` JSON from a Wardrive CSV (header + rows).
+///
+/// Returns `(json, point_count)` or `None` when there are no data rows.
+pub fn build_meshmapper_disc_json(
+    csv: &str,
+    device_contact: &str,
+    radio_freq_mhz: f64,
+) -> Option<(String, usize)> {
+    let mut rows: Vec<&str> = csv.lines().filter(|l| !l.trim().is_empty()).collect();
+    if rows.len() <= 1 {
+        return None;
+    }
+    // Drop header.
+    rows.remove(0);
+    if rows.len() > WARD_UPLOAD_BATCH_MAX {
+        let skip = rows.len() - WARD_UPLOAD_BATCH_MAX;
+        rows = rows.split_off(skip);
+    }
+
+    let mut out = String::from("{\"data\":[");
+    let mut n = 0usize;
+    for line in rows.iter() {
+        let cols: Vec<&str> = line.split(',').collect();
+        if cols.len() < 9 {
+            continue;
+        }
+        let unix: i64 = cols[0].parse().unwrap_or(0);
+        let lat_e6: i32 = cols[1].parse().unwrap_or(0);
+        let lon_e6: i32 = cols[2].parse().unwrap_or(0);
+        let name = json_escape(cols[4]);
+        let contact = json_escape(cols[5]);
+        let rssi: i32 = cols[7].parse().unwrap_or(0);
+        let snr_x10: i32 = cols[8].parse().unwrap_or(0);
+        let lat = (lat_e6 as f64) / 1_000_000.0;
+        let lon = (lon_e6 as f64) / 1_000_000.0;
+        let snr = (snr_x10 as f64) / 10.0;
+        let device = json_escape(device_contact);
+        if n > 0 {
+            out.push(',');
+        }
+        // MeshMapper Custom API / DedDrop-compatible DISC sighting.
+        let _ = core::fmt::Write::write_fmt(
+            &mut out,
+            format_args!(
+                "{{\"type\":\"DISC\",\"lat\":{lat:.6},\"lon\":{lon:.6},\"timestamp\":{unix},\"rssi\":{rssi},\"snr\":{snr:.1},\"name\":\"{name}\",\"contact\":\"{contact}\",\"uploader\":\"{device}\",\"radio_freq\":{radio_freq_mhz:.3}}}"
+            ),
+        );
+        n += 1;
+    }
+    if n == 0 {
+        return None;
+    }
+    out.push_str("]}");
+    Some((out, n))
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' | '\r' | '\t' => out.push(' '),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// Pushes live GNSS satellites into `market-host-satellites` and returns a summary label.
@@ -2031,6 +2469,49 @@ pub fn render_spectrum_image(
     Image::from_rgba8(buf)
 }
 
+fn run_app_event_tick(
+    rt: &mut MarketRuntime,
+    host: &mut HostTelemetry,
+    ui: &metis_mesh_ui::MetisMeshWindow,
+    fs: &mut FlashFs,
+    sd: &mut Option<&mut SdService<'_, '_>>,
+    act_id: i32,
+) {
+    use slint::SharedString;
+    lend_app_session(rt, host);
+    let app_id = rt
+        .running
+        .as_ref()
+        .map(|(b, _, _)| b.manifest.id.clone())
+        .unwrap_or_default();
+    let tick = {
+        let (bundle, vm_state, _) = rt.running.as_mut().unwrap();
+        metis_mesh_core::mapp_vm::run_tick(&bundle.payload, vm_state, act_id, host)
+    };
+    match tick {
+        Ok(widgets) => {
+            let save_to_sd = ui.get_save_to_sd();
+            drain_v2_local_intents(host, &app_id, fs, sd.as_deref_mut(), save_to_sd);
+            reclaim_app_session(rt, host);
+            ui.set_market_host_widgets(
+                metis_mesh_ui::mapp_bridge::widgets_to_model_with_waterfall(
+                    ui,
+                    &widgets,
+                    host.spec_waterfall_img.clone(),
+                ),
+            );
+            ui.set_market_host_list_rows(metis_mesh_ui::mapp_bridge::list_rows_to_model(&widgets));
+            ui.set_market_status_banner(SharedString::new());
+            ui.set_market_status_is_error(false);
+        }
+        Err(err) => {
+            reclaim_app_session(rt, host);
+            ui.set_market_status_banner(SharedString::from(format!("VM trap: {err:?}").as_str()));
+            ui.set_market_status_is_error(true);
+        }
+    }
+}
+
 /// Handles a queued Metis Market / `.mapp` runtime action. Kept `#[inline(never)]` so its
 /// literals stay in their own section outside `embassy_main_task`.
 /// Returns `(needs_flash_usage_refresh, requested_advert)`.
@@ -2142,34 +2623,20 @@ pub fn handle_action(
             ui.set_market_status_banner(SharedString::new());
             ui.set_market_status_is_error(false);
         }
+        MarketAction::TextFieldSubmit { action_id, text } => {
+            // Cap Q10/Terminal-style single line (~64 chars).
+            let mut draft = text;
+            if draft.len() > 64 {
+                draft.truncate(64);
+            }
+            rt.app_textfield_draft = draft;
+            if rt.running.is_some() {
+                run_app_event_tick(rt, host, ui, fs, &mut sd, action_id);
+            }
+        }
         MarketAction::AppEvent(act_id) => {
             if rt.running.is_some() {
-                lend_app_session(rt, host);
-                let app_id = rt
-                    .running
-                    .as_ref()
-                    .map(|(b, _, _)| b.manifest.id.clone())
-                    .unwrap_or_default();
-                let tick = {
-                    let (bundle, vm_state, _) = rt.running.as_mut().unwrap();
-                    metis_mesh_core::mapp_vm::run_tick(&bundle.payload, vm_state, act_id, host)
-                };
-                match tick {
-                    Ok(widgets) => {
-                        let save_to_sd = ui.get_save_to_sd();
-                        drain_v2_local_intents(host, &app_id, fs, sd.as_deref_mut(), save_to_sd);
-                        reclaim_app_session(rt, host);
-                        ui.set_market_host_widgets(metis_mesh_ui::mapp_bridge::widgets_to_model_with_waterfall(ui, &widgets, host.spec_waterfall_img.clone()));
-                        ui.set_market_host_list_rows(metis_mesh_ui::mapp_bridge::list_rows_to_model(&widgets));
-                        ui.set_market_status_banner(SharedString::new());
-                        ui.set_market_status_is_error(false);
-                    }
-                    Err(err) => {
-                        reclaim_app_session(rt, host);
-                        ui.set_market_status_banner(SharedString::from(format!("VM trap: {err:?}").as_str()));
-                        ui.set_market_status_is_error(true);
-                    }
-                }
+                run_app_event_tick(rt, host, ui, fs, &mut sd, act_id);
             }
         }
         MarketAction::InstallSideload(filename) => {

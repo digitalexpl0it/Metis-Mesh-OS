@@ -13,7 +13,7 @@ use embassy_time::Instant;
 use metis_mesh_core::gps::GpsFix;
 use metis_mesh_core::meshcore::{NodeRole, RadioConfig};
 use metis_mesh_ui::{AppShortcut, MessageItem, MetisMeshWindow};
-use slint::{Model, SharedString};
+use slint::SharedString;
 
 use crate::apps::{self, HostTelemetry, MarketAction, MarketRuntime};
 use crate::boot::publish_flash_usage;
@@ -113,6 +113,12 @@ pub(crate) fn run_market_action(
     active_radio_cfg: RadioConfig,
     radio: &mut Option<Sx1262Radio>,
     airtime: &radio::AirtimeTracker,
+    heard_contacts: &[(
+        metis_mesh_core::records::StoredContact,
+        metis_mesh_ui::ContactItem,
+        Option<embassy_time::Instant>,
+    )],
+    pkt_log: &crate::pkt_log::PktLogRing,
 ) {
     let active_id = ui.get_market_active_app_id();
     let active = active_id.as_str();
@@ -294,8 +300,8 @@ pub(crate) fn run_market_action(
         battery_pct: ui.get_battery_pct(),
         battery_mv: ui.get_battery_resting_mv(),
         uptime_secs: Instant::now().as_secs() as i32,
-        contacts_count: Model::row_count(&ui.get_contacts()) as i32,
-        messages_count: public_messages.borrow().len() as i32,
+        contacts_count: 0,
+        messages_count: 0,
         gps_has_fix: fix.is_some_and(|f| f.has_fix),
         gps_sats: fix.map_or(0, |f| i32::from(f.satellites)),
         gps_lat_e6: fix.map_or(0, |f| (f.lat_deg * 1_000_000.0) as i32),
@@ -393,6 +399,40 @@ pub(crate) fn run_market_action(
         disc_scan_now: false,
         disc_set_filter: None,
         advert_mode_zero_hop: None,
+        contact_role: Vec::new(),
+        contact_favorite: Vec::new(),
+        contact_saved: Vec::new(),
+        contact_claimed: Vec::new(),
+        contact_rssi: Vec::new(),
+        contact_snr_x10: Vec::new(),
+        contact_hops: Vec::new(),
+        contact_last_seen: Vec::new(),
+        contact_has_loc: Vec::new(),
+        contact_lat_e6: Vec::new(),
+        contact_lon_e6: Vec::new(),
+        contact_name: Vec::new(),
+        contact_pubkey8: Vec::new(),
+        contact_role_label: Vec::new(),
+        msg_outgoing: Vec::new(),
+        msg_tx_ok: Vec::new(),
+        msg_hops: Vec::new(),
+        msg_rssi: Vec::new(),
+        msg_snr_x10: Vec::new(),
+        msg_timestamp_s: Vec::new(),
+        msg_mention: Vec::new(),
+        msg_sender: Vec::new(),
+        msg_body: Vec::new(),
+        msg_time_label: Vec::new(),
+        msg_channel_tag: Vec::new(),
+        pkt_count: 0,
+        pkt_kind: Vec::new(),
+        pkt_rssi: Vec::new(),
+        pkt_snr_x10: Vec::new(),
+        pkt_hops: Vec::new(),
+        pkt_unix: Vec::new(),
+        pkt_name: Vec::new(),
+        pkt_pubkey8: Vec::new(),
+        pkt_detail: Vec::new(),
         gps_alt_m: fix.filter(|f| f.has_fix).map_or(0, |f| f.altitude_m as i32),
         gps_speed_x10: fix
             .filter(|f| f.has_fix)
@@ -412,12 +452,28 @@ pub(crate) fn run_market_action(
         map_trail_push: None,
         open_maps: false,
         network_upload_request: false,
+        network_upload_confirm: false,
+        network_upload_cancel: false,
+        ward_upload_pending: market_rt.ward_upload_pending,
         ward_last_probe_uptime: -1,
         ward_last_lat_e6: 0,
         ward_last_lon_e6: 0,
+        textfield_draft: String::new(),
     };
     if apps::market_action_needs_disc(&action, market_rt) {
         apps::fill_disc_snapshot(&mut host, ui);
+        apps::fill_pkt_snapshot(&mut host, pkt_log);
+    }
+    if apps::market_action_needs_contacts(&action, market_rt) {
+        apps::fill_contact_snapshot(&mut host, heard_contacts);
+        apps::fill_msg_snapshot(&mut host, public_messages.borrow().as_slice());
+    } else {
+        // Keep counts honest even when lists are not snapshotted.
+        host.contacts_count = heard_contacts
+            .iter()
+            .filter(|(c, _, _)| !c.deleted)
+            .count() as i32;
+        host.messages_count = public_messages.borrow().len() as i32;
     }
     let (rescanned, want_advert) = apps::handle_action(
         market_rt,
@@ -486,12 +542,145 @@ pub(crate) fn run_market_action(
     if host.open_maps {
         ui.set_active_app(SharedString::from("map"));
     }
+    if host.network_upload_cancel {
+        market_rt.ward_upload_pending = 0;
+    }
     if host.network_upload_request {
+        arm_ward_upload_confirm(ui, market_rt);
+    }
+    if host.network_upload_confirm {
+        begin_ward_upload_post(ui, market_rt, sd.as_mut(), &host, active_radio_cfg);
+    }
+}
+
+fn arm_ward_upload_confirm(ui: &MetisMeshWindow, market_rt: &mut MarketRuntime) {
+    if market_rt.ward_upload_busy {
+        crate::show_toast(ui, "info", "Wardrive Upload", "Upload already in progress");
+        return;
+    }
+    let url = ui.get_ward_upload_url();
+    let url = url.as_str().trim();
+    if url.is_empty() {
         crate::show_toast(
             ui,
-            "info",
+            "warn",
             "Wardrive Upload",
-            "HTTPS map upload needs API v2.1 — not sent",
+            "Set Wardrive upload URL in Settings",
         );
+        return;
     }
+    if !crate::net_market::https_url_allowed(url) {
+        crate::show_toast(ui, "error", "Wardrive Upload", "Host not allowlisted");
+        return;
+    }
+    if !ui.get_wifi_status().as_str().starts_with("Connected:") {
+        crate::show_toast(ui, "warn", "Wardrive Upload", "Connect Wi-Fi first");
+        return;
+    }
+    // `handle_action` already reclaimed the session into `market_rt`.
+    let lines = if !market_rt.app_log_path.is_empty() {
+        market_rt.app_log_lines
+    } else {
+        market_rt.ward_last_log_lines
+    };
+    let samples = (lines - 1).max(0);
+    if samples <= 0 {
+        crate::show_toast(ui, "info", "Wardrive Upload", "No samples to upload");
+        market_rt.ward_upload_pending = 0;
+        return;
+    }
+    market_rt.ward_upload_pending = samples.min(apps::WARD_UPLOAD_BATCH_MAX as i32);
+}
+
+fn begin_ward_upload_post(
+    ui: &MetisMeshWindow,
+    market_rt: &mut MarketRuntime,
+    sd: Option<&mut SdService<'_, '_>>,
+    host: &HostTelemetry,
+    radio_cfg: RadioConfig,
+) {
+    market_rt.ward_upload_pending = 0;
+    if market_rt.ward_upload_busy {
+        crate::show_toast(ui, "info", "Wardrive Upload", "Upload already in progress");
+        return;
+    }
+    let url = ui.get_ward_upload_url();
+    let url = url.as_str().trim();
+    if url.is_empty() {
+        crate::show_toast(
+            ui,
+            "warn",
+            "Wardrive Upload",
+            "Set Wardrive upload URL in Settings",
+        );
+        return;
+    }
+    if !crate::net_market::https_url_allowed(url) {
+        crate::show_toast(ui, "error", "Wardrive Upload", "Host not allowlisted");
+        return;
+    }
+    if !ui.get_wifi_status().as_str().starts_with("Connected:") {
+        crate::show_toast(ui, "warn", "Wardrive Upload", "Connect Wi-Fi first");
+        return;
+    }
+    let path = if !market_rt.app_log_path.is_empty() {
+        market_rt.app_log_path.clone()
+    } else {
+        market_rt.ward_last_log_path.clone()
+    };
+    if path.is_empty() {
+        crate::show_toast(ui, "info", "Wardrive Upload", "No log file yet");
+        market_rt.app_last_error = 2;
+        market_rt.app_last_error_str = String::from("no log");
+        return;
+    }
+    let Some(sd) = sd else {
+        crate::show_toast(ui, "error", "Wardrive Upload", "No SD card");
+        market_rt.app_last_error = 7;
+        market_rt.app_last_error_str = String::from("no SD");
+        return;
+    };
+    let rel = path.strip_prefix("/sd/").unwrap_or(path.as_str());
+    let bytes = match sd.read_file(rel) {
+        Ok(Some(b)) => b,
+        Ok(None) => {
+            crate::show_toast(ui, "error", "Wardrive Upload", "Log file missing");
+            market_rt.app_last_error = 2;
+            market_rt.app_last_error_str = String::from("log missing");
+            return;
+        }
+        Err(_) => {
+            crate::show_toast(ui, "error", "Wardrive Upload", "Could not read log");
+            market_rt.app_last_error = 4;
+            market_rt.app_last_error_str = String::from("log io");
+            return;
+        }
+    };
+    let Ok(csv) = core::str::from_utf8(&bytes) else {
+        crate::show_toast(ui, "error", "Wardrive Upload", "Log is not UTF-8");
+        market_rt.app_last_error = 5;
+        market_rt.app_last_error_str = String::from("bad log");
+        return;
+    };
+    let contact = host.pubkey_short.as_str();
+    let freq_mhz = f64::from(radio_cfg.freq_hz) / 1_000_000.0;
+    let Some((body, n)) = apps::build_meshmapper_disc_json(csv, contact, freq_mhz) else {
+        crate::show_toast(ui, "info", "Wardrive Upload", "No samples to upload");
+        return;
+    };
+    let api_key = String::from(ui.get_ward_upload_api_key().as_str());
+    market_rt.ward_upload_busy = true;
+    market_rt.app_last_error = 0;
+    market_rt.app_last_error_str.clear();
+    crate::wireless::send_cmd(crate::wireless::WirelessCmd::HttpsPost {
+        url: String::from(url),
+        body,
+        api_key,
+    });
+    crate::show_toast(
+        ui,
+        "info",
+        "Wardrive Upload",
+        &format!("Sending {n} points…"),
+    );
 }

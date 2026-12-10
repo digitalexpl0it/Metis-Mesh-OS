@@ -29,6 +29,17 @@ After rotating `MARKET_PUBLISHER_PUBLIC_KEY`, re-sign the catalog and reinstall 
 
 ## Wardrive (`apps/WARD.MAP`)
 
-Market-only (not flash-seeded). Needs GPS fix + microSD. **Start** opens `/sd/LOGS/ward/WARD<unix>.CSV`, probes Discover every 20 s or ≥15 m, appends bilateral RF rows, lists sightings, **Map** shows the trail, **Upload** is a consent stub until MeshCore map HTTPS lands.
+Market-only (not flash-seeded). Needs GPS fix + microSD. **Start** opens `/sd/LOGS/ward/WARD<unix>.CSV`, probes Discover every 20 s or ≥15 m, appends bilateral RF rows, lists sightings, **Map** shows the trail.
 
-Device check: insert SD → get a fix → Market → Wardrive → Start → wait for probes → confirm CSV grows → Stop → open the file in Files.
+**Upload (consent HTTPS):** Settings → Connections → Wardrive Upload URL + optional API key. Tap **Upload** → confirm sample count → **Send** POSTs a MeshMapper-compatible `{"data":[DISC…]}` batch (≤50 points, `Content-Type: application/json`, optional `X-API-Key`) to an allowlisted host with a firmware leaf pin (`httpbin.org` self-test default; community MeshMapper/DedDrop receivers after pin rotate). Cancel leaves the CSV untouched. Bytecode never supplies URL/body.
+
+### TLS leaf-pin rotate
+
+Fetch the current leaf SHA-256 for a new upload host and add it to `PINNED_CERT_SHA256` / `host_allowed` in `crates/metis-mesh-firmware/src/net_market.rs`, then ship an OTA. Example:
+
+```bash
+echo | openssl s_client -connect HOST:443 -servername HOST 2>/dev/null \
+  | openssl x509 -outform DER | sha256sum
+```
+
+Device check: Wi-Fi + allowlisted URL → Wardrive → Start → samples → Stop → Upload → Send → 2xx toast.

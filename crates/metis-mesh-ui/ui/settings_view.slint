@@ -48,6 +48,9 @@ export component SettingsView inherits Rectangle {
     property <string> wifi-selected-ssid: "";
     property <string> wifi-passphrase: "";
     property <bool> wifi-passphrase-visible: false;
+    in-out property <string> ward-upload-url: "https://httpbin.org/post";
+    in-out property <string> ward-upload-api-key: "";
+    property <bool> ward-api-key-visible: false;
     in-out property <bool> bt-companion-ble: true;
     in-out property <string> bt-pin: "123456";
     in-out property <string> bt-paired-device: "None";
@@ -545,6 +548,73 @@ export component SettingsView inherits Rectangle {
                             } else {
                                 root.gps-power-mode = "Off";
                                 root.gps-on = false;
+                            }
+                        }
+                    }
+
+                    SettingSectionHeader { text: "WARDRIVE UPLOAD"; }
+
+                    Rectangle {
+                        height: 44px; border-radius: 6px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        VerticalLayout {
+                            padding-left: 8px; padding-right: 8px; padding-top: 4px; padding-bottom: 4px; spacing: 2px;
+                            Text {
+                                text: "HTTPS URL (empty = disabled)";
+                                color: Theme.text-secondary;
+                                font-size: 9px * Theme.font-scale;
+                                font-weight: 600;
+                            }
+                            TextInput {
+                                height: 20px;
+                                text <=> root.ward-upload-url;
+                                color: Theme.accent;
+                                font-size: 10.5px * Theme.font-scale;
+                                font-weight: 600;
+                                single-line: true;
+                                input-type: text;
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 44px; border-radius: 6px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 6px; padding-top: 4px; padding-bottom: 4px; spacing: 6px;
+                            VerticalLayout {
+                                spacing: 2px; horizontal-stretch: 1;
+                                Text {
+                                    text: "API Key (X-API-Key)";
+                                    color: Theme.text-secondary;
+                                    font-size: 9px * Theme.font-scale;
+                                    font-weight: 600;
+                                }
+                                TextInput {
+                                    height: 20px;
+                                    text <=> root.ward-upload-api-key;
+                                    color: Theme.accent;
+                                    font-size: 10.5px * Theme.font-scale;
+                                    font-weight: 600;
+                                    single-line: true;
+                                    input-type: root.ward-api-key-visible ? text : password;
+                                }
+                            }
+                            Rectangle {
+                                width: 36px; height: 28px; y: 8px;
+                                border-radius: 4px; background: Theme.accent-soft;
+                                border-width: 1px; border-color: Theme.accent;
+                                TouchArea {
+                                    clicked => { root.ward-api-key-visible = !root.ward-api-key-visible; }
+                                }
+                                Text {
+                                    text: root.ward-api-key-visible ? "Hide" : "Show";
+                                    color: Theme.accent;
+                                    font-size: 9px * Theme.font-scale;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
                             }
                         }
                     }

@@ -77,9 +77,11 @@ impl rand_core::CryptoRng for HwTlsRng {}
 /// Refresh with `openssl s_client -showcerts -servername HOST -connect HOST:443`
 /// then `openssl x509 -outform DER | sha256sum`. Leaves rotate ~90d.
 ///
-/// Current pins (fetched 2026-12-07):
-/// - `raw.githubusercontent.com` leaf `CN=*.github.io` (LE YR2) — expires 2027-02-26
-/// - `tile.openstreetmap.org` leaf — expires 2027-05-15
+/// Current pins (refresh with `openssl s_client … | openssl x509 -outform DER | sha256sum`):
+/// - `raw.githubusercontent.com` leaf (2026-12-07) — expires ~2027-02
+/// - `tile.openstreetmap.org` leaf (2026-12-07)
+/// - `httpbin.org` leaf (2026-12-10) — Wardrive POST self-test
+/// - `map.meshcore.dev` leaf (2026-12-10) — reserved for future advert uploader
 const PINNED_CERT_SHA256: &[[u8; 32]] = &[
     // raw.githubusercontent.com / *.github.io leaf (Let's Encrypt YR2)
     [
@@ -93,12 +95,36 @@ const PINNED_CERT_SHA256: &[[u8; 32]] = &[
         0x76, 0x06, 0xcb, 0xf2, 0x10, 0x18, 0x1f, 0x98, 0x13, 0x02, 0x4c, 0x11, 0x6c, 0xbc, 0xe1,
         0x08, 0xe5,
     ],
+    // httpbin.org leaf
+    [
+        0x6b, 0xa3, 0xb7, 0x42, 0xce, 0x55, 0xb5, 0xdc, 0x42, 0x56, 0x50, 0x02, 0x44, 0xb9, 0x03,
+        0xb5, 0x14, 0x1c, 0x80, 0xe8, 0x4c, 0xb7, 0x7a, 0xa5, 0xbf, 0x49, 0xee, 0x31, 0x77, 0x4c,
+        0xad, 0x55,
+    ],
+    // map.meshcore.dev leaf
+    [
+        0x39, 0x05, 0xd3, 0x86, 0x70, 0xac, 0xe1, 0x63, 0x54, 0x3c, 0xe9, 0x28, 0xff, 0xef, 0x46,
+        0x0f, 0x1a, 0xfa, 0x62, 0x08, 0x64, 0x21, 0x71, 0x8d, 0xd4, 0xd2, 0x0e, 0x63, 0x71, 0xdc,
+        0x15, 0x68,
+    ],
 ];
 
 fn host_allowed(host: &str) -> bool {
     host.eq_ignore_ascii_case("raw.githubusercontent.com")
         || host.eq_ignore_ascii_case("tile.openstreetmap.org")
+        || host.eq_ignore_ascii_case("httpbin.org")
+        || host.eq_ignore_ascii_case("map.meshcore.dev")
 }
+
+/// True when `https://…` URL host is on the Market/upload allowlist.
+pub fn https_url_allowed(url: &str) -> bool {
+    parse_https_url(url).is_ok()
+}
+
+/// Max JSON body for Wardrive / NETWORK POST (50 MeshMapper pings ≈ few KiB).
+pub const MAX_HTTPS_POST_BODY: usize = 24 * 1024;
+/// Cap response body we keep after POST (status validation only needs a little).
+pub const MAX_HTTPS_POST_RESP: usize = 4 * 1024;
 
 /// TLS verifier that accepts a chain iff the **leaf** (first) cert's SHA-256 matches a pin.
 struct PinnedCertVerifier<CipherSuite: TlsCipherSuite> {
@@ -401,6 +427,155 @@ pub async fn fetch_https_with_ua(
 
     println!("Metis Mesh OS: HTTPS 200 OK ({} B)", body.len());
     Ok(body)
+}
+
+/// HTTPS POST with JSON body. Optional `api_key` becomes `X-API-Key`.
+/// Accepts any 2xx status. Returns response body (may be empty).
+pub async fn post_https_json(
+    stack: Stack<'_>,
+    url: &str,
+    body: &str,
+    api_key: &str,
+    max_resp: usize,
+) -> Result<(u16, Vec<u8>), String> {
+    if body.len() > MAX_HTTPS_POST_BODY {
+        return Err(String::from("POST body too large"));
+    }
+    let (host, port, path) = parse_https_url(url).map_err(String::from)?;
+    println!(
+        "Metis Mesh OS: HTTPS POST https://{}:{}{} ({} B)",
+        host,
+        port,
+        path,
+        body.len()
+    );
+
+    let addrs = with_timeout(Duration::from_secs(10), stack.dns_query(host, DnsQueryType::A))
+        .await
+        .map_err(|_| String::from("DNS timed out"))?
+        .map_err(|e| format!("DNS failed ({e:?})"))?;
+    let Some(&ip) = addrs.first() else {
+        return Err(String::from("DNS returned no address"));
+    };
+
+    let mut tcp_rx = Box::new([0u8; 8192]);
+    let mut tcp_tx = Box::new([0u8; 8192]);
+    let mut socket = TcpSocket::new(stack, &mut *tcp_rx, &mut *tcp_tx);
+    socket.set_timeout(Some(Duration::from_secs(15)));
+
+    with_timeout(Duration::from_secs(12), socket.connect((ip, port)))
+        .await
+        .map_err(|_| String::from("TCP connect timed out"))?
+        .map_err(|e| format!("TCP connect failed ({e:?})"))?;
+
+    let mut tls_rx = Box::new([0u8; 16_640]);
+    let mut tls_tx = Box::new([0u8; 16_640]);
+    let config = TlsConfig::new()
+        .with_server_name(host)
+        .enable_rsa_signatures();
+    let mut tls = TlsConnection::new(socket, &mut *tls_rx, &mut *tls_tx);
+    let mut provider = PinnedCertProvider::new();
+    with_timeout(
+        Duration::from_secs(15),
+        tls.open(TlsContext::new(&config, &mut provider)),
+    )
+    .await
+    .map_err(|_| String::from("TLS handshake timed out"))?
+    .map_err(|e| format!("TLS failed ({e:?})"))?;
+
+    let mut req = format!(
+        "POST {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: MetisMeshOS/0.1\r\nAccept: */*\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
+        body.len()
+    );
+    if !api_key.is_empty() {
+        req.push_str("X-API-Key: ");
+        req.push_str(api_key);
+        req.push_str("\r\n");
+    }
+    req.push_str("\r\n");
+    req.push_str(body);
+
+    with_timeout(Duration::from_secs(15), tls.write_all(req.as_bytes()))
+        .await
+        .map_err(|_| String::from("HTTP write timed out"))?
+        .map_err(|e| format!("HTTP write failed ({e:?})"))?;
+    let _ = with_timeout(Duration::from_secs(5), tls.flush()).await;
+
+    let hard_cap = max_resp.saturating_add(MAX_HEADER_BYTES);
+    let mut raw = Vec::with_capacity(2048);
+    let mut chunk = alloc::vec![0u8; 2048];
+    loop {
+        match with_timeout(Duration::from_secs(15), tls.read(&mut chunk)).await {
+            Ok(Ok(0)) => break,
+            Ok(Ok(n)) => {
+                if raw.len().saturating_add(n) > hard_cap {
+                    return Err(String::from("Response too large"));
+                }
+                raw.extend_from_slice(&chunk[..n]);
+            }
+            Ok(Err(_)) => {
+                if !raw.is_empty() {
+                    break;
+                }
+                return Err(String::from("TLS read error"));
+            }
+            Err(_) => {
+                if !raw.is_empty() {
+                    break;
+                }
+                return Err(String::from("HTTP read timed out"));
+            }
+        }
+    }
+    let _ = tls.close().await;
+
+    let hdr_end = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or_else(|| String::from("Malformed HTTP response"))?;
+    let headers_str = core::str::from_utf8(&raw[..hdr_end])
+        .map_err(|_| String::from("Invalid HTTP headers"))?;
+    let status_line = headers_str.lines().next().unwrap_or("");
+    let status_code = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(0);
+    if !(200..300).contains(&status_code) {
+        return Err(format!("HTTP {status_code}"));
+    }
+
+    let mut is_chunked = false;
+    let mut content_len: Option<usize> = None;
+    for line in headers_str.lines().skip(1) {
+        if let Some((k, v)) = line.split_once(':') {
+            if k.eq_ignore_ascii_case("transfer-encoding")
+                && v.to_ascii_lowercase().contains("chunked")
+            {
+                is_chunked = true;
+            } else if k.eq_ignore_ascii_case("content-length") {
+                content_len = v.trim().parse::<usize>().ok();
+            }
+        }
+    }
+
+    let body_slice = &raw[hdr_end + 4..];
+    let resp_body = if is_chunked {
+        decode_chunked(body_slice, max_resp).map_err(String::from)?
+    } else if let Some(expected) = content_len {
+        if expected > max_resp {
+            return Err(String::from("Response too large"));
+        }
+        body_slice[..expected.min(body_slice.len())].to_vec()
+    } else {
+        body_slice[..body_slice.len().min(max_resp)].to_vec()
+    };
+
+    println!(
+        "Metis Mesh OS: HTTPS POST {status_code} ({} B resp)",
+        resp_body.len()
+    );
+    Ok((status_code, resp_body))
 }
 
 type HttpsConn<'a> = TlsConnection<'a, TcpSocket<'a>, Aes128GcmSha256>;

@@ -405,6 +405,23 @@ pub(crate) fn drain_wireless_events(
                     maps::handle_map_tiles_done(ui, map_state, ok, failed);
                 }
             }
+            wireless::WirelessEvent::HttpsPostDone { ok, status, detail } => {
+                market_rt.ward_upload_busy = false;
+                if *ok {
+                    market_rt.app_last_error = 0;
+                    market_rt.app_last_error_str.clear();
+                    show_toast(
+                        ui,
+                        "success",
+                        "Wardrive Upload",
+                        &format!("Uploaded ({status})"),
+                    );
+                } else {
+                    market_rt.app_last_error = 4;
+                    market_rt.app_last_error_str = detail.clone();
+                    show_toast(ui, "error", "Wardrive Upload", detail);
+                }
+            }
             wireless::WirelessEvent::BtState { .. }
             | wireless::WirelessEvent::BtScanResults(_)
             | wireless::WirelessEvent::BtError(_)

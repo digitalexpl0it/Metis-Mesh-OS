@@ -119,6 +119,8 @@ pub(crate) struct MeshRx<'a, 'sb, 'sa> {
     pub packets_heard_total: &'a mut i32,
     pub pkt_day_num: &'a mut Option<i64>,
     pub pkt_slots: &'a mut [u32; 48],
+    /// Ephemeral Market packet log (API v2.2).
+    pub pkt_log: &'a mut crate::pkt_log::PktLogRing,
 }
 
 /// Non-blocking SX1262 RX poll (a single GPIO read when idle) plus full packet handling.
@@ -209,6 +211,9 @@ impl MeshRx<'_, '_, '_> {
             pkt.path.len(),
             is_dup
         );
+        if !is_dup {
+            self.record_pkt_log(pkt, meta);
+        }
         if !is_dup && pkt.payload_type == PayloadType::Advert {
             match NodeAdvert::parse_and_verify(&pkt.payload) {
                 Ok(adv) => self.handle_advert(&adv, pkt, meta),
@@ -739,6 +744,55 @@ impl MeshRx<'_, '_, '_> {
             return true;
         }
         false
+    }
+
+    fn record_pkt_log(&mut self, pkt: &Packet, meta: &RxMeta) {
+        use crate::pkt_log::{PktLogEntry, PKT_KIND_ADVERT, PKT_KIND_OTHER, PKT_KIND_TEXT};
+        let (kind, detail) = match pkt.payload_type {
+            PayloadType::Advert => (PKT_KIND_ADVERT, "advert"),
+            PayloadType::GrpTxt | PayloadType::TxtMsg => (PKT_KIND_TEXT, "text"),
+            PayloadType::Control => (PKT_KIND_OTHER, "control"),
+            PayloadType::Response => (PKT_KIND_OTHER, "response"),
+            PayloadType::Path => (PKT_KIND_OTHER, "path"),
+            PayloadType::Req
+            | PayloadType::Ack
+            | PayloadType::GrpData
+            | PayloadType::AnonReq
+            | PayloadType::Trace
+            | PayloadType::Multipart
+            | PayloadType::RawCustom => (PKT_KIND_OTHER, "other"),
+        };
+        let mut name = String::from("?");
+        let mut pubkey8 = String::new();
+        if pkt.payload_type == PayloadType::Advert {
+            if let Ok(adv) = NodeAdvert::parse_and_verify(&pkt.payload) {
+                name = String::from(adv.name.as_str());
+                if name.is_empty() {
+                    name = String::from("?");
+                }
+                pubkey8 = adv
+                    .public_key
+                    .iter()
+                    .take(4)
+                    .map(|b| format!("{b:02X}"))
+                    .collect::<String>();
+            }
+        }
+        let unix_secs = (**self.wall_clock)
+            .map(|(base, synced_at, _)| {
+                base.saturating_add(synced_at.elapsed().as_secs() as u32) as i32
+            })
+            .unwrap_or(0);
+        self.pkt_log.push(PktLogEntry {
+            kind,
+            rssi_dbm: i32::from(meta.rssi_dbm),
+            snr_x10: i32::from(meta.snr_x10),
+            hops: pkt.path.len() as i32,
+            unix_secs,
+            name,
+            pubkey8,
+            detail: String::from(detail),
+        });
     }
 
     /// Per-30-min 24 h packet graph for today (resets at local midnight).

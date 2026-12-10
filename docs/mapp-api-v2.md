@@ -5,7 +5,7 @@ Normative contract for the sandboxed Market app host ABI. Firmware Mentions, Adm
 | Symbol | Value | Role |
 |--------|-------|------|
 | `MAPP_VERSION` | `1` | Bundle container format (unchanged) |
-| `CURRENT_OS_API` | **`2`** | Host syscall / widget ABI level |
+| `CURRENT_OS_API` | **`4`** | Host syscall / widget ABI level (v2.2 list APIs) |
 | `manifest.min_os_api` | app-declared | Required host level; refused if `> CURRENT_OS_API` |
 
 ## Compatibility
@@ -21,12 +21,12 @@ Normative contract for the sandboxed Market app host ABI. Firmware Mentions, Adm
 | Bit | Name | Notes |
 |-----|------|-------|
 | 0 | `GPS` | Fix / skyplot / geo helpers |
-| 1 | `RADIO_RX` | RF reads, Discover list, Spectrum |
+| 1 | `RADIO_RX` | RF reads, Discover list, Spectrum, packet-log ring |
 | 2 | `RADIO_TX` | Advert, Discover scan, Signal probe |
-| 3 | `CONTACTS` | Contact count (v1); list APIs deferred |
+| 3 | `CONTACTS` | Contact count + contacts / #Public message list `*_AT` |
 | 4 | `STORAGE` | **Enforced** on all store / log syscalls |
 | 5 | `AUDIO` | Chime |
-| 6 | `NETWORK` | Reserved for HTTPS (v2.1+); enforce when landed |
+| 6 | `NETWORK` | Consent HTTPS upload (`NETWORK_UPLOAD*`); enforced |
 | 7 | `BLE` | Contact Exchange |
 | 8 | `BLE_XFER` | Future chunked file transfer (not Contact Exchange) |
 
@@ -60,7 +60,33 @@ Common codes: `0` ok, `1` permission (also traps tick), `2` not found, `3` quota
 - Cap: **32 rows** per frame. Page via store keys or host list page args (app convention).
 - Renderer: Theme cards, ~11–12 px type, ≥28 px touch targets, `Text` + elide (no marquee swarm).
 
-Deferred to v2.1+: `TextField`, `Progress`, `ChoiceRow`.
+### v2.1: `TextField` / `Progress` / `ChoiceRow` (`CURRENT_OS_API` = 3)
+
+| Opcode | Widget | Notes |
+|--------|--------|-------|
+| `EMIT_TEXTFIELD` `0x4E` | `TextField { action_id, label, placeholder, value }` | ≤1 per tick; ↵ → host draft + `AppEvent(action_id)`; read draft via `SYS_STR TEXTFIELD_VALUE` (43), cleared after read |
+| `EMIT_PROGRESS` `0x4F` | `Progress { label, pct, caption }` | pops `pct` (clamped `0..=100`); Theme fill bar in Market chrome |
+| `EMIT_CHOICE_ROW` `0x50` | `ChoiceRow { options, selected }` | chip row like `ButtonRow`; `selected` = accented option `action_id` |
+
+Slint `HostWidgetItem.value` carries Progress pct or ChoiceRow selected id. Wardrive may emit Progress during upload; URL/key stay in Settings.
+
+### v2.2: Contacts / Messages / Packet-log lists (`CURRENT_OS_API` = 4)
+
+Same packed `(field << 16) | index` pattern as Discover. Apps paint with `EMIT_LIST` / `EMIT_LIST_ROW` (cap 32). Read-only — no mutate/delete/send from bytecode.
+
+| Kind | ID | Name | Perm | Notes |
+|------|----|------|------|-------|
+| I32 | 6 | `CONTACTS_COUNT` | CONTACTS | Non-deleted `heard_contacts` total (≤128); **not** the Slint page size |
+| I32 | 59 | `CONTACT_I32_AT` | CONTACTS | Fields: `0` role, `1` favorite, `2` saved, `3` claimed, `4` rssi_dbm, `5` snr_x10, `6` hops, `7` last_seen_ts, `8` has_loc, `9` lat_e6, `10` lon_e6 |
+| STR_AT | 44 | `CONTACT_STR_AT` | CONTACTS | `0` name, `1` pubkey8, `2` role_label |
+| I32 | 7 | `MESSAGES_COUNT` | CONTACTS | Length of **#Public RAM window** only (`public_messages`, ≤64) |
+| I32 | 60 | `MSG_I32_AT` | CONTACTS | `0` outgoing, `1` tx_ok, `2` hops, `3` rssi_dbm, `4` snr_x10, `5` timestamp_s, `6` has_self_mention |
+| STR_AT | 45 | `MSG_STR_AT` | CONTACTS | `0` sender_name, `1` body (≤96 chars in snapshot), `2` time_label, `3` channel_tag |
+| I32 | 61 | `PKT_COUNT` | RX | Ephemeral **32-entry** in-RAM RX ring (not persisted) |
+| I32 | 62 | `PKT_I32_AT` | RX | `0` kind (`0` other/control, `1` advert, `2` text/channel), `1` rssi_dbm, `2` snr_x10, `3` hops, `4` unix_secs; index **0 = newest** |
+| STR_AT | 46 | `PKT_STR_AT` | RX | `0` name (or `"?"`), `1` pubkey8, `2` detail (short type tag) |
+
+Follow-ons: channel / flash message history; richer packet kinds.
 
 ## Syscall catalog — v2.0 additions
 
@@ -142,6 +168,7 @@ Multi-arg via registers (avoids deep stacks):
 | I32 | 55 | `SD_MOUNTED` | `1` when microSD is mounted |
 | I32 | 56 | `BATTERY_SAVER` | `1` when Settings Battery Saver is on |
 | I32 | 57 | `WARD_PROBE_DUE` | GPS+TX | `1` when ≥20 s or ≥15 m since `WARD_MARK_PROBE` (and fix + SD + not Battery Saver) |
+| I32 | 58 | `WARD_UPLOAD_PENDING` | NETWORK | Sample count while upload confirm is armed (`0` = idle); cap 50 |
 
 ### Log helpers / Maps trail / consent upload
 
@@ -151,8 +178,18 @@ Multi-arg via registers (avoids deep stacks):
 | ACT | 29 | `MAP_TRAIL_CLEAR` | GPS | Clears the in-RAM Maps trail ring (160 pts) |
 | ACT | 30 | `MAP_TRAIL_PUSH` | GPS | R0=lat_e6, R1=lon_e6, R2=accent → push trail point (drained by Maps pins) |
 | ACT | 31 | `OPEN_MAPS` | — | Switches host UI to the Maps screen |
-| ACT | 32 | `NETWORK_UPLOAD` | NETWORK | Consent HTTPS upload request; host must never auto-upload. Phase 3 stub toasts until MeshCore map API lands |
+| ACT | 32 | `NETWORK_UPLOAD` | NETWORK | Arms confirm only (never POSTs). Host gates on Wi-Fi + Settings `ward_upload_url` (allowlisted HTTPS + leaf pin). Empty URL → toast to set URL in Settings |
 | ACT | 33 | `WARD_MARK_PROBE` | GPS+TX | Records current uptime + lat/lon for `WARD_PROBE_DUE` |
+| ACT | 34 | `NETWORK_UPLOAD_CONFIRM` | NETWORK | After confirm UI: host builds MeshMapper DISC JSON from last Wardrive CSV (≤50 rows) + enqueues async HTTPS POST (`X-API-Key` from Settings when set). CSV on SD is never deleted |
+| ACT | 35 | `NETWORK_UPLOAD_CANCEL` | NETWORK | Clears armed confirm |
+
+**Upload body (MeshMapper / DedDrop compatible):** `Content-Type: application/json`
+
+```json
+{"data":[{"type":"DISC","lat":..,"lon":..,"timestamp":..,"rssi":..,"snr":..,"name":"..","contact":"PUBKEY8","uploader":"DEVICE8","radio_freq":910.525}]}
+```
+
+Allowlisted hosts + leaf pins live in firmware `net_market.rs` (rotate pins via device update). `https://map.meshcore.dev/api/v1/uploader/node` expects signed ADVERT packets — **not** used for Wardrive CSV; use a MeshMapper Custom API / DedDrop `/api/wardrive` receiver (or `httpbin.org/post` for self-test).
 
 Opcode **`STR_CAT` (`0x36`)**: pops rhs then lhs string handles → pushes concatenated handle.
 
@@ -175,18 +212,18 @@ Opcode **`STR_CAT` (`0x36`)**: pops rhs then lhs string handles → pushes conca
 3. Drain intents after tick (store / log / disc / advert_mode).
 4. Bridge maps `List`; `market_view` renders `host-list-rows`.
 
-## Roadmap v2.1+
+## Roadmap v2.2+
 
 - Settings get/set by TLV (Settings UI stays firmware).
-- Contacts / messages / packet-log list APIs.
-- Consent-gated HTTPS POST body to MeshCore public map (`NETWORK` + `NETWORK_UPLOAD` — host stub exists; real POST TBD).
+- Contacts / #Public messages / packet-log list APIs (**landed** in v2.2 / `CURRENT_OS_API` = 4). Channel threads + flash message ring + richer pkt kinds deferred.
+- Consent HTTPS POST for Wardrive (**landed**): MeshMapper DISC JSON via Settings URL + API key; map.meshcore.dev advert uploader remains a separate follow-on.
 - Richer map trail styling (accent-colored pins / polyline).
 - `BLE_XFER` chunked file pipe.
-- TextField / Progress / Choice widgets.
+- TextField / Progress / Choice widgets (**landed** in v2.1 / `CURRENT_OS_API` = 3).
 - Background Discover session while app closed (`DISC_SESSION_*`).
 
 ## Authoring notes
 
-`ProgramBuilder` gains: `emit_list(title)`, and sys helpers for new IDs. Sample non-seeded `LISTDEMO.MAP` in tools exercises `API_VERSION`, store put/get, `DISC_SCAN_NOW`, and `EMIT_LIST`.
+`ProgramBuilder` gains: `emit_list(title)`, and sys helpers for new IDs. Sample non-seeded `LISTDEMO.MAP` in tools exercises `API_VERSION`, store put/get, `DISC_SCAN_NOW`, contacts/pkt `*_AT`, and `EMIT_LIST`.
 
 Host shells (`TERM` / `ADV` / `DISC`) remain native Slint; they may call v2 store APIs from firmware later without changing their stubs.

@@ -115,6 +115,8 @@ pub fn read_settings(ui: &MetisMeshWindow, kb_backlight: KeyboardBacklightMode) 
         unlock_pin_salt: ui.get_unlock_pin_salt().to_string(),
         unlock_pin_fails: ui.get_unlock_pin_fails().clamp(0, 255) as u8,
         unlock_pin_lockout_until: ui.get_unlock_pin_lockout_until().max(0) as u32,
+        ward_upload_url: ui.get_ward_upload_url().to_string(),
+        ward_upload_api_key: ui.get_ward_upload_api_key().to_string(),
     }
 }
 
@@ -224,4 +226,6 @@ pub fn apply_settings(ui: &MetisMeshWindow, s: &Settings) {
     ui.set_unlock_pin_salt(SharedString::from(s.unlock_pin_salt.as_str()));
     ui.set_unlock_pin_fails(i32::from(s.unlock_pin_fails));
     ui.set_unlock_pin_lockout_until(s.unlock_pin_lockout_until as i32);
+    ui.set_ward_upload_url(SharedString::from(s.ward_upload_url.as_str()));
+    ui.set_ward_upload_api_key(SharedString::from(s.ward_upload_api_key.as_str()));
 }

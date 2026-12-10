@@ -58,6 +58,8 @@ export component MarketView inherits Rectangle {
     callback launch-app(string);
     callback close-app();
     callback app-action(int);
+    /// TextField ↵ — host stashes draft then runs `app-action(action_id)`.
+    callback app-textfield(int, string);
     callback install-sideload(string);
     callback install-online(string);
     callback remove-app(string);
@@ -1037,7 +1039,10 @@ export component MarketView inherits Rectangle {
                         w.kind == "skyplot" ? 120px :
                         w.kind == "waterfall" ? 96px :
                         w.kind == "buttonrow" ? 28px :
+                        w.kind == "choicerow" ? 28px :
                         w.kind == "banner" ? 28px :
+                        w.kind == "progress" ? 32px :
+                        w.kind == "textfield" ? 38px :
                         w.kind == "graph"   ? 58px :
                         w.kind == "kpi"     ? 48px :
                         w.kind == "badge"   ? 34px :
@@ -1183,6 +1188,94 @@ export component MarketView inherits Rectangle {
                             overflow: elide;
                         }
                         TouchArea { clicked => { root.app-action(b.action-id); } }
+                    }
+                }
+
+                // ChoiceRow — same chip chrome as ButtonRow; accent = selected.
+                HorizontalLayout {
+                    visible: w.kind == "choicerow";
+                    spacing: 3px;
+                    for b in w.buttons : Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 6px;
+                        background: b.accent ? Theme.accent : Theme.card-bg;
+                        border-width: 1px;
+                        border-color: b.accent ? Theme.accent : Theme.card-border;
+                        Text {
+                            text: b.label;
+                            color: b.accent ? Theme.bg-deep : Theme.text-primary;
+                            font-size: 10.5px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        TouchArea { clicked => { root.app-action(b.action-id); } }
+                    }
+                }
+
+                // Progress bar (Settings-style fill; no path renderer).
+                Rectangle {
+                    visible: w.kind == "progress";
+                    border-radius: 6px;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+                    Text {
+                        x: 8px; y: 2px; width: parent.width - 16px;
+                        text: w.a;
+                        color: Theme.text-muted;
+                        font-size: 9.5px * Theme.font-scale;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                    Rectangle {
+                        x: 8px; y: 16px; width: parent.width - 16px; height: 6px;
+                        border-radius: 3px;
+                        background: Theme.bg-mid;
+                        Rectangle {
+                            width: parent.width * max(0, min(100, w.value)) / 100;
+                            height: parent.height;
+                            border-radius: 3px;
+                            background: Theme.accent;
+                        }
+                    }
+                    Text {
+                        x: 8px; y: 22px; width: parent.width - 16px;
+                        text: w.b;
+                        color: Theme.text-secondary;
+                        font-size: 9px * Theme.font-scale;
+                        overflow: elide;
+                    }
+                }
+
+                // TextField — Theme card + single-line input (max ~64 chars).
+                Rectangle {
+                    visible: w.kind == "textfield";
+                    border-radius: 6px;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+                    Text {
+                        x: 8px; y: 2px; width: parent.width - 16px;
+                        text: w.a;
+                        color: Theme.text-muted;
+                        font-size: 9px * Theme.font-scale;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                    TextInput {
+                        x: 8px; y: 16px; width: parent.width - 16px; height: 18px;
+                        // `w.c` = initial value; `w.b` = placeholder hint (shown when empty).
+                        text: w.c != "" ? w.c : w.b;
+                        color: Theme.accent;
+                        font-size: 11px * Theme.font-scale;
+                        font-weight: 600;
+                        single-line: true;
+                        input-type: InputType.text;
+                        accepted => {
+                            root.app-textfield(w.action-id, self.text);
+                        }
                     }
                 }
 
@@ -1361,6 +1454,9 @@ export component MarketView inherits Rectangle {
                 Rectangle {
                     height: w.kind == "graph" ? 1px :
                             w.kind == "buttonrow" ? 3px :
+                            w.kind == "choicerow" ? 3px :
+                            w.kind == "progress" ? 4px :
+                            w.kind == "textfield" ? 4px :
                             w.kind == "banner" ? 4px : 7px;
                 }
             }

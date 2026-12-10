@@ -130,6 +130,10 @@ export component MetisMeshWindow inherits Window {
     in-out property <string> wifi-saved-passphrase: "";
     in-out property <string> wifi-status: "";
     in-out property <bool> wifi-scanning: false;
+    /// Wardrive NETWORK_UPLOAD HTTPS endpoint (empty = disabled).
+    in-out property <string> ward-upload-url: "https://httpbin.org/post";
+    /// Optional X-API-Key for Wardrive upload.
+    in-out property <string> ward-upload-api-key: "";
     in property <[WifiNetworkItem]> wifi-networks: [];
     in-out property <bool> bt-companion-ble: true;
     in-out property <string> bt-pin: "123456";
@@ -523,6 +527,7 @@ export component MetisMeshWindow inherits Window {
     // True when an app was opened straight from the launcher, so closing it returns Home.
     in-out property <bool> market-return-home: false;
     callback market-app-action(int);
+    callback market-app-textfield(int, string);
     callback market-install-sideload(string);
     callback market-install-online(string);
     callback market-remove-app(string);
@@ -889,6 +894,8 @@ export component MetisMeshWindow inherits Window {
                 wifi-scan => { root.wifi-scan(); }
                 wifi-connect(ssid, pass) => { root.wifi-connect(ssid, pass); }
                 wifi-disconnect => { root.wifi-disconnect(); }
+                ward-upload-url <=> root.ward-upload-url;
+                ward-upload-api-key <=> root.ward-upload-api-key;
                 bt-on <=> root.bt-on;
                 bt-companion-ble <=> root.bt-companion-ble;
                 bt-pin <=> root.bt-pin;
@@ -1028,6 +1035,7 @@ export component MetisMeshWindow inherits Window {
                     }
                 }
                 app-action(act) => { root.market-app-action(act); }
+                app-textfield(id, text) => { root.market-app-textfield(id, text); }
                 install-sideload(id) => { root.market-install-sideload(id); }
                 install-online(id) => { root.market-install-online(id); }
                 remove-app(id) => { root.market-remove-app(id); }

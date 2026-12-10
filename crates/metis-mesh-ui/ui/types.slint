@@ -215,6 +215,8 @@ export struct HostWidgetItem {
     c: string,
     d: string,
     flag: bool,
+    /// Progress pct (0–100) or ChoiceRow selected action-id.
+    value: int,
     img: image,
     buttons: [MarketRowButton],
 }

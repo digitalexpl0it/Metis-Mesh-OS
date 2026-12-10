@@ -34,7 +34,7 @@ pub const MAPP_VERSION: u16 = 1;
 pub const HEADER_LEN: usize = 20;
 pub const SIG_LEN: usize = 64;
 pub const MAX_MAPP_BYTES: usize = 128 * 1024;
-pub const CURRENT_OS_API: u16 = 2;
+pub const CURRENT_OS_API: u16 = 4;
 
 const SIG_DOMAIN: &[u8] = b"MAPP-SIG-V1";
 const FLAG_SIGNED: u8 = 0x01;

@@ -37,6 +37,10 @@ pub const MAX_BLOCKED_SENDERS: usize = 16;
 const MAX_SHORT_LABEL: usize = 24;
 const MAX_WIFI_SSID: usize = 32;
 const MAX_WIFI_PASSPHRASE: usize = 64;
+/// Wardrive / NETWORK HTTPS POST URL (empty = upload disabled).
+const MAX_WARD_UPLOAD_URL: usize = 128;
+/// Optional `X-API-Key` for Wardrive upload.
+const MAX_WARD_UPLOAD_KEY: usize = 64;
 const MAX_BT_PIN: usize = 6;
 const MAX_PIN_HASH: usize = 64;
 const MAX_THEME_PACK: usize = 48;
@@ -160,6 +164,10 @@ pub struct Settings {
     pub unlock_pin_fails: u8,
     /// Unix time when PIN entry lockout ends (0 = none).
     pub unlock_pin_lockout_until: u32,
+    /// Wardrive consent HTTPS upload endpoint (`https://…`, empty = disabled).
+    pub ward_upload_url: String,
+    /// Optional API key sent as `X-API-Key` on Wardrive upload.
+    pub ward_upload_api_key: String,
 }
 
 impl core::fmt::Debug for Settings {
@@ -202,6 +210,15 @@ impl core::fmt::Debug for Settings {
             )
             .field("unlock_pin_len", &self.unlock_pin_len)
             .field("pin_lock_enabled", &self.pin_lock_enabled)
+            .field("ward_upload_url", &self.ward_upload_url)
+            .field(
+                "ward_upload_api_key",
+                &if self.ward_upload_api_key.is_empty() {
+                    ""
+                } else {
+                    "<redacted>"
+                },
+            )
             .finish_non_exhaustive()
     }
 }
@@ -494,6 +511,9 @@ impl Default for Settings {
             unlock_pin_salt: String::new(),
             unlock_pin_fails: 0,
             unlock_pin_lockout_until: 0,
+            // Default self-test endpoint (allowlisted + leaf-pinned in net_market).
+            ward_upload_url: String::from("https://httpbin.org/post"),
+            ward_upload_api_key: String::new(),
         }
     }
 }
@@ -643,6 +663,8 @@ mod tag {
     pub const UNLOCK_PIN_LOCKOUT_UNTIL: u8 = 73;
     pub const BLOCKED_SENDERS_CSV: u8 = 74;
     pub const GPS_POWER_MODE: u8 = 75;
+    pub const WARD_UPLOAD_URL: u8 = 77;
+    pub const WARD_UPLOAD_API_KEY: u8 = 78;
 }
 
 /// UI / Settings labels for [`Settings::gps_power_mode`].
@@ -757,6 +779,18 @@ impl Settings {
         put_str(&mut out, tag::UNLOCK_PIN_SALT, &self.unlock_pin_salt, 32);
         put_u8(&mut out, tag::UNLOCK_PIN_FAILS, self.unlock_pin_fails);
         put_u32(&mut out, tag::UNLOCK_PIN_LOCKOUT_UNTIL, self.unlock_pin_lockout_until);
+        put_str(
+            &mut out,
+            tag::WARD_UPLOAD_URL,
+            &self.ward_upload_url,
+            MAX_WARD_UPLOAD_URL,
+        );
+        put_str(
+            &mut out,
+            tag::WARD_UPLOAD_API_KEY,
+            &self.ward_upload_api_key,
+            MAX_WARD_UPLOAD_KEY,
+        );
 
         let crc = crc32(&out);
         out.extend_from_slice(&crc.to_le_bytes());
@@ -944,6 +978,10 @@ impl Settings {
                 }
             }
             tag::UNLOCK_PIN_LOCKOUT_UNTIL => set_u32(&mut self.unlock_pin_lockout_until, v),
+            tag::WARD_UPLOAD_URL => set_str(&mut self.ward_upload_url, v, MAX_WARD_UPLOAD_URL),
+            tag::WARD_UPLOAD_API_KEY => {
+                set_str(&mut self.ward_upload_api_key, v, MAX_WARD_UPLOAD_KEY)
+            }
             tag::SIGNAL_AUTO_DISCOVER => set_bool(&mut self.signal_auto_discover, v),
             tag::SIGNAL_POLL_MINS => {
                 if let Some(b) = one_byte(v) {
@@ -1079,6 +1117,8 @@ mod tests {
             unlock_pin_hash: unlock_pin_hash("246810"),
             unlock_pin_len: 6,
             path_hash_bytes: 2,
+            ward_upload_url: String::from("https://map.meshcore.dev/api/wardrive"),
+            ward_upload_api_key: String::from("test-key-abc"),
             ..Settings::default()
         }
     }

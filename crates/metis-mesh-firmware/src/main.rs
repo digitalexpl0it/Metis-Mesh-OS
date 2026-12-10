@@ -42,6 +42,7 @@ mod sd;
 mod storage;
 mod terminal;
 mod touch;
+mod pkt_log;
 mod trackball;
 mod transfer;
 mod ui_wiring;
@@ -1319,6 +1320,7 @@ async fn main(spawner: Spawner) {
     let mut pkt_slots: [u32; 48] = [0; 48];
     let mut pkt_day_num: Option<i64> = None;
     let mut pkt_graph_dirty = false;
+    let mut pkt_log = pkt_log::PktLogRing::default();
     let mut contacts_dirty = false;
     let mut last_pkt_use_24h: bool = ui.get_use_24h();
     let mut smoothed_rssi_dbm: Option<i16> = None;
@@ -1980,6 +1982,8 @@ async fn main(spawner: Spawner) {
                 active_radio_cfg,
                 &mut radio,
                 &airtime,
+                &heard_contacts,
+                &pkt_log,
             );
         }
 
@@ -2939,6 +2943,7 @@ async fn main(spawner: Spawner) {
                 packets_heard_total: &mut packets_heard_total,
                 pkt_day_num: &mut pkt_day_num,
                 pkt_slots: &mut pkt_slots,
+                pkt_log: &mut pkt_log,
             };
             if loop_mesh_rx::pump_rx(r, &mut rx) == loop_mesh_rx::RxFlow::SkipIteration {
                 continue;

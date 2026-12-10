@@ -125,14 +125,14 @@
     {
       "id": "ward",
       "name": "Wardrive",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "author": "Metis",
-      "description": "Probe Discover while moving; log GPS + bilateral RF to SD CSV; Maps trail.",
+      "description": "Probe Discover while moving; log GPS + bilateral RF to SD CSV; Maps trail; consent HTTPS upload.",
       "icon": "discover",
       "category": "Navigation",
       "file": "apps/WARD.MAP",
-      "size": 963,
-      "sha256": "52a8e0a8b50be54ccaf6633a7f31df8b253a8c9114f98eea115ea3f6525fcd1c"
+      "size": 973,
+      "sha256": "c2fbf6e0fd65ff2e0e592fd498f88e4862ad892f654752e71f338efae5aff751"
     }
   ],
   "packs": [
@@ -154,7 +154,7 @@
       "name": "Galaxy Cyan",
       "version": "1.0.0",
       "author": "Metis",
-      "description": "Black deep BG with cyan→purple gradient and luminous borders.",
+      "description": "Black deep BG with cyan\u2192purple gradient and luminous borders.",
       "file": "packs/THEMES/GALCYN.THE",
       "size": 121,
       "category": "Themes",
@@ -166,7 +166,7 @@
       "name": "Galaxy Pink",
       "version": "1.0.0",
       "author": "Metis",
-      "description": "Black BG with pink→magenta galaxy gradient.",
+      "description": "Black BG with pink\u2192magenta galaxy gradient.",
       "file": "packs/THEMES/GALPNK.THE",
       "size": 121,
       "category": "Themes",
@@ -178,7 +178,7 @@
       "name": "Galaxy Violet",
       "version": "1.0.0",
       "author": "Metis",
-      "description": "Black BG with violet→indigo galaxy gradient.",
+      "description": "Black BG with violet\u2192indigo galaxy gradient.",
       "file": "packs/THEMES/GALVLT.THE",
       "size": 123,
       "category": "Themes",

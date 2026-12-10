@@ -1581,9 +1581,9 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
     let ward_manifest = MappManifest {
         id: "ward".into(),
         name: "Wardrive".into(),
-        version: "1.0.0".into(),
+        version: "1.1.0".into(),
         author: "Metis".into(),
-        description: "Probe Discover while moving; log GPS + bilateral RF to SD CSV; Maps trail.".into(),
+        description: "Probe Discover while moving; log GPS + bilateral RF to SD CSV; Maps trail; consent HTTPS upload.".into(),
         icon: "discover".into(),
         runtime: RuntimeKind::MetisBytecodeV1,
         permissions: perm::GPS
