@@ -143,11 +143,85 @@ a:hover {
   font-size: 0.9rem;
   font-weight: 500;
   text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
 }
 
 .nav a:hover,
 .nav a[aria-current="page"] {
   color: var(--accent);
+}
+
+.icon {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  background-color: currentColor;
+  mask: var(--icon) center / contain no-repeat;
+  -webkit-mask: var(--icon) center / contain no-repeat;
+  flex-shrink: 0;
+  vertical-align: -0.12em;
+}
+
+.icon-sm {
+  width: 0.95rem;
+  height: 0.95rem;
+}
+
+.icon-md {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.icon-lg {
+  width: 1.75rem;
+  height: 1.75rem;
+}
+
+.icon-xl {
+  width: 2.5rem;
+  height: 2.5rem;
+}
+
+.icon-home {
+  --icon: url("../icons/home.svg");
+}
+.icon-flash {
+  --icon: url("../icons/bolt.svg");
+}
+.icon-demo {
+  --icon: url("../icons/eye.svg");
+}
+.icon-market {
+  --icon: url("../icons/market.svg");
+}
+.icon-guide {
+  --icon: url("../icons/files.svg");
+}
+.icon-mesh {
+  --icon: url("../icons/channels.svg");
+}
+.icon-gps {
+  --icon: url("../icons/satellite.svg");
+}
+.icon-map {
+  --icon: url("../icons/map.svg");
+}
+.icon-ble {
+  --icon: url("../icons/bluetooth.svg");
+}
+.icon-wifi {
+  --icon: url("../icons/wifi.svg");
+}
+.icon-theme {
+  --icon: url("../icons/emoji.svg");
+}
+.icon-lang {
+  --icon: url("../icons/files.svg");
+}
+.icon-wallpaper {
+  --icon: url("../icons/map.svg");
 }
 
 main {
@@ -222,6 +296,9 @@ main {
   text-transform: uppercase;
   color: var(--accent);
   margin: 0 0 0.55rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
 }
 
 .section h2 {
@@ -586,8 +663,8 @@ esp-web-install-button[install-unsupported] .unsupported {
 }
 
 .story-list li {
-  padding-left: 1rem;
-  border-left: 2px solid var(--accent-soft);
+  padding: 0.15rem 0 0.15rem 0.15rem;
+  border-left: 0;
   color: var(--muted);
 }
 
@@ -642,10 +719,30 @@ esp-web-install-button[install-unsupported] .unsupported {
 
 .market-app {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 0.35rem 1rem;
+  align-items: start;
   padding: 1rem 0;
   border-bottom: 1px solid var(--line);
+}
+
+.market-thumb {
+  width: 3rem;
+  height: 3rem;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--accent-soft) 80%, var(--bg2));
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+}
+
+.market-thumb .icon {
+  width: 1.55rem;
+  height: 1.55rem;
+}
+
+.market-app-body {
+  min-width: 0;
 }
 
 .market-app h3 {
@@ -662,14 +759,72 @@ esp-web-install-button[install-unsupported] .unsupported {
   text-transform: uppercase;
   color: var(--accent);
   align-self: start;
-  padding-top: 0.2rem;
+  padding-top: 0.35rem;
 }
 
 .market-app p {
-  grid-column: 1 / -1;
-  margin: 0;
+  grid-column: 2 / 3;
+  margin: 0.35rem 0 0;
   color: var(--muted);
   font-size: 0.94rem;
+}
+
+.demo-card {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 1rem;
+  align-items: center;
+  padding: 1.1rem 1.15rem;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--bg2) 75%, transparent);
+  text-decoration: none;
+  color: inherit;
+  margin-top: 0.75rem;
+}
+
+.demo-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  text-decoration: none;
+}
+
+.demo-card .demo-icon {
+  width: 3rem;
+  height: 3rem;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+}
+
+.demo-card h3 {
+  font-family: var(--display);
+  font-size: 1.1rem;
+  margin: 0 0 0.25rem;
+  color: var(--ink);
+}
+
+.demo-card p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.demo-card .flash-btn {
+  justify-self: end;
+}
+
+.story-list li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.65rem;
+  align-items: start;
+}
+
+.story-list .icon {
+  margin-top: 0.2rem;
+  color: var(--accent);
 }
 
 .pack-strip {
@@ -746,6 +901,14 @@ esp-web-install-button[install-unsupported] .unsupported {
   font-size: clamp(1.6rem, 3vw, 2rem);
   letter-spacing: 0.04em;
   margin: 0 0 0.5rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--ink);
+}
+
+.page-title .icon {
+  color: var(--accent);
 }
 
 .page-lede {
@@ -765,6 +928,25 @@ esp-web-install-button[install-unsupported] .unsupported {
   }
 
   .market-app {
-    grid-template-columns: 1fr;
+    grid-template-columns: auto 1fr;
+  }
+
+  .market-app .cat {
+    grid-column: 2;
+    padding-top: 0;
+  }
+
+  .market-app p {
+    grid-column: 2;
+  }
+
+  .demo-card {
+    grid-template-columns: auto 1fr;
+  }
+
+  .demo-card .flash-btn {
+    grid-column: 1 / -1;
+    justify-self: stretch;
+    text-align: center;
   }
 }

@@ -8,6 +8,7 @@ The firmware on the device is **v0.1.12**.
 ### Changed (Web flasher + brand)
 - **Cyan/teal site redesign:** self-hosted Syne + DM Sans; METIS cyan / MESH OS white wordmark; home page flash + product story + lazy Try-demo iframe; dedicated Market and Guide pages; Market HTML generated from `catalog.json`.
 - **Unified Flash overlay:** one **Flash Metis Mesh OS** button → Upgrade / Fresh + optional erase; progress bar + optional console; USB/`dialout` help. Uses vendored `esptool-js` (site: `https://mmos.digitalexpl0it.com/`).
+- **Site icons:** nav/section icons from firmware SVG set; Market app thumbnails; Try demo lives on `/demo/` (linked from home, not embedded).
 - **Boot title:** `boot_screen.slint` renders **METIS** in `#00E5FF` and **MESH OS** in white to match the flasher brand.
 
 ### Notes

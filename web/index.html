@@ -17,10 +17,10 @@
           <span class="metis">Metis</span> <span class="mesh">Mesh OS</span>
         </a>
         <nav class="nav" aria-label="Primary">
-          <a href="#flash">Flash</a>
-          <a href="#demo">Demo</a>
-          <a href="market.html">Market</a>
-          <a href="guide.html">Guide</a>
+          <a href="#flash"><span class="icon icon-sm icon-flash" aria-hidden="true"></span>Flash</a>
+          <a href="demo/"><span class="icon icon-sm icon-demo" aria-hidden="true"></span>Demo</a>
+          <a href="market.html"><span class="icon icon-sm icon-market" aria-hidden="true"></span>Market</a>
+          <a href="guide.html"><span class="icon icon-sm icon-guide" aria-hidden="true"></span>Guide</a>
         </nav>
       </div>
     </header>
@@ -41,7 +41,7 @@
       </section>
 
       <section id="flash" class="section" aria-labelledby="flash-title">
-        <p class="section-label">Install</p>
+        <p class="section-label"><span class="icon icon-sm icon-flash" aria-hidden="true"></span>Install</p>
         <h2 id="flash-title">Flash your device</h2>
         <p>
           One button opens the flasher. Choose Upgrade or Fresh install, optionally
@@ -99,24 +99,36 @@
       </section>
 
       <section id="about" class="section" aria-labelledby="about-title">
-        <p class="section-label">Product</p>
+        <p class="section-label"><span class="icon icon-sm icon-mesh" aria-hidden="true"></span>Product</p>
         <h2 id="about-title">What you get on device</h2>
         <ul class="story-list">
           <li>
-            <strong>Mesh chat that works offline.</strong> Public channel, private
-            groups, contacts, and a lock screen — no cloud account required.
+            <span class="icon icon-md icon-mesh" aria-hidden="true"></span>
+            <div>
+              <strong>Mesh chat that works offline.</strong> Public channel, private
+              groups, contacts, and a lock screen — no cloud account required.
+            </div>
           </li>
           <li>
-            <strong>Metis Market.</strong> Install GPS, Spectrum, Discover,
-            Wardrive, themes, languages, and more over Wi‑Fi from the catalog.
+            <span class="icon icon-md icon-market" aria-hidden="true"></span>
+            <div>
+              <strong>Metis Market.</strong> Install GPS, Spectrum, Discover,
+              Wardrive, themes, languages, and more over Wi‑Fi from the catalog.
+            </div>
           </li>
           <li>
-            <strong>Maps &amp; GNSS.</strong> Live position, skyplot, and
-            offline map tiles from microSD when you want them.
+            <span class="icon icon-md icon-gps" aria-hidden="true"></span>
+            <div>
+              <strong>Maps &amp; GNSS.</strong> Live position, skyplot, and
+              offline map tiles from microSD when you want them.
+            </div>
           </li>
           <li>
-            <strong>Companion BLE.</strong> Pair a phone for contacts and channel
-            text over the MeshCore companion protocol.
+            <span class="icon icon-md icon-ble" aria-hidden="true"></span>
+            <div>
+              <strong>Companion BLE.</strong> Pair a phone for contacts and channel
+              text over the MeshCore companion protocol.
+            </div>
           </li>
         </ul>
         <p style="margin-top: 1.25rem">
@@ -126,26 +138,23 @@
         </p>
       </section>
 
-      <section id="demo" class="section" aria-labelledby="demo-title">
-        <p class="section-label">Try it</p>
+      <section class="section" aria-labelledby="demo-title">
+        <p class="section-label"><span class="icon icon-sm icon-demo" aria-hidden="true"></span>Try it</p>
         <h2 id="demo-title">Live UI demo</h2>
         <p>
           Explore boot, lock screen, chat, and Market with sample data in your
-          browser. No hardware required — refresh resets the demo. Not live mesh
-          or radio.
+          browser — on its own page. No hardware required.
         </p>
-        <div class="demo-frame-wrap">
-          <iframe
-            title="Metis Mesh OS UI demo"
-            src="demo/"
-            loading="lazy"
-            referrerpolicy="no-referrer"
-          ></iframe>
-        </div>
-        <p class="demo-note">
-          Prefer a dedicated tab?
-          <a href="demo/">Open the demo full page</a>.
-        </p>
+        <a class="demo-card" href="demo/">
+          <div class="demo-icon">
+            <span class="icon icon-lg icon-demo" aria-hidden="true"></span>
+          </div>
+          <div>
+            <h3>Open the Try demo</h3>
+            <p>T-Deck framed UI playground. Refresh resets. Not live mesh or radio.</p>
+          </div>
+          <span class="flash-btn secondary">Launch demo</span>
+        </a>
       </section>
     </main>
 

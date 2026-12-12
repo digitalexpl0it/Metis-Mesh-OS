@@ -9,6 +9,23 @@
       content="Apps and packs available in Metis Market for Metis Mesh OS on the T-Deck Plus."
     />
     <link rel="stylesheet" href="css/site.css" />
+    <style>
+      .icon-app {
+        --icon: url("icons/market.svg");
+      }
+      .icon-app-advertise { --icon: url("icons/advertise.svg"); }
+      .icon-app-airtime { --icon: url("icons/airtime.svg"); }
+      .icon-app-discover { --icon: url("icons/discover.svg"); }
+      .icon-app-emoji { --icon: url("icons/emoji.svg"); }
+      .icon-app-files { --icon: url("icons/files.svg"); }
+      .icon-app-gps { --icon: url("icons/gps.svg"); }
+      .icon-app-map { --icon: url("icons/map.svg"); }
+      .icon-app-market { --icon: url("icons/market.svg"); }
+      .icon-app-signal { --icon: url("icons/signal.svg"); }
+      .icon-app-spectrum { --icon: url("icons/spectrum.svg"); }
+      .icon-app-terminal { --icon: url("icons/terminal.svg"); }
+      .icon-app-transfer { --icon: url("icons/transfer.svg"); }
+    </style>
   </head>
   <body>
     <header class="site-header">
@@ -17,16 +34,16 @@
           <span class="metis">Metis</span> <span class="mesh">Mesh OS</span>
         </a>
         <nav class="nav" aria-label="Primary">
-          <a href="./#flash">Flash</a>
-          <a href="./#demo">Demo</a>
-          <a href="market.html" aria-current="page">Market</a>
-          <a href="guide.html">Guide</a>
+          <a href="./#flash"><span class="icon icon-sm icon-flash" aria-hidden="true"></span>Flash</a>
+          <a href="demo/"><span class="icon icon-sm icon-demo" aria-hidden="true"></span>Demo</a>
+          <a href="market.html" aria-current="page"><span class="icon icon-sm icon-market" aria-hidden="true"></span>Market</a>
+          <a href="guide.html"><span class="icon icon-sm icon-guide" aria-hidden="true"></span>Guide</a>
         </nav>
       </div>
     </header>
 
     <main>
-      <h1 class="page-title">Market</h1>
+      <h1 class="page-title"><span class="icon icon-md icon-market" aria-hidden="true"></span> Market</h1>
       <p class="page-lede">
         Installable apps ship as signed <code>.mapp</code> bundles. On device,
         open Market over Wi‑Fi to sync the GitHub catalog, or sideload from
@@ -34,77 +51,132 @@
       </p>
 
       <section class="section" style="border-top: 0; padding-top: 0" aria-labelledby="apps-title">
-        <p class="section-label">Applications</p>
+        <p class="section-label"><span class="icon icon-sm icon-market" aria-hidden="true"></span>Applications</p>
         <h2 id="apps-title">Apps</h2>
         <div class="market-grid">
           <article class="market-app">
-            <h3>GPS &amp; Skyplot <span style="color:var(--muted);font-weight:400;font-size:0.85rem">v1.1.0</span></h3>
+            <div class="market-thumb" aria-hidden="true">
+              <span class="icon icon-app icon-app-gps"></span>
+            </div>
+            <div class="market-app-body">
+              <h3>GPS &amp; Skyplot <span style="color:var(--muted);font-weight:400;font-size:0.85rem">v1.1.0</span></h3>
+              <p>Live GNSS skyplot radar, coordinates, altitude, speed &amp; heading.</p>
+            </div>
             <span class="cat">Navigation</span>
-            <p>Live GNSS skyplot radar, coordinates, altitude, speed &amp; heading.</p>
           </article>
           <article class="market-app">
-            <h3>Spectrum <span style="color:var(--muted);font-weight:400;font-size:0.85rem">v1.4.0</span></h3>
+            <div class="market-thumb" aria-hidden="true">
+              <span class="icon icon-app icon-app-spectrum"></span>
+            </div>
+            <div class="market-app-body">
+              <h3>Spectrum <span style="color:var(--muted);font-weight:400;font-size:0.85rem">v1.4.0</span></h3>
+              <p>Swept spectrum analyzer with waterfall; pauses the mesh while scanning.</p>
+            </div>
             <span class="cat">Radio</span>
-            <p>Swept spectrum analyzer with waterfall; pauses the mesh while scanning.</p>
           </article>
           <article class="market-app">
-            <h3>Contact Exchange <span style="color:var(--muted);font-weight:400;font-size:0.85rem">v1.0.0</span></h3>
+            <div class="market-thumb" aria-hidden="true">
+              <span class="icon icon-app icon-app-transfer"></span>
+            </div>
+            <div class="market-app-body">
+              <h3>Contact Exchange <span style="color:var(--muted);font-weight:400;font-size:0.85rem">v1.0.0</span></h3>
+              <p>Swap contact cards with nearby MetisMesh devices over Bluetooth LE.</p>
+            </div>
             <span class="cat">Social</span>
-            <p>Swap contact cards with nearby MetisMesh devices over Bluetooth LE.</p>
           </article>
           <article class="market-app">
-            <h3>Node Diagnostics <span style="color:var(--muted);font-weight:400;font-size:0.85rem">v1.0.0</span></h3>
+            <div class="market-thumb" aria-hidden="true">
+              <span class="icon icon-app icon-app-signal"></span>
+            </div>
+            <div class="market-app-body">
+              <h3>Node Diagnostics <span style="color:var(--muted);font-weight:400;font-size:0.85rem">v1.0.0</span></h3>
+              <p>Live battery, LoRa RSSI, contacts, and GNSS lock telemetry.</p>
+            </div>
             <span class="cat">Utilities</span>
-            <p>Live battery, LoRa RSSI, contacts, and GNSS lock telemetry.</p>
           </article>
           <article class="market-app">
-            <h3>Beacon &amp; Audio <span style="color:var(--muted);font-weight:400;font-size:0.85rem">v1.0.0</span></h3>
+            <div class="market-thumb" aria-hidden="true">
+              <span class="icon icon-app icon-app-advertise"></span>
+            </div>
+            <div class="market-app-body">
+              <h3>Beacon &amp; Audio <span style="color:var(--muted);font-weight:400;font-size:0.85rem">v1.0.0</span></h3>
+              <p>Broadcast LoRa presence adverts and test speaker audio.</p>
+            </div>
             <span class="cat">Utilities</span>
-            <p>Broadcast LoRa presence adverts and test speaker audio.</p>
           </article>
           <article class="market-app">
-            <h3>Signal &amp; Traffic <span style="color:var(--muted);font-weight:400;font-size:0.85rem">v1.0.0</span></h3>
+            <div class="market-thumb" aria-hidden="true">
+              <span class="icon icon-app icon-app-signal"></span>
+            </div>
+            <div class="market-app-body">
+              <h3>Signal &amp; Traffic <span style="color:var(--muted);font-weight:400;font-size:0.85rem">v1.0.0</span></h3>
+              <p>Live SNR/RSSI, flood/direct traffic counters, and repeater probing.</p>
+            </div>
             <span class="cat">Radio</span>
-            <p>Live SNR/RSSI, flood/direct traffic counters, and repeater probing.</p>
           </article>
           <article class="market-app">
-            <h3>Airtime <span style="color:var(--muted);font-weight:400;font-size:0.85rem">v1.0.0</span></h3>
+            <div class="market-thumb" aria-hidden="true">
+              <span class="icon icon-app icon-app-airtime"></span>
+            </div>
+            <div class="market-app-body">
+              <h3>Airtime <span style="color:var(--muted);font-weight:400;font-size:0.85rem">v1.0.0</span></h3>
+              <p>Live LoRa duty-cycle, TX/RX split, budget headroom, and a 60s utilization graph.</p>
+            </div>
             <span class="cat">Radio</span>
-            <p>Live LoRa duty-cycle, TX/RX split, budget headroom, and a 60s utilization graph.</p>
           </article>
           <article class="market-app">
-            <h3>Terminal <span style="color:var(--muted);font-weight:400;font-size:0.85rem">v1.0.0</span></h3>
+            <div class="market-thumb" aria-hidden="true">
+              <span class="icon icon-app icon-app-terminal"></span>
+            </div>
+            <div class="market-app-body">
+              <h3>Terminal <span style="color:var(--muted);font-weight:400;font-size:0.85rem">v1.0.0</span></h3>
+              <p>Local companion CLI and remote repeater admin over the mesh.</p>
+            </div>
             <span class="cat">Utilities</span>
-            <p>Local companion CLI and remote repeater admin over the mesh.</p>
           </article>
           <article class="market-app">
-            <h3>Advertise <span style="color:var(--muted);font-weight:400;font-size:0.85rem">v1.0.0</span></h3>
+            <div class="market-thumb" aria-hidden="true">
+              <span class="icon icon-app icon-app-advertise"></span>
+            </div>
+            <div class="market-app-body">
+              <h3>Advertise <span style="color:var(--muted);font-weight:400;font-size:0.85rem">v1.0.0</span></h3>
+              <p>Flood and zero-hop node adverts with automatic advert settings.</p>
+            </div>
             <span class="cat">Radio</span>
-            <p>Flood and zero-hop node adverts with automatic advert settings.</p>
           </article>
           <article class="market-app">
-            <h3>Discover <span style="color:var(--muted);font-weight:400;font-size:0.85rem">v1.0.0</span></h3>
+            <div class="market-thumb" aria-hidden="true">
+              <span class="icon icon-app icon-app-discover"></span>
+            </div>
+            <div class="market-app-body">
+              <h3>Discover <span style="color:var(--muted);font-weight:400;font-size:0.85rem">v1.0.0</span></h3>
+              <p>Scan nearby Direct and one-hop mesh nodes; add and favorite contacts.</p>
+            </div>
             <span class="cat">Radio</span>
-            <p>Scan nearby Direct and one-hop mesh nodes; add and favorite contacts.</p>
           </article>
           <article class="market-app">
-            <h3>Wardrive <span style="color:var(--muted);font-weight:400;font-size:0.85rem">v1.1.0</span></h3>
+            <div class="market-thumb" aria-hidden="true">
+              <span class="icon icon-app icon-app-discover"></span>
+            </div>
+            <div class="market-app-body">
+              <h3>Wardrive <span style="color:var(--muted);font-weight:400;font-size:0.85rem">v1.1.0</span></h3>
+              <p>Probe Discover while moving; log GPS + bilateral RF to SD CSV; Maps trail; consent HTTPS upload.</p>
+            </div>
             <span class="cat">Navigation</span>
-            <p>Probe Discover while moving; log GPS + bilateral RF to SD CSV; Maps trail; consent HTTPS upload.</p>
           </article>
 
         </div>
       </section>
 
       <section class="section" aria-labelledby="packs-title">
-        <p class="section-label">Packs</p>
+        <p class="section-label"><span class="icon icon-sm icon-theme" aria-hidden="true"></span>Packs</p>
         <h2 id="packs-title">Themes, languages &amp; more</h2>
         <p>
           Packs install the same way as apps — themes, language packs,
           wallpapers, and the emoji pack stay off the OTA image and download
           when you need them.
         </p>
-        <p style="margin:1rem 0 0.35rem;color:var(--ink)"><strong>Themes</strong></p>
+        <p style="margin:1rem 0 0.35rem;color:var(--ink);display:flex;align-items:center;gap:0.45rem"><span class="icon icon-sm icon-app-emoji" aria-hidden="true"></span><strong>Themes</strong></p>
         <div class="pack-strip">
           <span class="pack-chip">Terminal Green</span>
           <span class="pack-chip">Galaxy Cyan</span>
@@ -115,14 +187,14 @@
           <span class="pack-chip">Radio Comms</span>
           <span class="pack-chip">Night Ops</span>
         </div>
-        <p style="margin:1rem 0 0.35rem;color:var(--ink)"><strong>Languages</strong></p>
+        <p style="margin:1rem 0 0.35rem;color:var(--ink);display:flex;align-items:center;gap:0.45rem"><span class="icon icon-sm icon-app-files" aria-hidden="true"></span><strong>Languages</strong></p>
         <div class="pack-strip">
           <span class="pack-chip">Portugues</span>
           <span class="pack-chip">Italiano</span>
           <span class="pack-chip">Japanese</span>
           <span class="pack-chip">Nederlands</span>
         </div>
-        <p style="margin:1rem 0 0.35rem;color:var(--ink)"><strong>Wallpapers</strong></p>
+        <p style="margin:1rem 0 0.35rem;color:var(--ink);display:flex;align-items:center;gap:0.45rem"><span class="icon icon-sm icon-app-map" aria-hidden="true"></span><strong>Wallpapers</strong></p>
         <div class="pack-strip">
           <span class="pack-chip">Alpine Mesh</span>
           <span class="pack-chip">Deep Orbit</span>
@@ -130,7 +202,7 @@
           <span class="pack-chip">Topo Ridge</span>
           <span class="pack-chip">Mesh Color</span>
         </div>
-        <p style="margin:1rem 0 0.35rem;color:var(--ink)"><strong>Emoji</strong></p>
+        <p style="margin:1rem 0 0.35rem;color:var(--ink);display:flex;align-items:center;gap:0.45rem"><span class="icon icon-sm icon-app-emoji" aria-hidden="true"></span><strong>Emoji</strong></p>
         <div class="pack-strip">
           <span class="pack-chip">Twemoji Pack</span>
         </div>
