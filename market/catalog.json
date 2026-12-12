@@ -131,8 +131,8 @@
       "icon": "discover",
       "category": "Navigation",
       "file": "apps/WARD.MAP",
-      "size": 973,
-      "sha256": "c2fbf6e0fd65ff2e0e592fd498f88e4862ad892f654752e71f338efae5aff751"
+      "size": 1125,
+      "sha256": "5cdc95dd7c8b29003d75cc0669c27702393510ddde5cdef70d4a6b19b0c3d3a3"
     }
   ],
   "packs": [
