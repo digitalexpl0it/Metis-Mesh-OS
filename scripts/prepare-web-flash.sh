@@ -190,5 +190,28 @@ echo "==> Writing manifests (version ${VERSION})"
 write_manifest "$WEB_DIR/manifest-update.json" false "$UPDATE_PARTS"
 write_manifest "$WEB_DIR/manifest-fresh.json" true "$FRESH_PARTS"
 
+# Stamp the visible version on the flasher landing page + a plain text sidecar.
+if [[ -f "$WEB_DIR/index.html" ]]; then
+  python3 - "$WEB_DIR/index.html" "$VERSION" <<'PY'
+import pathlib
+import re
+import sys
+
+path = pathlib.Path(sys.argv[1])
+version = sys.argv[2]
+html = path.read_text(encoding="utf-8")
+updated, n = re.subn(
+    r'(<span id="fw-version">)[^<]*(</span>)',
+    rf"\g<1>{version}\g<2>",
+    html,
+    count=1,
+)
+if n != 1:
+    raise SystemExit("failed to stamp #fw-version in web/index.html")
+path.write_text(updated, encoding="utf-8")
+PY
+fi
+printf '%s\n' "$VERSION" >"$WEB_DIR/firmware-version.txt"
+
 echo "==> Web flash artifacts ready in ${OUT_DIR}"
 ls -lah "$OUT_DIR"

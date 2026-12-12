@@ -1,9 +1,9 @@
 # Changelog
 
 All notable changes to **Metis Mesh OS** are documented here.
-The firmware on the device is **v0.1.10**.
+The firmware on the device is **v0.1.11**.
 
-## Firmware v0.1.10 — 2026-12-09
+## Firmware v0.1.11 — 2026-12-12
 
 Current image (API v2.4): **5,110,736 B** (**1,072 B / ~1 KiB under** the OTA budget cap).
 
@@ -12,6 +12,14 @@ Current image (API v2.4): **5,110,736 B** (**1,072 B / ~1 KiB under** the OTA bu
 - **API v2.2 (`CURRENT_OS_API` = 4):** Read-only list syscalls mirroring Discover’s packed `(field<<16)|index` — `CONTACT_*` (from `heard_contacts`, ≤128), `MSG_*` (**#Public RAM window only**, ≤64), `PKT_*` (ephemeral 32-entry RX ring). `CONTACTS_COUNT` now returns the live non-deleted contact total (not the Slint page ≤16). `LISTDEMO.MAP` smoke prefers contacts / packet rows when present.
 - **API v2.3 (`CURRENT_OS_API` = 5):** `perm::BLE_XFER` chunked file pipe — MMXF framing, GATT `…6d01`, host Banner consent (30 s auto-decline), SD `/sd/APPS_DATA/<app>/xfer/` (≤256 KiB). Contact Exchange unchanged. Non-seeded `FXFER.MAP` smoke.
 - **API v2.4 (`CURRENT_OS_API` = 6):** `MSG_SET_THREAD` + `CHAN_*` over RAM threads; real `MSG` unix timestamps; joined-channel RX flash/SD append; `PKT_I32_AT` fields 6/7 (`PayloadType` / Flood|Direct). Boot still restores only #Public; clear-#Public still wipes the whole message ring.
+
+### Fixed (Web flasher)
+- **CI size-gate false fail:** pin `espup` **0.19.0** + Xtensa Rust **1.97.0.0** (unpinned `espup install` floated to 1.100 and grew `.text` ~68 KiB). Stop caching the firmware `target/` dir (Slint `E0463` / `slint_macros` mismatch). Landing page + manifests stamp the tagged version (e.g. `0.1.11`).
+
+### Notes
+- Web flasher builds this version when tagged `v0.1.11` (or on `main` as `0.1.11-<sha>`).
+
+## Firmware v0.1.10 — 2026-12-08
 
 ### Fixed
 - **Boot panic** `overflow when subtracting duration from instant`: GPS task no longer does `Instant::now() - 10s` before 10 s uptime.

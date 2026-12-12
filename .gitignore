@@ -27,3 +27,5 @@ web/demo/pkg/**
 !web/demo/pkg/.gitkeep
 # Copied from assets/devices/ by scripts/prepare-web-demo.sh
 web/demo/tdeck_mmos.png
+# Stamped by scripts/prepare-web-flash.sh during CI / local prepare
+web/firmware-version.txt

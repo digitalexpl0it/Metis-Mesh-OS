@@ -56,7 +56,15 @@
         color: var(--muted);
         max-width: 42rem;
         line-height: 1.5;
+        margin: 0 0 0.65rem;
+      }
+
+      .fw-version {
+        font-family: var(--mono);
+        font-size: 0.85rem;
+        color: var(--accent);
         margin: 0 0 1.75rem;
+        letter-spacing: 0.02em;
       }
 
       .grid {
@@ -192,6 +200,9 @@
       <p class="lede">
         Flash a LILYGO T-Deck Plus (ESP32-S3, 16&nbsp;MB, QIO 80&nbsp;MHz) over USB.
         Use Chrome, Edge, or another Chromium browser with Web Serial.
+      </p>
+      <p class="fw-version">
+        Firmware <span id="fw-version">0.1.11</span>
       </p>
 
       <div class="grid">
