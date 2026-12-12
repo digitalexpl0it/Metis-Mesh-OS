@@ -99,6 +99,7 @@ pub(crate) fn run_market_action(
     smoothed_rssi_dbm: Option<i16>,
     smoothed_snr_x10: Option<i16>,
     public_messages: &Rc<RefCell<Vec<MessageItem>>>,
+    extra_channels: &Rc<RefCell<Vec<crate::ExtraChannel>>>,
     transfer_state: &TransferState,
     transfer_events: &TransferEvents,
     heard_nodes: &[([u8; 32], NodeRole)],
@@ -432,12 +433,18 @@ pub(crate) fn run_market_action(
         msg_body: Vec::new(),
         msg_time_label: Vec::new(),
         msg_channel_tag: Vec::new(),
+        msg_thread: market_rt.msg_thread,
+        msg_set_thread: None,
+        chan_ids: Vec::new(),
+        chan_names: Vec::new(),
         pkt_count: 0,
         pkt_kind: Vec::new(),
         pkt_rssi: Vec::new(),
         pkt_snr_x10: Vec::new(),
         pkt_hops: Vec::new(),
         pkt_unix: Vec::new(),
+        pkt_payload_type: Vec::new(),
+        pkt_route: Vec::new(),
         pkt_name: Vec::new(),
         pkt_pubkey8: Vec::new(),
         pkt_detail: Vec::new(),
@@ -491,14 +498,32 @@ pub(crate) fn run_market_action(
     }
     if apps::market_action_needs_contacts(&action, market_rt) {
         apps::fill_contact_snapshot(&mut host, heard_contacts);
-        apps::fill_msg_snapshot(&mut host, public_messages.borrow().as_slice());
+        apps::fill_chan_snapshot(&mut host, extra_channels.borrow().as_slice());
+        let public = public_messages.borrow();
+        let chs = extra_channels.borrow();
+        let slice: &[MessageItem] = if host.msg_thread == 0 {
+            public.as_slice()
+        } else if let Some(ch) = chs.iter().find(|c| c.id as u32 == host.msg_thread) {
+            ch.messages.as_slice()
+        } else {
+            public.as_slice()
+        };
+        apps::fill_msg_snapshot(&mut host, slice);
     } else {
         // Keep counts honest even when lists are not snapshotted.
         host.contacts_count = heard_contacts
             .iter()
             .filter(|(c, _, _)| !c.deleted)
             .count() as i32;
-        host.messages_count = public_messages.borrow().len() as i32;
+        host.messages_count = if market_rt.msg_thread == 0 {
+            public_messages.borrow().len() as i32
+        } else {
+            extra_channels
+                .borrow()
+                .iter()
+                .find(|c| c.id as u32 == market_rt.msg_thread)
+                .map_or(0, |c| c.messages.len() as i32)
+        };
     }
     if apps::market_action_needs_fxfer(&action, market_rt) {
         apps::fill_fxfer_snapshot(&mut host, &fxfer_state.snapshot_for_host());
@@ -513,6 +538,22 @@ pub(crate) fn run_market_action(
         sd.as_mut(),
         &mut host,
     );
+    if let Some(conv_id) = host.msg_set_thread {
+        if conv_id == 0 {
+            market_rt.msg_thread = 0;
+            host.last_error = 0;
+            host.last_error_str.clear();
+        } else if extra_channels.borrow().iter().any(|c| c.id == conv_id) {
+            market_rt.msg_thread = conv_id as u32;
+            host.last_error = 0;
+            host.last_error_str.clear();
+        } else {
+            host.last_error = 8;
+            host.last_error_str = String::from("unknown thread");
+        }
+        market_rt.app_last_error = host.last_error;
+        market_rt.app_last_error_str = host.last_error_str.clone();
+    }
     if host.xfer_scan {
         transfer_events.scan.set(true);
     }

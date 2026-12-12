@@ -210,9 +210,15 @@ pub trait HostContext {
     /// Contacts list: packed `(field<<16)|index` (API v2.2).
     fn contact_i32_at(&self, _packed: i32) -> i32 { 0 }
     fn contact_str_at(&self, _packed: i32) -> &str { "" }
-    /// #Public messages list: packed `(field<<16)|index` (API v2.2).
+    /// Messages list for the selected thread: packed `(field<<16)|index` (API v2.2+).
     fn msg_i32_at(&self, _packed: i32) -> i32 { 0 }
     fn msg_str_at(&self, _packed: i32) -> &str { "" }
+    /// Joined channels (excludes #Public): count + packed `(field<<16)|index` (API v2.4).
+    fn chan_count(&self) -> i32 { 0 }
+    fn chan_i32_at(&self, _packed: i32) -> i32 { 0 }
+    fn chan_str_at(&self, _packed: i32) -> &str { "" }
+    /// Select message thread (`0` = #Public). Sticky for subsequent MSG queries.
+    fn on_msg_set_thread(&mut self, _conv_id: i32) {}
     /// Recent RX packet ring: count + packed `(field<<16)|index` (API v2.2).
     fn pkt_count(&self) -> i32 { 0 }
     fn pkt_i32_at(&self, _packed: i32) -> i32 { 0 }
@@ -358,6 +364,10 @@ pub mod sys {
     pub const FXFER_PEER_COUNT: u8 = 66;
     pub const FXFER_BT_ON: u8 = 67;
     pub const FXFER_CONSENT_PENDING: u8 = 68;
+    // API v2.4 — joined channels (excludes #Public).
+    pub const CHAN_COUNT: u8 = 69;
+    /// Joined channel: pops packed `(field<<16)|index`. Field `0` = id.
+    pub const CHAN_I32_AT: u8 = 70;
 
     // String queries (`SysStr`)
     pub const NODE_NAME: u8 = 1;
@@ -419,6 +429,8 @@ pub mod sys {
     pub const FXFER_FILE_NAME: u8 = 49;
     /// Sticky file-xfer error detail (SYS_STR).
     pub const FXFER_LAST_ERROR: u8 = 50;
+    /// Joined channel string field (SYS_STR_AT). Field `0` = name.
+    pub const CHAN_STR_AT: u8 = 51;
 
     // Side-effect actions (`SysAct`)
     pub const PLAY_CHIME: u8 = 1;
@@ -470,6 +482,8 @@ pub mod sys {
     pub const FXFER_SEND_TO: u8 = 41;
     /// Str handle = relative path under app `xfer/`.
     pub const FXFER_SET_PATH: u8 = 42;
+    /// Select message thread: arg = `conv_id` (`0` = #Public).
+    pub const MSG_SET_THREAD: u8 = 43;
 }
 
 /// Bytecode opcodes for `RuntimeKind::MetisBytecodeV1`.
@@ -821,6 +835,15 @@ pub fn run_tick(
                         let packed = pop(&mut stack)?;
                         host.pkt_i32_at(packed)
                     }
+                    sys::CHAN_COUNT => {
+                        require_perm(state.permissions, perm::CONTACTS)?;
+                        host.chan_count()
+                    }
+                    sys::CHAN_I32_AT => {
+                        require_perm(state.permissions, perm::CONTACTS)?;
+                        let packed = pop(&mut stack)?;
+                        host.chan_i32_at(packed)
+                    }
                     sys::GPS_ALT_M => {
                         require_perm(state.permissions, perm::GPS)?;
                         host.gps_alt_m()
@@ -1161,6 +1184,10 @@ pub fn run_tick(
                         require_perm(state.permissions, perm::BLE_XFER)?;
                         String::from(host.fxfer_peer_name(idx))
                     }
+                    sys::CHAN_STR_AT => {
+                        require_perm(state.permissions, perm::CONTACTS)?;
+                        String::from(host.chan_str_at(idx))
+                    }
                     _ => String::new(),
                 };
                 let handle = push_string(&mut strings, s)?;
@@ -1239,6 +1266,10 @@ pub fn run_tick(
                         require_perm(state.permissions, perm::BLE_XFER)?;
                         let path = get_string(&strings, arg)?;
                         host.on_fxfer_set_path(&path);
+                    }
+                    sys::MSG_SET_THREAD => {
+                        require_perm(state.permissions, perm::CONTACTS)?;
+                        host.on_msg_set_thread(arg);
                     }
                     _ => {}
                 }
@@ -1877,21 +1908,24 @@ pub fn fxfer_demo_bytecode() -> Vec<u8> {
     x.finish()
 }
 
-/// Non-seeded `LISTDEMO.MAP` bytecode (API v2.2 smoke: store, Discover, contacts/pkt list).
+/// Non-seeded `LISTDEMO.MAP` bytecode (API v2.4 smoke: store, Discover, contacts/msg/pkt/chan).
 pub fn list_demo_bytecode() -> Vec<u8> {
     let mut x = ProgramBuilder::new();
     x.emit_section("API V2");
     x.push_str("OS API");
     x.sys_i32(sys::API_VERSION);
     x.fmt_int("", "");
-    x.push_str("Nodes");
-    x.sys_i32(sys::DISC_COUNT);
+    x.push_str("Chans");
+    x.sys_i32(sys::CHAN_COUNT);
     x.fmt_int("", "");
     x.emit_kpi();
     x.push_str("ok");
     x.push_str("demo");
     x.sys_act_at(sys::STORE_PUT);
     x.sys_act(sys::DISC_SCAN_NOW);
+    // Default message thread = #Public (API v2.4).
+    x.push_i32(0);
+    x.sys_act_at(sys::MSG_SET_THREAD);
 
     // Prefer contacts when host has any; else packet ring; else static hint rows.
     x.sys_i32(sys::CONTACTS_COUNT);
@@ -2257,6 +2291,8 @@ mod tests {
         disc_scan: bool,
         advert_zero: Option<bool>,
         fxfer_scanned: bool,
+        msg_thread: i32,
+        msg_set_thread: Option<i32>,
     }
 
     fn mock_host() -> MockHost {
@@ -2282,6 +2318,8 @@ mod tests {
             disc_scan: false,
             advert_zero: None,
             fxfer_scanned: false,
+            msg_thread: 0,
+            msg_set_thread: None,
         }
     }
 
@@ -2417,6 +2455,7 @@ mod tests {
             match (field, idx) {
                 (0, 0) => 0,
                 (3, 0) => -80,
+                (5, 0) => 1_700_000_100, // unix secs
                 (6, 0) => 1,
                 _ => 0,
             }
@@ -2428,8 +2467,37 @@ mod tests {
                 (0, 0) => "Ada",
                 (1, 0) => "hello #Public",
                 (2, 0) => "12:01",
-                (3, 0) => "#Public",
+                (3, 0) => {
+                    if self.msg_thread == 0 {
+                        "#Public"
+                    } else {
+                        "#Ops"
+                    }
+                }
                 _ => "",
+            }
+        }
+        fn chan_count(&self) -> i32 { 1 }
+        fn chan_i32_at(&self, packed: i32) -> i32 {
+            let field = (packed >> 16) & 0xFFFF;
+            let idx = packed & 0xFFFF;
+            match (field, idx) {
+                (0, 0) => 3, // channel id
+                _ => 0,
+            }
+        }
+        fn chan_str_at(&self, packed: i32) -> &str {
+            let field = (packed >> 16) & 0xFFFF;
+            let idx = packed & 0xFFFF;
+            match (field, idx) {
+                (0, 0) => "#Ops",
+                _ => "",
+            }
+        }
+        fn on_msg_set_thread(&mut self, conv_id: i32) {
+            self.msg_set_thread = Some(conv_id);
+            if conv_id == 0 || conv_id == 3 {
+                self.msg_thread = conv_id;
             }
         }
         fn pkt_count(&self) -> i32 { 1 }
@@ -2442,6 +2510,8 @@ mod tests {
                 (2, 0) => 40,
                 (3, 0) => 0,
                 (4, 0) => 1_700_000_001,
+                (6, 0) => 4, // PayloadType::Advert
+                (7, 0) => 0, // Flood
                 _ => 0,
             }
         }
@@ -2613,6 +2683,43 @@ mod tests {
         let mut st2 = VmState::new(perm::CONTACTS | perm::RADIO_RX);
         run_tick(&p2.finish(), &mut st2, 0, &mut host).unwrap();
         assert_eq!(st2.regs[0], 0);
+    }
+
+    #[test]
+    fn api_v24_msg_thread_chan_and_pkt_fields() {
+        let mut p = ProgramBuilder::new();
+        p.sys_i32(sys::CHAN_COUNT);
+        p.store_reg(0);
+        p.push_i32(0); // field 0 id @ index 0
+        p.sys_i32(sys::CHAN_I32_AT);
+        p.store_reg(1);
+        p.push_i32(0);
+        p.sys_str_at(sys::CHAN_STR_AT);
+        p.store_reg(2);
+        p.push_i32(3);
+        p.sys_act_at(sys::MSG_SET_THREAD);
+        p.push_i32((5 << 16) | 0); // msg unix
+        p.sys_i32(sys::MSG_I32_AT);
+        p.store_reg(3);
+        p.push_i32((6 << 16) | 0); // pkt payload_type
+        p.sys_i32(sys::PKT_I32_AT);
+        p.store_reg(4);
+        p.push_i32((7 << 16) | 0); // pkt route
+        p.sys_i32(sys::PKT_I32_AT);
+        p.store_reg(5);
+        p.halt();
+        let code = p.finish();
+        let mut host = mock_host();
+        assert!(run_tick(&code, &mut VmState::new(0), 0, &mut host).is_err());
+        let mut st = VmState::new(perm::CONTACTS | perm::RADIO_RX);
+        run_tick(&code, &mut st, 0, &mut host).unwrap();
+        assert_eq!(st.regs[0], 1);
+        assert_eq!(st.regs[1], 3);
+        assert_eq!(host.msg_set_thread, Some(3));
+        assert_eq!(host.msg_thread, 3);
+        assert_eq!(st.regs[3], 1_700_000_100);
+        assert_eq!(st.regs[4], 4);
+        assert_eq!(st.regs[5], 0);
     }
 
     #[test]

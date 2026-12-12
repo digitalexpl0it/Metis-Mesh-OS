@@ -32,6 +32,8 @@ export struct MessageItem {
     accent: color,
     body: string,
     timestamp: string,
+    /// Unix epoch seconds when known (`0` if unknown). Used by Market `MSG_I32_AT` field 5.
+    unix-secs: int,
     status: string,
     hops: int,
     heard-count: int,

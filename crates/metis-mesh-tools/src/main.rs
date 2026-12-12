@@ -1562,7 +1562,7 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
         description: "API v2 smoke: store put/get, Discover scan, EMIT_LIST.".into(),
         icon: "discover".into(),
         runtime: RuntimeKind::MetisBytecodeV1,
-        permissions: perm::STORAGE | perm::RADIO_RX | perm::RADIO_TX,
+        permissions: perm::STORAGE | perm::RADIO_RX | perm::RADIO_TX | perm::CONTACTS,
         min_os_api: CURRENT_OS_API,
         signed: signing_seed.is_some(),
     };

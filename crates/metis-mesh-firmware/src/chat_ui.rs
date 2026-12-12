@@ -140,6 +140,7 @@ pub(crate) fn stored_message_to_item(
         emoji_images,
         sender_emoji_images,
         timestamp: SharedString::from(ts_label),
+        unix_secs: m.timestamp_s as i32,
         status: SharedString::from(status),
         hops: i32::from(m.hops),
         heard_count: if m.outgoing { 0 } else { 1 },

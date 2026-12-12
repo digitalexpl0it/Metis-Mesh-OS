@@ -708,6 +708,14 @@ impl MeshRx<'_, '_, '_> {
                 channel_tag: ch.name.clone(),
                 time_label,
             };
+            let _ = self.msg_store.append(self.kv, &stored);
+            if ui.get_save_to_sd() {
+                if let Some(service) = self.sd.as_mut().filter(|s| s.is_mounted()) {
+                    if let Err(e) = self.sd_msg_archive.append_message(service, &stored) {
+                        println!("Metis Mesh OS: SD message archive append failed ({e:?})");
+                    }
+                }
+            }
             let item = stored_message_to_item(
                 &stored,
                 &self.emoji_registry.borrow(),
@@ -783,12 +791,20 @@ impl MeshRx<'_, '_, '_> {
                 base.saturating_add(synced_at.elapsed().as_secs() as u32) as i32
             })
             .unwrap_or(0);
+        let route = match pkt.route {
+            metis_mesh_core::meshcore::RouteType::Flood
+            | metis_mesh_core::meshcore::RouteType::TransportFlood => 0u8,
+            metis_mesh_core::meshcore::RouteType::Direct
+            | metis_mesh_core::meshcore::RouteType::TransportDirect => 1u8,
+        };
         self.pkt_log.push(PktLogEntry {
             kind,
             rssi_dbm: i32::from(meta.rssi_dbm),
             snr_x10: i32::from(meta.snr_x10),
             hops: pkt.path.len() as i32,
             unix_secs,
+            payload_type: pkt.payload_type as u8,
+            route,
             name,
             pubkey8,
             detail: String::from(detail),

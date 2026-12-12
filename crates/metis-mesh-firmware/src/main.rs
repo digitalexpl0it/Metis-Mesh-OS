@@ -246,12 +246,12 @@ fn dispatch_key(window: &MinimalSoftwareWindow, byte: u8) -> bool {
 
 /// A user-joined chat channel (beyond #Public) with its in-RAM message window.
 pub(crate) struct ExtraChannel {
-    id: i32,
-    name: alloc::string::String,
-    secret: ChannelSecret,
-    is_private: bool,
-    messages: alloc::vec::Vec<MessageItem>,
-    unread: i32,
+    pub(crate) id: i32,
+    pub(crate) name: alloc::string::String,
+    pub(crate) secret: ChannelSecret,
+    pub(crate) is_private: bool,
+    pub(crate) messages: alloc::vec::Vec<MessageItem>,
+    pub(crate) unread: i32,
 }
 
 /// Number of chat bubbles shown before "load older" pagination kicks in.
@@ -1971,6 +1971,7 @@ async fn main(spawner: Spawner) {
                 smoothed_rssi_dbm,
                 smoothed_snr_x10,
                 &public_messages,
+                &extra_channels,
                 &transfer_state,
                 &transfer_events,
                 &heard_nodes,

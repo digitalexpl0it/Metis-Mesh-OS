@@ -588,6 +588,8 @@ pub struct MarketRuntime {
     pub ward_upload_busy: bool,
     /// Last TextField submit draft (consumed by `SYS_STR TEXTFIELD_VALUE`).
     pub app_textfield_draft: String,
+    /// Sticky MSG thread for Market apps (`0` = #Public).
+    pub msg_thread: u32,
 }
 
 impl MarketRuntime {
@@ -628,6 +630,7 @@ impl MarketRuntime {
             ward_upload_pending: 0,
             ward_upload_busy: false,
             app_textfield_draft: String::new(),
+            msg_thread: 0,
         }
     }
 
@@ -1128,7 +1131,7 @@ pub struct HostTelemetry {
     pub contact_name: Vec<String>,
     pub contact_pubkey8: Vec<String>,
     pub contact_role_label: Vec<String>,
-    // API v2.2 #Public messages.
+    // API v2.2+ messages (selected thread via `msg_thread`).
     pub msg_outgoing: Vec<i32>,
     pub msg_tx_ok: Vec<i32>,
     pub msg_hops: Vec<i32>,
@@ -1140,6 +1143,12 @@ pub struct HostTelemetry {
     pub msg_body: Vec<String>,
     pub msg_time_label: Vec<String>,
     pub msg_channel_tag: Vec<String>,
+    /// Sticky message thread (`0` = #Public). Validated on `MSG_SET_THREAD`.
+    pub msg_thread: u32,
+    pub msg_set_thread: Option<i32>,
+    // API v2.4 joined channels (excludes #Public).
+    pub chan_ids: Vec<i32>,
+    pub chan_names: Vec<String>,
     // API v2.2 packet ring.
     pub pkt_count: i32,
     pub pkt_kind: Vec<i32>,
@@ -1147,6 +1156,8 @@ pub struct HostTelemetry {
     pub pkt_snr_x10: Vec<i32>,
     pub pkt_hops: Vec<i32>,
     pub pkt_unix: Vec<i32>,
+    pub pkt_payload_type: Vec<i32>,
+    pub pkt_route: Vec<i32>,
     pub pkt_name: Vec<String>,
     pub pkt_pubkey8: Vec<String>,
     pub pkt_detail: Vec<String>,
@@ -1328,12 +1339,18 @@ impl Default for HostTelemetry {
             msg_body: Vec::new(),
             msg_time_label: Vec::new(),
             msg_channel_tag: Vec::new(),
+            msg_thread: 0,
+            msg_set_thread: None,
+            chan_ids: Vec::new(),
+            chan_names: Vec::new(),
             pkt_count: 0,
             pkt_kind: Vec::new(),
             pkt_rssi: Vec::new(),
             pkt_snr_x10: Vec::new(),
             pkt_hops: Vec::new(),
             pkt_unix: Vec::new(),
+            pkt_payload_type: Vec::new(),
+            pkt_route: Vec::new(),
             pkt_name: Vec::new(),
             pkt_pubkey8: Vec::new(),
             pkt_detail: Vec::new(),
@@ -1575,6 +1592,8 @@ impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
             2 => self.pkt_snr_x10.get(idx).copied().unwrap_or(0),
             3 => self.pkt_hops.get(idx).copied().unwrap_or(0),
             4 => self.pkt_unix.get(idx).copied().unwrap_or(0),
+            6 => self.pkt_payload_type.get(idx).copied().unwrap_or(0),
+            7 => self.pkt_route.get(idx).copied().unwrap_or(0),
             _ => 0,
         }
     }
@@ -1587,6 +1606,26 @@ impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
             2 => self.pkt_detail.get(idx).map_or("", |s| s.as_str()),
             _ => "",
         }
+    }
+    fn chan_count(&self) -> i32 { self.chan_ids.len() as i32 }
+    fn chan_i32_at(&self, packed: i32) -> i32 {
+        let field = (packed >> 16) & 0xFFFF;
+        let idx = (packed & 0xFFFF) as usize;
+        match field {
+            0 => self.chan_ids.get(idx).copied().unwrap_or(0),
+            _ => 0,
+        }
+    }
+    fn chan_str_at(&self, packed: i32) -> &str {
+        let field = (packed >> 16) & 0xFFFF;
+        let idx = (packed & 0xFFFF) as usize;
+        match field {
+            0 => self.chan_names.get(idx).map_or("", |s| s.as_str()),
+            _ => "",
+        }
+    }
+    fn on_msg_set_thread(&mut self, conv_id: i32) {
+        self.msg_set_thread = Some(conv_id);
     }
     fn gps_alt_m(&self) -> i32 { self.gps_alt_m }
     fn gps_speed_x10(&self) -> i32 { self.gps_speed_x10 }
@@ -1807,7 +1846,7 @@ pub fn fill_contact_snapshot(
     host.contacts_count = n;
 }
 
-/// Copy #Public `MessageItem`s into host syscall arrays (body truncated to 96).
+/// Copy thread `MessageItem`s into host syscall arrays (body truncated to 96).
 #[inline(never)]
 pub fn fill_msg_snapshot(host: &mut HostTelemetry, messages: &[metis_mesh_ui::MessageItem]) {
     host.msg_outgoing.clear();
@@ -1833,7 +1872,7 @@ pub fn fill_msg_snapshot(host: &mut HostTelemetry, messages: &[metis_mesh_ui::Me
         host.msg_hops.push(m.hops);
         host.msg_rssi.push(m.rssi);
         host.msg_snr_x10.push(parse_snr_label_x10(m.snr.as_str()));
-        host.msg_timestamp_s.push(0);
+        host.msg_timestamp_s.push(m.unix_secs);
         host.msg_mention.push(i32::from(m.has_self_mention));
         host.msg_sender.push(String::from(m.sender_raw.as_str()));
         let body = m.body.as_str();
@@ -1847,6 +1886,17 @@ pub fn fill_msg_snapshot(host: &mut HostTelemetry, messages: &[metis_mesh_ui::Me
             .push(String::from(m.channel_tag.as_str()));
     }
     host.messages_count = host.msg_outgoing.len() as i32;
+}
+
+/// Copy joined-channel ids/names into host syscall arrays (#Public excluded).
+#[inline(never)]
+pub fn fill_chan_snapshot(host: &mut HostTelemetry, channels: &[crate::ExtraChannel]) {
+    host.chan_ids.clear();
+    host.chan_names.clear();
+    for ch in channels {
+        host.chan_ids.push(ch.id);
+        host.chan_names.push(ch.name.clone());
+    }
 }
 
 fn parse_snr_label_x10(s: &str) -> i32 {
@@ -1881,6 +1931,8 @@ pub fn fill_pkt_snapshot(host: &mut HostTelemetry, ring: &crate::pkt_log::PktLog
     host.pkt_snr_x10.clear();
     host.pkt_hops.clear();
     host.pkt_unix.clear();
+    host.pkt_payload_type.clear();
+    host.pkt_route.clear();
     host.pkt_name.clear();
     host.pkt_pubkey8.clear();
     host.pkt_detail.clear();
@@ -1895,6 +1947,8 @@ pub fn fill_pkt_snapshot(host: &mut HostTelemetry, ring: &crate::pkt_log::PktLog
         host.pkt_snr_x10.push(e.snr_x10);
         host.pkt_hops.push(e.hops);
         host.pkt_unix.push(e.unix_secs);
+        host.pkt_payload_type.push(i32::from(e.payload_type));
+        host.pkt_route.push(i32::from(e.route));
         host.pkt_name.push(e.name.clone());
         host.pkt_pubkey8.push(e.pubkey8.clone());
         host.pkt_detail.push(e.detail.clone());
@@ -2682,6 +2736,7 @@ pub fn handle_action(
                                 rt.ward_last_lon_e6 = 0;
                                 rt.app_last_error = 0;
                                 rt.app_last_error_str.clear();
+                                rt.msg_thread = 0;
                             }
                             lend_app_session(rt, host);
                             let mut vm_state =
@@ -2725,6 +2780,7 @@ pub fn handle_action(
         }
         MarketAction::Close => {
             rt.running = None;
+            rt.msg_thread = 0;
             ui.set_market_active_app_id(SharedString::new());
             ui.set_market_host_widgets(ModelRc::new(VecModel::<metis_mesh_ui::HostWidgetItem>::default()));
             ui.set_market_host_list_rows(ModelRc::new(VecModel::<metis_mesh_ui::MarketListRow>::default()));

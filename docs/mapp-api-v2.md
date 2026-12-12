@@ -5,7 +5,7 @@ Normative contract for the sandboxed Market app host ABI. Firmware Mentions, Adm
 | Symbol | Value | Role |
 |--------|-------|------|
 | `MAPP_VERSION` | `1` | Bundle container format (unchanged) |
-| `CURRENT_OS_API` | **`5`** | Host syscall / widget ABI level (v2.3 BLE file pipe) |
+| `CURRENT_OS_API` | **`6`** | Host syscall / widget ABI level (v2.4 message threads + richer PKT) |
 | `manifest.min_os_api` | app-declared | Required host level; refused if `> CURRENT_OS_API` |
 
 ## Compatibility
@@ -79,14 +79,12 @@ Same packed `(field << 16) | index` pattern as Discover. Apps paint with `EMIT_L
 | I32 | 6 | `CONTACTS_COUNT` | CONTACTS | Non-deleted `heard_contacts` total (≤128); **not** the Slint page size |
 | I32 | 59 | `CONTACT_I32_AT` | CONTACTS | Fields: `0` role, `1` favorite, `2` saved, `3` claimed, `4` rssi_dbm, `5` snr_x10, `6` hops, `7` last_seen_ts, `8` has_loc, `9` lat_e6, `10` lon_e6 |
 | STR_AT | 44 | `CONTACT_STR_AT` | CONTACTS | `0` name, `1` pubkey8, `2` role_label |
-| I32 | 7 | `MESSAGES_COUNT` | CONTACTS | Length of **#Public RAM window** only (`public_messages`, ≤64) |
-| I32 | 60 | `MSG_I32_AT` | CONTACTS | `0` outgoing, `1` tx_ok, `2` hops, `3` rssi_dbm, `4` snr_x10, `5` timestamp_s, `6` has_self_mention |
+| I32 | 7 | `MESSAGES_COUNT` | CONTACTS | Length of selected thread RAM window (≤64); default thread = #Public |
+| I32 | 60 | `MSG_I32_AT` | CONTACTS | `0` outgoing, `1` tx_ok, `2` hops, `3` rssi_dbm, `4` snr_x10, `5` timestamp_s (unix), `6` has_self_mention |
 | STR_AT | 45 | `MSG_STR_AT` | CONTACTS | `0` sender_name, `1` body (≤96 chars in snapshot), `2` time_label, `3` channel_tag |
 | I32 | 61 | `PKT_COUNT` | RX | Ephemeral **32-entry** in-RAM RX ring (not persisted) |
-| I32 | 62 | `PKT_I32_AT` | RX | `0` kind (`0` other/control, `1` advert, `2` text/channel), `1` rssi_dbm, `2` snr_x10, `3` hops, `4` unix_secs; index **0 = newest** |
+| I32 | 62 | `PKT_I32_AT` | RX | `0` kind (`0` other/control, `1` advert, `2` text/channel), `1` rssi_dbm, `2` snr_x10, `3` hops, `4` unix_secs; index **0 = newest**. Fields **6**/`7` added in v2.4 |
 | STR_AT | 46 | `PKT_STR_AT` | RX | `0` name (or `"?"`), `1` pubkey8, `2` detail (short type tag) |
-
-Follow-ons: channel / flash message history; richer packet kinds.
 
 ### v2.3: BLE file pipe (`CURRENT_OS_API` = 5)
 
@@ -101,6 +99,21 @@ Separate from Contact Exchange (`perm::BLE` / `XFER_*` / `…6c01`). Framework G
 | ACT_AT | 41–42 | `FXFER_SEND_TO` / `FXFER_SET_PATH` | BLE_XFER | path relative under app `xfer/` |
 
 Sample non-seeded `FXFER.MAP` exercises the UI; Contact Exchange remains `XFER.MAP`.
+
+### v2.4: Message threads + richer PKT (`CURRENT_OS_API` = 6)
+
+RAM-only channel/message selection (still ≤64 rows / thread). Joined-channel **RX** now appends to the flash message ring (+ optional SD mirror) like #Public; **boot still restores only `conversation_id == 0`**. Clear-#Public still wipes the whole flash ring (known limit). Flash paging / per-thread load is deferred.
+
+| Kind | ID | Name | Perm | Notes |
+|------|----|------|------|-------|
+| ACT_AT | 43 | `MSG_SET_THREAD` | CONTACTS | arg = `conv_id` (`0` = #Public). Sticky for subsequent MSG queries. Unknown id → `LAST_ERROR` `8` ("unknown thread"); previous thread kept |
+| I32 | 69 | `CHAN_COUNT` | CONTACTS | Joined channels only (`extra_channels`; #Public not listed) |
+| I32 | 70 | `CHAN_I32_AT` | CONTACTS | field `0` = channel `id` |
+| STR_AT | 51 | `CHAN_STR_AT` | CONTACTS | field `0` = name |
+| I32 | 62 | `PKT_I32_AT` field **6** | RX | MeshCore `PayloadType as u8` (field `0` coarse kinds unchanged) |
+| I32 | 62 | `PKT_I32_AT` field **7** | RX | `0` Flood (incl. transport-flood), `1` Direct (incl. transport-direct) |
+
+`MSG_I32_AT` field `5` is real unix seconds when known (`MessageItem.unix-secs` from `StoredMessage.timestamp_s`).
 
 ## Syscall catalog — v2.0 additions
 
@@ -226,10 +239,10 @@ Opcode **`STR_CAT` (`0x36`)**: pops rhs then lhs string handles → pushes conca
 3. Drain intents after tick (store / log / disc / advert_mode).
 4. Bridge maps `List`; `market_view` renders `host-list-rows`.
 
-## Roadmap v2.3+
+## Roadmap v2.4+
 
 - Settings get/set by TLV (Settings UI stays firmware).
-- Contacts / #Public messages / packet-log list APIs (**landed** in v2.2 / `CURRENT_OS_API` = 4). Channel threads + flash message ring + richer pkt kinds deferred.
+- Contacts / messages / packet-log lists (**landed** v2.2); message threads + richer PKT (**landed** v2.4 / `CURRENT_OS_API` = 6). Follow-ons: flash per-thread paging / boot restore of joined channels; clear-#Public ring semantics.
 - Consent HTTPS POST for Wardrive (**landed**): MeshMapper DISC JSON via Settings URL + API key; map.meshcore.dev advert uploader remains a separate follow-on.
 - Richer map trail styling (accent-colored pins / polyline).
 - `BLE_XFER` chunked file pipe (**landed** in v2.3 / `CURRENT_OS_API` = 5). Follow-ons: SMP gate on file writes, resume, multi-file.

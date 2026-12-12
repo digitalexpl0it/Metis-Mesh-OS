@@ -19,6 +19,10 @@ pub struct PktLogEntry {
     pub snr_x10: i32,
     pub hops: i32,
     pub unix_secs: i32,
+    /// MeshCore `PayloadType as u8` (`PKT_I32_AT` field 6).
+    pub payload_type: u8,
+    /// `0` Flood (incl. transport-flood), `1` Direct (incl. transport-direct) — `PKT_I32_AT` field 7.
+    pub route: u8,
     pub name: String,
     pub pubkey8: String,
     pub detail: String,
@@ -87,6 +91,8 @@ mod tests {
                 snr_x10: 0,
                 hops: 0,
                 unix_secs: i,
+                payload_type: 0,
+                route: 0,
                 name: String::new(),
                 pubkey8: String::new(),
                 detail: String::new(),

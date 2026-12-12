@@ -618,6 +618,7 @@ fn to_msg_item(
         emoji_images: ModelRc::new(VecModel::from(emoji_items)),
         sender_emoji_images: ModelRc::new(VecModel::from(sender_emoji_items)),
         timestamp: SharedString::from(format_bubble_timestamp(&m.timestamp, use_24h)),
+        unix_secs: 0,
         status: SharedString::from(m.status.as_str()),
         hops: m.hops as i32,
         heard_count,
