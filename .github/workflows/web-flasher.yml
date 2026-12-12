@@ -56,11 +56,17 @@ jobs:
           # espup queries api.github.com for the Xtensa Rust release; unauthenticated
           # shared-runner IPs hit the 60/hr limit. The workflow token raises it.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Pin Xtensa Rust to the version that matches our local size-gate baseline.
+          # Unpinned `espup install` floated to 1.100.0.0 and grew .text by ~68 KiB,
+          # blowing the 5 MiB − 128 KiB budget (flasher fix #20).
+          ESP_TOOLCHAIN_VERSION: "1.97.0.0"
+          ESPUP_VERSION: "0.19.0"
         run: |
-          cargo install espup espflash wasm-pack --locked
+          cargo install espup --version "${ESPUP_VERSION}" --locked
+          cargo install espflash wasm-pack --locked
           # Prefer a non-empty token; an empty Authorization header makes espup 401.
           if [[ -z "${GITHUB_TOKEN:-}" ]]; then unset GITHUB_TOKEN; fi
-          espup install --targets esp32s3
+          espup install --targets esp32s3 --toolchain-version "${ESP_TOOLCHAIN_VERSION}"
 
       # Do NOT cache crates/metis-mesh-firmware/target: espup toolchain bumps + a
       # restored target dir routinely break Slint with
@@ -87,6 +93,7 @@ jobs:
             export VERSION="0.1.10-${GITHUB_SHA::7}"
           fi
           echo "VERSION=${VERSION}"
+          rustc +esp --version
           # Drop any leftover firmware target from a prior broken cache restore.
           rm -rf crates/metis-mesh-firmware/target
           ./scripts/prepare-web-flash.sh
