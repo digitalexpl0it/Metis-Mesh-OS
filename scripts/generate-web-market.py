@@ -271,7 +271,7 @@ def main() -> None:
         parts.append(
             f"""          <article class="market-app">
             <div class="market-thumb" aria-hidden="true">
-              <span class="icon icon-app icon-app-{html.escape(icon)}"></span>
+              <img src="icons/{html.escape(icon)}.svg" alt="" width="24" height="24" />
             </div>
             <div class="market-app-body">
               <h3>{name} <span style="color:var(--muted);font-weight:400;font-size:0.85rem">v{ver}</span></h3>

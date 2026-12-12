@@ -736,9 +736,11 @@ esp-web-install-button[install-unsupported] .unsupported {
   color: var(--accent);
 }
 
-.market-thumb .icon {
+.market-thumb img {
   width: 1.55rem;
   height: 1.55rem;
+  display: block;
+  object-fit: contain;
 }
 
 .market-app-body {
