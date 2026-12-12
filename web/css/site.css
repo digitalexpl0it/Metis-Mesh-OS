@@ -232,6 +232,14 @@ main {
 
 .hero {
   padding: 1.5rem 0 2.25rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(140px, 0.75fr);
+  gap: 1.5rem 2rem;
+  align-items: center;
+}
+
+.hero-copy {
+  min-width: 0;
 }
 
 .hero-wordmark {
@@ -274,6 +282,26 @@ main {
   max-width: 36rem;
   margin: 0 0 0.75rem;
   font-size: 1.02rem;
+}
+
+.hero-device {
+  justify-self: end;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-height: min(420px, 58vh);
+  width: 100%;
+}
+
+.hero-device img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: min(420px, 58vh);
+  object-fit: contain;
+  filter: drop-shadow(0 18px 40px rgba(0, 0, 0, 0.45));
 }
 
 .fw-version {
@@ -957,6 +985,23 @@ esp-web-install-button[install-unsupported] .unsupported {
   color: var(--muted);
   max-width: 40rem;
   margin: 0 0 1.75rem;
+}
+
+@media (max-width: 800px) {
+  .hero {
+    grid-template-columns: 1fr;
+    gap: 1.25rem;
+  }
+
+  .hero-device {
+    justify-self: center;
+    order: -1;
+    max-height: min(280px, 42vh);
+  }
+
+  .hero-device img {
+    max-height: min(280px, 42vh);
+  }
 }
 
 @media (max-width: 640px) {
