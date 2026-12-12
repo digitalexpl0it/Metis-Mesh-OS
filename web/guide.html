@@ -43,11 +43,16 @@
       <section id="hardware" class="guide-block">
         <h3>Hardware &amp; USB</h3>
         <p>
+          Official flasher:
+          <a href="https://mmos.digitalexpl0it.com/">https://mmos.digitalexpl0it.com/</a>.
           Metis Mesh OS targets the <strong>LILYGO T-Deck Plus</strong>
-          (ESP32-S3, 16&nbsp;MB flash, QIO 80&nbsp;MHz). Use a data-capable USB
-          cable and plug straight into the computer when possible.
+          (ESP32-S3, 16&nbsp;MB flash, QIO 80&nbsp;MHz).
         </p>
         <ul>
+          <li>
+            Use a <strong>data</strong> USB cable — charge-only cables never
+            enumerate a serial port.
+          </li>
           <li>
             Flashing needs <strong>Chrome</strong>, <strong>Edge</strong>, or
             another Chromium browser with Web Serial.
@@ -57,24 +62,32 @@
             <code>RESET</code>, release <code>BOOT</code>, then try again.
           </li>
           <li>
-            Prefer a powered hub only if you already know it passes data cleanly;
-            unpowered hubs often fail mid-flash.
+            On Linux, add yourself to <code>dialout</code> then re-login:
+            <code>sudo usermod -aG dialout $USER</code>
+          </li>
+          <li>
+            Prefer a direct port; unpowered hubs often fail mid-flash.
           </li>
         </ul>
       </section>
 
       <section id="flash-modes" class="guide-block">
-        <h3>Update vs Fresh</h3>
+        <h3>Upgrade vs Fresh</h3>
         <p>
-          <strong>Update firmware only</strong> writes the app partition
+          Click <strong>Flash Metis Mesh OS</strong> on the home page. One overlay
+          lets you pick the mode before connecting.
+        </p>
+        <p>
+          <strong>Upgrade</strong> writes the app partition
           (<code>ota_0</code>). Use it for Metis→Metis upgrades so settings,
           identity, chats, and emoji stay put.
         </p>
         <p>
           <strong>Fresh install</strong> rewrites bootloader, partition table,
           otadata, app, and the emoji blob at <code>0xAC0000</code>. Choose this
-          for a brand-new T-Deck or when replacing non-Metis firmware. Erase is
-          never silent — Fresh asks before wiping the chip.
+          for a brand-new T-Deck or when replacing non-Metis firmware. Optionally
+          enable <strong>Erase settings &amp; data</strong> for a full chip wipe
+          before writing.
         </p>
         <table class="matrix" aria-label="Flash wipe matrix">
           <thead>

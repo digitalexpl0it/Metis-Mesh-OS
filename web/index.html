@@ -6,7 +6,7 @@
     <title>Metis Mesh OS — Web Flasher</title>
     <meta
       name="description"
-      content="Flash Metis Mesh OS to a LILYGO T-Deck Plus. Offline LoRa mesh chat, Market apps, maps, and companion BLE — over USB in Chrome or Edge."
+      content="Flash Metis Mesh OS to a LILYGO T-Deck Plus at https://mmos.digitalexpl0it.com/. Offline LoRa mesh chat, Market apps, maps, and companion BLE."
     />
     <link rel="stylesheet" href="css/site.css" />
   </head>
@@ -44,44 +44,22 @@
         <p class="section-label">Install</p>
         <h2 id="flash-title">Flash your device</h2>
         <p>
-          Plug the T-Deck Plus in directly (avoid unpowered hubs). If the port
-          does not appear, hold <strong>BOOT</strong>, tap <strong>RESET</strong>,
-          release <strong>BOOT</strong>.
+          One button opens the flasher. Choose Upgrade or Fresh install, optionally
+          erase settings, then connect over Web Serial.
         </p>
 
-        <div class="flash-row">
-          <div class="flash-panel">
-            <div class="badge">Recommended for upgrades</div>
-            <h3>Update firmware only</h3>
-            <p>
-              Writes the app image to <code>ota_0</code> only. Keeps settings,
-              node name, identity, chats, and emoji.
-            </p>
-            <esp-web-install-button id="btn-update" manifest="./manifest-update.json">
-              <button class="flash-btn secondary" slot="activate">
-                Update firmware only
-              </button>
-              <span slot="unsupported" class="unsupported">
-                Web Serial is not available in this browser.
-              </span>
-            </esp-web-install-button>
-          </div>
-
-          <div class="flash-panel warn">
-            <div class="badge warn">New T-Deck / non-Metis firmware</div>
-            <h3>Fresh install</h3>
-            <p>
-              Installs bootloader, partition table, firmware, and emoji pack.
-              Settings are kept unless you choose Erase. Erasing wipes settings,
-              identity, and chats.
-            </p>
-            <esp-web-install-button id="btn-fresh" manifest="./manifest-fresh.json">
-              <button class="flash-btn" slot="activate">Fresh install</button>
-              <span slot="unsupported" class="unsupported">
-                Web Serial is not available in this browser.
-              </span>
-            </esp-web-install-button>
-          </div>
+        <div class="flash-cta">
+          <button type="button" class="flash-btn" id="btn-open-flash">
+            Flash Metis Mesh OS
+          </button>
+          <p class="hint" id="flash-unsupported" hidden>
+            Web Serial needs Chrome, Edge, or another Chromium browser on HTTPS
+            (this site: <code>https://mmos.digitalexpl0it.com/</code>).
+          </p>
+          <p class="hint">
+            Prefer Upgrade for Metis→Metis. Use Fresh for a new T-Deck or when
+            replacing other firmware.
+          </p>
         </div>
 
         <table class="matrix" aria-label="Flash wipe matrix">
@@ -96,22 +74,22 @@
           </thead>
           <tbody>
             <tr>
-              <td>Update</td>
+              <td>Upgrade</td>
               <td><code>ota_0</code> @ <code>0x60000</code></td>
               <td>Kept</td>
               <td>Kept</td>
               <td>Kept</td>
             </tr>
             <tr>
-              <td>Fresh (no erase)</td>
+              <td>Fresh</td>
               <td>boot + table + otadata + app + emoji @ <code>0xAC0000</code></td>
-              <td>Kept</td>
-              <td>Rings + LittleFS kept</td>
+              <td>Kept (unless erase)</td>
+              <td>Kept (unless erase)</td>
               <td>Rewritten</td>
             </tr>
             <tr>
-              <td>Fresh + Erase</td>
-              <td>whole chip then Fresh parts</td>
+              <td>Fresh + erase</td>
+              <td>full chip erase, then Fresh parts</td>
               <td>Wiped (new identity + random name)</td>
               <td>Wiped</td>
               <td>Seeded</td>
@@ -175,12 +153,134 @@
       <a class="wordmark" href="./">
         <span class="metis">Metis</span> <span class="mesh">Mesh OS</span>
       </a>
-      <span>LILYGO T-Deck Plus · ESP32-S3 · QIO 80&nbsp;MHz · 16&nbsp;MB</span>
+      <span>
+        <a href="https://mmos.digitalexpl0it.com/">mmos.digitalexpl0it.com</a>
+        · T-Deck Plus · ESP32-S3
+      </span>
     </footer>
 
-    <script
-      type="module"
-      src="./vendor/esp-web-tools/install-button.js"
-    ></script>
+    <!-- Flash overlay -->
+    <div
+      id="flash-overlay"
+      class="flash-overlay"
+      hidden
+      aria-hidden="true"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="flash-modal-title"
+    >
+      <div class="flash-modal">
+        <div class="flash-modal-head">
+          <h3 id="flash-modal-title">Flash Metis Mesh OS</h3>
+          <button
+            type="button"
+            class="flash-modal-close"
+            data-flash-close
+            aria-label="Close"
+          >
+            ×
+          </button>
+        </div>
+
+        <div id="flash-setup">
+          <div class="flash-mode-list" role="radiogroup" aria-label="Install mode">
+            <label class="flash-mode">
+              <input type="radio" name="flash-mode" id="mode-upgrade" value="upgrade" checked />
+              <strong>Upgrade</strong>
+              <span>
+                Writes the app image only (<code>ota_0</code>). Keeps settings,
+                identity, chats, and emoji. Best for Metis→Metis updates.
+              </span>
+            </label>
+            <label class="flash-mode">
+              <input type="radio" name="flash-mode" id="mode-fresh" value="fresh" />
+              <strong>Fresh install</strong>
+              <span>
+                Writes bootloader, partition table, otadata, app, and emoji pack.
+                Use for a new T-Deck or when replacing non-Metis firmware.
+              </span>
+            </label>
+          </div>
+
+          <label class="flash-erase">
+            <input type="checkbox" id="opt-erase" disabled />
+            <strong>Erase settings &amp; data</strong>
+            <p id="erase-hint"></p>
+          </label>
+
+          <div class="flash-help">
+            <h4>Before you flash</h4>
+            <ul>
+              <li>Use a <strong>data</strong> USB cable — charge-only cables will not show a serial port.</li>
+              <li>Prefer a direct port (avoid unpowered hubs).</li>
+              <li>
+                If no port appears: hold <code>BOOT</code>, tap <code>RESET</code>,
+                release <code>BOOT</code>.
+              </li>
+              <li>
+                On Linux, your user usually needs the <code>dialout</code> group:
+                <code>sudo usermod -aG dialout $USER</code> then log out and back in.
+              </li>
+              <li>Chrome, Edge, or another Chromium browser on HTTPS.</li>
+            </ul>
+          </div>
+
+          <div class="flash-actions">
+            <button type="button" class="flash-btn" id="btn-start-flash">
+              Connect &amp; flash
+            </button>
+            <button type="button" class="flash-btn secondary" data-flash-close>
+              Cancel
+            </button>
+          </div>
+        </div>
+
+        <div id="flash-progress" hidden>
+          <div class="flash-progress-wrap">
+            <div
+              id="flash-progress-bar"
+              class="flash-progress-bar"
+              role="progressbar"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow="0"
+            >
+              <div id="flash-progress-fill" class="flash-progress-fill"></div>
+            </div>
+            <p id="flash-progress-label" class="flash-progress-label">Ready</p>
+          </div>
+          <p id="flash-status" class="flash-status"></p>
+          <button
+            type="button"
+            class="flash-log-toggle"
+            id="flash-log-toggle"
+            aria-expanded="false"
+          >
+            Show console
+          </button>
+          <div id="flash-log-panel" hidden>
+            <pre id="flash-log" class="flash-log"></pre>
+          </div>
+          <div class="flash-help" style="margin-top: 1rem">
+            <h4>While flashing</h4>
+            <ul>
+              <li>Do not unplug the cable until the progress bar finishes.</li>
+              <li>If initialize fails, use BOOT+RESET download mode and retry.</li>
+              <li>Linux permission errors → confirm you are in the <code>dialout</code> group.</li>
+            </ul>
+          </div>
+          <div class="flash-actions" style="margin-top: 1rem">
+            <button type="button" class="flash-btn" id="btn-flash-done" hidden>
+              Done
+            </button>
+            <button type="button" class="flash-btn secondary" data-flash-close>
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="./js/flasher-ui.js"></script>
   </body>
 </html>
