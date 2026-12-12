@@ -62,17 +62,19 @@ jobs:
           if [[ -z "${GITHUB_TOKEN:-}" ]]; then unset GITHUB_TOKEN; fi
           espup install --targets esp32s3
 
-      - name: Cache cargo registries & firmware target
+      # Do NOT cache crates/metis-mesh-firmware/target: espup toolchain bumps + a
+      # restored target dir routinely break Slint with
+      # `error[E0463]: can't find crate for slint_macros` (host proc-macro rlibs
+      # missing while fingerprints claim they exist). Registry/git cache is enough.
+      - name: Cache cargo registries
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            crates/metis-mesh-firmware/target
-            target
-          key: web-flasher-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'crates/metis-mesh-firmware/Cargo.lock') }}
+          key: web-flasher-v2-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'crates/metis-mesh-firmware/Cargo.lock') }}
           restore-keys: |
-            web-flasher-${{ runner.os }}-
+            web-flasher-v2-${{ runner.os }}-
 
       - name: Prepare web flash artifacts
         run: |
@@ -85,6 +87,8 @@ jobs:
             export VERSION="0.1.10-${GITHUB_SHA::7}"
           fi
           echo "VERSION=${VERSION}"
+          # Drop any leftover firmware target from a prior broken cache restore.
+          rm -rf crates/metis-mesh-firmware/target
           ./scripts/prepare-web-flash.sh
           ./scripts/check-firmware-size.sh
 
