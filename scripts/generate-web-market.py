@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
-"""Generate web/market.html from market/catalog.json."""
+"""Generate web/market.html from market/catalog.json.
+
+Also:
+  - decodes MTPK theme packs for palette swatches
+  - writes wallpaper thumbnails under web/thumbs/wpaper/
+"""
 
 from __future__ import annotations
 
 import html
 import json
 import pathlib
+import struct
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "market" / "catalog.json"
 ICONS = ROOT / "web" / "icons"
 OUT = ROOT / "web" / "market.html"
+THUMB_DIR = ROOT / "web" / "thumbs" / "wpaper"
 
-# Catalog icon names → files under web/icons/ (aliases already copied there).
 ICON_FALLBACK = "market"
 
 PACK_ICONS = {
@@ -20,6 +26,29 @@ PACK_ICONS = {
     "lang": "files",
     "wallpaper": "map",
     "emoji": "emoji",
+}
+
+# Prefer these MTPK tags for the swatch row (bg → accent → text → accent soft).
+SWATCH_PRIORITY = (
+    "bg_deep",
+    "bg_solid",
+    "bg_grad_start",
+    "accent",
+    "text_primary",
+    "bg_grad_end",
+    "bg_mid",
+    "card_tint",
+)
+
+TAG_NAMES = {
+    0x01: "bg_deep",
+    0x02: "bg_mid",
+    0x05: "card_tint",
+    0x0A: "text_primary",
+    0x0D: "accent",
+    0x0F: "bg_solid",
+    0x10: "bg_grad_start",
+    0x11: "bg_grad_end",
 }
 
 
@@ -32,6 +61,72 @@ def resolve_icon(name: str | None) -> str:
     if icon_exists(key):
         return key
     return ICON_FALLBACK if icon_exists(ICON_FALLBACK) else key
+
+
+def decode_theme_colors(path: pathlib.Path) -> list[str]:
+    """Return up to 4 distinct #RRGGBB swatches from an MTPK theme pack."""
+    raw = path.read_bytes()
+    if len(raw) < 12 or raw[:4] != b"MTPK":
+        return []
+    body = raw[12:]
+    off = 0
+    try:
+        nlen = body[off]
+        off += 1 + nlen
+        alen = body[off]
+        off += 1 + alen
+        tlv_count = struct.unpack_from("<H", body, off)[0]
+        off += 2
+    except (IndexError, struct.error):
+        return []
+
+    colors: dict[str, str] = {}
+    for _ in range(tlv_count):
+        if off + 3 > len(body):
+            break
+        tag = body[off]
+        off += 1
+        ln = struct.unpack_from("<H", body, off)[0]
+        off += 2
+        if off + ln > len(body):
+            break
+        val = body[off : off + ln]
+        off += ln
+        if tag in TAG_NAMES and ln == 4:
+            argb = struct.unpack_from("<I", val)[0]
+            colors[TAG_NAMES[tag]] = f"#{argb & 0xFFFFFF:06x}"
+
+    out: list[str] = []
+    seen: set[str] = set()
+    for key in SWATCH_PRIORITY:
+        hex_c = colors.get(key)
+        if not hex_c or hex_c in seen:
+            continue
+        seen.add(hex_c)
+        out.append(hex_c)
+        if len(out) >= 4:
+            break
+    return out
+
+
+def write_wallpaper_thumb(src: pathlib.Path, dest: pathlib.Path) -> bool:
+    """Write a small JPEG/PNG preview; falls back to copying the PNG."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        from PIL import Image
+
+        with Image.open(src) as im:
+            im = im.convert("RGB")
+            im.thumbnail((160, 120))
+            dest = dest.with_suffix(".jpg")
+            im.save(dest, "JPEG", quality=82, optimize=True)
+        return True
+    except Exception:
+        try:
+            dest.write_bytes(src.read_bytes())
+            return True
+        except OSError:
+            return False
 
 
 HEADER = """<!DOCTYPE html>
@@ -110,6 +205,45 @@ FOOTER_END = """
 """
 
 
+def render_pack_card(pack: dict) -> str:
+    kind = str(pack.get("kind", "pack"))
+    name = html.escape(str(pack.get("name", "")))
+    file_rel = str(pack.get("file", ""))
+    file_path = ROOT / "market" / file_rel if file_rel else None
+
+    extras = ""
+    if kind == "theme" and file_path and file_path.is_file():
+        swatches = decode_theme_colors(file_path)
+        if swatches:
+            dots = "".join(
+                f'<span class="pack-dot" style="background:{html.escape(c)}" title="{html.escape(c)}"></span>'
+                for c in swatches
+            )
+            extras = f'<div class="pack-swatches" aria-hidden="true">{dots}</div>'
+    elif kind == "wallpaper" and file_path and file_path.is_file():
+        stem = file_path.stem.lower()
+        thumb_rel = f"thumbs/wpaper/{stem}.jpg"
+        thumb_path = ROOT / "web" / thumb_rel
+        if write_wallpaper_thumb(file_path, thumb_path):
+            # Prefer .jpg; fall back if copy kept .png
+            if not thumb_path.is_file():
+                png = thumb_path.with_suffix(".png")
+                if png.is_file():
+                    thumb_rel = f"thumbs/wpaper/{stem}.png"
+            extras = (
+                f'<div class="pack-wp-thumb">'
+                f'<img src="{html.escape(thumb_rel)}" alt="" width="160" height="120" loading="lazy" />'
+                f"</div>"
+            )
+
+    return (
+        f'          <div class="pack-card">\n'
+        f'            <span class="pack-chip">{name}</span>\n'
+        f"            {extras}\n"
+        f"          </div>\n"
+    )
+
+
 def main() -> None:
     data = json.loads(CATALOG.read_text(encoding="utf-8"))
     apps = data.get("apps") or []
@@ -127,9 +261,7 @@ def main() -> None:
         if icon_exists(name)
     )
 
-    parts = [
-        HEADER.format(fallback=ICON_FALLBACK, icon_rules=icon_rules),
-    ]
+    parts = [HEADER.format(fallback=ICON_FALLBACK, icon_rules=icon_rules)]
     for app in apps:
         name = html.escape(str(app.get("name", "")))
         cat = html.escape(str(app.get("category", "")))
@@ -151,10 +283,10 @@ def main() -> None:
         )
     parts.append(FOOTER_START)
 
-    by_kind: dict[str, list[str]] = {}
+    by_kind: dict[str, list[dict]] = {}
     for pack in packs:
         kind = str(pack.get("kind", "pack"))
-        by_kind.setdefault(kind, []).append(str(pack.get("name", "")))
+        by_kind.setdefault(kind, []).append(pack)
 
     kind_labels = {
         "theme": "Themes",
@@ -162,7 +294,15 @@ def main() -> None:
         "wallpaper": "Wallpapers",
         "emoji": "Emoji",
     }
-    for kind, names in by_kind.items():
+    # Stable order: themes, langs, wallpapers, emoji, then anything else.
+    kind_order = ["theme", "lang", "wallpaper", "emoji"] + [
+        k for k in by_kind if k not in ("theme", "lang", "wallpaper", "emoji")
+    ]
+
+    for kind in kind_order:
+        pack_list = by_kind.get(kind) or []
+        if not pack_list:
+            continue
         label = html.escape(kind_labels.get(kind, kind.title()))
         pack_icon = PACK_ICONS.get(kind, ICON_FALLBACK)
         parts.append(
@@ -171,8 +311,8 @@ def main() -> None:
             f"<strong>{label}</strong></p>\n"
         )
         parts.append('        <div class="pack-strip">\n')
-        for name in names:
-            parts.append(f'          <span class="pack-chip">{html.escape(name)}</span>\n')
+        for pack in pack_list:
+            parts.append(render_pack_card(pack))
         parts.append("        </div>\n")
 
     parts.append(FOOTER_END)
