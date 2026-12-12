@@ -186,6 +186,9 @@ FRESH_PARTS='[
         { "path": "firmware/emoji.bin", "offset": 11272192 }
       ]'
 
+echo "==> Regenerating Market page from catalog.json"
+python3 "$REPO_ROOT/scripts/generate-web-market.py"
+
 echo "==> Writing manifests (version ${VERSION})"
 write_manifest "$WEB_DIR/manifest-update.json" false "$UPDATE_PARTS"
 write_manifest "$WEB_DIR/manifest-fresh.json" true "$FRESH_PARTS"

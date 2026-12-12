@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Metis Mesh OS — User Guide</title>
+    <meta
+      name="description"
+      content="Flash, first boot, Market sync, and everyday tips for Metis Mesh OS on the LILYGO T-Deck Plus."
+    />
+    <link rel="stylesheet" href="css/site.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="site-header-inner">
+        <a class="wordmark" href="./">
+          <span class="metis">Metis</span> <span class="mesh">Mesh OS</span>
+        </a>
+        <nav class="nav" aria-label="Primary">
+          <a href="./#flash">Flash</a>
+          <a href="./#demo">Demo</a>
+          <a href="market.html">Market</a>
+          <a href="guide.html" aria-current="page">Guide</a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <h1 class="page-title">User guide</h1>
+      <p class="page-lede">
+        Short path from USB flash to chatting on the mesh. For the live UI
+        without hardware, use the <a href="./#demo">demo on the home page</a>.
+      </p>
+
+      <ul class="guide-toc">
+        <li><a href="#hardware">Hardware &amp; USB</a></li>
+        <li><a href="#flash-modes">Update vs Fresh</a></li>
+        <li><a href="#first-boot">First boot</a></li>
+        <li><a href="#market">Market over Wi‑Fi</a></li>
+        <li><a href="#power-radio">Power &amp; radio</a></li>
+      </ul>
+
+      <section id="hardware" class="guide-block">
+        <h3>Hardware &amp; USB</h3>
+        <p>
+          Metis Mesh OS targets the <strong>LILYGO T-Deck Plus</strong>
+          (ESP32-S3, 16&nbsp;MB flash, QIO 80&nbsp;MHz). Use a data-capable USB
+          cable and plug straight into the computer when possible.
+        </p>
+        <ul>
+          <li>
+            Flashing needs <strong>Chrome</strong>, <strong>Edge</strong>, or
+            another Chromium browser with Web Serial.
+          </li>
+          <li>
+            If no serial port appears: hold <code>BOOT</code>, tap
+            <code>RESET</code>, release <code>BOOT</code>, then try again.
+          </li>
+          <li>
+            Prefer a powered hub only if you already know it passes data cleanly;
+            unpowered hubs often fail mid-flash.
+          </li>
+        </ul>
+      </section>
+
+      <section id="flash-modes" class="guide-block">
+        <h3>Update vs Fresh</h3>
+        <p>
+          <strong>Update firmware only</strong> writes the app partition
+          (<code>ota_0</code>). Use it for Metis→Metis upgrades so settings,
+          identity, chats, and emoji stay put.
+        </p>
+        <p>
+          <strong>Fresh install</strong> rewrites bootloader, partition table,
+          otadata, app, and the emoji blob at <code>0xAC0000</code>. Choose this
+          for a brand-new T-Deck or when replacing non-Metis firmware. Erase is
+          never silent — Fresh asks before wiping the chip.
+        </p>
+        <table class="matrix" aria-label="Flash wipe matrix">
+          <thead>
+            <tr>
+              <th>Mode</th>
+              <th>Settings / identity</th>
+              <th>Chats / /flash</th>
+              <th>Emoji</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Update</td>
+              <td>Kept</td>
+              <td>Kept</td>
+              <td>Kept</td>
+            </tr>
+            <tr>
+              <td>Fresh (no erase)</td>
+              <td>Kept</td>
+              <td>Kept</td>
+              <td>Rewritten</td>
+            </tr>
+            <tr>
+              <td>Fresh + Erase</td>
+              <td>New identity + random name</td>
+              <td>Wiped</td>
+              <td>Seeded</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="first-boot" class="guide-block">
+        <h3>First boot</h3>
+        <p>
+          After a clean erase (or empty settings store), the device invents a
+          node name like <code>Metis-XXXXXXXX</code> from hardware RNG and asks
+          you to change it under <strong>Settings → Profile</strong> when you
+          are ready.
+        </p>
+        <ul>
+          <li>
+            Boot shows the cyan title rail while storage, input, SD, LoRa, and
+            GNSS come up.
+          </li>
+          <li>
+            Unlock PIN is optional; if you set one, remember lockout backs off
+            after failed attempts.
+          </li>
+          <li>
+            Factory Reset in Settings restores defaults only — it does not wipe
+            identity, contacts, or chat history.
+          </li>
+        </ul>
+      </section>
+
+      <section id="market" class="guide-block">
+        <h3>Market over Wi‑Fi</h3>
+        <p>
+          Connect Wi‑Fi in Settings, open <strong>Market</strong>, and sync.
+          The device fetches the signed catalog, checks per-file hashes, and can
+          install apps and packs (themes, languages, wallpapers, emoji).
+        </p>
+        <ul>
+          <li>
+            Apps live under <code>/flash/APPS/</code> (or SD when you move them).
+          </li>
+          <li>
+            See the full public list on the
+            <a href="market.html">Market page</a>.
+          </li>
+          <li>
+            Sideload is supported from <code>/sd/MARKET/</code> when Wi‑Fi is
+            unavailable.
+          </li>
+        </ul>
+      </section>
+
+      <section id="power-radio" class="guide-block">
+        <h3>Power &amp; radio</h3>
+        <p>
+          <strong>Battery Saver</strong> drops CPU clock and duty-cycles LoRa RX
+          to stretch runtime; turn it off when you want continuous listen (for
+          example Spectrum or Discover scans).
+        </p>
+        <ul>
+          <li>
+            LoRa preset and TX power live under Settings → Radio; home shows a
+            short region label from the active preset.
+          </li>
+          <li>
+            GNSS power mode (Off / Balanced / High Accuracy) controls whether
+            the receiver stays active.
+          </li>
+          <li>
+            Map tiles still expect microSD; flash-first storage holds packs and
+            apps without a card.
+          </li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <a class="wordmark" href="./">
+        <span class="metis">Metis</span> <span class="mesh">Mesh OS</span>
+      </a>
+      <a href="./#flash">Back to flasher</a>
+    </footer>
+  </body>
+</html>

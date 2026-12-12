@@ -7,15 +7,32 @@
     <style>
       :root {
         color-scheme: dark;
-        --ink: #e8f2ec;
-        --muted: #9bb3a6;
-        --accent: #3dd68c;
-        --font: "IBM Plex Sans", "Segoe UI", sans-serif;
+        --bg0: #080a0f;
+        --ink: #f0f4f8;
+        --muted: #94a3b8;
+        --accent: #00e5ff;
+        --line: #1e2d3a;
+        --font: "DM Sans", "Segoe UI", sans-serif;
+        --display: "Syne", "DM Sans", sans-serif;
         /* LCD hole inside tdeck_mmos.png (563×862 source pixels) */
         --screen-left: 12.08%;
         --screen-top: 15.43%;
         --screen-width: 75.84%;
         --screen-height: 37.12%;
+      }
+      @font-face {
+        font-family: "Syne";
+        font-style: normal;
+        font-weight: 700;
+        font-display: swap;
+        src: url("../fonts/syne-latin-700-normal.woff2") format("woff2");
+      }
+      @font-face {
+        font-family: "DM Sans";
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+        src: url("../fonts/dm-sans-latin-400-normal.woff2") format("woff2");
       }
       * {
         box-sizing: border-box;
@@ -25,8 +42,9 @@
         min-height: 100vh;
         font-family: var(--font);
         color: var(--ink);
-        background: radial-gradient(800px 400px at 20% -10%, #1b3a2c 0%, transparent 55%),
-          linear-gradient(180deg, #0b1210, #121c18);
+        background:
+          radial-gradient(700px 400px at 20% -10%, rgba(0, 229, 255, 0.12) 0%, transparent 55%),
+          linear-gradient(180deg, var(--bg0), #0c1218);
         display: flex;
         flex-direction: column;
         align-items: center;
@@ -39,18 +57,33 @@
         justify-content: space-between;
         gap: 1rem;
       }
-      header a {
+      .wordmark {
+        font-family: var(--display);
+        font-weight: 700;
+        font-size: 0.85rem;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        text-decoration: none;
+      }
+      .wordmark .metis {
+        color: var(--accent);
+      }
+      .wordmark .mesh {
+        color: var(--ink);
+      }
+      header a.back {
         color: var(--accent);
         text-decoration: none;
         font-weight: 600;
-        font-size: 0.95rem;
+        font-size: 0.9rem;
       }
-      header a:hover {
+      header a.back:hover {
         text-decoration: underline;
+        text-underline-offset: 3px;
       }
       .note {
         color: var(--muted);
-        font-size: 0.85rem;
+        font-size: 0.82rem;
       }
       #stage {
         flex: 1;
@@ -72,7 +105,6 @@
       .device {
         position: relative;
         width: min(420px, 92vw);
-        /* Size the frame before the PNG finishes decoding so the canvas is not 0×0 at WASM start */
         aspect-ratio: 563 / 862;
         user-select: none;
       }
@@ -85,7 +117,6 @@
         pointer-events: none;
         z-index: 1;
       }
-      /* Slint canvas in the LCD cutout, above the device art */
       #canvas {
         position: absolute;
         left: var(--screen-left);
@@ -107,12 +138,24 @@
         line-height: 1.45;
         margin-top: 0.75rem;
       }
+      /* When embedded in the home-page iframe, tighten chrome */
+      @media (max-height: 700px) {
+        header {
+          padding-top: 0.45rem;
+        }
+        .note {
+          display: none;
+        }
+      }
     </style>
   </head>
   <body>
     <header>
-      <a href="../">← Back to flasher</a>
-      <span class="note">UI demo — not live mesh. Refresh resets.</span>
+      <a class="wordmark" href="../">
+        <span class="metis">Metis</span> <span class="mesh">Mesh OS</span>
+      </a>
+      <span class="note">UI demo — not live mesh</span>
+      <a class="back" href="../">← Flasher</a>
     </header>
     <div id="stage">
       <p id="loading">Loading Metis Mesh OS demo…</p>

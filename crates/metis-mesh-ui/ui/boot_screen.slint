@@ -204,17 +204,30 @@ export component BootScreen inherits Rectangle {
         animate height { duration: 450ms; easing: ease-out; }
         animate y { duration: 450ms; easing: ease-out; }
 
-        Text {
-            text: "METIS MESH OS";
-            color: #F0F4F8;
-            font-size: 15px;
-            font-weight: 700;
-            letter-spacing: 3px;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+        // Wordmark: METIS in cyan, MESH OS in white (matches web flasher brand).
+        HorizontalLayout {
             width: parent.width;
             height: 34px;
             y: (parent.height - self.height) / 2;
+            alignment: center;
+            spacing: 6px;
+
+            Text {
+                text: "METIS";
+                color: #00E5FF;
+                font-size: 15px;
+                font-weight: 700;
+                letter-spacing: 3px;
+                vertical-alignment: center;
+            }
+            Text {
+                text: "MESH OS";
+                color: #F0F4F8;
+                font-size: 15px;
+                font-weight: 700;
+                letter-spacing: 3px;
+                vertical-alignment: center;
+            }
         }
     }
 

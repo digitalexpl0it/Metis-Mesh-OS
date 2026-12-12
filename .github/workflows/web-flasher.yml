@@ -88,9 +88,9 @@ jobs:
           # shellcheck disable=SC1091
           source "${HOME}/export-esp.sh"
           FW_VER="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/metis-mesh-firmware/Cargo.toml | head -1)"
-          FW_VER="${FW_VER:-0.1.11}"
+          FW_VER="${FW_VER:-0.1.12}"
           if [[ "${{ github.ref_type }}" == "tag" ]]; then
-            # Tagged builds publish the clean semver the site should show (e.g. 0.1.11).
+            # Tagged builds publish the clean semver the site should show (e.g. 0.1.12).
             export VERSION="${GITHUB_REF_NAME#v}"
           else
             export VERSION="${FW_VER}-${GITHUB_SHA::7}"

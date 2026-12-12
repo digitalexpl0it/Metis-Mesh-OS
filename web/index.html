@@ -6,264 +6,84 @@
     <title>Metis Mesh OS — Web Flasher</title>
     <meta
       name="description"
-      content="Flash Metis Mesh OS to a LILYGO T-Deck Plus (ESP32-S3) over USB with Chrome or Edge."
+      content="Flash Metis Mesh OS to a LILYGO T-Deck Plus. Offline LoRa mesh chat, Market apps, maps, and companion BLE — over USB in Chrome or Edge."
     />
-    <style>
-      :root {
-        color-scheme: dark;
-        --bg0: #0b1210;
-        --bg1: #121c18;
-        --ink: #e8f2ec;
-        --muted: #9bb3a6;
-        --line: #24352d;
-        --accent: #3dd68c;
-        --warn: #e6b35a;
-        --danger: #e07a6a;
-        --card: #16211c;
-        --font: "IBM Plex Sans", "Segoe UI", sans-serif;
-        --mono: "IBM Plex Mono", ui-monospace, monospace;
-      }
-
-      * {
-        box-sizing: border-box;
-      }
-
-      body {
-        margin: 0;
-        min-height: 100vh;
-        font-family: var(--font);
-        color: var(--ink);
-        background:
-          radial-gradient(900px 480px at 12% -10%, #1b3a2c 0%, transparent 55%),
-          radial-gradient(700px 420px at 100% 0%, #243018 0%, transparent 50%),
-          linear-gradient(180deg, var(--bg0), var(--bg1));
-      }
-
-      main {
-        width: min(860px, calc(100% - 2rem));
-        margin: 0 auto;
-        padding: 2.5rem 0 4rem;
-      }
-
-      .brand {
-        font-size: clamp(1.8rem, 4vw, 2.6rem);
-        font-weight: 700;
-        letter-spacing: -0.03em;
-        margin: 0 0 0.35rem;
-      }
-
-      .lede {
-        color: var(--muted);
-        max-width: 42rem;
-        line-height: 1.5;
-        margin: 0 0 0.65rem;
-      }
-
-      .fw-version {
-        font-family: var(--mono);
-        font-size: 0.85rem;
-        color: var(--accent);
-        margin: 0 0 1.75rem;
-        letter-spacing: 0.02em;
-      }
-
-      .grid {
-        display: grid;
-        gap: 1rem;
-        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-      }
-
-      .card {
-        background: color-mix(in srgb, var(--card) 92%, transparent);
-        border: 1px solid var(--line);
-        border-radius: 14px;
-        padding: 1.15rem 1.2rem 1.25rem;
-        backdrop-filter: blur(8px);
-      }
-
-      .card h2 {
-        margin: 0 0 0.45rem;
-        font-size: 1.15rem;
-      }
-
-      .card p {
-        margin: 0 0 1rem;
-        color: var(--muted);
-        line-height: 1.45;
-        font-size: 0.95rem;
-      }
-
-      .badge {
-        display: inline-block;
-        font-family: var(--mono);
-        font-size: 0.72rem;
-        letter-spacing: 0.04em;
-        text-transform: uppercase;
-        padding: 0.2rem 0.45rem;
-        border-radius: 999px;
-        border: 1px solid var(--line);
-        color: var(--accent);
-        margin-bottom: 0.65rem;
-      }
-
-      .badge.warn {
-        color: var(--warn);
-      }
-
-      esp-web-install-button {
-        display: block;
-      }
-
-      esp-web-install-button:not(:defined) {
-        visibility: hidden;
-      }
-
-      .flash-btn {
-        appearance: none;
-        border: 0;
-        border-radius: 10px;
-        padding: 0.7rem 1rem;
-        font: inherit;
-        font-weight: 600;
-        cursor: pointer;
-        background: var(--accent);
-        color: #062116;
-        width: 100%;
-      }
-
-      .flash-btn.secondary {
-        background: transparent;
-        color: var(--ink);
-        border: 1px solid var(--line);
-      }
-
-      .flash-btn:disabled,
-      esp-web-install-button[disabled] .flash-btn {
-        opacity: 0.45;
-        cursor: not-allowed;
-      }
-
-      .notes {
-        margin-top: 1.5rem;
-        border-top: 1px solid var(--line);
-        padding-top: 1.25rem;
-        color: var(--muted);
-        font-size: 0.92rem;
-        line-height: 1.5;
-      }
-
-      .notes strong {
-        color: var(--ink);
-        font-weight: 600;
-      }
-
-      .matrix {
-        width: 100%;
-        border-collapse: collapse;
-        margin: 0.85rem 0 0;
-        font-size: 0.85rem;
-      }
-
-      .matrix th,
-      .matrix td {
-        border: 1px solid var(--line);
-        padding: 0.45rem 0.55rem;
-        text-align: left;
-        vertical-align: top;
-      }
-
-      .matrix th {
-        color: var(--ink);
-        background: #1a2821;
-      }
-
-      .warn-text {
-        color: var(--danger);
-      }
-
-      code {
-        font-family: var(--mono);
-        font-size: 0.86em;
-      }
-
-      .unsupported {
-        display: none;
-        margin-top: 0.75rem;
-        color: var(--warn);
-        font-size: 0.9rem;
-      }
-    </style>
+    <link rel="stylesheet" href="css/site.css" />
   </head>
   <body>
-    <main>
-      <h1 class="brand">Metis Mesh OS</h1>
-      <p class="lede">
-        Flash a LILYGO T-Deck Plus (ESP32-S3, 16&nbsp;MB, QIO 80&nbsp;MHz) over USB.
-        Use Chrome, Edge, or another Chromium browser with Web Serial.
-      </p>
-      <p class="fw-version">
-        Firmware <span id="fw-version">0.1.11</span>
-      </p>
-
-      <div class="grid">
-        <section class="card">
-          <div class="badge">Recommended for upgrades</div>
-          <h2>Update firmware only</h2>
-          <p>
-            Writes the app image to <code>ota_0</code> only. Keeps settings, node
-            name, identity, chats, and emoji.
-          </p>
-          <esp-web-install-button id="btn-update" manifest="./manifest-update.json">
-            <button class="flash-btn secondary" slot="activate">
-              Update firmware only
-            </button>
-            <span slot="unsupported" class="unsupported">
-              Web Serial is not available in this browser.
-            </span>
-          </esp-web-install-button>
-        </section>
-
-        <section class="card">
-          <div class="badge warn">New T-Deck / non-Metis firmware</div>
-          <h2>Fresh install</h2>
-          <p>
-            Installs bootloader, partition table, firmware, and emoji pack.
-            Settings are kept unless you choose Erase. Erasing wipes settings,
-            identity, and chats.
-          </p>
-          <esp-web-install-button id="btn-fresh" manifest="./manifest-fresh.json">
-            <button class="flash-btn" slot="activate">Fresh install</button>
-            <span slot="unsupported" class="unsupported">
-              Web Serial is not available in this browser.
-            </span>
-          </esp-web-install-button>
-        </section>
-
-        <section class="card">
-          <div class="badge">No hardware needed</div>
-          <h2>Try demo</h2>
-          <p>
-            Explore boot, lock screen, chat, and Market with sample data in your
-            browser. Refresh resets the demo. Not live mesh or radio.
-          </p>
-          <a class="flash-btn" href="demo/" style="display: block; text-align: center; text-decoration: none">
-            Try demo
-          </a>
-        </section>
+    <header class="site-header">
+      <div class="site-header-inner">
+        <a class="wordmark" href="./">
+          <span class="metis">Metis</span> <span class="mesh">Mesh OS</span>
+        </a>
+        <nav class="nav" aria-label="Primary">
+          <a href="#flash">Flash</a>
+          <a href="#demo">Demo</a>
+          <a href="market.html">Market</a>
+          <a href="guide.html">Guide</a>
+        </nav>
       </div>
+    </header>
 
-      <section class="notes">
-        <p>
-          <strong>USB tip:</strong> plug the T-Deck Plus in directly (avoid unpowered
-          hubs). Put the device in download mode if the port does not appear
-          (hold BOOT, tap RESET, release BOOT).
+    <main>
+      <section class="hero" aria-labelledby="hero-title">
+        <h1 id="hero-title" class="hero-wordmark">
+          <span class="metis">Metis</span> <span class="mesh">Mesh OS</span>
+        </h1>
+        <hr class="hero-rule" />
+        <h2>Offline LoRa mesh for the T-Deck Plus</h2>
+        <p class="lede">
+          A complete mesh operating system on ESP32-S3 — public and private
+          channels, contacts, maps, GPS, and installable Market apps — flashed
+          over USB with Chrome, Edge, or another Chromium browser.
         </p>
+        <p class="fw-version">Firmware <span id="fw-version">0.1.12</span></p>
+      </section>
+
+      <section id="flash" class="section" aria-labelledby="flash-title">
+        <p class="section-label">Install</p>
+        <h2 id="flash-title">Flash your device</h2>
         <p>
-          Prefer <strong>Update firmware only</strong> for Metis→Metis upgrades.
-          Prefer <strong>Fresh install</strong> for brand-new hardware or when
-          replacing non-Metis firmware. The flasher never erases silently — Fresh
-          asks before wipe.
+          Plug the T-Deck Plus in directly (avoid unpowered hubs). If the port
+          does not appear, hold <strong>BOOT</strong>, tap <strong>RESET</strong>,
+          release <strong>BOOT</strong>.
         </p>
+
+        <div class="flash-row">
+          <div class="flash-panel">
+            <div class="badge">Recommended for upgrades</div>
+            <h3>Update firmware only</h3>
+            <p>
+              Writes the app image to <code>ota_0</code> only. Keeps settings,
+              node name, identity, chats, and emoji.
+            </p>
+            <esp-web-install-button id="btn-update" manifest="./manifest-update.json">
+              <button class="flash-btn secondary" slot="activate">
+                Update firmware only
+              </button>
+              <span slot="unsupported" class="unsupported">
+                Web Serial is not available in this browser.
+              </span>
+            </esp-web-install-button>
+          </div>
+
+          <div class="flash-panel warn">
+            <div class="badge warn">New T-Deck / non-Metis firmware</div>
+            <h3>Fresh install</h3>
+            <p>
+              Installs bootloader, partition table, firmware, and emoji pack.
+              Settings are kept unless you choose Erase. Erasing wipes settings,
+              identity, and chats.
+            </p>
+            <esp-web-install-button id="btn-fresh" manifest="./manifest-fresh.json">
+              <button class="flash-btn" slot="activate">Fresh install</button>
+              <span slot="unsupported" class="unsupported">
+                Web Serial is not available in this browser.
+              </span>
+            </esp-web-install-button>
+          </div>
+        </div>
+
         <table class="matrix" aria-label="Flash wipe matrix">
           <thead>
             <tr>
@@ -277,30 +97,90 @@
           <tbody>
             <tr>
               <td>Update</td>
-              <td><code>ota_0</code> @ 0x60000</td>
+              <td><code>ota_0</code> @ <code>0x60000</code></td>
               <td>Kept</td>
               <td>Kept</td>
               <td>Kept</td>
             </tr>
             <tr>
-              <td>Fresh</td>
-              <td>bootloader + table + otadata + app + emoji @ 0xAC0000</td>
-              <td>Kept if you skip Erase</td>
-              <td>Message rings kept; LittleFS kept</td>
+              <td>Fresh (no erase)</td>
+              <td>boot + table + otadata + app + emoji @ <code>0xAC0000</code></td>
+              <td>Kept</td>
+              <td>Rings + LittleFS kept</td>
               <td>Rewritten</td>
             </tr>
             <tr>
               <td>Fresh + Erase</td>
-              <td>Whole chip, then Fresh parts</td>
-              <td class="warn-text">Wiped (new identity + Metis-XXXXXXXX)</td>
-              <td class="warn-text">Wiped</td>
+              <td>whole chip then Fresh parts</td>
+              <td>Wiped (new identity + random name)</td>
+              <td>Wiped</td>
               <td>Seeded</td>
             </tr>
           </tbody>
         </table>
       </section>
+
+      <section id="about" class="section" aria-labelledby="about-title">
+        <p class="section-label">Product</p>
+        <h2 id="about-title">What you get on device</h2>
+        <ul class="story-list">
+          <li>
+            <strong>Mesh chat that works offline.</strong> Public channel, private
+            groups, contacts, and a lock screen — no cloud account required.
+          </li>
+          <li>
+            <strong>Metis Market.</strong> Install GPS, Spectrum, Discover,
+            Wardrive, themes, languages, and more over Wi‑Fi from the catalog.
+          </li>
+          <li>
+            <strong>Maps &amp; GNSS.</strong> Live position, skyplot, and
+            offline map tiles from microSD when you want them.
+          </li>
+          <li>
+            <strong>Companion BLE.</strong> Pair a phone for contacts and channel
+            text over the MeshCore companion protocol.
+          </li>
+        </ul>
+        <p style="margin-top: 1.25rem">
+          Browse the full app list on the
+          <a href="market.html">Market page</a>, or read the
+          <a href="guide.html">user guide</a> for first boot and flashing tips.
+        </p>
+      </section>
+
+      <section id="demo" class="section" aria-labelledby="demo-title">
+        <p class="section-label">Try it</p>
+        <h2 id="demo-title">Live UI demo</h2>
+        <p>
+          Explore boot, lock screen, chat, and Market with sample data in your
+          browser. No hardware required — refresh resets the demo. Not live mesh
+          or radio.
+        </p>
+        <div class="demo-frame-wrap">
+          <iframe
+            title="Metis Mesh OS UI demo"
+            src="demo/"
+            loading="lazy"
+            referrerpolicy="no-referrer"
+          ></iframe>
+        </div>
+        <p class="demo-note">
+          Prefer a dedicated tab?
+          <a href="demo/">Open the demo full page</a>.
+        </p>
+      </section>
     </main>
 
-    <script type="module" src="./vendor/esp-web-tools/install-button.js"></script>
+    <footer class="site-footer">
+      <a class="wordmark" href="./">
+        <span class="metis">Metis</span> <span class="mesh">Mesh OS</span>
+      </a>
+      <span>LILYGO T-Deck Plus · ESP32-S3 · QIO 80&nbsp;MHz · 16&nbsp;MB</span>
+    </footer>
+
+    <script
+      type="module"
+      src="./vendor/esp-web-tools/install-button.js"
+    ></script>
   </body>
 </html>

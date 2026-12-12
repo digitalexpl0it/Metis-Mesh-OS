@@ -1,7 +1,16 @@
 # Changelog
 
 All notable changes to **Metis Mesh OS** are documented here.
-The firmware on the device is **v0.1.11**.
+The firmware on the device is **v0.1.12**.
+
+## Firmware v0.1.12 — 2026-12-12
+
+### Changed (Web flasher + brand)
+- **Cyan/teal site redesign:** self-hosted Syne + DM Sans; METIS cyan / MESH OS white wordmark; home page flash + product story + lazy Try-demo iframe; dedicated Market and Guide pages; Market HTML generated from `catalog.json`.
+- **Boot title:** `boot_screen.slint` renders **METIS** in `#00E5FF` and **MESH OS** in white to match the flasher brand.
+
+### Notes
+- Web flasher builds this version when tagged `v0.1.12` (or on `main` as `0.1.12-<sha>`).
 
 ## Firmware v0.1.11 — 2026-12-12
 
