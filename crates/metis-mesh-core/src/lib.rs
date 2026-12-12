@@ -18,6 +18,7 @@ pub mod fat32;
 pub mod flash_blob;
 pub mod flash_kv;
 pub mod flash_log;
+pub mod fxfer;
 pub mod gps;
 pub mod identity;
 pub mod lang_pack;

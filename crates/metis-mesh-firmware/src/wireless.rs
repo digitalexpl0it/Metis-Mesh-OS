@@ -31,8 +31,9 @@ use esp_radio::wifi::{
     ControllerConfig, DisconnectReason, Interface, Password, Ssid, WifiController,
 };
 use metis_mesh_core::ble::{
-    build_adv_payload, build_nus_scan_rsp, build_xfer_scan_rsp, format_mac, parse_adv_data,
-    XFER_SERVICE_UUID_LE,
+    build_adv_payload, build_fxfer_scan_rsp, build_nus_scan_rsp, build_xfer_scan_rsp, format_mac,
+    parse_adv_data,
+    FXFER_SERVICE_UUID_LE, XFER_SERVICE_UUID_LE,
 };
 use metis_mesh_core::bonds::{self, BondRecord};
 use metis_mesh_core::companion::{
@@ -194,6 +195,26 @@ pub enum WirelessCmd {
     },
     /// Transfer app: receiver's decision for a pending incoming contact.
     XferDecision(bool),
+    /// File xfer: advertise framework file-xfer service (Receive).
+    FxferReceiveStart,
+    /// File xfer: stop file-xfer advertising.
+    FxferReceiveStop,
+    /// File xfer: scan for peers advertising `…6d01`.
+    FxferScanReceivers,
+    /// File xfer: connect and stream one file (offer + chunks already framed by engine).
+    FxferSendFile {
+        addr: [u8; 6],
+        random: bool,
+        /// Full file bytes (≤256 KiB). Engine builds offer/chunks.
+        file: Vec<u8>,
+        name: String,
+    },
+    /// File xfer: host Accept/Decline for a pending offer (true = accept).
+    FxferDecision(bool),
+    /// File xfer: abort active session / notify peer cancel.
+    FxferCancel,
+    /// File xfer: notify control characteristic on the live GATT link (chunk ACK / DONE).
+    FxferNotifyCtrl(Vec<u8>),
     /// MeshCore companion: queue an outbound offline message frame for the phone app.
     CompanionEnqueueMsg(Vec<u8>),
     /// MeshCore companion: push-notify one frame on the active NUS TX link (phone connected).
@@ -226,6 +247,9 @@ pub struct XferPeer {
     pub random: bool,
     pub rssi: i8,
 }
+
+/// One nearby device advertising the framework file-xfer service.
+pub type FxferPeer = XferPeer;
 
 /// Events emitted from the radio tasks back to the UI/main loop.
 pub enum WirelessEvent {
@@ -276,6 +300,16 @@ pub enum WirelessEvent {
     XferSendResult(bool, String),
     /// Transfer app: human-readable state for the screen status line.
     XferState(String),
+    /// File xfer: nearby file receivers.
+    FxferPeers(Vec<FxferPeer>),
+    /// File xfer: control frame written to us (offer/ack/nack/done/cancel) + peer addr.
+    FxferCtrlIncoming(Vec<u8>, [u8; 6], bool),
+    /// File xfer: data chunk written to us.
+    FxferChunkIncoming(Vec<u8>),
+    /// File xfer: outbound send finished.
+    FxferSendResult(bool, String),
+    /// File xfer: status line.
+    FxferState(String),
     /// MeshCore companion: actions for the main loop after an authenticated NUS dispatch.
     CompanionIntents(Vec<companion::CompanionIntent>),
 }
@@ -935,11 +969,12 @@ type BleController = ExternalController<BleConnector<'static>, CONTROLLER_SLOTS>
 type BleResources = HostResources<BleController, DefaultPacketPool, BLE_CONNECTIONS, BLE_CHANNELS, BLE_ADV_SETS, BLE_BONDS>;
 type BleStack<'a> = Stack<'a, BleController, DefaultPacketPool>;
 
-/// GATT server: MeshCore companion NUS plus the MetisMesh contact-transfer service.
+/// GATT server: MeshCore companion NUS + contact-transfer + framework file-xfer.
 #[gatt_server]
 struct CompanionServer {
     nus: NusService,
     xfer: XferService,
+    fxfer: FileXferService,
 }
 
 /// Contact-transfer service (UUIDs in `metis_mesh_core::ble`; literals must match).
@@ -951,6 +986,16 @@ struct XferService {
     contact: heapless::Vec<u8, MAX_ENVELOPE_LEN>,
     #[characteristic(uuid = "3f6a1c8e-9d4b-4e7a-b2c5-8d1f0a9e6c03", read, notify, value = 0u8)]
     status: u8,
+}
+
+/// Framework chunked file transfer (`perm::BLE_XFER`). Control carries MMXF frames;
+/// Data carries `[seq u16 | payload]`.
+#[gatt_service(uuid = "3f6a1c8e-9d4b-4e7a-b2c5-8d1f0a9e6d01")]
+struct FileXferService {
+    #[characteristic(uuid = "3f6a1c8e-9d4b-4e7a-b2c5-8d1f0a9e6d02", write, write_without_response, notify, value = heapless::Vec::new())]
+    control: heapless::Vec<u8, { metis_mesh_core::fxfer::FXFER_MAX_CTRL }>,
+    #[characteristic(uuid = "3f6a1c8e-9d4b-4e7a-b2c5-8d1f0a9e6d03", write, write_without_response, value = heapless::Vec::new())]
+    data: heapless::Vec<u8, { metis_mesh_core::fxfer::FXFER_MAX_DATA }>,
 }
 
 #[gatt_service(uuid = "6e400001-b5a3-f393-e0a9-e50e24dcca9e")]
@@ -971,6 +1016,7 @@ struct ScanReport {
     name: Option<String>,
     has_nus_service: bool,
     has_xfer_service: bool,
+    has_fxfer_service: bool,
 }
 
 /// Receives advertisement reports from the BLE runner while a scan is active.
@@ -988,6 +1034,7 @@ impl EventHandler for ScanHandler {
                 name: parsed.name,
                 has_nus_service: parsed.has_nus_service,
                 has_xfer_service: parsed.has_xfer_service,
+                has_fxfer_service: parsed.has_fxfer_service,
             });
         }
     }
@@ -1007,8 +1054,14 @@ struct BleConfig {
     phone_connected: bool,
     /// Transfer Receive screen is open: advertise the Xfer service UUID.
     xfer_receive: bool,
+    /// File-xfer Receive armed: advertise the framework file-xfer UUID.
+    fxfer_receive: bool,
     /// Queued Transfer send (addr, random, envelope) awaiting the central flow.
     pending_xfer_send: Option<([u8; 6], bool, Vec<u8>)>,
+    /// Queued file send (addr, random, file bytes, name).
+    pending_fxfer_send: Option<([u8; 6], bool, Vec<u8>, String)>,
+    /// Pending control notify payload for an active file-xfer GATT connection.
+    pending_fxfer_ctrl_notify: Option<Vec<u8>>,
 }
 
 impl BleConfig {
@@ -1023,7 +1076,10 @@ impl BleConfig {
             offline: OfflineMsgQueue::new(),
             phone_connected: false,
             xfer_receive: false,
+            fxfer_receive: false,
             pending_xfer_send: None,
+            pending_fxfer_send: None,
+            pending_fxfer_ctrl_notify: None,
         }
     }
 
@@ -1063,6 +1119,10 @@ enum Flow {
     XferScan,
     /// Run the queued contact send now (only when not connected).
     XferSend,
+    /// Scan for file-xfer receivers.
+    FxferScan,
+    /// Run the queued file send.
+    FxferSend,
 }
 
 /// Owns the BLE controller. A session is created when Bluetooth is turned on and torn down when
@@ -1087,6 +1147,14 @@ pub async fn ble_task(bt: BT<'static>) {
                         String::from("Bluetooth is off"),
                     ));
                 }
+                Flow::FxferScan => emit(WirelessEvent::FxferPeers(Vec::new())),
+                Flow::FxferSend => {
+                    cfg.pending_fxfer_send = None;
+                    emit(WirelessEvent::FxferSendResult(
+                        false,
+                        String::from("Bluetooth is off"),
+                    ));
+                }
                 _ => {}
             }
             continue;
@@ -1103,7 +1171,7 @@ pub async fn ble_task(bt: BT<'static>) {
                 });
             }
             // Scans and sends run inside the session; they never end it.
-            Flow::Scan | Flow::XferScan | Flow::XferSend => {}
+            Flow::Scan | Flow::XferScan | Flow::XferSend | Flow::FxferScan | Flow::FxferSend => {}
         }
     }
 }
@@ -1119,7 +1187,10 @@ fn apply_command(cmd: WirelessCmd, cfg: &mut BleConfig) -> Flow {
             if !enabled {
                 cfg.enabled = false;
                 cfg.xfer_receive = false;
+                cfg.fxfer_receive = false;
                 cfg.pending_xfer_send = None;
+                cfg.pending_fxfer_send = None;
+                cfg.pending_fxfer_ctrl_notify = None;
                 return Flow::Stop;
             }
             let name_changed = !device_name.is_empty() && device_name != cfg.name;
@@ -1173,6 +1244,7 @@ fn apply_command(cmd: WirelessCmd, cfg: &mut BleConfig) -> Flow {
         }
         WirelessCmd::XferReceiveStart => {
             if cfg.enabled && !cfg.xfer_receive {
+                cfg.fxfer_receive = false;
                 cfg.xfer_receive = true;
                 emit(WirelessEvent::XferState(String::from(
                     "Advertising — waiting for a contact card",
@@ -1195,6 +1267,59 @@ fn apply_command(cmd: WirelessCmd, cfg: &mut BleConfig) -> Flow {
         // The decision is applied by `serve_connection`, which owns the live
         // GATT connection; anywhere else there is no sender waiting on it.
         WirelessCmd::XferDecision(_) => Flow::Continue,
+        WirelessCmd::FxferReceiveStart => {
+            if cfg.enabled && !cfg.fxfer_receive {
+                cfg.xfer_receive = false;
+                cfg.fxfer_receive = true;
+                emit(WirelessEvent::FxferState(String::from(
+                    "Advertising — waiting for a file",
+                )));
+                println!("Metis Mesh OS: File-xfer receive advertising on");
+            } else if !cfg.enabled {
+                emit(WirelessEvent::FxferState(String::from("Turn Bluetooth on first")));
+            }
+            Flow::Continue
+        }
+        WirelessCmd::FxferReceiveStop => {
+            cfg.fxfer_receive = false;
+            Flow::Continue
+        }
+        WirelessCmd::FxferScanReceivers => Flow::FxferScan,
+        WirelessCmd::FxferSendFile {
+            addr,
+            random,
+            file,
+            name,
+        } => {
+            cfg.pending_fxfer_send = Some((addr, random, file, name));
+            Flow::FxferSend
+        }
+        WirelessCmd::FxferDecision(accepted) => {
+            use metis_mesh_core::fxfer::{
+                encode_ctrl, FxferCtrl, FXFER_NACK_DECLINED,
+            };
+            let frame = if accepted {
+                encode_ctrl(&FxferCtrl::Ack { next_seq: 0 })
+            } else {
+                encode_ctrl(&FxferCtrl::Nack {
+                    reason: FXFER_NACK_DECLINED,
+                })
+            };
+            cfg.pending_fxfer_ctrl_notify = Some(frame);
+            Flow::Continue
+        }
+        WirelessCmd::FxferCancel => {
+            use metis_mesh_core::fxfer::{encode_ctrl, FxferCtrl};
+            cfg.pending_fxfer_ctrl_notify =
+                Some(encode_ctrl(&FxferCtrl::Cancel { reason: 0 }));
+            cfg.fxfer_receive = false;
+            cfg.pending_fxfer_send = None;
+            Flow::Continue
+        }
+        WirelessCmd::FxferNotifyCtrl(frame) => {
+            cfg.pending_fxfer_ctrl_notify = Some(frame);
+            Flow::Continue
+        }
         WirelessCmd::CompanionEnqueueMsg(frame) => {
             cfg.offline.push(frame);
             Flow::Continue
@@ -1323,7 +1448,11 @@ async fn run_app(
             xfer_send(stack, addr, random, &payload).await;
             continue;
         }
-        if !cfg.companion && !cfg.xfer_receive {
+        if let Some((addr, random, file, name)) = cfg.pending_fxfer_send.take() {
+            fxfer_send(stack, addr, random, &file, &name).await;
+            continue;
+        }
+        if !cfg.companion && !cfg.xfer_receive && !cfg.fxfer_receive {
             emit(WirelessEvent::BtState {
                 status: format!("BLE ready ({}), not advertising", cfg.name),
                 connected: false,
@@ -1344,15 +1473,26 @@ async fn run_app(
                         xfer_send(stack, addr, random, &payload).await;
                     }
                 }
+                Flow::FxferScan => {
+                    let peers = scan_fxfer_receivers(stack).await;
+                    emit(WirelessEvent::FxferPeers(peers));
+                }
+                Flow::FxferSend => {
+                    if let Some((addr, random, file, name)) = cfg.pending_fxfer_send.take() {
+                        fxfer_send(stack, addr, random, &file, &name).await;
+                    }
+                }
                 other => return other,
             }
             continue;
         }
 
         let (adv_buf, adv_len) = build_adv_payload(&cfg.name);
-        // While the Transfer Receive screen is open, the scan response carries
-        // the Xfer service UUID instead of NUS so senders can find receivers.
-        let (rsp_buf, rsp_len) = if cfg.xfer_receive {
+        // While Receive is open, scan response carries Xfer or File-xfer UUID
+        // instead of NUS so senders can find receivers.
+        let (rsp_buf, rsp_len) = if cfg.fxfer_receive {
+            build_fxfer_scan_rsp()
+        } else if cfg.xfer_receive {
             build_xfer_scan_rsp()
         } else {
             build_nus_scan_rsp()
@@ -1365,7 +1505,9 @@ async fn run_app(
             ..Default::default()
         };
         emit(WirelessEvent::BtState {
-            status: if cfg.xfer_receive {
+            status: if cfg.fxfer_receive {
+                format!("Advertising FileXfer ({})", cfg.name)
+            } else if cfg.xfer_receive {
                 format!("Advertising Xfer ({})", cfg.name)
             } else {
                 format!("Advertising ({})", cfg.name)
@@ -1409,6 +1551,15 @@ async fn run_app(
                 Flow::XferSend => {
                     if let Some((addr, random, payload)) = cfg.pending_xfer_send.take() {
                         xfer_send(stack, addr, random, &payload).await;
+                    }
+                }
+                Flow::FxferScan => {
+                    let peers = scan_fxfer_receivers(stack).await;
+                    emit(WirelessEvent::FxferPeers(peers));
+                }
+                Flow::FxferSend => {
+                    if let Some((addr, random, file, name)) = cfg.pending_fxfer_send.take() {
+                        fxfer_send(stack, addr, random, &file, &name).await;
                     }
                 }
                 other => return other,
@@ -1522,8 +1673,60 @@ async fn serve_connection(
                         println!("Metis Mesh OS: Xfer status notify failed");
                     }
                 }
-                cmd => match apply_command(cmd, cfg) {
-                    Flow::Continue => {}
+                WirelessCmd::FxferDecision(accepted) => {
+                    let _ = apply_command(WirelessCmd::FxferDecision(accepted), cfg);
+                    if let Some(frame) = cfg.pending_fxfer_ctrl_notify.take() {
+                        if server
+                            .fxfer
+                            .control
+                            .notify_raw(&gatt, &frame, false)
+                            .await
+                            .is_err()
+                        {
+                            println!("Metis Mesh OS: File-xfer control notify failed");
+                        }
+                    }
+                }
+                WirelessCmd::FxferCancel => {
+                    let _ = apply_command(WirelessCmd::FxferCancel, cfg);
+                    if let Some(frame) = cfg.pending_fxfer_ctrl_notify.take() {
+                        let _ = server
+                            .fxfer
+                            .control
+                            .notify_raw(&gatt, &frame, false)
+                            .await;
+                    }
+                }
+                WirelessCmd::FxferNotifyCtrl(frame) => {
+                    if server
+                        .fxfer
+                        .control
+                        .notify_raw(&gatt, &frame, false)
+                        .await
+                        .is_err()
+                    {
+                        println!("Metis Mesh OS: File-xfer ctrl notify failed");
+                    }
+                }
+                cmd => {
+                    // Drain any pending file-xfer control notify from engine.
+                    if let Some(frame) = cfg.pending_fxfer_ctrl_notify.take() {
+                        let _ = server
+                            .fxfer
+                            .control
+                            .notify_raw(&gatt, &frame, false)
+                            .await;
+                    }
+                    match apply_command(cmd, cfg) {
+                    Flow::Continue => {
+                        if let Some(frame) = cfg.pending_fxfer_ctrl_notify.take() {
+                            let _ = server
+                                .fxfer
+                                .control
+                                .notify_raw(&gatt, &frame, false)
+                                .await;
+                        }
+                    }
                     Flow::Scan => emit(WirelessEvent::BtError(String::from(
                         "Disconnect the phone before scanning",
                     ))),
@@ -1539,10 +1742,20 @@ async fn serve_connection(
                             String::from("Disconnect the phone app first"),
                         ));
                     }
+                    Flow::FxferSend => {
+                        println!("Metis Mesh OS: File-xfer send queued until disconnect");
+                    }
+                    Flow::FxferScan => {
+                        emit(WirelessEvent::FxferSendResult(
+                            false,
+                            String::from("Disconnect the phone app first"),
+                        ));
+                    }
                     other => {
                         gatt.raw().disconnect();
                         return Some(other);
                     }
+                }
                 },
             },
         }
@@ -1586,6 +1799,29 @@ async fn handle_gatt_event<'stack, 'server>(
                 bd_bytes(&peer.addr),
                 peer.kind == AddrKind::RANDOM,
             ));
+        }
+        GattEvent::Write(write) if write.handle() == server.fxfer.control.handle => {
+            let mut frame: Vec<u8> = Vec::new();
+            write.with_data(|_, data| frame.extend_from_slice(data));
+            if let Ok(reply) = write.accept() {
+                reply.send().await;
+            }
+            let peer = gatt.raw().peer_address();
+            println!("Metis Mesh OS: File-xfer control write ({} B)", frame.len());
+            emit(WirelessEvent::FxferCtrlIncoming(
+                frame,
+                bd_bytes(&peer.addr),
+                peer.kind == AddrKind::RANDOM,
+            ));
+        }
+        GattEvent::Write(write) if write.handle() == server.fxfer.data.handle => {
+            let mut frame: Vec<u8> = Vec::new();
+            write.with_data(|_, data| frame.extend_from_slice(data));
+            if let Ok(reply) = write.accept() {
+                reply.send().await;
+            }
+            println!("Metis Mesh OS: File-xfer data write ({} B)", frame.len());
+            emit(WirelessEvent::FxferChunkIncoming(frame));
         }
         GattEvent::Write(write) if write.handle() == server.nus.rx.handle => {
             // Companion NUS: refuse plaintext / unauthenticated writes so the phone
@@ -1867,6 +2103,231 @@ async fn xfer_exchange(
                 _ => (false, "Receiver declined"),
             },
             Err(_) => (false, "No answer from receiver"),
+        }
+    };
+    match select(client.task(), op).await {
+        Either::First(_) => (false, "Connection lost"),
+        Either::Second(result) => result,
+    }
+}
+
+fn fxfer_uuid(last: u8) -> trouble_host::attribute::Uuid {
+    let mut bytes = FXFER_SERVICE_UUID_LE;
+    bytes[0] = last;
+    trouble_host::attribute::Uuid::new_long(bytes)
+}
+
+/// Scan for peers advertising the framework file-xfer service.
+async fn scan_fxfer_receivers(stack: &BleStack<'_>) -> Vec<FxferPeer> {
+    while SCAN_REPORTS.try_receive().is_ok() {}
+    let mut central = Scanner::new(stack.central());
+    let config = ScanConfig {
+        active: true,
+        ..Default::default()
+    };
+    let session = match central.scan(&config).await {
+        Ok(session) => session,
+        Err(_) => {
+            emit(WirelessEvent::FxferState(String::from("Scan failed")));
+            return Vec::new();
+        }
+    };
+    println!("Metis Mesh OS: scanning for File-xfer receivers (4 s)...");
+    let mut found: Vec<FxferPeer> = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+        match with_timeout(remaining, SCAN_REPORTS.receive()).await {
+            Ok(rep) => {
+                if !rep.has_fxfer_service {
+                    continue;
+                }
+                if let Some(slot) = found.iter_mut().find(|f| f.addr == rep.addr) {
+                    if rep.rssi != 127 && rep.rssi > slot.rssi {
+                        slot.rssi = rep.rssi;
+                    }
+                    if slot.name.is_empty() {
+                        if let Some(n) = rep.name {
+                            slot.name = n;
+                        }
+                    }
+                } else if found.len() < 8 {
+                    found.push(FxferPeer {
+                        name: rep.name.unwrap_or_default(),
+                        addr: rep.addr,
+                        random: rep.random,
+                        rssi: rep.rssi,
+                    });
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    drop(session);
+    found.sort_by(|a, b| b.rssi.cmp(&a.rssi));
+    println!(
+        "Metis Mesh OS: File-xfer scan found {} receiver(s)",
+        found.len()
+    );
+    found
+}
+
+async fn fxfer_send(
+    stack: &BleStack<'_>,
+    addr: [u8; 6],
+    random: bool,
+    file: &[u8],
+    name: &str,
+) {
+    use metis_mesh_core::fxfer::{file_sha256, FxferOffer, FXFER_CHUNK_PAYLOAD, FXFER_MAX_FILE};
+    if file.is_empty() || file.len() as u32 > FXFER_MAX_FILE {
+        emit(WirelessEvent::FxferSendResult(
+            false,
+            String::from("File size invalid"),
+        ));
+        return;
+    }
+    let kind = if random {
+        AddrKind::RANDOM
+    } else {
+        AddrKind::PUBLIC
+    };
+    let target = Address::new(kind, BdAddr::new(addr));
+    let targets = [target];
+    let config = ConnectConfig {
+        scan_config: ScanConfig {
+            active: true,
+            filter_accept_list: &targets,
+            timeout: Duration::from_secs(10),
+            ..Default::default()
+        },
+        connect_params: RequestedConnParams {
+            min_connection_interval: Duration::from_millis(24),
+            max_connection_interval: Duration::from_millis(40),
+            max_latency: 0,
+            min_event_length: Duration::from_millis(1),
+            max_event_length: Duration::from_millis(3),
+            supervision_timeout: Duration::from_secs(8),
+        },
+    };
+    emit(WirelessEvent::FxferState(String::from("Connecting…")));
+    let mut central = stack.central();
+    let conn = match with_timeout(Duration::from_secs(12), central.connect(&config)).await {
+        Ok(Ok(conn)) => conn,
+        Ok(Err(_)) | Err(_) => {
+            emit(WirelessEvent::FxferSendResult(
+                false,
+                String::from("Could not connect to receiver"),
+            ));
+            return;
+        }
+    };
+    let offer = FxferOffer {
+        name: String::from(name),
+        size: file.len() as u32,
+        sha256: file_sha256(file),
+        chunk_size: FXFER_CHUNK_PAYLOAD as u16,
+    };
+    let (ok, message) = fxfer_exchange(stack, &conn, &offer, file).await;
+    conn.disconnect();
+    emit(WirelessEvent::FxferSendResult(ok, String::from(message)));
+}
+
+async fn fxfer_exchange(
+    stack: &BleStack<'_>,
+    conn: &Connection<'_, DefaultPacketPool>,
+    offer: &metis_mesh_core::fxfer::FxferOffer,
+    file: &[u8],
+) -> (bool, &'static str) {
+    use metis_mesh_core::fxfer::{
+        decode_ctrl, encode_chunk, encode_ctrl, FxferCtrl, FXFER_CHUNK_PAYLOAD,
+    };
+    let client = match GattClient::<BleController, DefaultPacketPool, 4>::new(stack, conn).await {
+        Ok(client) => client,
+        Err(_) => return (false, "GATT setup failed"),
+    };
+    let op = async {
+        let services = match client.services_by_uuid(&fxfer_uuid(0x01)).await {
+            Ok(s) => s,
+            Err(_) => return (false, "File-xfer service not found"),
+        };
+        let Some(service) = services.first() else {
+            return (false, "File-xfer service not found");
+        };
+        let control = match client
+            .characteristic_by_uuid::<[u8]>(service, &fxfer_uuid(0x02))
+            .await
+        {
+            Ok(c) => c,
+            Err(_) => return (false, "Control characteristic missing"),
+        };
+        let data = match client
+            .characteristic_by_uuid::<[u8]>(service, &fxfer_uuid(0x03))
+            .await
+        {
+            Ok(c) => c,
+            Err(_) => return (false, "Data characteristic missing"),
+        };
+        let mut listener = match client.subscribe(&control, false).await {
+            Ok(l) => l,
+            Err(_) => return (false, "Could not watch control"),
+        };
+        let offer_frame = encode_ctrl(&FxferCtrl::Offer(offer.clone()));
+        if client
+            .write_characteristic(&control, &offer_frame)
+            .await
+            .is_err()
+        {
+            return (false, "Offer write failed");
+        }
+        emit(WirelessEvent::FxferState(String::from(
+            "Offer sent — waiting…",
+        )));
+        // Wait for ACK (accept) or NACK.
+        let note = match with_timeout(Duration::from_secs(35), listener.next()).await {
+            Ok(n) => n,
+            Err(_) => return (false, "No answer from receiver"),
+        };
+        match decode_ctrl(note.as_ref()) {
+            Some(FxferCtrl::Ack { .. }) => {}
+            Some(FxferCtrl::Nack { .. }) => return (false, "Receiver declined"),
+            _ => return (false, "Unexpected control reply"),
+        }
+        let mut seq: u16 = 0;
+        let mut offset = 0usize;
+        while offset < file.len() {
+            let end = (offset + FXFER_CHUNK_PAYLOAD).min(file.len());
+            let Some(chunk) = encode_chunk(seq, &file[offset..end]) else {
+                return (false, "Chunk encode failed");
+            };
+            if client.write_characteristic(&data, &chunk).await.is_err() {
+                return (false, "Chunk write failed");
+            }
+            let note = match with_timeout(Duration::from_secs(10), listener.next()).await {
+                Ok(n) => n,
+                Err(_) => return (false, "Chunk ACK timeout"),
+            };
+            match decode_ctrl(note.as_ref()) {
+                Some(FxferCtrl::Ack { next_seq }) if next_seq == seq.wrapping_add(1) => {}
+                Some(FxferCtrl::Nack { .. }) | Some(FxferCtrl::Cancel { .. }) => {
+                    return (false, "Receiver aborted");
+                }
+                _ => return (false, "Bad chunk ACK"),
+            }
+            offset = end;
+            seq = seq.wrapping_add(1);
+            let pct = ((offset as u64) * 100 / file.len() as u64) as i32;
+            emit(WirelessEvent::FxferState(format!("Sending… {pct}%")));
+        }
+        let done = encode_ctrl(&FxferCtrl::Done { ok: true });
+        if client.write_characteristic(&control, &done).await.is_err() {
+            return (false, "Done write failed");
+        }
+        match with_timeout(Duration::from_secs(10), listener.next()).await {
+            Ok(note) => match decode_ctrl(note.as_ref()) {
+                Some(FxferCtrl::Done { ok: true }) => (true, "File transferred"),
+                _ => (false, "Receiver verify failed"),
+            },
+            Err(_) => (false, "No Done reply"),
         }
     };
     match select(client.task(), op).await {

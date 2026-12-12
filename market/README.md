@@ -27,6 +27,10 @@ The secret must match `keys/market_publisher.public` (never commit it).
 
 After rotating `MARKET_PUBLISHER_PUBLIC_KEY`, re-sign the catalog and reinstall apps on devices (old `.mapp` trailers will fail verify). Packs only need a Market reinstall if the catalog hash changed.
 
+## File Xfer (`apps/FXFER.MAP`)
+
+Sideload / Market-only smoke for `perm::BLE_XFER` (not flash-seeded). Enable BT → **Recv** (advertise) or **Scan** / send a path under `/sd/APPS_DATA/fxfer/xfer/` (≤256 KiB). Incoming offers show a host Banner (Accept / Decline; 30 s auto-decline) — bytecode cannot consent. Contact Exchange stays `XFER.MAP` / `perm::BLE`.
+
 ## Wardrive (`apps/WARD.MAP`)
 
 Market-only (not flash-seeded). Needs GPS fix + microSD. **Start** opens `/sd/LOGS/ward/WARD<unix>.CSV`, probes Discover every 20 s or ≥15 m, appends bilateral RF rows, lists sightings, **Map** shows the trail.

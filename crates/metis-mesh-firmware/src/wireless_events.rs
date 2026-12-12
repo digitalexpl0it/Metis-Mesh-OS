@@ -341,6 +341,7 @@ pub(crate) fn drain_wireless_events(
     flash_fs: &mut FlashFs,
     sd: &mut Option<SdService>,
     transfer_state: &mut TransferState,
+    fxfer_state: &mut crate::fxfer::FxferState,
     map_state: &mut maps::MapState,
     contact_store: &mut ContactStore,
     sd_contact_archive: &mut SdAppendCursor,
@@ -445,6 +446,13 @@ pub(crate) fn drain_wireless_events(
                     contacts_search,
                     contacts_page,
                 );
+            }
+            wireless::WirelessEvent::FxferPeers(_)
+            | wireless::WirelessEvent::FxferCtrlIncoming(_, _, _)
+            | wireless::WirelessEvent::FxferChunkIncoming(_)
+            | wireless::WirelessEvent::FxferSendResult(_, _)
+            | wireless::WirelessEvent::FxferState(_) => {
+                let _ = crate::fxfer::handle_event(fxfer_state, ev, ui, sd);
             }
             // Handled above with `continue` before this match.
             wireless::WirelessEvent::CompanionIntents(_) => {}

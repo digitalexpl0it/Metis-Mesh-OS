@@ -119,7 +119,15 @@ pub(crate) fn run_market_action(
         Option<embassy_time::Instant>,
     )],
     pkt_log: &crate::pkt_log::PktLogRing,
+    fxfer_state: &crate::fxfer::FxferState,
+    fxfer_events: &crate::fxfer::FxferEvents,
 ) {
+    // Host-owned file-xfer consent (never bytecode-decided).
+    if let MarketAction::AppEvent(9001) = action {
+        fxfer_events.consent.set(Some(true));
+    } else if let MarketAction::AppEvent(9002) = action {
+        fxfer_events.consent.set(Some(false));
+    }
     let active_id = ui.get_market_active_app_id();
     let active = active_id.as_str();
     // Launch runs before `market-active-app-id` is written — also key off the Launch id /
@@ -459,6 +467,23 @@ pub(crate) fn run_market_action(
         ward_last_lat_e6: 0,
         ward_last_lon_e6: 0,
         textfield_draft: String::new(),
+        fxfer_state: 0,
+        fxfer_pct: 0,
+        fxfer_bytes: 0,
+        fxfer_peer_count: 0,
+        fxfer_bt_on: false,
+        fxfer_consent_pending: false,
+        fxfer_status: String::new(),
+        fxfer_file_name: String::new(),
+        fxfer_last_error: String::new(),
+        fxfer_peer_names: Vec::new(),
+        fxfer_enable_bt: false,
+        fxfer_scan: false,
+        fxfer_recv_start: false,
+        fxfer_recv_stop: false,
+        fxfer_cancel: false,
+        fxfer_send_to: None,
+        fxfer_set_path: None,
     };
     if apps::market_action_needs_disc(&action, market_rt) {
         apps::fill_disc_snapshot(&mut host, ui);
@@ -474,6 +499,9 @@ pub(crate) fn run_market_action(
             .filter(|(c, _, _)| !c.deleted)
             .count() as i32;
         host.messages_count = public_messages.borrow().len() as i32;
+    }
+    if apps::market_action_needs_fxfer(&action, market_rt) {
+        apps::fill_fxfer_snapshot(&mut host, &fxfer_state.snapshot_for_host());
     }
     let (rescanned, want_advert) = apps::handle_action(
         market_rt,
@@ -499,6 +527,27 @@ pub(crate) fn run_market_action(
     }
     if let Some(send) = host.xfer_mode_send {
         transfer_events.mode.set(Some(send));
+    }
+    if host.fxfer_enable_bt {
+        fxfer_events.enable_bt.set(true);
+    }
+    if host.fxfer_scan {
+        fxfer_events.scan.set(true);
+    }
+    if host.fxfer_recv_start {
+        fxfer_events.recv_start.set(true);
+    }
+    if host.fxfer_recv_stop {
+        fxfer_events.recv_stop.set(true);
+    }
+    if host.fxfer_cancel {
+        fxfer_events.cancel.set(true);
+    }
+    if let Some(idx) = host.fxfer_send_to {
+        fxfer_events.send_to.set(Some(idx));
+    }
+    if let Some(path) = host.fxfer_set_path.take() {
+        fxfer_events.set_path.set(Some(path));
     }
     if host.sig_probe {
         pending_signal_probe.set(true);

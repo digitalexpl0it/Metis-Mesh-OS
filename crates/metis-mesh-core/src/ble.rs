@@ -25,6 +25,18 @@ pub const XFER_SERVICE_UUID_LE: [u8; 16] = [
     0x7A, 0x4E, 0x4B, 0x9D, 0x8E, 0x1C, 0x6A, 0x3F,
 ];
 
+/// Framework chunked file-transfer GATT service (API v2.3 / `perm::BLE_XFER`).
+/// Control characteristic `…6d02`, Data characteristic `…6d03`.
+pub const FXFER_SERVICE_UUID: &str = "3f6a1c8e-9d4b-4e7a-b2c5-8d1f0a9e6d01";
+pub const FXFER_CONTROL_UUID: &str = "3f6a1c8e-9d4b-4e7a-b2c5-8d1f0a9e6d02";
+pub const FXFER_DATA_UUID: &str = "3f6a1c8e-9d4b-4e7a-b2c5-8d1f0a9e6d03";
+
+/// File-xfer service UUID in BLE little-endian wire order.
+pub const FXFER_SERVICE_UUID_LE: [u8; 16] = [
+    0x01, 0x6D, 0x9E, 0x0A, 0x1F, 0x8D, 0xC5, 0xB2,
+    0x7A, 0x4E, 0x4B, 0x9D, 0x8E, 0x1C, 0x6A, 0x3F,
+];
+
 /// MeshCore / Nordic UART Service (NUS) 128-bit UUID (`6E400001-B5A3-F393-E0A9-E50E24DCCA9E`),
 /// stored in BLE little-endian wire order.
 pub const NUS_SERVICE_UUID_LE: [u8; 16] = [
@@ -51,6 +63,8 @@ pub struct ParsedAdv {
     /// True if the device advertises the MetisMesh contact-transfer service
     /// (i.e. it is sitting on the Transfer Receive screen).
     pub has_xfer_service: bool,
+    /// True if the device advertises the framework file-xfer service.
+    pub has_fxfer_service: bool,
 }
 
 /// One discovered BLE device from an HCI `LE Advertising Report` event.
@@ -66,6 +80,8 @@ pub struct BleScanReport {
     pub has_nus_service: bool,
     /// True if the device advertises the MetisMesh contact-transfer service.
     pub has_xfer_service: bool,
+    /// True if the device advertises the framework file-xfer service.
+    pub has_fxfer_service: bool,
 }
 
 /// Formats a 6-byte MSB-first MAC address as `"AA:BB:CC:DD:EE:FF"`.
@@ -139,6 +155,15 @@ pub fn build_xfer_scan_rsp() -> ([u8; MAX_ADV_LEN], u8) {
     (buf, 18)
 }
 
+/// Scan Response advertising the framework file-xfer service UUID.
+pub fn build_fxfer_scan_rsp() -> ([u8; MAX_ADV_LEN], u8) {
+    let mut buf = [0u8; MAX_ADV_LEN];
+    buf[0] = 17;
+    buf[1] = AD_UUID128_COMPLETE;
+    buf[2..18].copy_from_slice(&FXFER_SERVICE_UUID_LE);
+    (buf, 18)
+}
+
 /// Parses BLE AD structures from raw advertising or scan-response data.
 /// Never panics on malformed or truncated frames.
 pub fn parse_adv_data(data: &[u8]) -> ParsedAdv {
@@ -173,6 +198,9 @@ pub fn parse_adv_data(data: &[u8]) -> ParsedAdv {
                     }
                     if chunk == XFER_SERVICE_UUID_LE {
                         out.has_xfer_service = true;
+                    }
+                    if chunk == FXFER_SERVICE_UUID_LE {
+                        out.has_fxfer_service = true;
                     }
                 }
             }
@@ -227,6 +255,7 @@ pub fn parse_le_adv_report_event(params: &[u8]) -> Vec<BleScanReport> {
             name: parsed.name,
             has_nus_service: parsed.has_nus_service,
             has_xfer_service: parsed.has_xfer_service,
+            has_fxfer_service: parsed.has_fxfer_service,
         });
         off = data_end + 1;
     }
@@ -276,6 +305,16 @@ mod tests {
         let (buf, len) = build_xfer_scan_rsp();
         let parsed = parse_adv_data(&buf[..len as usize]);
         assert!(parsed.has_xfer_service);
+        assert!(!parsed.has_nus_service);
+        assert!(!parsed.has_fxfer_service);
+    }
+
+    #[test]
+    fn fxfer_scan_response_is_recognized() {
+        let (buf, len) = build_fxfer_scan_rsp();
+        let parsed = parse_adv_data(&buf[..len as usize]);
+        assert!(parsed.has_fxfer_service);
+        assert!(!parsed.has_xfer_service);
         assert!(!parsed.has_nus_service);
     }
 

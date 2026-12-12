@@ -42,6 +42,7 @@ mod sd;
 mod storage;
 mod terminal;
 mod touch;
+mod fxfer;
 mod pkt_log;
 mod trackball;
 mod transfer;
@@ -1314,6 +1315,8 @@ async fn main(spawner: Spawner) {
     // BLE commands, timeouts and saves.
     let transfer_events: Rc<TransferEvents> = Rc::new(TransferEvents::default());
     let mut transfer_state = TransferState::default();
+    let fxfer_events: Rc<fxfer::FxferEvents> = Rc::new(fxfer::FxferEvents::default());
+    let mut fxfer_state = fxfer::FxferState::default();
 
     let mut packets_heard_total: i32 = 0;
     // 48 half-hour buckets for today's packets-heard lock-screen graph.
@@ -1984,6 +1987,8 @@ async fn main(spawner: Spawner) {
                 &airtime,
                 &heard_contacts,
                 &pkt_log,
+                &fxfer_state,
+                &fxfer_events,
             );
         }
 
@@ -2086,6 +2091,7 @@ async fn main(spawner: Spawner) {
                 &mut flash_fs,
                 &mut sd,
                 &mut transfer_state,
+                &mut fxfer_state,
                 &mut map_state,
                 &mut contact_store,
                 &mut sd_contact_archive,
@@ -2787,6 +2793,29 @@ async fn main(spawner: Spawner) {
             &mut contacts_page,
         );
 
+        // Framework file-xfer (`perm::BLE_XFER`): intents + 30 s consent timeout.
+        {
+            let app_id = market_rt
+                .running
+                .as_ref()
+                .map(|(b, _, _)| b.manifest.id.as_str())
+                .unwrap_or("");
+            let want = market_rt
+                .running
+                .as_ref()
+                .is_some_and(|(b, _, _)| b.manifest.permissions & metis_mesh_core::mapp::perm::BLE_XFER != 0);
+            if want || fxfer_state.consent_pending || fxfer_state.state != 0 {
+                fxfer::pump(
+                    &mut fxfer_state,
+                    &fxfer_events,
+                    &ui,
+                    &mut sd,
+                    app_id,
+                    ui.get_bt_on(),
+                );
+            }
+        }
+
         // SX1262 LoRa TX (queued Advertise) + non-blocking RX poll (single GPIO read when idle).
         // The advert stays queued while the spectrum sweep owns the radio.
         // Auto schedule / on-boot Flood share the same queue (one advert per loop).
@@ -2959,7 +2988,7 @@ async fn main(spawner: Spawner) {
                     &mut contacts_page,
                 );
                 let mv = u32::try_from(ui.get_battery_resting_mv().max(0)).unwrap_or(0);
-                let mut companion_ctx = companion_bridge::CompanionBridgeCtx {
+                let companion_ctx = companion_bridge::CompanionBridgeCtx {
                     ui: &ui,
                     identity: &identity,
                     rtc: &rtc,

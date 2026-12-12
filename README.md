@@ -37,7 +37,7 @@ espflash flash --flash-size 16mb --flash-mode qio --flash-freq 80mhz \
   target/xtensa-esp32s3-none-elf/release/metis-mesh-firmware --monitor
 ```
 
-After every release build, run the size gate from the workspace root: `./scripts/check-firmware-size.sh`. The ceiling is the 5 MiB OTA slot minus a 128 KiB reserve (**5,111,808 bytes**). Current image (2026-12-09, API v2.2): **5,063,200 bytes** (48,608 bytes / ~47 KiB under the cap).
+After every release build, run the size gate from the workspace root: `./scripts/check-firmware-size.sh`. The ceiling is the 5 MiB OTA slot minus a 128 KiB reserve (**5,111,808 bytes**). Current image (2026-12-11, API v2.3): **5,073,552 bytes** (38,256 bytes / ~37 KiB under the cap).
 
 See [`crates/metis-mesh-firmware/README.md`](crates/metis-mesh-firmware/README.md) for prerequisites, partition layout, storage paths, and Ed25519 firmware signing.
 

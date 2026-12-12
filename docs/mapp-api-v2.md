@@ -5,7 +5,7 @@ Normative contract for the sandboxed Market app host ABI. Firmware Mentions, Adm
 | Symbol | Value | Role |
 |--------|-------|------|
 | `MAPP_VERSION` | `1` | Bundle container format (unchanged) |
-| `CURRENT_OS_API` | **`4`** | Host syscall / widget ABI level (v2.2 list APIs) |
+| `CURRENT_OS_API` | **`5`** | Host syscall / widget ABI level (v2.3 BLE file pipe) |
 | `manifest.min_os_api` | app-declared | Required host level; refused if `> CURRENT_OS_API` |
 
 ## Compatibility
@@ -28,7 +28,7 @@ Normative contract for the sandboxed Market app host ABI. Firmware Mentions, Adm
 | 5 | `AUDIO` | Chime |
 | 6 | `NETWORK` | Consent HTTPS upload (`NETWORK_UPLOAD*`); enforced |
 | 7 | `BLE` | Contact Exchange |
-| 8 | `BLE_XFER` | Future chunked file transfer (not Contact Exchange) |
+| 8 | `BLE_XFER` | Chunked BLE file transfer to/from SD (not Contact Exchange) |
 
 Install still trusts catalog transport in v2.0; signature / install-time consent UI is later policy.
 
@@ -87,6 +87,20 @@ Same packed `(field << 16) | index` pattern as Discover. Apps paint with `EMIT_L
 | STR_AT | 46 | `PKT_STR_AT` | RX | `0` name (or `"?"`), `1` pubkey8, `2` detail (short type tag) |
 
 Follow-ons: channel / flash message history; richer packet kinds.
+
+### v2.3: BLE file pipe (`CURRENT_OS_API` = 5)
+
+Separate from Contact Exchange (`perm::BLE` / `XFER_*` / `…6c01`). Framework GATT `…6d01` (Control `…6d02`, Data `…6d03`); MMXF framing; stop-and-wait chunks; files under `/sd/APPS_DATA/<app_id>/xfer/` (≤256 KiB). **Host consent only** (Market Banner Accept/Decline action ids `9001`/`9002`; 30 s auto-decline) — bytecode has no accept/decline syscall.
+
+| Kind | ID | Name | Perm | Notes |
+|------|----|------|------|-------|
+| I32 | 63–68 | `FXFER_STATE` / `PCT` / `BYTES` / `PEER_COUNT` / `BT_ON` / `CONSENT_PENDING` | BLE_XFER | State `0` idle … `7` error |
+| STR | 47 / 49 / 50 | `FXFER_STATUS` / `FILE_NAME` / `LAST_ERROR` | BLE_XFER | |
+| STR_AT | 48 | `FXFER_PEER_NAME` | BLE_XFER | peer index |
+| ACT | 36–40 | `FXFER_ENABLE_BT` / `SCAN` / `RECV_START` / `RECV_STOP` / `CANCEL` | BLE_XFER | |
+| ACT_AT | 41–42 | `FXFER_SEND_TO` / `FXFER_SET_PATH` | BLE_XFER | path relative under app `xfer/` |
+
+Sample non-seeded `FXFER.MAP` exercises the UI; Contact Exchange remains `XFER.MAP`.
 
 ## Syscall catalog — v2.0 additions
 
@@ -212,13 +226,13 @@ Opcode **`STR_CAT` (`0x36`)**: pops rhs then lhs string handles → pushes conca
 3. Drain intents after tick (store / log / disc / advert_mode).
 4. Bridge maps `List`; `market_view` renders `host-list-rows`.
 
-## Roadmap v2.2+
+## Roadmap v2.3+
 
 - Settings get/set by TLV (Settings UI stays firmware).
 - Contacts / #Public messages / packet-log list APIs (**landed** in v2.2 / `CURRENT_OS_API` = 4). Channel threads + flash message ring + richer pkt kinds deferred.
 - Consent HTTPS POST for Wardrive (**landed**): MeshMapper DISC JSON via Settings URL + API key; map.meshcore.dev advert uploader remains a separate follow-on.
 - Richer map trail styling (accent-colored pins / polyline).
-- `BLE_XFER` chunked file pipe.
+- `BLE_XFER` chunked file pipe (**landed** in v2.3 / `CURRENT_OS_API` = 5). Follow-ons: SMP gate on file writes, resume, multi-file.
 - TextField / Progress / Choice widgets (**landed** in v2.1 / `CURRENT_OS_API` = 3).
 - Background Discover session while app closed (`DISC_SESSION_*`).
 

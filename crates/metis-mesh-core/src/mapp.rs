@@ -34,7 +34,7 @@ pub const MAPP_VERSION: u16 = 1;
 pub const HEADER_LEN: usize = 20;
 pub const SIG_LEN: usize = 64;
 pub const MAX_MAPP_BYTES: usize = 128 * 1024;
-pub const CURRENT_OS_API: u16 = 4;
+pub const CURRENT_OS_API: u16 = 5;
 
 const SIG_DOMAIN: &[u8] = b"MAPP-SIG-V1";
 const FLAG_SIGNED: u8 = 0x01;
@@ -71,7 +71,7 @@ pub mod perm {
     pub const NETWORK: u32 = 1 << 6;
     /// Bluetooth LE contact exchange (nearby card swap via the host engine).
     pub const BLE: u32 = 1 << 7;
-    /// Future chunked BLE file transfer (distinct from Contact Exchange).
+    /// Chunked BLE file transfer (distinct from Contact Exchange).
     pub const BLE_XFER: u32 = 1 << 8;
 }
 

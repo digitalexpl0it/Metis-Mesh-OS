@@ -1178,6 +1178,24 @@ pub struct HostTelemetry {
     pub ward_last_lon_e6: i32,
     /// TextField draft for `TEXTFIELD_VALUE` (cleared on read).
     pub textfield_draft: String,
+    // API v2.3 file xfer (`perm::BLE_XFER`).
+    pub fxfer_state: i32,
+    pub fxfer_pct: i32,
+    pub fxfer_bytes: i32,
+    pub fxfer_peer_count: i32,
+    pub fxfer_bt_on: bool,
+    pub fxfer_consent_pending: bool,
+    pub fxfer_status: String,
+    pub fxfer_file_name: String,
+    pub fxfer_last_error: String,
+    pub fxfer_peer_names: Vec<String>,
+    pub fxfer_enable_bt: bool,
+    pub fxfer_scan: bool,
+    pub fxfer_recv_start: bool,
+    pub fxfer_recv_stop: bool,
+    pub fxfer_cancel: bool,
+    pub fxfer_send_to: Option<i32>,
+    pub fxfer_set_path: Option<String>,
 }
 
 impl Default for HostTelemetry {
@@ -1338,6 +1356,23 @@ impl Default for HostTelemetry {
             ward_last_lat_e6: 0,
             ward_last_lon_e6: 0,
             textfield_draft: String::new(),
+            fxfer_state: 0,
+            fxfer_pct: 0,
+            fxfer_bytes: 0,
+            fxfer_peer_count: 0,
+            fxfer_bt_on: false,
+            fxfer_consent_pending: false,
+            fxfer_status: String::new(),
+            fxfer_file_name: String::new(),
+            fxfer_last_error: String::new(),
+            fxfer_peer_names: Vec::new(),
+            fxfer_enable_bt: false,
+            fxfer_scan: false,
+            fxfer_recv_start: false,
+            fxfer_recv_stop: false,
+            fxfer_cancel: false,
+            fxfer_send_to: None,
+            fxfer_set_path: None,
         }
     }
 }
@@ -1635,6 +1670,29 @@ impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
         self.ward_last_lat_e6 = self.gps_lat_e6;
         self.ward_last_lon_e6 = self.gps_lon_e6;
     }
+    fn fxfer_state(&self) -> i32 { self.fxfer_state }
+    fn fxfer_pct(&self) -> i32 { self.fxfer_pct }
+    fn fxfer_bytes(&self) -> i32 { self.fxfer_bytes }
+    fn fxfer_peer_count(&self) -> i32 { self.fxfer_peer_count }
+    fn fxfer_bt_on(&self) -> bool { self.fxfer_bt_on }
+    fn fxfer_consent_pending(&self) -> bool { self.fxfer_consent_pending }
+    fn fxfer_status(&self) -> &str { &self.fxfer_status }
+    fn fxfer_peer_name(&self, idx: i32) -> &str {
+        self.fxfer_peer_names
+            .get(idx as usize)
+            .map_or("", |s| s.as_str())
+    }
+    fn fxfer_file_name(&self) -> &str { &self.fxfer_file_name }
+    fn fxfer_last_error(&self) -> &str { &self.fxfer_last_error }
+    fn on_fxfer_enable_bt(&mut self) { self.fxfer_enable_bt = true; }
+    fn on_fxfer_scan(&mut self) { self.fxfer_scan = true; }
+    fn on_fxfer_recv_start(&mut self) { self.fxfer_recv_start = true; }
+    fn on_fxfer_recv_stop(&mut self) { self.fxfer_recv_stop = true; }
+    fn on_fxfer_cancel(&mut self) { self.fxfer_cancel = true; }
+    fn on_fxfer_send_to(&mut self, idx: i32) { self.fxfer_send_to = Some(idx); }
+    fn on_fxfer_set_path(&mut self, path: &str) {
+        self.fxfer_set_path = Some(String::from(path));
+    }
 }
 
 const APPS_DATA_DIR: &str = "APPS_DATA";
@@ -1663,6 +1721,25 @@ pub fn market_action_needs_disc(action: &MarketAction, rt: &MarketRuntime) -> bo
 /// True when the app may read contacts / #Public messages lists.
 pub fn market_action_needs_contacts(action: &MarketAction, rt: &MarketRuntime) -> bool {
     market_action_needs_perm(action, rt, perm::CONTACTS)
+}
+
+/// True when the app may use the framework file-xfer pipe.
+pub fn market_action_needs_fxfer(action: &MarketAction, rt: &MarketRuntime) -> bool {
+    market_action_needs_perm(action, rt, perm::BLE_XFER)
+}
+
+/// Copy file-xfer engine snapshot into host syscall fields.
+pub fn fill_fxfer_snapshot(host: &mut HostTelemetry, snap: &crate::fxfer::Snapshot) {
+    host.fxfer_state = snap.state;
+    host.fxfer_pct = snap.pct;
+    host.fxfer_bytes = snap.bytes;
+    host.fxfer_peer_count = snap.peer_count;
+    host.fxfer_bt_on = snap.bt_on;
+    host.fxfer_consent_pending = snap.consent_pending;
+    host.fxfer_status = snap.status.clone();
+    host.fxfer_file_name = snap.file_name.clone();
+    host.fxfer_last_error = snap.last_error.clone();
+    host.fxfer_peer_names = snap.peer_names.clone();
 }
 
 /// Copy `heard_contacts` into host syscall arrays (skip tombstones; cap 128).
@@ -2469,6 +2546,35 @@ pub fn render_spectrum_image(
     Image::from_rgba8(buf)
 }
 
+fn inject_fxfer_consent_widgets(
+    host: &HostTelemetry,
+    widgets: &mut alloc::vec::Vec<metis_mesh_core::mapp_vm::HostWidget>,
+) {
+    if !host.fxfer_consent_pending {
+        return;
+    }
+    let msg = if host.fxfer_status.is_empty() {
+        alloc::format!("Accept file {}?", host.fxfer_file_name)
+    } else {
+        host.fxfer_status.clone()
+    };
+    widgets.insert(
+        0,
+        metis_mesh_core::mapp_vm::HostWidget::Banner {
+            action_id: 9001,
+            message: msg,
+            button: String::from("Accept"),
+            accent: true,
+        },
+    );
+    widgets.insert(
+        1,
+        metis_mesh_core::mapp_vm::HostWidget::ButtonRow {
+            buttons: alloc::vec![(9002, String::from("Decline"), false)],
+        },
+    );
+}
+
 fn run_app_event_tick(
     rt: &mut MarketRuntime,
     host: &mut HostTelemetry,
@@ -2489,7 +2595,8 @@ fn run_app_event_tick(
         metis_mesh_core::mapp_vm::run_tick(&bundle.payload, vm_state, act_id, host)
     };
     match tick {
-        Ok(widgets) => {
+        Ok(mut widgets) => {
+            inject_fxfer_consent_widgets(host, &mut widgets);
             let save_to_sd = ui.get_save_to_sd();
             drain_v2_local_intents(host, &app_id, fs, sd.as_deref_mut(), save_to_sd);
             reclaim_app_session(rt, host);
@@ -2580,7 +2687,8 @@ pub fn handle_action(
                             let mut vm_state =
                                 metis_mesh_core::mapp_vm::VmState::new(bundle.manifest.permissions);
                             match metis_mesh_core::mapp_vm::run_tick(&bundle.payload, &mut vm_state, 0, host) {
-                                Ok(widgets) => {
+                                Ok(mut widgets) => {
+                                    inject_fxfer_consent_widgets(host, &mut widgets);
                                     let save_to_sd = ui.get_save_to_sd();
                                     drain_v2_local_intents(
                                         host,

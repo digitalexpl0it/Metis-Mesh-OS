@@ -258,6 +258,24 @@ pub trait HostContext {
     fn ward_upload_pending(&self) -> i32 { 0 }
     /// Last TextField submit draft (cleared by host after `TEXTFIELD_VALUE` read).
     fn textfield_value(&mut self) -> String { String::new() }
+    // API v2.3 — chunked BLE file transfer (`perm::BLE_XFER`).
+    fn fxfer_state(&self) -> i32 { 0 }
+    fn fxfer_pct(&self) -> i32 { 0 }
+    fn fxfer_bytes(&self) -> i32 { 0 }
+    fn fxfer_peer_count(&self) -> i32 { 0 }
+    fn fxfer_bt_on(&self) -> bool { false }
+    fn fxfer_consent_pending(&self) -> bool { false }
+    fn fxfer_status(&self) -> &str { "" }
+    fn fxfer_peer_name(&self, _idx: i32) -> &str { "" }
+    fn fxfer_file_name(&self) -> &str { "" }
+    fn fxfer_last_error(&self) -> &str { "" }
+    fn on_fxfer_enable_bt(&mut self) {}
+    fn on_fxfer_scan(&mut self) {}
+    fn on_fxfer_recv_start(&mut self) {}
+    fn on_fxfer_recv_stop(&mut self) {}
+    fn on_fxfer_cancel(&mut self) {}
+    fn on_fxfer_send_to(&mut self, _idx: i32) {}
+    fn on_fxfer_set_path(&mut self, _path: &str) {}
 }
 
 /// Host syscall IDs for `SysI32`, `SysStr`, and `SysAct`.
@@ -333,6 +351,13 @@ pub mod sys {
     pub const PKT_COUNT: u8 = 61;
     /// Packet ring: pops packed `(field<<16)|index`.
     pub const PKT_I32_AT: u8 = 62;
+    // API v2.3 file xfer (`perm::BLE_XFER`).
+    pub const FXFER_STATE: u8 = 63;
+    pub const FXFER_PCT: u8 = 64;
+    pub const FXFER_BYTES: u8 = 65;
+    pub const FXFER_PEER_COUNT: u8 = 66;
+    pub const FXFER_BT_ON: u8 = 67;
+    pub const FXFER_CONSENT_PENDING: u8 = 68;
 
     // String queries (`SysStr`)
     pub const NODE_NAME: u8 = 1;
@@ -386,6 +411,14 @@ pub mod sys {
     pub const MSG_STR_AT: u8 = 45;
     /// Packet ring string field (SYS_STR_AT).
     pub const PKT_STR_AT: u8 = 46;
+    /// File-xfer status line (SYS_STR).
+    pub const FXFER_STATUS: u8 = 47;
+    /// File-xfer peer name (SYS_STR_AT; arg = peer index).
+    pub const FXFER_PEER_NAME: u8 = 48;
+    /// Active / offered file basename (SYS_STR).
+    pub const FXFER_FILE_NAME: u8 = 49;
+    /// Sticky file-xfer error detail (SYS_STR).
+    pub const FXFER_LAST_ERROR: u8 = 50;
 
     // Side-effect actions (`SysAct`)
     pub const PLAY_CHIME: u8 = 1;
@@ -427,6 +460,16 @@ pub mod sys {
     pub const NETWORK_UPLOAD_CONFIRM: u8 = 34;
     /// Cancel pending Wardrive HTTPS upload confirm.
     pub const NETWORK_UPLOAD_CANCEL: u8 = 35;
+    // API v2.3 file xfer actions (`perm::BLE_XFER`).
+    pub const FXFER_ENABLE_BT: u8 = 36;
+    pub const FXFER_SCAN: u8 = 37;
+    pub const FXFER_RECV_START: u8 = 38;
+    pub const FXFER_RECV_STOP: u8 = 39;
+    pub const FXFER_CANCEL: u8 = 40;
+    /// Peer index; path from prior `FXFER_SET_PATH`.
+    pub const FXFER_SEND_TO: u8 = 41;
+    /// Str handle = relative path under app `xfer/`.
+    pub const FXFER_SET_PATH: u8 = 42;
 }
 
 /// Bytecode opcodes for `RuntimeKind::MetisBytecodeV1`.
@@ -819,6 +862,30 @@ pub fn run_tick(
                         require_perm(state.permissions, perm::NETWORK)?;
                         host.ward_upload_pending()
                     }
+                    sys::FXFER_STATE => {
+                        require_perm(state.permissions, perm::BLE_XFER)?;
+                        host.fxfer_state()
+                    }
+                    sys::FXFER_PCT => {
+                        require_perm(state.permissions, perm::BLE_XFER)?;
+                        host.fxfer_pct()
+                    }
+                    sys::FXFER_BYTES => {
+                        require_perm(state.permissions, perm::BLE_XFER)?;
+                        host.fxfer_bytes()
+                    }
+                    sys::FXFER_PEER_COUNT => {
+                        require_perm(state.permissions, perm::BLE_XFER)?;
+                        host.fxfer_peer_count()
+                    }
+                    sys::FXFER_BT_ON => {
+                        require_perm(state.permissions, perm::BLE_XFER)?;
+                        i32::from(host.fxfer_bt_on())
+                    }
+                    sys::FXFER_CONSENT_PENDING => {
+                        require_perm(state.permissions, perm::BLE_XFER)?;
+                        i32::from(host.fxfer_consent_pending())
+                    }
                     _ => 0,
                 };
                 push(&mut stack, v)?;
@@ -955,6 +1022,18 @@ pub fn run_tick(
                         String::from(host.log_path())
                     }
                     sys::TEXTFIELD_VALUE => host.textfield_value(),
+                    sys::FXFER_STATUS => {
+                        require_perm(state.permissions, perm::BLE_XFER)?;
+                        String::from(host.fxfer_status())
+                    }
+                    sys::FXFER_FILE_NAME => {
+                        require_perm(state.permissions, perm::BLE_XFER)?;
+                        String::from(host.fxfer_file_name())
+                    }
+                    sys::FXFER_LAST_ERROR => {
+                        require_perm(state.permissions, perm::BLE_XFER)?;
+                        String::from(host.fxfer_last_error())
+                    }
                     _ => String::new(),
                 };
                 let idx = push_string(&mut strings, s)?;
@@ -1022,6 +1101,26 @@ pub fn run_tick(
                         require_perm(state.permissions, perm::NETWORK)?;
                         host.on_network_upload_cancel();
                     }
+                    sys::FXFER_ENABLE_BT => {
+                        require_perm(state.permissions, perm::BLE_XFER)?;
+                        host.on_fxfer_enable_bt();
+                    }
+                    sys::FXFER_SCAN => {
+                        require_perm(state.permissions, perm::BLE_XFER)?;
+                        host.on_fxfer_scan();
+                    }
+                    sys::FXFER_RECV_START => {
+                        require_perm(state.permissions, perm::BLE_XFER)?;
+                        host.on_fxfer_recv_start();
+                    }
+                    sys::FXFER_RECV_STOP => {
+                        require_perm(state.permissions, perm::BLE_XFER)?;
+                        host.on_fxfer_recv_stop();
+                    }
+                    sys::FXFER_CANCEL => {
+                        require_perm(state.permissions, perm::BLE_XFER)?;
+                        host.on_fxfer_cancel();
+                    }
                     _ => {}
                 }
             }
@@ -1057,6 +1156,10 @@ pub fn run_tick(
                     sys::PKT_STR_AT => {
                         require_perm(state.permissions, perm::RADIO_RX)?;
                         String::from(host.pkt_str_at(idx))
+                    }
+                    sys::FXFER_PEER_NAME => {
+                        require_perm(state.permissions, perm::BLE_XFER)?;
+                        String::from(host.fxfer_peer_name(idx))
                     }
                     _ => String::new(),
                 };
@@ -1127,6 +1230,15 @@ pub fn run_tick(
                     sys::LOG_APPEND_DISC => {
                         require_perm(state.permissions, perm::STORAGE | perm::RADIO_RX)?;
                         host.on_log_append_disc(arg);
+                    }
+                    sys::FXFER_SEND_TO => {
+                        require_perm(state.permissions, perm::BLE_XFER)?;
+                        host.on_fxfer_send_to(arg);
+                    }
+                    sys::FXFER_SET_PATH => {
+                        require_perm(state.permissions, perm::BLE_XFER)?;
+                        let path = get_string(&strings, arg)?;
+                        host.on_fxfer_set_path(&path);
                     }
                     _ => {}
                 }
@@ -1677,6 +1789,94 @@ impl ProgramBuilder {
     }
 }
 
+/// Non-seeded `FXFER.MAP` bytecode (API v2.3 smoke: BLE file pipe UI).
+pub fn fxfer_demo_bytecode() -> Vec<u8> {
+    let mut x = ProgramBuilder::new();
+    // Events: 1 Enable BT, 2 Recv, 3 Stop, 4 Scan, 5 Send peer0, 6 Cancel
+    x.load_event();
+    x.push_i32(1);
+    x.eq();
+    let n1 = x.jump_if_zero_placeholder();
+    x.sys_act(sys::FXFER_ENABLE_BT);
+    let a1 = x.jump_placeholder();
+    x.patch_jump(n1);
+
+    x.load_event();
+    x.push_i32(2);
+    x.eq();
+    let n2 = x.jump_if_zero_placeholder();
+    x.sys_act(sys::FXFER_RECV_START);
+    let a2 = x.jump_placeholder();
+    x.patch_jump(n2);
+
+    x.load_event();
+    x.push_i32(3);
+    x.eq();
+    let n3 = x.jump_if_zero_placeholder();
+    x.sys_act(sys::FXFER_RECV_STOP);
+    let a3 = x.jump_placeholder();
+    x.patch_jump(n3);
+
+    x.load_event();
+    x.push_i32(4);
+    x.eq();
+    let n4 = x.jump_if_zero_placeholder();
+    x.sys_act(sys::FXFER_SCAN);
+    let a4 = x.jump_placeholder();
+    x.patch_jump(n4);
+
+    x.load_event();
+    x.push_i32(5);
+    x.eq();
+    let n5 = x.jump_if_zero_placeholder();
+    x.push_str("demo.txt");
+    x.sys_act_at(sys::FXFER_SET_PATH);
+    x.push_i32(0);
+    x.sys_act_at(sys::FXFER_SEND_TO);
+    let a5 = x.jump_placeholder();
+    x.patch_jump(n5);
+
+    x.load_event();
+    x.push_i32(6);
+    x.eq();
+    let n6 = x.jump_if_zero_placeholder();
+    x.sys_act(sys::FXFER_CANCEL);
+    let a6 = x.jump_placeholder();
+    x.patch_jump(n6);
+
+    x.patch_jump(a1);
+    x.patch_jump(a2);
+    x.patch_jump(a3);
+    x.patch_jump(a4);
+    x.patch_jump(a5);
+    x.patch_jump(a6);
+
+    x.emit_section("FILE XFER");
+    x.push_str("State");
+    x.sys_i32(sys::FXFER_STATE);
+    x.fmt_int("", "");
+    x.push_str("Peers");
+    x.sys_i32(sys::FXFER_PEER_COUNT);
+    x.fmt_int("", "");
+    x.emit_kpi();
+    x.sys_i32(sys::FXFER_PCT);
+    x.emit_progress("Transfer", "host consent for incoming");
+    x.push_i32(1);
+    x.push_i32(0);
+    x.push_i32(0);
+    x.emit_button_row(&[
+        (1, "BT On"),
+        (2, "Recv"),
+        (4, "Scan"),
+    ]);
+    x.push_i32(0);
+    x.push_i32(0);
+    x.push_i32(0);
+    x.emit_button_row(&[(5, "Send #0"), (3, "Stop"), (6, "Cancel")]);
+    x.halt();
+    x.finish()
+}
+
 /// Non-seeded `LISTDEMO.MAP` bytecode (API v2.2 smoke: store, Discover, contacts/pkt list).
 pub fn list_demo_bytecode() -> Vec<u8> {
     let mut x = ProgramBuilder::new();
@@ -2056,6 +2256,7 @@ mod tests {
         last_get: String,
         disc_scan: bool,
         advert_zero: Option<bool>,
+        fxfer_scanned: bool,
     }
 
     fn mock_host() -> MockHost {
@@ -2080,6 +2281,7 @@ mod tests {
             last_get: String::new(),
             disc_scan: false,
             advert_zero: None,
+            fxfer_scanned: false,
         }
     }
 
@@ -2264,6 +2466,7 @@ mod tests {
         fn gps_alt_m(&self) -> i32 { 120 }
         fn gps_speed_x10(&self) -> i32 { 45 }
         fn gps_heading_deg(&self) -> i32 { 270 }
+        fn on_fxfer_scan(&mut self) { self.fxfer_scanned = true; }
     }
 
     #[test]
@@ -2324,6 +2527,51 @@ mod tests {
         assert!(host.disc_scan);
         assert_eq!(host.advert_zero, Some(true));
         assert_eq!(state.regs[1], -70);
+    }
+
+    #[test]
+    fn api_v23_fxfer_demo_encodes_under_2kib() {
+        extern crate std;
+        use crate::mapp::{self, MappManifest, RuntimeKind, CURRENT_OS_API};
+        let payload = fxfer_demo_bytecode();
+        let mut host = mock_host();
+        let perms = perm::BLE_XFER | perm::STORAGE;
+        let widgets = run_tick(&payload, &mut VmState::new(perms), 0, &mut host).unwrap();
+        assert!(widgets.iter().any(|w| matches!(w, HostWidget::Progress { .. })));
+        let manifest = MappManifest {
+            id: String::from("fxfer"),
+            name: String::from("File Xfer"),
+            version: String::from("1.0.0"),
+            author: String::from("Metis"),
+            description: String::from("API v2.3 BLE_XFER smoke"),
+            icon: String::from("transfer"),
+            runtime: RuntimeKind::MetisBytecodeV1,
+            permissions: perms,
+            min_os_api: CURRENT_OS_API,
+            signed: false,
+        };
+        let bytes = mapp::encode(&manifest, &payload, None).expect("encode");
+        assert!(bytes.len() < 2048, "FXFER must stay tiny (got {} B)", bytes.len());
+    }
+
+    #[test]
+    fn api_v23_fxfer_syscalls_require_perm_and_query() {
+        let mut p = ProgramBuilder::new();
+        p.sys_i32(sys::FXFER_STATE);
+        p.store_reg(0);
+        p.sys_i32(sys::FXFER_PCT);
+        p.store_reg(1);
+        p.sys_act(sys::FXFER_SCAN);
+        p.halt();
+        let code = p.finish();
+        let mut host = mock_host();
+        // Missing perm → trap
+        assert!(run_tick(&code, &mut VmState::new(0), 0, &mut host).is_err());
+        let mut st = VmState::new(perm::BLE_XFER);
+        run_tick(&code, &mut st, 0, &mut host).unwrap();
+        assert_eq!(st.regs[0], 0);
+        assert_eq!(st.regs[1], 0);
+        assert!(host.fxfer_scanned);
     }
 
     #[test]

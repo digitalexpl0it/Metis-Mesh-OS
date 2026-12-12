@@ -1605,6 +1605,30 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
         .map_err(|e| format!("write {}: {e}", ward_path.display()))?;
     println!("wrote {} ({} bytes)", ward_path.display(), ward_bytes.len());
 
+    // 13. File Xfer demo (`FXFER.MAP`) — API v2.3 BLE_XFER smoke (not seeded).
+    let fxfer_manifest = MappManifest {
+        id: "fxfer".into(),
+        name: "File Xfer".into(),
+        version: "1.0.0".into(),
+        author: "Metis".into(),
+        description: "Chunked BLE file send/recv to SD; host consent for incoming.".into(),
+        icon: "transfer".into(),
+        runtime: RuntimeKind::MetisBytecodeV1,
+        permissions: perm::BLE_XFER | perm::STORAGE,
+        min_os_api: CURRENT_OS_API,
+        signed: signing_seed.is_some(),
+    };
+    let fxfer_bytes = mapp::encode(
+        &fxfer_manifest,
+        &metis_mesh_core::mapp_vm::fxfer_demo_bytecode(),
+        signing_seed.as_ref(),
+    )
+    .map_err(|e| format!("encode fxfer: {e:?}"))?;
+    let fxfer_path = apps_dir.join("FXFER.MAP");
+    fs::write(&fxfer_path, &fxfer_bytes)
+        .map_err(|e| format!("write {}: {e}", fxfer_path.display()))?;
+    println!("wrote {} ({} bytes)", fxfer_path.display(), fxfer_bytes.len());
+
     Ok(())
 }
 
