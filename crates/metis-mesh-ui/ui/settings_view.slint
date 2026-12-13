@@ -1014,16 +1014,6 @@ export component SettingsView inherits Rectangle {
                         value: "View ›";
                         clicked => { root.battery-stats-open = true; }
                     }
-
-                    Rectangle {
-                        height: 58px; border-radius: 7px; background: Theme.card-bg;
-                        border-width: 1px; border-color: Theme.card-border;
-                        VerticalLayout {
-                            padding: 8px; spacing: 2px; alignment: center;
-                            MarqueeText { text: "Metis Mesh OS v0.1.0 • T-Deck Plus"; text-color: Theme.text-primary; font-size: 11px * Theme.font-scale; font-weight: 700; }
-                            MarqueeText { text: "ESP32-S3FN16R8 • 16MB Flash • 8MB PSRAM • SX1262"; text-color: Theme.text-secondary; font-size: 9.5px * Theme.font-scale; }
-                        }
-                    }
                 }
 
                 // =============================================================
@@ -1085,7 +1075,8 @@ export component SettingsView inherits Rectangle {
                         }
                     }
 
-                    if root.sd-storage-notice != "" : Text {
+                    Text {
+                        visible: root.sd-storage-notice != "";
                         text: root.sd-storage-notice;
                         color: root.sd-card-mounted ? Theme.good-green : #f59e0b;
                         font-size: 10px * Theme.font-scale;
@@ -1102,7 +1093,8 @@ export component SettingsView inherits Rectangle {
                         clicked => { root.firmware-confirm-open = true; }
                     }
 
-                    if root.firmware-progress >= 0 : Rectangle {
+                    Rectangle {
+                        visible: root.firmware-progress >= 0;
                         height: 4px; border-radius: 2px; background: Theme.card-border;
                         Rectangle {
                             x: 0px; y: 0px; height: parent.height;
@@ -1111,7 +1103,8 @@ export component SettingsView inherits Rectangle {
                         }
                     }
 
-                    if root.firmware-status != "" : Text {
+                    Text {
+                        visible: root.firmware-status != "";
                         text: root.firmware-status;
                         color: Theme.text-secondary;
                         font-size: 10px * Theme.font-scale;
@@ -1140,7 +1133,8 @@ export component SettingsView inherits Rectangle {
                         }
                     }
 
-                    if root.backup-status != "" : Text {
+                    Text {
+                        visible: root.backup-status != "";
                         text: root.backup-status;
                         color: Theme.text-secondary;
                         font-size: 10px * Theme.font-scale;
@@ -1153,6 +1147,28 @@ export component SettingsView inherits Rectangle {
                         value: "Reset ›";
                         danger: true;
                         clicked => { root.factory-reset-open = true; }
+                    }
+
+                    // Device hardware (moved from Sound & Power). Keep version in sync with Cargo.toml.
+                    Rectangle {
+                        height: 58px; border-radius: 7px; background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.card-border;
+                        VerticalLayout {
+                            padding: 8px; spacing: 2px; alignment: center;
+                            Text {
+                                text: "Metis Mesh OS v0.1.12 • T-Deck Plus";
+                                color: Theme.text-primary;
+                                font-size: 11px * Theme.font-scale;
+                                font-weight: 700;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: "ESP32-S3FN16R8 • 16MB Flash • 8MB PSRAM • SX1262";
+                                color: Theme.text-secondary;
+                                font-size: 9.5px * Theme.font-scale;
+                                overflow: elide;
+                            }
+                        }
                     }
                 }
             }

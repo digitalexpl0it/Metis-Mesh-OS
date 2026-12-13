@@ -48,7 +48,7 @@ pub fn apply_lang_pack(ui: &MetisMeshWindow, pack: Option<&LangPack>) {
     i18n.set_sub_clock(get("sub-clock", "12h/24h, TZ, Language"));
     i18n.set_system(get("system", "System"));
     i18n.set_sub_system(get("sub-system", "History, SD, Backups, Reset"));
-    i18n.set_battery_device(get("battery-device", "Battery & Device Info"));
+    i18n.set_battery_device(get("battery-device", "Sound & Power"));
     i18n.set_sub_battery(get(
         "sub-battery",
         "Battery Saver, SD Card, ESP32-S3 Firmware",

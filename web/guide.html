@@ -6,7 +6,7 @@
     <title>Metis Mesh OS — User Guide</title>
     <meta
       name="description"
-      content="Flash, first boot, Market sync, and everyday tips for Metis Mesh OS on the LILYGO T-Deck Plus."
+      content="How to flash, unlock, chat, and use Settings on Metis Mesh OS for the LILYGO T-Deck Plus."
     />
     <link rel="stylesheet" href="css/site.css" />
   </head>
@@ -28,26 +28,33 @@
     <main>
       <h1 class="page-title"><span class="icon icon-md icon-guide" aria-hidden="true"></span> User guide</h1>
       <p class="page-lede">
-        Short path from USB flash to chatting on the mesh. For the live UI
+        Metis Mesh OS is a MeshCore client for the LILYGO T-Deck Plus. This guide
+        covers flash, the shell, chats, and every Settings page. For a live UI
         without hardware, open the <a href="demo/">Try demo</a>.
       </p>
 
       <ul class="guide-toc">
         <li><a href="#hardware">Hardware &amp; USB</a></li>
-        <li><a href="#flash-modes">Update vs Fresh</a></li>
+        <li><a href="#flash-modes">Upgrade vs Fresh</a></li>
         <li><a href="#first-boot">First boot</a></li>
-        <li><a href="#gestures">Touch gestures</a></li>
-        <li><a href="#market">Market over Wi‑Fi</a></li>
+        <li><a href="#shell">Shell &amp; input</a></li>
+        <li><a href="#chats">Chats</a></li>
+        <li><a href="#contacts">Contacts</a></li>
+        <li><a href="#map-gps">Map &amp; GPS</a></li>
+        <li><a href="#market">Market</a></li>
+        <li><a href="#settings">Settings</a></li>
         <li><a href="#power-radio">Power &amp; radio</a></li>
+        <li><a href="#problems">Problems</a></li>
       </ul>
 
       <section id="hardware" class="guide-block">
         <h3>Hardware &amp; USB</h3>
         <p>
           Official flasher:
-          <a href="https://mmos.digitalexpl0it.com/">https://mmos.digitalexpl0it.com/</a>.
-          Metis Mesh OS targets the <strong>LILYGO T-Deck Plus</strong>
-          (ESP32-S3, 16&nbsp;MB flash, QIO 80&nbsp;MHz).
+          <a href="https://metismeshos.com/">https://metismeshos.com/</a>.
+          Metis targets the <strong>LILYGO T-Deck Plus</strong>
+          (ESP32-S3FN16R8, 16&nbsp;MB flash, 8&nbsp;MB PSRAM, SX1262, Q10 keyboard,
+          trackball, GT911 touch).
         </p>
         <ul>
           <li>
@@ -101,7 +108,7 @@
           </thead>
           <tbody>
             <tr>
-              <td>Update</td>
+              <td>Upgrade</td>
               <td>Kept</td>
               <td>Kept</td>
               <td>Kept</td>
@@ -126,30 +133,30 @@
         <h3>First boot</h3>
         <p>
           After a clean erase (or empty settings store), the device invents a
-          node name like <code>Metis-XXXXXXXX</code> from hardware RNG and asks
-          you to change it under <strong>Settings → Profile</strong> when you
-          are ready.
+          node name like <code>Metis-XXXXXXXX</code> from hardware RNG. Change it
+          under <strong>Settings → Profile</strong> when you are ready.
         </p>
         <ul>
           <li>
             Boot shows the cyan title rail while storage, input, SD, LoRa, and
-            GNSS come up.
+            GNSS come up, then the lock screen.
           </li>
           <li>
-            Unlock PIN is optional; if you set one, remember lockout backs off
-            after failed attempts.
+            Unlock PIN is optional (Settings → Display → Lock). Failed attempts
+            back off; remember the PIN before you rely on it in the field.
           </li>
           <li>
-            Factory Reset in Settings restores defaults only — it does not wipe
-            identity, contacts, or chat history.
+            <strong>Factory Reset</strong> in Settings → System restores defaults
+            only — it does not wipe identity, contacts, or chat history.
           </li>
         </ul>
       </section>
 
-      <section id="gestures" class="guide-block">
-        <h3>Touch gestures</h3>
+      <section id="shell" class="guide-block">
+        <h3>Shell &amp; input</h3>
         <p>
-          The GT911 screen drives the shell. Mouse drag in the
+          Home is a short dock plus widgets. The Q10 keyboard, trackball, and
+          GT911 touch all drive the same Slint UI. Mouse drag in the
           <a href="demo/">Try demo</a> behaves like a finger.
         </p>
         <div class="gesture-list">
@@ -164,7 +171,11 @@
             <span class="gesture-badge" aria-hidden="true">↓</span>
             <div>
               <strong>Swipe down from the top</strong>
-              <p>Opens Quick Settings. Swipe down on the drawer header to close All Apps.</p>
+              <p>
+                Opens Quick Settings (brightness, KB light, volume, Wi‑Fi / BT /
+                GPS / DND tiles). Swipe down on the All Apps header to close the
+                drawer.
+              </p>
             </div>
           </div>
           <div class="gesture-row">
@@ -179,63 +190,195 @@
             <div>
               <strong>Swipe up on the lock screen</strong>
               <p>
-                Unlocks when no PIN is set. With a PIN, opens the Enter PIN stage
-                (a plain tap never unlocks). Trackball: hold ~3&nbsp;s for the same
-                unlock / PIN path.
+                Unlocks when no PIN is set. With a PIN, opens Enter PIN (a plain
+                tap never unlocks). Trackball: hold ~3&nbsp;s for the same unlock /
+                PIN path.
               </p>
             </div>
           </div>
-          <div class="gesture-row">
-            <span class="gesture-badge" aria-hidden="true">←</span>
-            <div>
-              <strong>Swipe left on list rows</strong>
-              <p>Deletes Mentions (and similar swipe-to-delete rows in chat).</p>
-            </div>
-          </div>
         </div>
+        <p>
+          The trackball moves focus and scrolls lists; click is Enter. Q10 keys
+          type into the focused field. Esc / Back leaves overlays and apps.
+        </p>
       </section>
 
-      <section id="market" class="guide-block">
-        <h3>Market over Wi‑Fi</h3>
+      <section id="chats" class="guide-block">
+        <h3>Chats</h3>
         <p>
-          Connect Wi‑Fi in Settings, open <strong>Market</strong>, and sync.
-          The device fetches the signed catalog, checks per-file hashes, and can
-          install apps and packs (themes, languages, wallpapers, emoji).
+          Open <strong>Chats</strong> from the dock or All Apps. Channels and DMs
+          share one list with unread badges.
         </p>
         <ul>
           <li>
-            Apps live under <code>/flash/APPS/</code> (or SD when you move them).
+            <strong>Public</strong> is the open MeshCore channel. Anyone on the
+            same radio settings can hear it.
           </li>
           <li>
-            See the full public list on the
-            <a href="market.html">Market page</a>.
+            <strong>Private channels</strong> use a shared key — join or create
+            from the channel UI; keep the name/key only with people you trust.
           </li>
           <li>
-            Sideload is supported from <code>/sd/MARKET/</code> when Wi‑Fi is
-            unavailable.
+            <strong>DMs</strong> talk to a contact once you have their card
+            (heard advert, add from Discover, or Contact Exchange).
+          </li>
+          <li>
+            <strong>Mentions</strong> collect @hits. Swipe a Mentions row left to
+            delete it.
           </li>
         </ul>
+      </section>
+
+      <section id="contacts" class="guide-block">
+        <h3>Contacts</h3>
+        <p>
+          Contacts hold nodes you have heard or saved. Filter by role (repeaters,
+          companions, rooms, favorites, has location, 0-hop). Tap a row for
+          <strong>Device Info</strong>: add, favorite, claim / unclaim admin
+          password for repeaters.
+        </p>
+        <p>
+          <strong>Discover</strong> (Market app) scans for nearby adverts;
+          <strong>Contact Exchange</strong> swaps cards over BLE without typing
+          keys.
+        </p>
+      </section>
+
+      <section id="map-gps" class="guide-block">
+        <h3>Map &amp; GPS</h3>
+        <p>
+          <strong>Maps</strong> needs a microSD with tiles (and Wi‑Fi connected if
+          you want the viewport to download missing ones). Without both, the app
+          shows a blocked panel with Connect / Download actions instead of a
+          blank map.
+        </p>
+        <p>
+          Contact pins and your GPS fix plot when positions are known. The
+          <strong>GPS</strong> Market app shows coordinates and a skyplot; GNSS
+          power mode lives under Settings → Connections.
+        </p>
+      </section>
+
+      <section id="market" class="guide-block">
+        <h3>Market</h3>
+        <p>
+          Connect Wi‑Fi in Settings → Connections, open <strong>Market</strong>,
+          and sync. The device fetches the signed catalog, checks hashes, and can
+          install apps and packs (themes, languages, wallpapers, emoji).
+        </p>
+        <ul>
+          <li>Apps live under <code>/flash/APPS/</code> (or SD when you move them).</li>
+          <li>
+            See the public list on the <a href="market.html">Market page</a>.
+          </li>
+          <li>
+            Sideload from <code>/sd/MARKET/</code> when Wi‑Fi is unavailable.
+          </li>
+        </ul>
+      </section>
+
+      <section id="settings" class="guide-block">
+        <h3>Settings</h3>
+        <p>
+          Settings opens to a 2×3 hub. Each tile is a page. Changes apply live and
+          persist to flash (Battery Saver reboots once when toggled).
+        </p>
+
+        <h4>Profile</h4>
+        <p>
+          Node name, advert lat/lon and share toggle, public key, and Share
+          Contact QR / URI. Rename here after first boot so the mesh sees a
+          human name.
+        </p>
+
+        <h4>Radio</h4>
+        <p>
+          LoRa preset (region), frequency / BW / SF / CR, TX power, path-hash
+          length, telemetry answers, and location-share mode. Home shows a short
+          region label from the active preset. Lock the preset if you do not want
+          GPS auto-detect to change it.
+        </p>
+
+        <h4>Connections</h4>
+        <p>
+          Wi‑Fi on/off, scan and join; Bluetooth companion + PIN / forget;
+          GPS power mode (Off / Balanced / High Accuracy); Wardrive upload URL and
+          optional API key for consent HTTPS posts from the Wardrive app.
+        </p>
+
+        <h4>Display</h4>
+        <p>
+          Theme pack and accent, wallpaper from <code>/flash/WPAPER/</code>, text
+          size, distance/temperature units, screen timeout, lock-when-off, show
+          new messages on lock, toast on new message, PIN setup, and trackball
+          hold-to-unlock.
+        </p>
+
+        <h4>Sound &amp; Power</h4>
+        <p>
+          Channel / DM / @Mention chimes and Do Not Disturb; Q10 backlight
+          (OFF / ON / AUTO); key-click; trackball scroll speed; Battery Saver
+          (80&nbsp;MHz + duty RX when on, 240&nbsp;MHz continuous when off —
+          toggle reboots once); Battery Stats graph for the last 24 hours.
+        </p>
+
+        <h4>System</h4>
+        <p>
+          12h / 24h clock, timezone, language packs; Save to SD (mirrors chats,
+          battery history, and backups when a card is mounted); install signed
+          firmware from <code>FIRMWARE/UPDATE.BIN</code> +
+          <code>UPDATE.SIG</code> on the card; export / restore backups; Factory
+          Reset (defaults only).
+        </p>
+        <p>
+          <strong>Device hardware</strong> at the bottom of System shows the OS
+          version, board name, ESP32-S3FN16R8, 16&nbsp;MB flash, 8&nbsp;MB PSRAM,
+          and SX1262 — useful when filing a bug report.
+        </p>
       </section>
 
       <section id="power-radio" class="guide-block">
         <h3>Power &amp; radio</h3>
         <p>
           <strong>Battery Saver</strong> drops CPU clock and duty-cycles LoRa RX
-          to stretch runtime; turn it off when you want continuous listen (for
+          to stretch runtime. Turn it off when you want continuous listen (for
           example Spectrum or Discover scans).
         </p>
         <ul>
           <li>
-            LoRa preset and TX power live under Settings → Radio; home shows a
-            short region label from the active preset.
+            LoRa preset and TX power live under Settings → Radio.
           </li>
           <li>
-            GNSS power mode (Off / Balanced / High Accuracy) controls whether
-            the receiver stays active.
+            GNSS power mode controls whether the receiver stays active.
           </li>
           <li>
             Map tiles still expect microSD; flash-first storage holds packs and
             apps without a card.
+          </li>
+        </ul>
+      </section>
+
+      <section id="problems" class="guide-block">
+        <h3>Problems</h3>
+        <ul>
+          <li>
+            Port missing: try another cable, close serial monitors, then BOOT +
+            RESET into download mode.
+          </li>
+          <li>
+            Flash finishes but the deck sits blank: tap RESET once; newer
+            flasher builds reboot via USB-JTAG watchdog after write.
+          </li>
+          <li>
+            Linux permission denied on <code>/dev/ttyACM*</code>: join
+            <code>dialout</code> and re-login.
+          </li>
+          <li>
+            Report bugs with board, OS version from Settings → System → Device
+            hardware, and what you did:
+            <a href="https://github.com/digitalexpl0it/Metis-Mesh-OS/issues"
+              >GitHub issues</a
+            >.
           </li>
         </ul>
       </section>
@@ -245,7 +388,12 @@
       <a class="wordmark" href="./">
         <span class="metis">Metis</span> <span class="mesh">Mesh OS</span>
       </a>
-      <a href="./#flash">Back to flasher</a>
+      <span>
+        <a href="https://metismeshos.com/">metismeshos.com</a>
+        ·
+        <a href="https://github.com/digitalexpl0it/Metis-Mesh-OS/">GitHub</a>
+        · <a href="./#flash">Back to flasher</a>
+      </span>
     </footer>
   </body>
 </html>

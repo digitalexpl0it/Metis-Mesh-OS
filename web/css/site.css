@@ -963,6 +963,14 @@ esp-web-install-button[install-unsupported] .unsupported {
   padding-top: 0.5rem;
 }
 
+.guide-block h4 {
+  margin: 1.1rem 0 0.4rem;
+  font-family: var(--font-display, "Syne", sans-serif);
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--ink, #f0f4f8);
+}
+
 .guide-block h3 {
   font-family: var(--display);
   font-size: 1.15rem;
