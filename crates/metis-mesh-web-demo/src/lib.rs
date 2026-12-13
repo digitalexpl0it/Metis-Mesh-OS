@@ -25,10 +25,10 @@ use metis_mesh_core::parser::{format_coords, parse_message, strip_share_links};
 use metis_mesh_core::settings::Settings;
 use metis_mesh_ui::settings_bridge::{apply_settings, read_settings};
 use metis_mesh_ui::{
-    AppShortcut, ContactItem, ConversationItem, MarketAppItem, MessageItem, MetisMeshWindow,
-    RxHeardEntry, SdEntry, SparkBar,
+    AppShortcut, ComposerRun, ContactItem, ConversationItem, MarketAppItem, MessageItem,
+    MetisMeshWindow, RxHeardEntry, SdEntry, SparkBar,
 };
-use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 const LOCAL_NODE_NAME: &str = "Metis";
 const MAX_PINNED_APPS: usize = 8;
@@ -688,6 +688,72 @@ fn show_toast(ui: &MetisMeshWindow, kind: &str, title: &str, message: &str) {
     ui.set_toast_visible(true);
 }
 
+/// Visible chat composer glyphs come from `composer-runs`, not the transparent TextInput.
+/// Keep a text-only run list in sync (emoji pack is firmware/SD; demo shows codepoints as text).
+fn sync_composer_runs(ui: &MetisMeshWindow, text: &str) {
+    let mut runs: Vec<ComposerRun> = Vec::new();
+    for piece in metis_mesh_core::emoji::split_emoji_runs(text) {
+        let chunk = match piece {
+            metis_mesh_core::emoji::EmojiRun::Text(t) => t,
+            metis_mesh_core::emoji::EmojiRun::Emoji(cp) => {
+                char::from_u32(cp).map(|c| c.to_string()).unwrap_or_default()
+            }
+        };
+        if chunk.is_empty() {
+            continue;
+        }
+        let trimmed_end = chunk.trim_end_matches(' ');
+        let trailing_spaces = chunk.len() - trimmed_end.len();
+        if !trimmed_end.is_empty() {
+            runs.push(ComposerRun {
+                is_emoji: false,
+                text: SharedString::from(trimmed_end),
+                icon: Image::default(),
+            });
+        }
+        for _ in 0..trailing_spaces {
+            runs.push(ComposerRun {
+                is_emoji: false,
+                text: SharedString::from(" "),
+                icon: Image::default(),
+            });
+        }
+    }
+    ui.set_composer_runs(ModelRc::new(VecModel::from(runs)));
+}
+
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    /// Last shell surface, updated from the Slint timer (safe to read from JS).
+    static DEMO_UI_MODE: RefCell<&'static str> = const { RefCell::new("none") };
+}
+
+#[cfg(target_arch = "wasm32")]
+fn publish_ui_mode(ui: &MetisMeshWindow) {
+    let mode: &'static str = if ui.get_booting() {
+        "boot"
+    } else if ui.get_locked() {
+        "lock"
+    } else if ui.get_shade_open() {
+        "shade"
+    } else if ui.get_drawer_open() {
+        "drawer"
+    } else {
+        match ui.get_active_app().as_str() {
+            "home" | "" => "home",
+            _ => "app",
+        }
+    };
+    DEMO_UI_MODE.with(|slot| *slot.borrow_mut() = mode);
+    // Publish on the JS global so the demo page can poll without WASM exports.
+    let global = js_sys::global();
+    let _ = js_sys::Reflect::set(
+        &global,
+        &wasm_bindgen::JsValue::from_str("__mmosUiMode"),
+        &wasm_bindgen::JsValue::from_str(mode),
+    );
+}
+
 /// Starts the in-browser demo UI. Called from the wasm-bindgen entry point.
 pub fn run_demo() -> Result<(), slint::PlatformError> {
     let ui = MetisMeshWindow::new()?;
@@ -742,6 +808,8 @@ pub fn run_demo() -> Result<(), slint::PlatformError> {
                 );
                 unlock.tick(&ui, now_ms);
                 focus.tick(&ui, now_ms);
+                #[cfg(target_arch = "wasm32")]
+                publish_ui_mode(&ui);
             }
         });
     }
@@ -922,6 +990,15 @@ pub fn run_demo() -> Result<(), slint::PlatformError> {
 
     {
         let ui_weak = ui.as_weak();
+        ui.on_composer_text_changed(move |text| {
+            if let Some(ui) = ui_weak.upgrade() {
+                sync_composer_runs(&ui, text.as_str());
+            }
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
         let state = state.clone();
         ui.on_send_message(move |text| {
             let body = text.trim().to_string();
@@ -954,6 +1031,7 @@ pub fn run_demo() -> Result<(), slint::PlatformError> {
             if let Some(ui) = ui_weak.upgrade() {
                 sync_conversations(&ui, &st);
                 sync_open_thread(&ui, &st);
+                sync_composer_runs(&ui, "");
             }
         });
     }
@@ -1244,6 +1322,16 @@ pub fn run_demo() -> Result<(), slint::PlatformError> {
 
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
+
+/// Shell surface for contextual gesture tips.
+///
+/// Returns one of: `boot`, `lock`, `home`, `shade`, `drawer`, `app`, or `none`.
+/// Updated from the Slint frame timer; safe to call from JS at any time.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn demo_ui_mode() -> String {
+    DEMO_UI_MODE.with(|slot| (*slot.borrow()).to_string())
+}
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen(start))]
 pub fn wasm_main() {

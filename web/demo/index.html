@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Metis Mesh OS — Try Demo</title>
+    <title>Metis Mesh OS | Try Demo</title>
     <style>
       :root {
         color-scheme: dark;
@@ -56,6 +56,7 @@
         align-items: center;
         justify-content: space-between;
         gap: 1rem;
+        flex-wrap: wrap;
       }
       .wordmark {
         font-family: var(--display);
@@ -85,6 +86,31 @@
         color: var(--muted);
         font-size: 0.82rem;
       }
+      .header-actions {
+        display: flex;
+        gap: 0.85rem;
+        align-items: center;
+        font-size: 0.85rem;
+      }
+      #gesture-toggle {
+        appearance: none;
+        border: 1px solid var(--line);
+        background: rgba(0, 229, 255, 0.08);
+        color: var(--accent);
+        font: inherit;
+        font-weight: 600;
+        font-size: 0.82rem;
+        padding: 0.35rem 0.7rem;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      #gesture-toggle[aria-pressed="true"] {
+        background: rgba(0, 229, 255, 0.22);
+        border-color: var(--accent);
+      }
+      #gesture-toggle:hover {
+        border-color: var(--accent);
+      }
       #stage {
         flex: 1;
         display: flex;
@@ -101,6 +127,14 @@
       }
       #loading.hidden {
         display: none;
+      }
+      .hint {
+        color: var(--muted);
+        font-size: 0.78rem;
+        margin: 0.65rem 0 0;
+        text-align: center;
+        max-width: 28rem;
+        line-height: 1.4;
       }
       .device {
         position: relative;
@@ -131,6 +165,134 @@
         touch-action: none;
         outline: none;
       }
+
+      /* Physical keys + trackball (above frame, LCD stays click-through) */
+      .input-layer {
+        position: absolute;
+        inset: 0;
+        z-index: 3;
+        pointer-events: none;
+      }
+      .dev-key,
+      .dev-trackball {
+        position: absolute;
+        transform: translate(-50%, -50%);
+        pointer-events: auto;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        border-radius: 18%;
+        background: transparent;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+      .dev-trackball {
+        border-radius: 50%;
+      }
+      .dev-key.pressed,
+      .dev-trackball.pressed {
+        background: rgba(0, 229, 255, 0.28);
+        box-shadow: inset 0 0 0 1px rgba(0, 229, 255, 0.65);
+      }
+      .input-layer.mod-shift .dev-key[data-mod="shift"],
+      .input-layer.mod-alt .dev-key[data-mod="alt"],
+      .input-layer.mod-alt .dev-key[data-mod="sym"] {
+        background: rgba(0, 229, 255, 0.2);
+        box-shadow: inset 0 0 0 1px rgba(0, 229, 255, 0.55);
+      }
+      .input-layer.show-hits .dev-key,
+      .input-layer.show-hits .dev-trackball {
+        box-shadow: inset 0 0 0 1px rgba(0, 229, 255, 0.45);
+        background: rgba(0, 229, 255, 0.08);
+      }
+
+      /* Gesture tips over the LCD (do not block touch) */
+      .gesture-layer {
+        position: absolute;
+        left: var(--screen-left);
+        top: var(--screen-top);
+        width: var(--screen-width);
+        height: var(--screen-height);
+        z-index: 4;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 0.25s ease;
+      }
+      body.gestures-on .gesture-layer {
+        opacity: 1;
+      }
+      /* Hide the whole layer on surfaces that should not coach (QS, drawer, apps, boot). */
+      body.gestures-on .gesture-layer[data-mode="boot"],
+      body.gestures-on .gesture-layer[data-mode="shade"],
+      body.gestures-on .gesture-layer[data-mode="drawer"],
+      body.gestures-on .gesture-layer[data-mode="app"],
+      body.gestures-on .gesture-layer[data-mode="none"] {
+        opacity: 0;
+      }
+      .gesture-tip {
+        position: absolute;
+        left: 50%;
+        transform: translateX(-50%);
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.15rem;
+        color: #e8fbff;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+        font-size: clamp(0.55rem, 2.4vw, 0.72rem);
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        text-align: center;
+        max-width: 92%;
+        animation: gesture-pulse 2.4s ease-in-out infinite;
+      }
+      .gesture-layer[data-mode="lock"] .gesture-tip[data-show="lock"],
+      .gesture-layer[data-mode="home"] .gesture-tip[data-show="home"] {
+        display: flex;
+      }
+      .gesture-tip .g-arrow {
+        font-size: 1.15em;
+        color: var(--accent);
+        line-height: 1;
+      }
+      .gesture-tip.top {
+        top: 6%;
+        animation-delay: 0s;
+      }
+      .gesture-tip.bottom {
+        bottom: 7%;
+        animation-delay: 0.4s;
+      }
+      .gesture-tip.lock {
+        top: 42%;
+        animation-delay: 0.8s;
+      }
+      @keyframes gesture-pulse {
+        0%,
+        100% {
+          opacity: 0.55;
+          transform: translateX(-50%) translateY(0);
+        }
+        50% {
+          opacity: 1;
+          transform: translateX(-50%) translateY(-3px);
+        }
+      }
+      .gesture-tip.bottom {
+        animation-name: gesture-pulse-up;
+      }
+      @keyframes gesture-pulse-up {
+        0%,
+        100% {
+          opacity: 0.55;
+          transform: translateX(-50%) translateY(0);
+        }
+        50% {
+          opacity: 1;
+          transform: translateX(-50%) translateY(3px);
+        }
+      }
+
       .err {
         color: #e07a6a;
         max-width: 36rem;
@@ -138,12 +300,14 @@
         line-height: 1.45;
         margin-top: 0.75rem;
       }
-      /* When embedded in the home-page iframe, tighten chrome */
       @media (max-height: 700px) {
         header {
           padding-top: 0.45rem;
         }
         .note {
+          display: none;
+        }
+        .hint {
           display: none;
         }
       }
@@ -154,8 +318,9 @@
       <a class="wordmark" href="../">
         <span class="metis">Metis</span> <span class="mesh">Mesh OS</span>
       </a>
-      <span class="note">UI demo — not live mesh</span>
-      <nav style="display:flex;gap:0.85rem;align-items:center;font-size:0.85rem">
+      <span class="note">UI demo · not live MeshCore</span>
+      <nav class="header-actions">
+        <button type="button" id="gesture-toggle" aria-pressed="false">Gestures</button>
         <a class="back" href="../market.html">Market</a>
         <a class="back" href="../">← Flasher</a>
       </nav>
@@ -171,8 +336,26 @@
           alt="LILYGO T-Deck Plus"
           draggable="false"
         />
-        <canvas id="canvas" width="320" height="240"></canvas>
+        <canvas id="canvas" width="320" height="240" tabindex="0"></canvas>
+        <div class="gesture-layer" id="gesture-layer" hidden data-mode="none">
+          <div class="gesture-tip top" data-show="home">
+            <span class="g-arrow" aria-hidden="true">↓</span>
+            <span>Swipe down · Quick Settings</span>
+          </div>
+          <div class="gesture-tip lock" data-show="lock">
+            <span class="g-arrow" aria-hidden="true">↑</span>
+            <span>Swipe up · Unlock (or hold trackball)</span>
+          </div>
+          <div class="gesture-tip bottom" data-show="home">
+            <span class="g-arrow" aria-hidden="true">↑</span>
+            <span>Swipe up on dock · All Apps</span>
+          </div>
+        </div>
       </div>
+      <p class="hint">
+        Click the Q10 keys, drag the trackball, or type on your keyboard. Toggle
+        Gestures for on-screen tips.
+      </p>
       <p id="error" class="err" hidden></p>
     </div>
     <script type="module" src="./boot.js"></script>
