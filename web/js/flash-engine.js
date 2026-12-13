@@ -19,6 +19,20 @@ const USB_JTAG_SERIAL_PID = 0x1001;
 /** Espressif USB vendor id. */
 const ESPRESSIF_VID = 0x303a;
 
+/**
+ * Vendored esptool-js writeFlash() still takes a binary *string* (uses charCodeAt).
+ * Passing Uint8Array throws `A.charCodeAt is not a function`.
+ */
+function uint8ToBinaryString(bytes) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const chunk = 0x8000;
+  let out = "";
+  for (let i = 0; i < u8.length; i += chunk) {
+    out += String.fromCharCode.apply(null, u8.subarray(i, Math.min(i + chunk, u8.length)));
+  }
+  return out;
+}
+
 async function hardResetTransport(transport) {
   try {
     await new HardReset(transport).reset();
@@ -201,9 +215,10 @@ export async function flash(onEvent, port, manifestPath, manifest, eraseFirst) {
       return;
     }
     const buffer = await resp.arrayBuffer();
-    const data = new Uint8Array(buffer);
-    fileArray.push({ data, address: part.offset });
-    totalSize += data.length;
+    const raw = new Uint8Array(buffer);
+    // Binary string required by this esptool-js writeFlash path.
+    fileArray.push({ data: uint8ToBinaryString(raw), address: part.offset });
+    totalSize += raw.length;
   }
 
   fire({
@@ -242,8 +257,8 @@ export async function flash(onEvent, port, manifestPath, manifest, eraseFirst) {
       eraseAll: false,
       compress: true,
       reportProgress: (fileIndex, written, total) => {
-        const uncompressedWritten =
-          (written / total) * fileArray[fileIndex].data.length;
+        const fileLen = fileArray[fileIndex].data.length;
+        const uncompressedWritten = (written / total) * fileLen;
         const newPct = Math.floor(
           ((totalWritten + uncompressedWritten) / totalSize) * 100,
         );
