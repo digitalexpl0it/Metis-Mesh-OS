@@ -388,6 +388,19 @@ pub fn send_cmd(cmd: WirelessCmd) {
     }
 }
 
+fn dhcp_status_line(stack: embassy_net::Stack<'_>, ssid: &str) -> String {
+    if let Some(cfg) = stack.config_v4() {
+        let ip = cfg.address.address();
+        println!(
+            "Metis Mesh OS: DHCP IPv4={} dns={:?}",
+            ip, cfg.dns_servers
+        );
+        format!("Connected: {ssid} ({ip})")
+    } else {
+        format!("Connected: {ssid}")
+    }
+}
+
 fn emit(ev: WirelessEvent) {
     let is_ota = matches!(
         &ev,
@@ -742,16 +755,22 @@ async fn session_cmd_loop(
 
             WirelessCmd::OtaCheck { manifest_url } => {
                 if !stack.is_config_up() {
-                    emit(WirelessEvent::OtaError(String::from("No Wi-Fi IP yet")));
+                    emit(WirelessEvent::OtaError(String::from(
+                        "No Wi-Fi IP yet — wait for DHCP, then Check again",
+                    )));
                     continue;
                 }
-                match crate::net_market::fetch_https(
-                    stack,
-                    &manifest_url,
-                    8 * 1024,
-                )
-                .await
-                {
+                // One retry on DNS timeout (common right after association).
+                let mut result = crate::net_market::fetch_https(stack, &manifest_url, 8 * 1024).await;
+                if let Err(ref err) = result {
+                    if err.contains("DNS") {
+                        println!("Metis Mesh OS: OTA check DNS miss, retrying once…");
+                        Timer::after(Duration::from_millis(750)).await;
+                        result =
+                            crate::net_market::fetch_https(stack, &manifest_url, 8 * 1024).await;
+                    }
+                }
+                match result {
                     Ok(bytes) => match metis_mesh_core::ota::parse_ota_manifest(&bytes) {
                         Ok(m) => {
                             println!(
@@ -767,6 +786,11 @@ async fn session_cmd_loop(
                     // Missing Release asset is not a broken device link — nothing to install yet.
                     Err(err) if err.contains("HTTP 404") => {
                         emit(WirelessEvent::OtaNoPackage);
+                    }
+                    Err(err) if err.contains("DNS") => {
+                        emit(WirelessEvent::OtaError(String::from(
+                            "DNS timed out — wait for Wi-Fi IP, then Check again",
+                        )));
                     }
                     Err(err) => emit(WirelessEvent::OtaError(format!("Check failed: {err}"))),
                 }
@@ -1007,23 +1031,23 @@ async fn connect_wifi(
                     ssid: String::from(ssid),
                     status: format!("Connected: {ssid} (DHCP…)"),
                 });
-                let status = match with_timeout(Duration::from_secs(10), stack.wait_config_up()).await
+                // Give DHCP longer — busy APs often associate quickly but lease slowly.
+                // On timeout, keep waiting a bit more before declaring no IP (OTA/DNS need it).
+                let status = match with_timeout(Duration::from_secs(20), stack.wait_config_up()).await
                 {
-                    Ok(()) => {
-                        if let Some(cfg) = stack.config_v4() {
-                            let ip = cfg.address.address();
-                            println!(
-                                "Metis Mesh OS: DHCP IPv4={} dns={:?}",
-                                ip, cfg.dns_servers
-                            );
-                            format!("Connected: {ssid} ({ip})")
-                        } else {
-                            format!("Connected: {ssid}")
-                        }
-                    }
+                    Ok(()) => dhcp_status_line(stack, ssid),
                     Err(_) => {
-                        println!("Metis Mesh OS: DHCP timed out on '{}'", ssid);
-                        format!("Connected: {ssid} (no IP)")
+                        println!(
+                            "Metis Mesh OS: DHCP slow on '{}'; waiting 10s more…",
+                            ssid
+                        );
+                        match with_timeout(Duration::from_secs(10), stack.wait_config_up()).await {
+                            Ok(()) => dhcp_status_line(stack, ssid),
+                            Err(_) => {
+                                println!("Metis Mesh OS: DHCP timed out on '{}'", ssid);
+                                format!("Connected: {ssid} (no IP)")
+                            }
+                        }
                     }
                 };
                 emit(WirelessEvent::WifiState {

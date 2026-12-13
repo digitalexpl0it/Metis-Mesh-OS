@@ -3355,11 +3355,22 @@ async fn main(spawner: Spawner) {
         }
 
         // Wi-Fi OTA: Check for update / Install over Wi-Fi.
-        let wifi_up = ui.get_wifi_status().as_str().starts_with("Connected");
+        // Require a real DHCP IPv4 — "Connected: … (DHCP…)" / "(no IP)" still start
+        // with "Connected" but DNS will fail until an address is assigned.
+        let wifi_status = ui.get_wifi_status();
+        let wifi_up = wifi_has_ipv4(wifi_status.as_str());
         ui.set_ota_wifi_ready(wifi_up && installer::FIRMWARE_PUBLIC_KEY.is_some());
         if check_ota_requested.replace(false) {
             if !wifi_up {
-                ui.set_firmware_status(SharedString::from("Connect Wi-Fi to check for updates."));
+                let msg = if wifi_status.as_str().contains("(no IP)")
+                    || wifi_status.as_str().contains("(DHCP")
+                {
+                    "Wi-Fi has no IP yet — wait for DHCP, or reconnect."
+                } else {
+                    "Connect Wi-Fi to check for updates."
+                };
+                ui.set_firmware_status(SharedString::from(msg));
+                show_toast(&ui, "warn", "Firmware update", msg);
             } else if installer::FIRMWARE_PUBLIC_KEY.is_none() {
                 ui.set_firmware_status(SharedString::from(
                     InstallFailure::NoPublicKey.message(),
@@ -3597,4 +3608,17 @@ pub(crate) fn show_toast(ui: &MetisMeshWindow, kind: &str, title: &str, message:
     ui.set_toast_title(SharedString::from(title));
     ui.set_toast_message(SharedString::from(message));
     ui.set_toast_visible(true);
+}
+
+/// True when Settings Wi-Fi status shows an assigned IPv4 (not DHCP-in-progress / no-IP).
+fn wifi_has_ipv4(status: &str) -> bool {
+    if !status.starts_with("Connected:") {
+        return false;
+    }
+    if status.contains("(DHCP") || status.contains("(no IP)") {
+        return false;
+    }
+    // Prefer "Connected: ssid (a.b.c.d)" — require a dotted quad in the status.
+    status.split(|c: char| !c.is_ascii_digit() && c != '.')
+        .any(|tok| tok.parse::<core::net::Ipv4Addr>().is_ok())
 }

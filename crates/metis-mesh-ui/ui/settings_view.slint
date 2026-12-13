@@ -1109,7 +1109,7 @@ export component SettingsView inherits Rectangle {
                     SettingActionRow {
                         title: "Check for update";
                         subtitle: !root.ota-wifi-ready
-                            ? "Connect Wi-Fi to check GitHub Releases"
+                            ? "Need Wi-Fi with an IP (wait for DHCP)"
                             : (root.firmware-status != ""
                                 ? root.firmware-status
                                 : (root.ota-update-available
