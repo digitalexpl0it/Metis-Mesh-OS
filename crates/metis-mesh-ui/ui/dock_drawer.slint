@@ -9,23 +9,32 @@ export component AppSvgIcon inherits Image {
     in property <color> tint: Theme.accent;
 
     private property <string> key: (root.app-id == "home" || root.app-id == "chat" || root.app-id == "contacts" || root.app-id == "map" || root.app-id == "mentions" || root.app-id == "advertise" || root.app-id == "signal" || root.app-id == "discover" || root.app-id == "spectrum" || root.app-id == "terminal" || root.app-id == "airtime" || root.app-id == "gps" || root.app-id == "transfer" || root.app-id == "files" || root.app-id == "settings" || root.app-id == "market") ? root.app-id : root.icon-key;
+    // Flat image table — a 17-way `@image-url` ternary monomorphizes a branch per icon.
+    private property <[image]> icon-table: [
+        @image-url("../assets/icons/home.svg"),
+        @image-url("../assets/icons/channels.svg"),
+        @image-url("../assets/icons/contacts.svg"),
+        @image-url("../assets/icons/map.svg"),
+        @image-url("../assets/icons/mention.svg"),
+        @image-url("../assets/icons/repeaters.svg"),
+        @image-url("../assets/icons/signal_bars.svg"),
+        @image-url("../assets/icons/radar.svg"),
+        @image-url("../assets/icons/spectrum.svg"),
+        @image-url("../assets/icons/terminal.svg"),
+        @image-url("../assets/icons/airtime.svg"),
+        @image-url("../assets/icons/satellite.svg"),
+        @image-url("../assets/icons/transfer.svg"),
+        @image-url("../assets/icons/files.svg"),
+        @image-url("../assets/icons/settings.svg"),
+        @image-url("../assets/icons/market.svg"),
+    ];
+    private property <int> icon-ix:
+        key == "home" ? 0 : key == "chat" ? 1 : key == "contacts" ? 2 : key == "map" ? 3 :
+        key == "mentions" ? 4 : key == "advertise" ? 5 : key == "signal" ? 6 : key == "discover" ? 7 :
+        key == "spectrum" ? 8 : key == "terminal" ? 9 : key == "airtime" ? 10 : key == "gps" ? 11 :
+        key == "transfer" ? 12 : key == "files" ? 13 : key == "settings" ? 14 : 15;
 
-    source: key == "home"      ? @image-url("../assets/icons/home.svg") :
-            key == "chat"      ? @image-url("../assets/icons/channels.svg") :
-            key == "contacts"  ? @image-url("../assets/icons/contacts.svg") :
-            key == "map"       ? @image-url("../assets/icons/map.svg") :
-            key == "mentions"  ? @image-url("../assets/icons/mention.svg") :
-            key == "advertise" ? @image-url("../assets/icons/repeaters.svg") :
-            key == "signal"    ? @image-url("../assets/icons/signal_bars.svg") :
-            key == "discover"  ? @image-url("../assets/icons/radar.svg") :
-            key == "spectrum"  ? @image-url("../assets/icons/spectrum.svg") :
-            key == "terminal"  ? @image-url("../assets/icons/terminal.svg") :
-            key == "airtime"   ? @image-url("../assets/icons/airtime.svg") :
-            key == "gps"       ? @image-url("../assets/icons/satellite.svg") :
-            key == "transfer"  ? @image-url("../assets/icons/transfer.svg") :
-            key == "files"     ? @image-url("../assets/icons/files.svg") :
-            key == "settings"  ? @image-url("../assets/icons/settings.svg") :
-                                 @image-url("../assets/icons/market.svg");
+    source: icon-table[icon-ix];
     colorize: root.tint;
 }
 

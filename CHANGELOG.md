@@ -1,7 +1,21 @@
 # Changelog
 
 All notable changes to **Metis Mesh OS** are documented here.
-The firmware on the device is **v0.1.12**.
+The firmware on the device is **v0.1.13**.
+
+## Firmware v0.1.13 — 2026-12-13
+
+### Added
+- **Wi-Fi firmware OTA (GitHub Releases):** Settings → System → Check for update / Install over Wi‑Fi streams a signed `UPDATE.BIN` into the inactive OTA slot (trial boot + rollback unchanged). Requires Release assets `ota-manifest.json`, `UPDATE.BIN`, and `UPDATE.SIG`.
+- **Firmware signing key** provisioned in release builds (`FIRMWARE_PUBLIC_KEY`); SD install path unchanged.
+
+### Changed
+- **OTA check UX:** missing Release manifest (HTTP 404) reports **Firmware up to date** instead of an error toast; real network/TLS failures and broken Install assets still error.
+- **Flash budget:** Slint/UI size cuts (dock icon table, shared `.MAP` embeds, chat/settings `visible:` bindings) bring the release image to **~5.05 MiB** (**~63 KiB under** the OTA budget cap).
+
+### Notes
+- Web flasher builds this version when tagged `v0.1.13` (or on `main` as `0.1.13-<sha>`).
+- Wi-Fi OTA assets for this tag: `ota-manifest.json`, `UPDATE.BIN`, `UPDATE.SIG` on the GitHub Release.
 
 ## Firmware v0.1.12 — 2026-12-12
 

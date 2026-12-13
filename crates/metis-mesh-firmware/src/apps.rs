@@ -47,54 +47,59 @@ fn permissions_raise(old_perms: u32, new_perms: u32) -> bool {
     (new_perms & !old_perms) != 0
 }
 
+// One static per blob. Seed migrations reference these so the bytes are not
+// copied into flash a second time by a second `include_bytes!`.
+const NODEDIAG_MAP: &[u8] = include_bytes!("../assets/packs/APPS/NODEDIAG.MAP");
+const PINGTOOL_MAP: &[u8] = include_bytes!("../assets/packs/APPS/PINGTOOL.MAP");
+const GPS_MAP: &[u8] = include_bytes!("../assets/packs/APPS/GPS.MAP");
+const SPECTRUM_MAP: &[u8] = include_bytes!("../assets/packs/APPS/SPECTRUM.MAP");
+const XFER_MAP: &[u8] = include_bytes!("../assets/packs/APPS/XFER.MAP");
+const SIGNAL_MAP: &[u8] = include_bytes!("../assets/packs/APPS/SIGNAL.MAP");
+const AIR_MAP: &[u8] = include_bytes!("../assets/packs/APPS/AIR.MAP");
+const TERM_MAP: &[u8] = include_bytes!("../assets/packs/APPS/TERM.MAP");
+const ADV_MAP: &[u8] = include_bytes!("../assets/packs/APPS/ADV.MAP");
+const DISC_MAP: &[u8] = include_bytes!("../assets/packs/APPS/DISC.MAP");
+
 const BUILTIN_APPS: &[(&str, &[u8])] = &[
-    ("NODEDIAG.MAP", include_bytes!("../assets/packs/APPS/NODEDIAG.MAP")),
-    ("PINGTOOL.MAP", include_bytes!("../assets/packs/APPS/PINGTOOL.MAP")),
-    ("GPS.MAP", include_bytes!("../assets/packs/APPS/GPS.MAP")),
-    ("SPECTRUM.MAP", include_bytes!("../assets/packs/APPS/SPECTRUM.MAP")),
-    ("XFER.MAP", include_bytes!("../assets/packs/APPS/XFER.MAP")),
-    ("SIGNAL.MAP", include_bytes!("../assets/packs/APPS/SIGNAL.MAP")),
-    ("AIR.MAP", include_bytes!("../assets/packs/APPS/AIR.MAP")),
-    ("TERM.MAP", include_bytes!("../assets/packs/APPS/TERM.MAP")),
-    ("ADV.MAP", include_bytes!("../assets/packs/APPS/ADV.MAP")),
-    ("DISC.MAP", include_bytes!("../assets/packs/APPS/DISC.MAP")),
+    ("NODEDIAG.MAP", NODEDIAG_MAP),
+    ("PINGTOOL.MAP", PINGTOOL_MAP),
+    ("GPS.MAP", GPS_MAP),
+    ("SPECTRUM.MAP", SPECTRUM_MAP),
+    ("XFER.MAP", XFER_MAP),
+    ("SIGNAL.MAP", SIGNAL_MAP),
+    ("AIR.MAP", AIR_MAP),
+    ("TERM.MAP", TERM_MAP),
+    ("ADV.MAP", ADV_MAP),
+    ("DISC.MAP", DISC_MAP),
 ];
 
 /// Migrated system apps added in seed v2 (seeded once on upgrade from v1 without re-adding v1 apps).
 const V2_MIGRATED_APPS: &[(&str, &[u8])] = &[
-    ("GPS.MAP", include_bytes!("../assets/packs/APPS/GPS.MAP")),
-    ("SPECTRUM.MAP", include_bytes!("../assets/packs/APPS/SPECTRUM.MAP")),
+    ("GPS.MAP", GPS_MAP),
+    ("SPECTRUM.MAP", SPECTRUM_MAP),
 ];
 
 /// Migrated system apps added in seed v4: Contact Exchange (was the built-in
 /// Transfer screen; the BLE engine stays in firmware, the screen is this app).
-const V3_MIGRATED_APPS: &[(&str, &[u8])] = &[
-    ("XFER.MAP", include_bytes!("../assets/packs/APPS/XFER.MAP")),
-];
+const V3_MIGRATED_APPS: &[(&str, &[u8])] = &[("XFER.MAP", XFER_MAP)];
 
 /// Migrated system apps added in seed v5: Signal & Traffic (was the built-in
 /// Signal screen; the counters and probe engine stay in firmware).
-const V4_MIGRATED_APPS: &[(&str, &[u8])] = &[
-    ("SIGNAL.MAP", include_bytes!("../assets/packs/APPS/SIGNAL.MAP")),
-];
+const V4_MIGRATED_APPS: &[(&str, &[u8])] = &[("SIGNAL.MAP", SIGNAL_MAP)];
 
 /// Migrated system apps added in seed v7: Airtime (was the built-in Airtime
 /// screen; AirtimeTracker stays in firmware, the screen is this app).
-const V5_MIGRATED_APPS: &[(&str, &[u8])] = &[
-    ("AIR.MAP", include_bytes!("../assets/packs/APPS/AIR.MAP")),
-];
+const V5_MIGRATED_APPS: &[(&str, &[u8])] = &[("AIR.MAP", AIR_MAP)];
 
 /// Migrated system apps added in seed v8: Terminal (was the built-in Terminal
 /// screen; handle_terminal stays in firmware, Market mounts TerminalView).
-const V6_MIGRATED_APPS: &[(&str, &[u8])] = &[
-    ("TERM.MAP", include_bytes!("../assets/packs/APPS/TERM.MAP")),
-];
+const V6_MIGRATED_APPS: &[(&str, &[u8])] = &[("TERM.MAP", TERM_MAP)];
 
 /// Migrated system apps added in seed v9: Advertise + Discover (were built-in
 /// screens; engines stay in firmware, Market mounts AdvertiseView / DiscoverView).
 const V7_MIGRATED_APPS: &[(&str, &[u8])] = &[
-    ("ADV.MAP", include_bytes!("../assets/packs/APPS/ADV.MAP")),
-    ("DISC.MAP", include_bytes!("../assets/packs/APPS/DISC.MAP")),
+    ("ADV.MAP", ADV_MAP),
+    ("DISC.MAP", DISC_MAP),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -230,6 +230,7 @@ pub fn wire_common(ui: &MetisMeshWindow, pending: &Pending) {
 }
 
 /// Publishes the in-RAM blocklist to Settings UI + the CSV property the settings debouncer saves.
+#[inline(never)]
 pub fn sync_blocked_users_ui(ui: &MetisMeshWindow, blocked: &[String]) {
     let items: Vec<SharedString> = blocked
         .iter()
@@ -245,6 +246,7 @@ pub fn sync_blocked_users_ui(ui: &MetisMeshWindow, blocked: &[String]) {
 ///
 /// Stores a canonical [`metis_mesh_core::settings::sender_block_key`] so chat display
 /// names (emoji stripped) still match MeshCore wire names on RX.
+#[inline(never)]
 pub fn block_sender_name(
     ui: &MetisMeshWindow,
     blocked_senders: &RefCell<Vec<String>>,
@@ -269,6 +271,7 @@ pub fn block_sender_name(
 }
 
 /// Drops in-RAM messages whose sender matches the blocklist (public + joined channels).
+#[inline(never)]
 pub fn purge_blocked_messages(
     public_messages: &RefCell<Vec<MessageItem>>,
     extra_channels: &RefCell<Vec<ExtraChannel>>,
@@ -551,6 +554,7 @@ impl ChatCells {
     }
 }
 
+#[inline(never)]
 fn channel_scope_label(is_private: bool, region: &str) -> SharedString {
     if !region.is_empty() && region != "Default" {
         SharedString::from(region)
@@ -561,6 +565,7 @@ fn channel_scope_label(is_private: bool, region: &str) -> SharedString {
     }
 }
 
+#[inline(never)]
 fn apply_channel_share(ui: &MetisMeshWindow, name: &str, secret_hex: &str, is_private: bool) {
     ui.set_open_conversation_secret(SharedString::from(secret_hex));
     let uri = ChannelSecret::invite_uri(name, secret_hex, is_private);
@@ -570,6 +575,7 @@ fn apply_channel_share(ui: &MetisMeshWindow, name: &str, secret_hex: &str, is_pr
 
 /// Rebuilds the Channels inbox model: #Public (when visible) followed
 /// by every user-joined channel, and publishes the total unread badge.
+#[inline(never)]
 pub fn refresh_conversations(
     ui: &MetisMeshWindow,
     extra_channels: &RefCell<Vec<ExtraChannel>>,
@@ -638,6 +644,7 @@ pub fn refresh_conversations(
 }
 
 /// Refreshes the inbox using the latest #Public message as the #Public preview.
+#[inline(never)]
 pub fn refresh_conversations_from_public(
     ui: &MetisMeshWindow,
     public_messages: &RefCell<Vec<MessageItem>>,
@@ -688,6 +695,7 @@ pub fn wire_chat(
     }
 }
 
+#[inline(never)]
 fn wire_blocked_users(ui: &MetisMeshWindow, chat: &ChatCells) {
     let ui_weak = ui.as_weak();
     let blocked_senders = chat.blocked_senders.clone();
@@ -704,6 +712,7 @@ fn wire_blocked_users(ui: &MetisMeshWindow, chat: &ChatCells) {
     });
 }
 
+#[inline(never)]
 fn wire_conversations(ui: &MetisMeshWindow, chat: &ChatCells) {
     {
         let ui_weak = ui.as_weak();
@@ -917,6 +926,7 @@ fn wire_conversations(ui: &MetisMeshWindow, chat: &ChatCells) {
 }
 
 /// Join / Create Channel from the `+` button in the Channels inbox.
+#[inline(never)]
 fn wire_join_channel(ui: &MetisMeshWindow, chat: &ChatCells) {
     let ui_weak = ui.as_weak();
     let public_messages = chat.public_messages.clone();
@@ -1034,6 +1044,7 @@ fn wire_join_channel(ui: &MetisMeshWindow, chat: &ChatCells) {
     });
 }
 
+#[inline(never)]
 fn wire_composer(ui: &MetisMeshWindow, chat: &ChatCells, emoji_registry: &Rc<RefCell<EmojiRegistry>>) {
     {
         let ui_weak = ui.as_weak();
@@ -1071,6 +1082,7 @@ fn wire_composer(ui: &MetisMeshWindow, chat: &ChatCells, emoji_registry: &Rc<Ref
     }
 }
 
+#[inline(never)]
 fn wire_message_actions(ui: &MetisMeshWindow, chat: &ChatCells) {
     // Sent-bubble long-press: populate RX Heard Log overlay for `msg_id`.
     {

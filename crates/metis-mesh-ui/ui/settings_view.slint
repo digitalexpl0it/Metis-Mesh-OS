@@ -248,7 +248,6 @@ export component SettingsView inherits Rectangle {
                 // HUB: 2x3 CONSOLIDATED SETTINGS GRID
                 // =============================================================
                 if root.active-page == "" : Rectangle {
-                    height: 170px;
                     for tile[idx] in [
                         { page: "profile",     title: "☺ " + I18n.profile-general, sub: "Node, Key & Contacts" },
                         { page: "radio",       title: "▲ " + I18n.radio-mesh,      sub: I18n.sub-radio },
@@ -770,8 +769,9 @@ export component SettingsView inherits Rectangle {
                                     Text { text: bm.label; color: Theme.bg-mode == bm.mode ? Theme.accent : Theme.text-secondary; font-size: 10px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                                 }
                             }
-                            if Theme.bg-mode == "Gradient" : HorizontalLayout {
-                                spacing: 5px; height: 18px;
+                            HorizontalLayout {
+                                visible: Theme.bg-mode == "Gradient";
+                                spacing: 5px; height: Theme.bg-mode == "Gradient" ? 18px : 0px;
                                 for g in [
                                     { s: #16335e, e: #081224 }, { s: #0f3a2e, e: #071412 },
                                     { s: #3b240c, e: #120b05 }, { s: #2e164a, e: #0d081a },
@@ -784,8 +784,9 @@ export component SettingsView inherits Rectangle {
                                     TouchArea { clicked => { Theme.bg-grad-start = g.s; Theme.bg-grad-end = g.e; root.theme-accent = "Custom"; } }
                                 }
                             }
-                            if Theme.bg-mode == "Color" : HorizontalLayout {
-                                spacing: 5px; height: 18px;
+                            HorizontalLayout {
+                                visible: Theme.bg-mode == "Color";
+                                spacing: 5px; height: Theme.bg-mode == "Color" ? 18px : 0px;
                                 for c in [#0e2140, #0d2b26, #2b1d0e, #241438, #2b121e, #18202c] : Rectangle {
                                     horizontal-stretch: 1; border-radius: 4px; background: c;
                                     border-width: Theme.bg-solid-color == c ? 1.5px : 1px;
@@ -793,8 +794,9 @@ export component SettingsView inherits Rectangle {
                                     TouchArea { clicked => { Theme.bg-solid-color = c; root.theme-accent = "Custom"; } }
                                 }
                             }
-                            if Theme.bg-mode == "Image" : Rectangle {
-                                height: 18px; border-radius: 4px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
+                            Rectangle {
+                                visible: Theme.bg-mode == "Image";
+                                height: Theme.bg-mode == "Image" ? 18px : 0px; border-radius: 4px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
                                 TouchArea { clicked => { root.bg-image-picker-open = true; } }
                                 HorizontalLayout {
                                     padding-left: 6px; padding-right: 6px; alignment: space-between;
@@ -1089,6 +1091,7 @@ export component SettingsView inherits Rectangle {
 
                     Text {
                         visible: root.sd-storage-notice != "";
+                        height: self.visible ? self.preferred-height : 0px;
                         text: root.sd-storage-notice;
                         color: root.sd-card-mounted ? Theme.good-green : #f59e0b;
                         font-size: 10px * Theme.font-scale;
@@ -1136,7 +1139,7 @@ export component SettingsView inherits Rectangle {
 
                     Rectangle {
                         visible: root.firmware-progress >= 0;
-                        height: 4px; border-radius: 2px; background: Theme.card-border;
+                        height: self.visible ? 4px : 0px; border-radius: 2px; background: Theme.card-border;
                         Rectangle {
                             x: 0px; y: 0px; height: parent.height;
                             width: parent.width * max(0, min(100, root.firmware-progress)) / 100;
@@ -1146,6 +1149,7 @@ export component SettingsView inherits Rectangle {
 
                     Text {
                         visible: root.firmware-status != "";
+                        height: self.visible ? self.preferred-height : 0px;
                         text: root.firmware-status;
                         color: Theme.text-secondary;
                         font-size: 10px * Theme.font-scale;
@@ -1176,6 +1180,7 @@ export component SettingsView inherits Rectangle {
 
                     Text {
                         visible: root.backup-status != "";
+                        height: self.visible ? self.preferred-height : 0px;
                         text: root.backup-status;
                         color: Theme.text-secondary;
                         font-size: 10px * Theme.font-scale;
@@ -1318,9 +1323,13 @@ export component SettingsView inherits Rectangle {
         card-height: 192px;
         closed => { root.wifi-scan-open = false; }
 
-        if root.wifi-selected-ssid == "" : VerticalLayout {
-            vertical-stretch: 1; spacing: 4px;
-            if root.wifi-scanning || root.wifi-networks.length == 0 : Text {
+        VerticalLayout {
+            visible: root.wifi-selected-ssid == "";
+            height: self.visible ? 120px : 0px;
+            vertical-stretch: root.wifi-selected-ssid == "" ? 1 : 0; spacing: 4px;
+            Text {
+                visible: root.wifi-scanning || root.wifi-networks.length == 0;
+                height: self.visible ? self.preferred-height : 0px;
                 text: root.wifi-scanning ? "Scanning 2.4 GHz networks…" : "No 2.4 GHz networks found.";
                 color: root.wifi-scanning ? Theme.accent : Theme.text-muted;
                 font-size: 10.5px * Theme.font-scale;
@@ -1352,15 +1361,19 @@ export component SettingsView inherits Rectangle {
                     TouchArea { clicked => { root.wifi-scan(); } }
                     Text { text: root.wifi-scanning ? "Scanning…" : "Rescan"; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                 }
-                if root.wifi-ssid != "" : Rectangle {
-                    horizontal-stretch: 1; border-radius: 6px; background: #2a0d16cc; border-width: 1px; border-color: #ef4444;
+                Rectangle {
+                    visible: root.wifi-ssid != "";
+                    width: self.visible ? self.preferred-width : 0px;
+                    horizontal-stretch: root.wifi-ssid != "" ? 1 : 0; border-radius: 6px; background: #2a0d16cc; border-width: 1px; border-color: #ef4444;
                     TouchArea { clicked => { root.wifi-disconnect(); root.wifi-scan-open = false; } }
                     Text { text: "Disconnect"; color: #fca5a5; font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                 }
             }
         }
 
-        if root.wifi-selected-ssid != "" : VerticalLayout {
+        VerticalLayout {
+            visible: root.wifi-selected-ssid != "";
+            height: self.visible ? self.preferred-height : 0px;
             spacing: 8px;
             Text { text: "Enter WPA2/WPA3 Passphrase (blank if open):"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; }
             Rectangle {
@@ -1432,9 +1445,13 @@ export component SettingsView inherits Rectangle {
         card-height: 192px;
         closed => { root.bt-scan-open = false; }
 
-        if root.bt-selected-device == "" : VerticalLayout {
-            vertical-stretch: 1; spacing: 4px;
-            if root.bt-scanning || root.bt-devices.length == 0 : Text {
+        VerticalLayout {
+            visible: root.bt-selected-device == "";
+            height: self.visible ? 120px : 0px;
+            vertical-stretch: root.bt-selected-device == "" ? 1 : 0; spacing: 4px;
+            Text {
+                visible: root.bt-scanning || root.bt-devices.length == 0;
+                height: self.visible ? self.preferred-height : 0px;
                 text: root.bt-scanning ? "Scanning nearby BLE devices…" : "No Bluetooth LE devices found.";
                 color: root.bt-scanning ? Theme.accent : Theme.text-muted;
                 font-size: 10.5px * Theme.font-scale;
@@ -1465,7 +1482,9 @@ export component SettingsView inherits Rectangle {
             }
         }
 
-        if root.bt-selected-device != "" : VerticalLayout {
+        VerticalLayout {
+            visible: root.bt-selected-device != "";
+            height: self.visible ? self.preferred-height : 0px;
             spacing: 8px;
             Text { text: "Enter 6-Digit Pairing PIN (default 123456):"; color: Theme.text-secondary; font-size: 10.5px * Theme.font-scale; }
             Rectangle {
@@ -1540,11 +1559,16 @@ export component SettingsView inherits Rectangle {
             TextInput { x: 6px; y: 2px; width: parent.width - 12px; height: parent.height - 4px; text <=> root.pin-entry-2; input-type: InputType.password; color: Theme.text-primary; font-size: 11.5px * Theme.font-scale; vertical-alignment: center; }
             Text { visible: root.pin-entry-2 == ""; x: 6px; text: "Re-enter PIN…"; color: Theme.text-muted; font-size: 10px * Theme.font-scale; vertical-alignment: center; }
         }
-        if root.pin-error != "" : Text { text: root.pin-error; color: Theme.unread-red; font-size: 10px * Theme.font-scale; font-weight: 700; }
+        Text {
+            visible: root.pin-error != "";
+            height: self.visible ? self.preferred-height : 0px;
+            text: root.pin-error; color: Theme.unread-red; font-size: 10px * Theme.font-scale; font-weight: 700;
+        }
         HorizontalLayout {
             height: 24px; spacing: 6px;
-            if root.pin-configured : Rectangle {
-                width: 68px; border-radius: 6px; background: #2d141b; border-width: 1px; border-color: Theme.danger-red;
+            Rectangle {
+                visible: root.pin-configured;
+                width: root.pin-configured ? 68px : 0px; border-radius: 6px; background: #2d141b; border-width: 1px; border-color: Theme.danger-red;
                 TouchArea {
                     clicked => {
                         root.set-unlock-pin("");

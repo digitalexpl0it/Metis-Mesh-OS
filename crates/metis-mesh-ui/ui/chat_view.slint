@@ -87,7 +87,9 @@ component ConversationRow inherits Rectangle {
                         font-size: 12.5px * Theme.font-scale;
                         font-weight: 700;
                     }
-                    if root.item.region-scope != "" : Text {
+                    Text {
+                        visible: root.item.region-scope != "";
+                        width: self.visible ? self.preferred-width : 0px;
                         text: "[" + root.item.region-scope + "]";
                         color: Theme.accent;
                         font-size: 10.5px * Theme.font-scale;
@@ -117,8 +119,9 @@ component ConversationRow inherits Rectangle {
                     vertical-alignment: center;
                 }
 
-                if root.item.unread > 0 : Rectangle {
-                    width: 17px;
+                Rectangle {
+                    visible: root.item.unread > 0;
+                    width: root.item.unread > 0 ? 17px : 0px;
                     height: 14px;
                     border-radius: 7px;
                     background: root.item.has-mention ? Theme.mention-gold : Theme.unread-red;
@@ -670,7 +673,9 @@ export component ChatView inherits Rectangle {
                 spacing: 7px;
                 alignment: start;
 
-                if root.has-older-messages : HorizontalLayout {
+                HorizontalLayout {
+                    visible: root.has-older-messages;
+                    height: self.visible ? self.preferred-height : 0px;
                     alignment: center;
                     Rectangle {
                         width: 154px;
@@ -782,8 +787,9 @@ export component ChatView inherits Rectangle {
                                     spacing: Theme.compact-messages ? 4px : 5px;
                                     alignment: start;
 
-                                    if !msg.outgoing && msg.sender-emoji-images.length > 0 : Rectangle {
-                                        width: Theme.compact-messages ? 13px : 16px;
+                                    Rectangle {
+                                        visible: !msg.outgoing && msg.sender-emoji-images.length > 0;
+                                        width: (!msg.outgoing && msg.sender-emoji-images.length > 0) ? (Theme.compact-messages ? 13px : 16px) : 0px;
                                         height: self.width;
                                         border-radius: self.width / 2;
                                         background: msg.accent.darker(0.65);
@@ -796,20 +802,26 @@ export component ChatView inherits Rectangle {
                                             source: msg.sender-emoji-images[0];
                                         }
                                     }
-                                    if !msg.outgoing && msg.sender-emoji-images.length == 0 : AvatarBadge {
+                                    AvatarBadge {
+                                        visible: !msg.outgoing && msg.sender-emoji-images.length == 0;
+                                        width: (!msg.outgoing && msg.sender-emoji-images.length == 0) ? (Theme.compact-messages ? 13px : 16px) : 0px;
                                         glyph: msg.avatar;
                                         accent: msg.accent;
                                         size: Theme.compact-messages ? 13px : 16px;
                                     }
 
-                                    if msg.sender-name != "" : Text {
+                                    Text {
+                                        visible: msg.sender-name != "";
+                                        width: self.visible ? self.preferred-width : 0px;
                                         text: msg.sender-name;
                                         color: Theme.text-primary;
                                         font-size: (Theme.compact-messages ? 10.5px : 11.5px) * Theme.font-scale;
                                         font-weight: 800;
                                         vertical-alignment: center;
                                     }
-                                    if msg.sender-emoji-images.length > 0 : HorizontalLayout {
+                                    HorizontalLayout {
+                                        visible: msg.sender-emoji-images.length > 0;
+                                        width: self.visible ? self.preferred-width : 0px;
                                         spacing: 2px;
                                         alignment: start;
                                         for img[i] in msg.sender-emoji-images : Image {
@@ -824,7 +836,9 @@ export component ChatView inherits Rectangle {
                                 }
 
                                 // Mention pill BEFORE body when the @mention was placed at the start
-                                if msg.mention-pill != "" && msg.mention-before-body : HorizontalLayout {
+                                HorizontalLayout {
+                                    visible: msg.mention-pill != "" && msg.mention-before-body;
+                                    height: self.visible ? self.preferred-height : 0px;
                                     alignment: start;
                                     Rectangle {
                                         height: 16px;
@@ -850,14 +864,18 @@ export component ChatView inherits Rectangle {
                                 HorizontalLayout {
                                     alignment: start;
                                     spacing: 4px;
-                                    if msg.body != "" : Text {
+                                    Text {
+                                        visible: msg.body != "";
+                                        height: self.visible ? self.preferred-height : 0px;
                                         text: msg.body;
                                         color: Theme.text-primary;
                                         font-size: (Theme.compact-messages ? 11.5px : 13px) * Theme.font-scale;
                                         wrap: word-wrap;
                                         vertical-alignment: center;
                                     }
-                                    if msg.emoji-images.length > 0 : HorizontalLayout {
+                                    HorizontalLayout {
+                                        visible: msg.emoji-images.length > 0;
+                                        width: self.visible ? self.preferred-width : 0px;
                                         alignment: start;
                                         spacing: 2px;
                                         for img in msg.emoji-images : Image {
@@ -870,11 +888,15 @@ export component ChatView inherits Rectangle {
                                 }
 
                                 // Smart Interactive Action Chips (trailing @mention, Contact Share, Channel Invite, GPS Pin)
-                                if (msg.mention-pill != "" && !msg.mention-before-body) || msg.contact-share != "" || msg.contact-share-key != "" || msg.channel-share != "" || msg.gps-label != "" : HorizontalLayout {
+                                HorizontalLayout {
+                                    visible: (msg.mention-pill != "" && !msg.mention-before-body) || msg.contact-share != "" || msg.contact-share-key != "" || msg.channel-share != "" || msg.gps-label != "";
+                                    height: self.visible ? self.preferred-height : 0px;
                                     spacing: 4px;
                                     alignment: start;
 
-                                    if msg.mention-pill != "" && !msg.mention-before-body : Rectangle {
+                                    Rectangle {
+                                        visible: msg.mention-pill != "" && !msg.mention-before-body;
+                                        width: self.visible ? self.preferred-width : 0px;
                                         height: 16px;
                                         border-radius: 7px;
                                         background: #050911;
@@ -896,7 +918,7 @@ export component ChatView inherits Rectangle {
                                     Rectangle {
                                         visible: msg.contact-share != "" || msg.contact-share-key != "";
                                         height: 16px;
-                                        width: 104px;
+                                        width: self.visible ? 104px : 0px;
                                         border-radius: 5px;
                                         background: msg.contact-saved ? #14532d : Theme.accent-soft;
                                         border-width: 1px;
@@ -922,7 +944,7 @@ export component ChatView inherits Rectangle {
 
                                     Rectangle {
                                         visible: msg.channel-share != "";
-                                        height: 16px;
+                                        height: self.visible ? 16px : 0px;
                                         border-radius: 5px;
                                         background: msg.channel-joined ? #14532d : #172554;
                                         border-width: 1px;
@@ -935,7 +957,7 @@ export component ChatView inherits Rectangle {
                                                 root.join-channel(msg.channel-share, msg.channel-share-secret != "", msg.channel-share-secret);
                                             }
                                         }
-                                        width: 118px;
+                                        width: self.visible ? 118px : 0px;
                                         Text {
                                             width: parent.width;
                                             text: msg.channel-joined ? ("✓ Joined " + msg.channel-share) : ("+ Join " + msg.channel-share);
@@ -948,9 +970,10 @@ export component ChatView inherits Rectangle {
                                         }
                                     }
 
-                                    if msg.gps-label != "" : Rectangle {
+                                    Rectangle {
+                                        visible: msg.gps-label != "";
                                         height: 16px;
-                                        width: 108px;
+                                        width: msg.gps-label != "" ? 108px : 0px;
                                         border-radius: 5px;
                                         background: #172554;
                                         border-width: 1px;
@@ -1142,19 +1165,23 @@ export component ChatView inherits Rectangle {
                         for run in root.composer-runs : HorizontalLayout {
                             spacing: 0px;
                             padding: 0px;
-                            if !run.is-emoji && run.text != " " : Text {
+                            Text {
+                                visible: !run.is-emoji && run.text != " ";
+                                width: self.visible ? self.preferred-width : 0px;
                                 text: run.text;
                                 color: Theme.text-primary;
                                 font-size: 12px * Theme.font-scale;
                                 vertical-alignment: center;
                             }
-                            if !run.is-emoji && run.text == " " : Rectangle {
-                                width: 4px;
+                            Rectangle {
+                                visible: !run.is-emoji && run.text == " ";
+                                width: (!run.is-emoji && run.text == " ") ? 4px : 0px;
                                 height: 18px;
                                 background: transparent;
                             }
-                            if run.is-emoji : Rectangle {
-                                width: 15px;
+                            Rectangle {
+                                visible: run.is-emoji;
+                                width: run.is-emoji ? 15px : 0px;
                                 height: 18px;
                                 background: transparent;
                                 Image {
@@ -1167,8 +1194,9 @@ export component ChatView inherits Rectangle {
                             }
                         }
 
-                        if composer-input.has-focus : Rectangle {
-                            width: 1.5px;
+                        Rectangle {
+                            visible: composer-input.has-focus;
+                            width: composer-input.has-focus ? 1.5px : 0px;
                             height: 13px;
                             y: 2.5px;
                             background: Theme.accent;
@@ -1271,9 +1299,10 @@ export component ChatView inherits Rectangle {
             padding: 6px;
             spacing: 4px;
 
-            if root.emoji-pack-loaded : HorizontalLayout {
+            HorizontalLayout {
+                visible: root.emoji-pack-loaded;
                 spacing: 3px;
-                height: 18px;
+                height: root.emoji-pack-loaded ? 18px : 0px;
                 for tab in [
                     { id: -1, label: "Quick" },
                     { id: 0, label: "Face" },
@@ -1467,7 +1496,8 @@ export component ChatView inherits Rectangle {
         }
 
         // SENT MESSAGE OVERLAY: RX Logs — Who Heard My Send
-        if root.msg-menu-outgoing : Rectangle {
+        Rectangle {
+            visible: root.msg-menu-outgoing;
             x: 24px;
             y: 14px;
             width: 272px;
@@ -1503,8 +1533,10 @@ export component ChatView inherits Rectangle {
                 }
 
                 // Scrollable RX heard repeater/node list (or clear empty state when 0 heard)
-                if root.rx-heard-log.length == 0 : VerticalLayout {
-                    vertical-stretch: 1;
+                VerticalLayout {
+                    visible: root.rx-heard-log.length == 0;
+                    height: self.visible ? 120px : 0px;
+                    vertical-stretch: root.rx-heard-log.length == 0 ? 1 : 0;
                     alignment: center;
                     spacing: 4px;
 
@@ -1526,8 +1558,10 @@ export component ChatView inherits Rectangle {
                     }
                 }
 
-                if root.rx-heard-log.length > 0 : Flickable {
-                    vertical-stretch: 1;
+                Flickable {
+                    visible: root.rx-heard-log.length > 0;
+                    height: self.visible ? 120px : 0px;
+                    vertical-stretch: root.rx-heard-log.length > 0 ? 1 : 0;
                     content-width: 256px;
                     content-height: max(100px, root.rx-heard-log.length * 18px);
 
@@ -1596,7 +1630,8 @@ export component ChatView inherits Rectangle {
         }
 
         // RECEIVED MESSAGE OVERLAY: Action Menu or Info Sub-View
-        if !root.msg-menu-outgoing : Rectangle {
+        Rectangle {
+            visible: !root.msg-menu-outgoing;
             x: 34px;
             y: 22px;
             width: 252px;
@@ -1608,7 +1643,8 @@ export component ChatView inherits Rectangle {
 
             TouchArea {} // absorb taps inside card
 
-            if !root.msg-info-mode : VerticalLayout {
+            VerticalLayout {
+                visible: !root.msg-info-mode;
                 padding: 8px;
                 spacing: 5px;
 
@@ -1697,7 +1733,8 @@ export component ChatView inherits Rectangle {
             }
 
             // Packet Info Sub-View
-            if root.msg-info-mode : VerticalLayout {
+            VerticalLayout {
+                visible: root.msg-info-mode;
                 padding: 8px;
                 spacing: 5px;
 
@@ -1757,7 +1794,9 @@ export component ChatView inherits Rectangle {
                     }
                 }
 
-                if root.conv-status-toast != "" : Text {
+                Text {
+                    visible: root.conv-status-toast != "";
+                    height: self.visible ? self.preferred-height : 0px;
                     text: root.conv-status-toast;
                     color: Theme.good-green;
                     font-size: 10.5px * Theme.font-scale;
@@ -2022,6 +2061,7 @@ export component ChatView inherits Rectangle {
                 // Mode A: Region #tag input + Known Regions button
                 VerticalLayout {
                     visible: !root.known-regions-open;
+                    height: self.visible ? 120px : 0px;
                     vertical-stretch: 1;
                     spacing: 7px;
 
@@ -2098,6 +2138,7 @@ export component ChatView inherits Rectangle {
                 // Mode B: Known Regions list (from Settings)
                 Flickable {
                     visible: root.known-regions-open;
+                    height: self.visible ? 120px : 0px;
                     width: 272px;
                     vertical-stretch: 1;
                     content-width: 272px;
@@ -2267,7 +2308,9 @@ export component ChatView inherits Rectangle {
                     }
                 }
 
-                if root.join-kind == 0 : VerticalLayout {
+                VerticalLayout {
+                    visible: root.join-kind == 0;
+                    height: self.visible ? self.preferred-height : 0px;
                     spacing: 4px;
                     alignment: start;
                     Rectangle {
@@ -2302,7 +2345,9 @@ export component ChatView inherits Rectangle {
                     }
                 }
 
-                if root.join-kind != 0 : VerticalLayout {
+                VerticalLayout {
+                    visible: root.join-kind != 0;
+                    height: self.visible ? self.preferred-height : 0px;
                     spacing: 6px;
                     alignment: start;
                     Text {
