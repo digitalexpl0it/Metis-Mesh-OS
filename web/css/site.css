@@ -940,22 +940,48 @@ esp-web-install-button[install-unsupported] .unsupported {
 }
 
 /* Guide */
+main.guide-page {
+  width: min(1120px, calc(100% - 2rem));
+}
+
+.guide-layout {
+  display: grid;
+  grid-template-columns: 12.5rem minmax(0, 1fr);
+  gap: 2rem 2.25rem;
+  align-items: start;
+}
+
+.guide-nav {
+  position: sticky;
+  top: 4.25rem;
+}
+
 .guide-toc {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 1rem;
-  margin: 0 0 1.5rem;
-  padding: 0;
+  flex-direction: column;
+  gap: 0.12rem;
+  margin: 0;
+  padding: 0.15rem 0 0.15rem 0.15rem;
   list-style: none;
+  border-left: 1px solid var(--line);
 }
 
 .guide-toc a {
+  display: block;
+  padding: 0.28rem 0.75rem;
   color: var(--muted);
-  font-size: 0.9rem;
+  font-size: 0.86rem;
+  line-height: 1.3;
+  text-decoration: none;
+  border-left: 2px solid transparent;
+  margin-left: -1px;
 }
 
-.guide-toc a:hover {
+.guide-toc a:hover,
+.guide-toc a:focus-visible {
   color: var(--accent);
+  border-left-color: var(--accent);
+  text-decoration: none;
 }
 
 .guide-block {
@@ -1067,6 +1093,31 @@ esp-web-install-button[install-unsupported] .unsupported {
 }
 
 @media (max-width: 800px) {
+  .guide-layout {
+    grid-template-columns: 1fr;
+    gap: 1.25rem;
+  }
+
+  .guide-nav {
+    position: static;
+  }
+
+  .guide-toc {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.85rem;
+    border-left: none;
+    padding: 0 0 0.75rem;
+    margin: 0 0 0.25rem;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .guide-toc a {
+    padding: 0.15rem 0;
+    border-left: none;
+    margin-left: 0;
+  }
+
   .hero {
     grid-template-columns: 1fr;
     gap: 1.1rem;

@@ -25,7 +25,7 @@
       </div>
     </header>
 
-    <main>
+    <main class="guide-page">
       <h1 class="page-title"><span class="icon icon-md icon-guide" aria-hidden="true"></span> User guide</h1>
       <p class="page-lede">
         Metis Mesh OS is a MeshCore client for the LILYGO T-Deck Plus. This guide
@@ -33,6 +33,8 @@
         without hardware, open the <a href="demo/">Try demo</a>.
       </p>
 
+      <div class="guide-layout">
+      <nav class="guide-nav" aria-label="On this page">
       <ul class="guide-toc">
         <li><a href="#hardware">Hardware &amp; USB</a></li>
         <li><a href="#flash-modes">Upgrade vs Fresh</a></li>
@@ -46,6 +48,8 @@
         <li><a href="#power-radio">Power &amp; radio</a></li>
         <li><a href="#problems">Problems</a></li>
       </ul>
+      </nav>
+      <div class="guide-body">
 
       <section id="hardware" class="guide-block">
         <h3>Hardware &amp; USB</h3>
@@ -206,27 +210,79 @@
       <section id="chats" class="guide-block">
         <h3>Chats</h3>
         <p>
-          Open <strong>Chats</strong> from the dock or All Apps. Channels and DMs
-          share one list with unread badges.
+          Open <strong>Chats</strong> from the dock or All Apps. The inbox has two
+          tabs: <strong>Channels</strong> and <strong>DMs</strong>. Unread counts
+          sit on each row. Swipe a row left to delete it (or hide <code>#Public</code>).
         </p>
+        <p>
+          The <strong>+</strong> button follows the tab. On Channels it opens the
+          join/create picker. On DMs it starts a new thread — you need a saved
+          contact first (heard advert, Discover, or Contact Exchange).
+        </p>
+        <h4>Channels → +</h4>
         <ul>
           <li>
-            <strong>Public</strong> is the open MeshCore channel. Anyone on the
-            same radio settings can hear it.
+            <strong>Create private channel</strong> — name only. The T-Deck
+            generates an AES-128 key. Share it from Channel Settings → Share Secret.
           </li>
           <li>
-            <strong>Private channels</strong> use a shared key — join or create
-            from the channel UI; keep the name/key only with people you trust.
+            <strong>Create hashtag channel</strong> / <strong>Join hashtag
+            channel</strong> — same MeshCore key for everyone who uses that name
+            (<code>#socal</code>). The leading <code>#</code> is optional; the
+            device adds it.
           </li>
           <li>
-            <strong>DMs</strong> talk to a contact once you have their card
-            (heard advert, add from Discover, or Contact Exchange).
+            <strong>Join #Public</strong> — restores the open MeshCore public
+            channel if you hid it. If it is already in the list you get “Already
+            in #Public”.
           </li>
           <li>
-            <strong>Mentions</strong> collect @hits. Swipe a Mentions row left to
-            delete it.
+            <strong>Join private channel</strong> — channel name plus the 32-hex
+            PSK. You can still paste <code>Name:32hexkey</code> into the key box.
           </li>
         </ul>
+        <p>
+          Invite chips in a message body still join with one tap (same path as
+          <code>join-channel</code>). Hashtag URIs look like
+          <code>meshcore://channel/#name</code>; private URIs are
+          <code>meshcore://channel/Name/&lt;32hex&gt;</code>.
+        </p>
+        <h4>Inside a channel</h4>
+        <p>
+          The composer sends on the open thread. The Q10 types into the focused
+          field. <strong>Mentions</strong> (dock app) lists @hits; swipe a row
+          left to drop it.
+        </p>
+        <h4>Channel Settings (gear on the thread)</h4>
+        <ul>
+          <li><strong>Mark as Read</strong> — clears the unread badge.</li>
+          <li>
+            <strong>Region &amp; Scope</strong> — optional <code>#region</code>
+            tag for the inbox badge. Stored on the device with the channel (empty
+            = default flood).
+          </li>
+          <li><strong>Mute</strong> / mute mentions — silences that thread.</li>
+          <li>
+            <strong>Share Secret</strong> — QR of the invite URI, the live 32-hex
+            PSK, and the URI line. The T-Deck has no OS clipboard: Copy Key keeps
+            the hex on screen (the desktop sim copies to the system clipboard).
+          </li>
+          <li><strong>Blocked Users</strong> — jumps to Settings → Contacts.</li>
+          <li>
+            <strong>Delete History</strong> — wipes messages; the channel stays.
+          </li>
+          <li>
+            <strong>Remove Channel</strong> — deletes a joined channel. On
+            <code>#Public</code> this hides it until you Join #Public again; it
+            does not wipe history by itself.
+          </li>
+        </ul>
+        <h4>DMs</h4>
+        <p>
+          Direct messages need a contact card first. Switch to the DMs tab and
+          tap <strong>+</strong>, or open a contact and start a DM. Same composer
+          and Q10 as channels.
+        </p>
       </section>
 
       <section id="contacts" class="guide-block">
@@ -382,6 +438,8 @@
           </li>
         </ul>
       </section>
+      </div>
+      </div>
     </main>
 
     <footer class="site-footer">

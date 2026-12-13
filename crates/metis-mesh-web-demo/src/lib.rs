@@ -70,6 +70,8 @@ struct DemoState {
     /// Catalog rows shown under Available Online (fake Market).
     market_online: Vec<MarketAppItem>,
     market_installed: Vec<MarketAppItem>,
+    public_channel_visible: bool,
+    channel_secrets: HashMap<u32, String>,
 }
 
 fn rgb_to_color(rgb: u32) -> Color {
@@ -255,17 +257,26 @@ fn builtin_emoji_icons(ui: &MetisMeshWindow) -> HashMap<u32, slint::Image> {
     icons
 }
 
-fn to_conv_item(c: &Conversation, use_24h: bool) -> ConversationItem {
+fn channel_hex_for(c: &Conversation, secrets: &HashMap<u32, String>) -> String {
+    if c.kind != ConversationKind::Channel {
+        return String::new();
+    }
+    if let Some(hex) = secrets.get(&c.id) {
+        return hex.clone();
+    }
+    metis_mesh_core::meshcore::ChannelSecret::from_hashtag(&c.title).to_hex()
+}
+
+fn apply_channel_share(ui: &MetisMeshWindow, name: &str, secret_hex: &str, is_private: bool) {
+    ui.set_open_conversation_secret(SharedString::from(secret_hex));
+    let uri = metis_mesh_core::meshcore::ChannelSecret::invite_uri(name, secret_hex, is_private);
+    ui.set_channel_share_uri(SharedString::from(uri.as_str()));
+    ui.set_channel_share_qr(metis_mesh_ui::qr_img::render_qr_image(&uri, 80));
+}
+
+fn to_conv_item(c: &Conversation, use_24h: bool, secrets: &HashMap<u32, String>) -> ConversationItem {
     let is_private = c.kind == ConversationKind::Channel && c.region_scope == "Private";
-    let secret = if is_private {
-        metis_mesh_core::meshcore::ChannelSecret::from_hashtag(&format!(
-            "demo-channel-key:{}",
-            c.title
-        ))
-        .to_hex()
-    } else {
-        String::new()
-    };
+    let secret = channel_hex_for(c, secrets);
     ConversationItem {
         id: c.id as i32,
         node_id: c.node_id as i32,
@@ -507,14 +518,17 @@ fn sync_conversations(ui: &MetisMeshWindow, state: &DemoState) {
     let channels: Vec<ConversationItem> = state
         .conversations
         .iter()
-        .filter(|c| c.kind == ConversationKind::Channel)
-        .map(|c| to_conv_item(c, state.use_24h))
+        .filter(|c| {
+            c.kind == ConversationKind::Channel
+                && (state.public_channel_visible || !c.title.eq_ignore_ascii_case("#Public"))
+        })
+        .map(|c| to_conv_item(c, state.use_24h, &state.channel_secrets))
         .collect();
     let dms: Vec<ConversationItem> = state
         .conversations
         .iter()
         .filter(|c| c.kind == ConversationKind::Dm)
-        .map(|c| to_conv_item(c, state.use_24h))
+        .map(|c| to_conv_item(c, state.use_24h, &state.channel_secrets))
         .collect();
     let ch_unread: i32 = channels.iter().map(|c| c.unread).sum();
     let dm_unread: i32 = dms.iter().map(|c| c.unread).sum();
@@ -544,6 +558,9 @@ fn sync_open_thread(ui: &MetisMeshWindow, state: &DemoState) {
         ui.set_open_conversation_id(conv.id as i32);
         ui.set_open_conversation_title(SharedString::from(conv.title.as_str()));
         ui.set_open_conversation_scope(SharedString::from(conv.region_scope.as_str()));
+        let is_private = conv.kind == ConversationKind::Channel && conv.region_scope == "Private";
+        let hex = channel_hex_for(conv, &state.channel_secrets);
+        apply_channel_share(ui, &conv.title, &hex, is_private);
         let emoji_icons = builtin_emoji_icons(ui);
         let member_channel_titles: Vec<String> = state
             .conversations
@@ -883,6 +900,8 @@ pub fn run_demo() -> Result<(), slint::PlatformError> {
         next_msg_id: 100,
         market_online: seed_market_catalog(),
         market_installed: Vec::new(),
+        public_channel_visible: settings.public_channel_visible,
+        channel_secrets: HashMap::new(),
     }));
 
     {
@@ -959,6 +978,18 @@ pub fn run_demo() -> Result<(), slint::PlatformError> {
     }
 
     ui.on_brightness_changed(|_step| {});
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_copy_text(move |txt| {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.invoke_show_toast(
+                    SharedString::from("Key on screen"),
+                    txt,
+                    SharedString::from("info"),
+                );
+            }
+        });
+    }
 
     {
         let ui_weak = ui.as_weak();
@@ -984,6 +1015,119 @@ pub fn run_demo() -> Result<(), slint::PlatformError> {
             state.borrow_mut().open_conv_id = -1;
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_open_conversation_id(-1);
+            }
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_join_channel(move |raw_name, is_private, secret_hex| {
+            let trimmed = raw_name.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let title = if !is_private && !trimmed.starts_with('#') {
+                format!("#{trimmed}")
+            } else {
+                trimmed.to_string()
+            };
+            let mut st = state.borrow_mut();
+            if title.eq_ignore_ascii_case("#Public") {
+                st.public_channel_visible = true;
+                if let Some(id) = st
+                    .conversations
+                    .iter()
+                    .find(|c| c.title.eq_ignore_ascii_case("#Public"))
+                    .map(|c| c.id as i32)
+                {
+                    st.open_conv_id = id;
+                }
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_public_channel_visible(true);
+                    sync_conversations(&ui, &st);
+                    sync_open_thread(&ui, &st);
+                }
+                return;
+            }
+            let hex = if is_private && !secret_hex.trim().is_empty() {
+                secret_hex.trim().to_string()
+            } else {
+                metis_mesh_core::meshcore::ChannelSecret::from_hashtag(&title).to_hex()
+            };
+            let id = if let Some(existing) = st
+                .conversations
+                .iter()
+                .find(|c| c.kind == ConversationKind::Channel && c.title.eq_ignore_ascii_case(&title))
+            {
+                existing.id as i32
+            } else {
+                let next_id = st.conversations.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+                st.channel_secrets.insert(next_id, hex.clone());
+                st.conversations.push(Conversation {
+                    id: next_id,
+                    node_id: 0,
+                    kind: ConversationKind::Channel,
+                    title: title.clone(),
+                    region_scope: if is_private {
+                        "Private".into()
+                    } else {
+                        "Flood".into()
+                    },
+                    last_preview: format!("Joined {title}"),
+                    last_time: "now".into(),
+                    unread: 0,
+                    has_mention: false,
+                });
+                next_id as i32
+            };
+            st.channel_secrets.insert(id as u32, hex);
+            st.open_conv_id = id;
+            if let Some(ui) = ui_weak.upgrade() {
+                sync_conversations(&ui, &st);
+                sync_open_thread(&ui, &st);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_delete_conversation(move |id| {
+            let mut st = state.borrow_mut();
+            if st
+                .conversations
+                .iter()
+                .any(|c| c.id as i32 == id && c.title.eq_ignore_ascii_case("#Public"))
+            {
+                st.public_channel_visible = false;
+            } else {
+                st.conversations.retain(|c| c.id as i32 != id);
+                st.messages.retain(|m| m.conversation_id as i32 != id);
+                st.channel_secrets.remove(&(id as u32));
+            }
+            if st.open_conv_id == id {
+                st.open_conv_id = -1;
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_public_channel_visible(st.public_channel_visible);
+                sync_conversations(&ui, &st);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_conv_action(move |conv_id, action| {
+            let act = action.as_str();
+            let mut st = state.borrow_mut();
+            if let Some(scope) = act.strip_prefix("scope:") {
+                if let Some(c) = st.conversations.iter_mut().find(|c| c.id as i32 == conv_id) {
+                    c.region_scope = scope.to_string();
+                }
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                sync_conversations(&ui, &st);
+                sync_open_thread(&ui, &st);
             }
         });
     }

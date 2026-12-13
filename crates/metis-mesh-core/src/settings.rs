@@ -168,6 +168,8 @@ pub struct Settings {
     pub ward_upload_url: String,
     /// Optional API key sent as `X-API-Key` on Wardrive upload.
     pub ward_upload_api_key: String,
+    /// When false, `#Public` is hidden from the Channels inbox (Join #Public restores it).
+    pub public_channel_visible: bool,
 }
 
 impl core::fmt::Debug for Settings {
@@ -514,6 +516,7 @@ impl Default for Settings {
             // Default self-test endpoint (allowlisted + leaf-pinned in net_market).
             ward_upload_url: String::from("https://httpbin.org/post"),
             ward_upload_api_key: String::new(),
+            public_channel_visible: true,
         }
     }
 }
@@ -665,6 +668,7 @@ mod tag {
     pub const GPS_POWER_MODE: u8 = 75;
     pub const WARD_UPLOAD_URL: u8 = 77;
     pub const WARD_UPLOAD_API_KEY: u8 = 78;
+    pub const PUBLIC_CHANNEL_VISIBLE: u8 = 79;
 }
 
 /// UI / Settings labels for [`Settings::gps_power_mode`].
@@ -790,6 +794,11 @@ impl Settings {
             tag::WARD_UPLOAD_API_KEY,
             &self.ward_upload_api_key,
             MAX_WARD_UPLOAD_KEY,
+        );
+        put_bool(
+            &mut out,
+            tag::PUBLIC_CHANNEL_VISIBLE,
+            self.public_channel_visible,
         );
 
         let crc = crc32(&out);
@@ -982,6 +991,7 @@ impl Settings {
             tag::WARD_UPLOAD_API_KEY => {
                 set_str(&mut self.ward_upload_api_key, v, MAX_WARD_UPLOAD_KEY)
             }
+            tag::PUBLIC_CHANNEL_VISIBLE => set_bool(&mut self.public_channel_visible, v),
             tag::SIGNAL_AUTO_DISCOVER => set_bool(&mut self.signal_auto_discover, v),
             tag::SIGNAL_POLL_MINS => {
                 if let Some(b) = one_byte(v) {
@@ -1119,6 +1129,7 @@ mod tests {
             path_hash_bytes: 2,
             ward_upload_url: String::from("https://map.meshcore.dev/api/wardrive"),
             ward_upload_api_key: String::from("test-key-abc"),
+            public_channel_visible: false,
             ..Settings::default()
         }
     }

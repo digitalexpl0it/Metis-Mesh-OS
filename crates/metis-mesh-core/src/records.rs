@@ -665,11 +665,13 @@ mod tests {
                 name: "#socal".into(),
                 secret: [0xAA; 16],
                 is_private: false,
+                region: String::from("#norcal"),
             },
             StoredChannel {
                 name: "Ops".into(),
                 secret: [0x11; 16],
                 is_private: true,
+                region: String::new(),
             },
         ];
         let enc = encode_stored_channels(&list);
@@ -687,6 +689,21 @@ mod tests {
         );
         assert!(decode_stored_channels(&enc[..enc.len() - 1]).is_err());
     }
+
+    #[test]
+    fn stored_channels_v1_decodes_with_empty_region() {
+        let mut v1 = alloc::vec![1u8, 1];
+        v1.push(0);
+        v1.extend_from_slice(&[0xAA; 16]);
+        let name = b"#socal";
+        v1.push(name.len() as u8);
+        v1.extend_from_slice(name);
+        let got = decode_stored_channels(&v1).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].name, "#socal");
+        assert!(!got[0].is_private);
+        assert!(got[0].region.is_empty());
+    }
 }
 
 /// Persistent user-joined channel (`#hashtag` or Private AES-128) stored in the `kv` partition.
@@ -695,30 +712,42 @@ pub struct StoredChannel {
     pub name: String,
     pub secret: [u8; 16],
     pub is_private: bool,
+    /// Optional `#region` tag (empty = default flood). Added in blob version 2.
+    pub region: String,
 }
 
-const CHANNELS_VERSION: u8 = 1;
+const CHANNELS_VERSION: u8 = 2;
+const CHANNELS_VERSION_V1: u8 = 1;
 const MAX_STORED_CHANNELS: usize = 32;
 const MAX_CHANNEL_NAME_BYTES: usize = 48;
+const MAX_CHANNEL_REGION_BYTES: usize = 24;
+
+fn truncated_utf8<'a>(s: &'a str, max: usize) -> &'a [u8] {
+    let mut bytes = s.as_bytes();
+    if bytes.len() > max {
+        let mut end = max;
+        while end > 0 && !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        bytes = &s.as_bytes()[..end];
+    }
+    bytes
+}
 
 pub fn encode_stored_channels(channels: &[StoredChannel]) -> Vec<u8> {
     let count = channels.len().min(MAX_STORED_CHANNELS);
-    let mut out = Vec::with_capacity(2 + count * 32);
+    let mut out = Vec::with_capacity(2 + count * 40);
     out.push(CHANNELS_VERSION);
     out.push(count as u8);
     for ch in channels.iter().take(count) {
         out.push(u8::from(ch.is_private));
         out.extend_from_slice(&ch.secret);
-        let mut name_bytes = ch.name.as_bytes();
-        if name_bytes.len() > MAX_CHANNEL_NAME_BYTES {
-            let mut end = MAX_CHANNEL_NAME_BYTES;
-            while end > 0 && !ch.name.is_char_boundary(end) {
-                end -= 1;
-            }
-            name_bytes = &name_bytes[..end];
-        }
+        let name_bytes = truncated_utf8(&ch.name, MAX_CHANNEL_NAME_BYTES);
         out.push(name_bytes.len() as u8);
         out.extend_from_slice(name_bytes);
+        let region_bytes = truncated_utf8(&ch.region, MAX_CHANNEL_REGION_BYTES);
+        out.push(region_bytes.len() as u8);
+        out.extend_from_slice(region_bytes);
     }
     out
 }
@@ -727,8 +756,9 @@ pub fn decode_stored_channels(data: &[u8]) -> Result<Vec<StoredChannel>, RecordE
     if data.len() < 2 {
         return Err(RecordError::Truncated);
     }
-    if data[0] != CHANNELS_VERSION {
-        return Err(RecordError::BadVersion(data[0]));
+    let ver = data[0];
+    if ver != CHANNELS_VERSION && ver != CHANNELS_VERSION_V1 {
+        return Err(RecordError::BadVersion(ver));
     }
     let count = usize::from(data[1]).min(MAX_STORED_CHANNELS);
     let mut pos = 2usize;
@@ -750,10 +780,27 @@ pub fn decode_stored_channels(data: &[u8]) -> Result<Vec<StoredChannel>, RecordE
         let name = core::str::from_utf8(&data[pos..pos + name_len])
             .map_err(|_| RecordError::BadUtf8)?;
         pos += name_len;
+        let region = if ver >= CHANNELS_VERSION {
+            if pos >= data.len() {
+                return Err(RecordError::Truncated);
+            }
+            let region_len = usize::from(data[pos]);
+            pos += 1;
+            if pos + region_len > data.len() {
+                return Err(RecordError::Truncated);
+            }
+            let region = core::str::from_utf8(&data[pos..pos + region_len])
+                .map_err(|_| RecordError::BadUtf8)?;
+            pos += region_len;
+            String::from(region)
+        } else {
+            String::new()
+        };
         out.push(StoredChannel {
             name: String::from(name),
             secret,
             is_private,
+            region,
         });
     }
     Ok(out)

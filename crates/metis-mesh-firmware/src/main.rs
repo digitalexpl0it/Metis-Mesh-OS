@@ -250,6 +250,7 @@ pub(crate) struct ExtraChannel {
     pub(crate) name: alloc::string::String,
     pub(crate) secret: ChannelSecret,
     pub(crate) is_private: bool,
+    pub(crate) region: alloc::string::String,
     pub(crate) messages: alloc::vec::Vec<MessageItem>,
     pub(crate) unread: i32,
 }
@@ -949,6 +950,7 @@ async fn main(spawner: Spawner) {
                     name: sc.name,
                     secret: ChannelSecret(sc.secret),
                     is_private: sc.is_private,
+                    region: sc.region,
                     messages: alloc::vec::Vec::new(),
                     unread: 0,
                 });
@@ -1736,6 +1738,7 @@ async fn main(spawner: Spawner) {
                     name: c.name.clone(),
                     secret: c.secret.0,
                     is_private: c.is_private,
+                    region: c.region.clone(),
                 })
                 .collect();
             match save_channels(&mut kv, &snapshot) {

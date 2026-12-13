@@ -343,6 +343,7 @@ pub(crate) fn apply_intents(
                             name: name.clone(),
                             secret: ChannelSecret(secret),
                             is_private: true,
+                            region: String::new(),
                             messages: Vec::new(),
                             unread: 0,
                         });

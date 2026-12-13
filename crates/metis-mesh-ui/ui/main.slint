@@ -244,6 +244,9 @@ export component MetisMeshWindow inherits Window {
     in property <string> open-conversation-title: "";
     in property <string> open-conversation-scope: "";
     in property <string> open-conversation-secret: "";
+    in property <image> channel-share-qr;
+    in property <string> channel-share-uri: "";
+    in-out property <bool> public-channel-visible: true;
     in property <[ContactItem]> contacts;
     in property <[ContactItem]> map-contacts;
     in-out property <int> contacts-filter-index: 0;
@@ -303,6 +306,7 @@ export component MetisMeshWindow inherits Window {
     callback close-conversation();
     callback delete-conversation(int);
     callback join-channel(string, bool, string);
+    callback copy-text(string);
     callback new-dm();
     callback send-message(string);
     callback message-action(int, string);
@@ -769,12 +773,15 @@ export component MetisMeshWindow inherits Window {
                 open-conversation-title: root.open-conversation-title;
                 open-conversation-scope: root.open-conversation-scope;
                 open-conversation-secret: root.open-conversation-secret;
+                channel-share-qr: root.channel-share-qr;
+                channel-share-uri: root.channel-share-uri;
                 channels-unread: root.unread-channels;
                 dms-unread: root.unread-dms;
                 open-conversation(id) => { root.open-conversation(id); }
                 close-conversation => { root.close-conversation(); }
                 delete-conversation(id) => { root.delete-conversation(id); }
                 join-channel(name, is-priv, secret) => { root.join-channel(name, is-priv, secret); }
+                copy-text(txt) => { root.copy-text(txt); }
                 new-dm => {
                     root.active-app = "contacts";
                     root.new-dm();

@@ -646,6 +646,21 @@ impl ChannelSecret {
         Some(Self(key))
     }
 
+    /// MeshCore channel invite URI. Hashtag/Public omit the key; private includes 32-hex PSK.
+    pub fn invite_uri(name: &str, secret_hex: &str, is_private: bool) -> String {
+        if is_private && secret_hex.len() == 32 {
+            let mut out = String::from("meshcore://channel/");
+            out.push_str(name);
+            out.push('/');
+            out.push_str(secret_hex);
+            out
+        } else {
+            let mut out = String::from("meshcore://channel/");
+            out.push_str(name);
+            out
+        }
+    }
+
     /// Encodes this 16-byte secret as 32 lowercase hex characters.
     pub fn to_hex(&self) -> String {
         const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -1613,6 +1628,19 @@ mod tests {
         assert_eq!(
             GroupMessage::decrypt(&tampered, &secret),
             Err(GroupMsgError::BadMac)
+        );
+    }
+
+    #[test]
+    fn channel_invite_uri_hashtag_omits_key_private_includes_hex() {
+        let hex = "aabbccddeeff00112233445566778899";
+        assert_eq!(
+            ChannelSecret::invite_uri("#socal", hex, false),
+            "meshcore://channel/#socal"
+        );
+        assert_eq!(
+            ChannelSecret::invite_uri("Ops", hex, true),
+            "meshcore://channel/Ops/aabbccddeeff00112233445566778899"
         );
     }
 

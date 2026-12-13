@@ -551,7 +551,24 @@ impl ChatCells {
     }
 }
 
-/// Rebuilds the Channels inbox model: #Public (with the given preview/time/unread) followed
+fn channel_scope_label(is_private: bool, region: &str) -> SharedString {
+    if !region.is_empty() && region != "Default" {
+        SharedString::from(region)
+    } else if is_private {
+        SharedString::from("Private")
+    } else {
+        SharedString::from("Flood")
+    }
+}
+
+fn apply_channel_share(ui: &MetisMeshWindow, name: &str, secret_hex: &str, is_private: bool) {
+    ui.set_open_conversation_secret(SharedString::from(secret_hex));
+    let uri = ChannelSecret::invite_uri(name, secret_hex, is_private);
+    ui.set_channel_share_uri(SharedString::from(uri.as_str()));
+    ui.set_channel_share_qr(metis_mesh_ui::qr_img::render_qr_image(&uri, 80));
+}
+
+/// Rebuilds the Channels inbox model: #Public (when visible) followed
 /// by every user-joined channel, and publishes the total unread badge.
 pub fn refresh_conversations(
     ui: &MetisMeshWindow,
@@ -561,23 +578,26 @@ pub fn refresh_conversations(
     unread: i32,
 ) {
     let mut items = Vec::new();
-    items.push(ConversationItem {
-        id: 0,
-        node_id: 0,
-        title: SharedString::from("#Public"),
-        avatar: SharedString::from(avatar_glyph("#Public").as_str()),
-        accent: rgb_color_u32(accent_rgb_for_name("#Public")),
-        is_dm: false,
-        is_private: false,
-        // Hashtag channel: the key derives from the name, invites omit it.
-        secret: SharedString::new(),
-        region_scope: SharedString::from("Flood"),
-        preview: SharedString::from(preview),
-        time: SharedString::from(time),
-        unread,
-        has_mention: false,
-    });
-    let mut total_unread = unread;
+    let public_visible = ui.get_public_channel_visible();
+    if public_visible {
+        let public_hex = ChannelSecret::public().to_hex();
+        items.push(ConversationItem {
+            id: 0,
+            node_id: 0,
+            title: SharedString::from("#Public"),
+            avatar: SharedString::from(avatar_glyph("#Public").as_str()),
+            accent: rgb_color_u32(accent_rgb_for_name("#Public")),
+            is_dm: false,
+            is_private: false,
+            secret: SharedString::from(public_hex.as_str()),
+            region_scope: SharedString::from("Flood"),
+            preview: SharedString::from(preview),
+            time: SharedString::from(time),
+            unread,
+            has_mention: false,
+        });
+    }
+    let mut total_unread = if public_visible { unread } else { 0 };
     for ch in extra_channels.borrow().iter() {
         total_unread += ch.unread;
         let ch_preview = ch
@@ -596,6 +616,7 @@ pub fn refresh_conversations(
             .last()
             .map(|m| m.timestamp.clone())
             .unwrap_or_else(|| SharedString::from("now"));
+        let hex = ch.secret.to_hex();
         items.push(ConversationItem {
             id: ch.id,
             node_id: 0,
@@ -604,13 +625,8 @@ pub fn refresh_conversations(
             accent: rgb_color_u32(accent_rgb_for_name(&ch.name)),
             is_dm: false,
             is_private: ch.is_private,
-            // Only private channels carry a shareable key in their invites.
-            secret: if ch.is_private {
-                SharedString::from(ch.secret.to_hex().as_str())
-            } else {
-                SharedString::new()
-            },
-            region_scope: SharedString::from(if ch.is_private { "Private" } else { "Flood" }),
+            secret: SharedString::from(hex.as_str()),
+            region_scope: channel_scope_label(ch.is_private, &ch.region),
             preview: SharedString::from(ch_preview.as_str()),
             time: ch_time,
             unread: ch.unread,
@@ -656,6 +672,20 @@ pub fn wire_chat(
     wire_composer(ui, chat, emoji_registry);
     wire_message_actions(ui, chat);
     wire_blocked_users(ui, chat);
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_copy_text(move |txt| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let preview = txt.as_str();
+                let short = if preview.len() > 24 {
+                    &preview[..24]
+                } else {
+                    preview
+                };
+                show_toast(&ui, "info", "Key on screen", short);
+            }
+        });
+    }
 }
 
 fn wire_blocked_users(ui: &MetisMeshWindow, chat: &ChatCells) {
@@ -696,9 +726,8 @@ fn wire_conversations(ui: &MetisMeshWindow, chat: &ChatCells) {
                 ui.set_open_conversation_id(0);
                 ui.set_open_conversation_title(SharedString::from("#Public"));
                 ui.set_open_conversation_scope(SharedString::from("Flood"));
-                // #Public uses the well-known MeshCore key — do not park it in
-                // Slint props. Hashtag invites omit the secret.
-                ui.set_open_conversation_secret(SharedString::new());
+                let hex = ChannelSecret::public().to_hex();
+                apply_channel_share(&ui, "#Public", &hex, false);
                 sync_public_messages_to_ui(
                     &ui,
                     &public_messages.borrow(),
@@ -718,12 +747,12 @@ fn wire_conversations(ui: &MetisMeshWindow, chat: &ChatCells) {
                             ch.unread = 0;
                             ui.set_open_conversation_id(ch.id);
                             ui.set_open_conversation_title(SharedString::from(ch.name.as_str()));
-                            ui.set_open_conversation_scope(SharedString::from(
-                                if ch.is_private { "Private" } else { "Flood" },
+                            ui.set_open_conversation_scope(channel_scope_label(
+                                ch.is_private,
+                                &ch.region,
                             ));
-                            ui.set_open_conversation_secret(SharedString::from(
-                                ch.secret.to_hex().as_str(),
-                            ));
+                            let hex = ch.secret.to_hex();
+                            apply_channel_share(&ui, &ch.name, &hex, ch.is_private);
                             sync_public_messages_to_ui(&ui, &ch.messages, DEFAULT_VISIBLE_MESSAGES);
                             true
                         }
@@ -788,6 +817,9 @@ fn wire_conversations(ui: &MetisMeshWindow, chat: &ChatCells) {
         let ui_weak = ui.as_weak();
         let public_unread = chat.public_unread.clone();
         let pending_clear_history = chat.pending_clear_history.clone();
+        let extra_channels = chat.extra_channels.clone();
+        let channels_dirty = chat.channels_dirty.clone();
+        let public_messages = chat.public_messages.clone();
         ui.on_conv_action(move |conv_id, action| {
             let Some(ui) = ui_weak.upgrade() else { return };
             match action.as_str() {
@@ -795,15 +827,49 @@ fn wire_conversations(ui: &MetisMeshWindow, chat: &ChatCells) {
                     if conv_id == 0 {
                         public_unread.set(0);
                         ui.set_unread_channels(0);
+                    } else if let Some(ch) = extra_channels.borrow_mut().iter_mut().find(|c| c.id == conv_id) {
+                        ch.unread = 0;
                     }
                 }
                 "delete_history" => {
                     if conv_id == 0 {
                         pending_clear_history.set(true);
+                    } else if let Some(ch) = extra_channels.borrow_mut().iter_mut().find(|c| c.id == conv_id) {
+                        ch.messages.clear();
                     }
                 }
                 "reset_path" => {
                     show_toast(&ui, "info", "Path Reset", "Will auto-discover on next TX");
+                }
+                other if other.starts_with("scope:") => {
+                    let scope = other.trim_start_matches("scope:");
+                    let stored = if scope.is_empty() || scope.eq_ignore_ascii_case("Default") {
+                        String::new()
+                    } else {
+                        String::from(scope)
+                    };
+                    if conv_id != 0 {
+                        if let Some(ch) = extra_channels.borrow_mut().iter_mut().find(|c| c.id == conv_id) {
+                            ch.region = stored.clone();
+                            ui.set_open_conversation_scope(channel_scope_label(
+                                ch.is_private,
+                                &ch.region,
+                            ));
+                        }
+                        channels_dirty.set(true);
+                    } else {
+                        ui.set_open_conversation_scope(if stored.is_empty() {
+                            SharedString::from("Flood")
+                        } else {
+                            SharedString::from(stored.as_str())
+                        });
+                    }
+                    refresh_conversations_from_public(
+                        &ui,
+                        &public_messages,
+                        &extra_channels,
+                        public_unread.get(),
+                    );
                 }
                 _ => {}
             }
@@ -812,14 +878,25 @@ fn wire_conversations(ui: &MetisMeshWindow, chat: &ChatCells) {
     // Swipe-delete or "Remove Channel": clears #Public history, or removes user-joined channels.
     {
         let ui_weak = ui.as_weak();
-        let pending_clear_history = chat.pending_clear_history.clone();
         let extra_channels = chat.extra_channels.clone();
         let channels_dirty = chat.channels_dirty.clone();
         let public_messages = chat.public_messages.clone();
         let public_unread = chat.public_unread.clone();
         ui.on_delete_conversation(move |conv_id| {
             if conv_id == 0 {
-                pending_clear_history.set(true);
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_public_channel_visible(false);
+                    if ui.get_open_conversation_id() == 0 {
+                        ui.set_open_conversation_id(-1);
+                    }
+                    refresh_conversations_from_public(
+                        &ui,
+                        &public_messages,
+                        &extra_channels,
+                        public_unread.get(),
+                    );
+                    show_toast(&ui, "info", "#Public Hidden", "Join #Public to restore");
+                }
                 return;
             }
             extra_channels.borrow_mut().retain(|c| c.id != conv_id);
@@ -850,25 +927,56 @@ fn wire_join_channel(ui: &MetisMeshWindow, chat: &ChatCells) {
     ui.on_join_channel(move |raw_name, is_private, secret_hex| {
         let Some(ui) = ui_weak.upgrade() else { return };
         let trimmed = raw_name.trim();
-        if trimmed.is_empty() {
+        let secret_trim = secret_hex.trim();
+        // Private join: "Name:32hexkey" may live in the name box or the key box.
+        let (raw_title, inline_hex) = if is_private {
+            if let Some((n, k)) = trimmed.split_once(':') {
+                if ChannelSecret::from_hex(k.trim()).is_some() {
+                    (n.trim(), k.trim())
+                } else if let Some((n2, k2)) = secret_trim.split_once(':') {
+                    if ChannelSecret::from_hex(k2.trim()).is_some() {
+                        (if trimmed.is_empty() { n2.trim() } else { trimmed }, k2.trim())
+                    } else {
+                        (trimmed, secret_trim)
+                    }
+                } else {
+                    (trimmed, secret_trim)
+                }
+            } else if let Some((n, k)) = secret_trim.split_once(':') {
+                if ChannelSecret::from_hex(k.trim()).is_some() {
+                    (if trimmed.is_empty() { n.trim() } else { trimmed }, k.trim())
+                } else {
+                    (trimmed, secret_trim)
+                }
+            } else {
+                (trimmed, secret_trim)
+            }
+        } else {
+            (trimmed, "")
+        };
+        if raw_title.is_empty() && !raw_title.eq_ignore_ascii_case("#public") {
             show_toast(&ui, "error", "Channel Name", "Enter a channel name.");
             return;
         }
-        // In Private mode, allow "Name:32hexkey" in the single input box.
-        let (raw_title, inline_hex) = if is_private && secret_hex.trim().is_empty() {
-            match trimmed.split_once(':') {
-                Some((n, k)) => (n.trim(), k.trim()),
-                None => (trimmed, ""),
-            }
-        } else {
-            (trimmed, secret_hex.trim())
-        };
         let name = if !is_private && !raw_title.starts_with('#') {
             format!("#{raw_title}")
         } else {
             String::from(raw_title)
         };
         if name.eq_ignore_ascii_case("#public") {
+            let already = ui.get_public_channel_visible();
+            ui.set_public_channel_visible(true);
+            refresh_conversations_from_public(
+                &ui,
+                &public_messages,
+                &extra_channels,
+                public_unread.get(),
+            );
+            if already {
+                show_toast(&ui, "info", "#Public", "Already in #Public");
+            } else {
+                show_toast(&ui, "success", "#Public", "Restored");
+            }
             ui.invoke_open_conversation(0);
             return;
         }
@@ -905,6 +1013,7 @@ fn wire_join_channel(ui: &MetisMeshWindow, chat: &ChatCells) {
             name: name.clone(),
             secret,
             is_private,
+            region: String::new(),
             messages: Vec::new(),
             unread: 0,
         });

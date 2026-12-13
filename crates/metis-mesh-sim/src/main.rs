@@ -403,6 +403,8 @@ struct SimState {
     map_lon: f64,
     next_msg_id: u32,
     tick: u32,
+    public_channel_visible: bool,
+    channel_secrets: HashMap<u32, String>,
 }
 
 const MAX_PINNED_APPS: usize = 8;
@@ -439,19 +441,57 @@ fn format_list_timestamp(raw: &str, use_24h: bool) -> String {
     raw.to_string()
 }
 
-fn to_conv_item(c: &Conversation, use_24h: bool) -> ConversationItem {
+fn channel_hex_for(c: &Conversation, secrets: &HashMap<u32, String>) -> String {
+    if c.kind != ConversationKind::Channel {
+        return String::new();
+    }
+    if let Some(hex) = secrets.get(&c.id) {
+        return hex.clone();
+    }
+    metis_mesh_core::meshcore::ChannelSecret::from_hashtag(&c.title).to_hex()
+}
+
+fn apply_channel_share(ui: &MetisMeshWindow, name: &str, secret_hex: &str, is_private: bool) {
+    ui.set_open_conversation_secret(SharedString::from(secret_hex));
+    let uri = metis_mesh_core::meshcore::ChannelSecret::invite_uri(name, secret_hex, is_private);
+    ui.set_channel_share_uri(SharedString::from(uri.as_str()));
+    ui.set_channel_share_qr(metis_mesh_ui::qr_img::render_qr_image(&uri, 80));
+}
+
+fn copy_to_system_clipboard(text: &str) -> bool {
+    if text.is_empty() {
+        return false;
+    }
+    let cmds: [(&str, &[&str]); 3] = [
+        ("wl-copy", &[]),
+        ("xclip", &["-selection", "clipboard"]),
+        ("xsel", &["--clipboard", "--input"]),
+    ];
+    for (bin, args) in cmds {
+        if let Ok(mut child) = std::process::Command::new(bin)
+            .args(args.iter().copied())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        {
+            use std::io::Write;
+            if let Some(mut stdin) = child.stdin.take() {
+                if stdin.write_all(text.as_bytes()).is_ok() {
+                    drop(stdin);
+                    if child.wait().map(|s| s.success()).unwrap_or(false) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+fn to_conv_item(c: &Conversation, use_24h: bool, secrets: &HashMap<u32, String>) -> ConversationItem {
     let is_private = c.kind == ConversationKind::Channel && c.region_scope == "Private";
-    // Sim stand-in key (the desktop sim has no real PSK store): derived from the
-    // title so picker shares and invite chips stay self-consistent in the simulator.
-    let secret = if is_private {
-        metis_mesh_core::meshcore::ChannelSecret::from_hashtag(&format!(
-            "sim-channel-key:{}",
-            c.title
-        ))
-        .to_hex()
-    } else {
-        String::new()
-    };
+    let secret = channel_hex_for(c, secrets);
     ConversationItem {
         id: c.id as i32,
         node_id: c.node_id as i32,
@@ -1061,14 +1101,18 @@ fn sync_conversations(ui: &MetisMeshWindow, state: &SimState) {
     let channels: Vec<ConversationItem> = state
         .conversations
         .iter()
-        .filter(|c| c.kind == ConversationKind::Channel)
-        .map(|c| to_conv_item(c, state.use_24h))
+        .filter(|c| {
+            c.kind == ConversationKind::Channel
+                && (state.public_channel_visible
+                    || !c.title.eq_ignore_ascii_case("#Public"))
+        })
+        .map(|c| to_conv_item(c, state.use_24h, &state.channel_secrets))
         .collect();
     let dms: Vec<ConversationItem> = state
         .conversations
         .iter()
         .filter(|c| c.kind == ConversationKind::Dm)
-        .map(|c| to_conv_item(c, state.use_24h))
+        .map(|c| to_conv_item(c, state.use_24h, &state.channel_secrets))
         .collect();
 
     let ch_unread: i32 = channels.iter().map(|c| c.unread).sum();
@@ -1101,6 +1145,9 @@ fn sync_open_thread(ui: &MetisMeshWindow, state: &SimState) {
         ui.set_open_conversation_id(conv.id as i32);
         ui.set_open_conversation_title(SharedString::from(conv.title.as_str()));
         ui.set_open_conversation_scope(SharedString::from(conv.region_scope.as_str()));
+        let is_private = conv.kind == ConversationKind::Channel && conv.region_scope == "Private";
+        let hex = channel_hex_for(conv, &state.channel_secrets);
+        apply_channel_share(ui, &conv.title, &hex, is_private);
 
         let emoji_icons = builtin_emoji_icons(ui);
         let member_channel_titles: Vec<String> = state
@@ -1461,6 +1508,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         map_lon: -121.2880,
         next_msg_id: 100,
         tick: 0,
+        public_channel_visible: loaded_settings.public_channel_visible,
+        channel_secrets: HashMap::new(),
     }));
 
     let entry_slot: Rc<EntrySlot> = Rc::new(RefCell::new(None));
@@ -1627,12 +1676,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let state = state.clone();
         ui.on_delete_conversation(move |id| {
             let mut st = state.borrow_mut();
-            st.conversations.retain(|c| c.id as i32 != id);
-            st.messages.retain(|m| m.conversation_id as i32 != id);
-            if st.open_conv_id == id {
-                st.open_conv_id = -1;
+            let hiding_public = st
+                .conversations
+                .iter()
+                .any(|c| c.id as i32 == id && c.title.eq_ignore_ascii_case("#Public"));
+            if hiding_public {
+                st.public_channel_visible = false;
+                if st.open_conv_id == id {
+                    st.open_conv_id = -1;
+                }
+            } else {
+                st.conversations.retain(|c| c.id as i32 != id);
+                st.messages.retain(|m| m.conversation_id as i32 != id);
+                st.channel_secrets.remove(&(id as u32));
+                if st.open_conv_id == id {
+                    st.open_conv_id = -1;
+                }
             }
             if let Some(ui) = ui_weak.upgrade() {
+                ui.set_public_channel_visible(st.public_channel_visible);
                 sync_conversations(&ui, &st);
             }
         });
@@ -1644,20 +1706,68 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let state = state.clone();
         ui.on_join_channel(move |raw_name, is_private, secret_hex| {
             let trimmed = raw_name.trim();
-            if trimmed.is_empty() {
+            let secret_trim = secret_hex.trim();
+            let (raw_title, inline_hex) = if is_private {
+                if let Some((n, k)) = trimmed.split_once(':') {
+                    if metis_mesh_core::meshcore::ChannelSecret::from_hex(k.trim()).is_some() {
+                        (n.trim(), k.trim())
+                    } else {
+                        (trimmed, secret_trim)
+                    }
+                } else if let Some((n, k)) = secret_trim.split_once(':') {
+                    if metis_mesh_core::meshcore::ChannelSecret::from_hex(k.trim()).is_some() {
+                        (if trimmed.is_empty() { n.trim() } else { trimmed }, k.trim())
+                    } else {
+                        (trimmed, secret_trim)
+                    }
+                } else {
+                    (trimmed, secret_trim)
+                }
+            } else {
+                (trimmed, "")
+            };
+            if raw_title.is_empty() {
                 return;
             }
-            if is_private && !secret_hex.trim().is_empty()
-                && metis_mesh_core::meshcore::ChannelSecret::from_hex(secret_hex.trim()).is_none()
+            if is_private
+                && !inline_hex.is_empty()
+                && metis_mesh_core::meshcore::ChannelSecret::from_hex(inline_hex).is_none()
             {
                 return;
             }
-            let title = if !is_private && !trimmed.starts_with('#') {
-                format!("#{trimmed}")
+            let title = if !is_private && !raw_title.starts_with('#') {
+                format!("#{raw_title}")
             } else {
-                trimmed.to_string()
+                raw_title.to_string()
             };
             let mut st = state.borrow_mut();
+            if title.eq_ignore_ascii_case("#Public") {
+                let already = st.public_channel_visible;
+                st.public_channel_visible = true;
+                if let Some(pub_id) = st
+                    .conversations
+                    .iter()
+                    .find(|c| c.title.eq_ignore_ascii_case("#Public"))
+                    .map(|c| c.id as i32)
+                {
+                    st.open_conv_id = pub_id;
+                }
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_public_channel_visible(true);
+                    sync_conversations(&ui, &st);
+                    sync_open_thread(&ui, &st);
+                    ui.invoke_show_toast(
+                        SharedString::from("#Public"),
+                        SharedString::from(if already {
+                            "Already in #Public"
+                        } else {
+                            "Restored"
+                        }),
+                        SharedString::from(if already { "info" } else { "success" }),
+                    );
+                }
+                return;
+            }
             let id = if let Some(existing) = st
                 .conversations
                 .iter()
@@ -1666,6 +1776,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 existing.id as i32
             } else {
                 let next_id = st.conversations.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+                let hex = if !is_private {
+                    metis_mesh_core::meshcore::ChannelSecret::from_hashtag(&title).to_hex()
+                } else if inline_hex.is_empty() {
+                    metis_mesh_core::meshcore::ChannelSecret::from_hashtag(&format!(
+                        "sim-private:{next_id}:{title}"
+                    ))
+                    .to_hex()
+                } else {
+                    inline_hex.to_string()
+                };
+                st.channel_secrets.insert(next_id, hex);
                 st.conversations.push(Conversation {
                     id: next_id,
                     node_id: 0,
@@ -1683,10 +1804,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 });
                 next_id as i32
             };
+            if is_private && !inline_hex.is_empty() {
+                st.channel_secrets.insert(id as u32, inline_hex.to_string());
+            }
             st.open_conv_id = id;
             if let Some(ui) = ui_weak.upgrade() {
                 sync_conversations(&ui, &st);
                 sync_open_thread(&ui, &st);
+            }
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_copy_text(move |txt| {
+            let copied = copy_to_system_clipboard(txt.as_str());
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.invoke_show_toast(
+                    SharedString::from(if copied { "Copied" } else { "Key on screen" }),
+                    txt,
+                    SharedString::from("info"),
+                );
             }
         });
     }
