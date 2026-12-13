@@ -389,8 +389,35 @@ pub fn send_cmd(cmd: WirelessCmd) {
 }
 
 fn emit(ev: WirelessEvent) {
-    if WIRELESS_EVENTS.try_send(ev).is_err() {
-        println!("Metis Mesh OS: wireless event queue full, dropping event");
+    let is_ota = matches!(
+        &ev,
+        WirelessEvent::OtaManifest(_)
+            | WirelessEvent::OtaNoPackage
+            | WirelessEvent::OtaDownloadReady
+            | WirelessEvent::OtaDownloadDone { .. }
+            | WirelessEvent::OtaError(_)
+    );
+    // OTA results are worth a short busy-retry so a full map/BLE event queue
+    // does not silently swallow "up to date" / "update available".
+    let mut pending = Some(ev);
+    let attempts = if is_ota { 64 } else { 1 };
+    for _ in 0..attempts {
+        let Some(e) = pending.take() else {
+            return;
+        };
+        match WIRELESS_EVENTS.try_send(e) {
+            Ok(()) => return,
+            Err(embassy_sync::channel::TrySendError::Full(e)) => {
+                pending = Some(e);
+                core::hint::spin_loop();
+            }
+        }
+    }
+    if pending.is_some() {
+        println!(
+            "Metis Mesh OS: wireless event queue full, dropping {} event",
+            if is_ota { "OTA" } else { "wireless" }
+        );
     }
 }
 
@@ -726,7 +753,13 @@ async fn session_cmd_loop(
                 .await
                 {
                     Ok(bytes) => match metis_mesh_core::ota::parse_ota_manifest(&bytes) {
-                        Ok(m) => emit(WirelessEvent::OtaManifest(m)),
+                        Ok(m) => {
+                            println!(
+                                "Metis Mesh OS: OTA manifest ok (v{}, {} B image)",
+                                m.version, m.size
+                            );
+                            emit(WirelessEvent::OtaManifest(m));
+                        }
                         Err(e) => {
                             emit(WirelessEvent::OtaError(format!("Manifest: {e:?}")));
                         }

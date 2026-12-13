@@ -1,7 +1,16 @@
 # Changelog
 
 All notable changes to **Metis Mesh OS** are documented here.
-The firmware on the device is **v0.1.13**.
+The firmware on the device is **v0.1.14**.
+
+## Firmware v0.1.14 — 2026-12-13
+
+### Fixed
+- **Check for update feedback:** toast + Check-row subtitle for up to date / update available (was silent after a successful manifest fetch); OTA events retry briefly if the wireless queue is full.
+
+### Notes
+- Web flasher builds this version when tagged `v0.1.14` (or on `main` as `0.1.14-<sha>`).
+- Wi-Fi OTA assets: `ota-manifest.json`, `UPDATE.BIN`, `UPDATE.SIG` on the GitHub Release.
 
 ## Firmware v0.1.13 — 2026-12-13
 

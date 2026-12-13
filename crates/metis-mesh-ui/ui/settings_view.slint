@@ -1108,14 +1108,19 @@ export component SettingsView inherits Rectangle {
 
                     SettingActionRow {
                         title: "Check for update";
-                        subtitle: root.ota-wifi-ready
-                            ? (root.ota-update-available
-                                ? ("Update available: v" + root.ota-available-version)
-                                : "GitHub Releases over Wi-Fi")
-                            : "Connect Wi-Fi to check GitHub Releases";
+                        subtitle: !root.ota-wifi-ready
+                            ? "Connect Wi-Fi to check GitHub Releases"
+                            : (root.firmware-status != ""
+                                ? root.firmware-status
+                                : (root.ota-update-available
+                                    ? ("Update available: v" + root.ota-available-version)
+                                    : "GitHub Releases over Wi-Fi"));
                         value: "Check ›";
                         enabled: root.firmware-installable && root.firmware-progress < 0 && root.ota-wifi-ready;
-                        clicked => { root.check-firmware-update(); }
+                        clicked => {
+                            root.firmware-status = "Checking GitHub Releases…";
+                            root.check-firmware-update();
+                        }
                     }
 
                     SettingActionRow {

@@ -478,32 +478,57 @@ fn handle_ota_event(
     running_firmware_version: &str,
 ) {
     match ev {
-        wireless::WirelessEvent::OtaManifest(m) => match ota.on_manifest(m, running_firmware_version)
-        {
-            OtaCheckResult::UpToDate => {
-                ui.set_ota_update_available(false);
-                ui.set_ota_available_version(SharedString::from(""));
-                ui.set_firmware_status(SharedString::from("Firmware up to date."));
+        wireless::WirelessEvent::OtaManifest(m) => {
+            let remote = m.version.clone();
+            match ota.on_manifest(m, running_firmware_version) {
+                OtaCheckResult::UpToDate => {
+                    println!(
+                        "Metis Mesh OS: OTA check up to date (running v{running_firmware_version}, latest v{remote})"
+                    );
+                    ui.set_ota_update_available(false);
+                    ui.set_ota_available_version(SharedString::from(""));
+                    ui.set_firmware_status(SharedString::from(format!(
+                        "Firmware up to date (v{running_firmware_version})."
+                    )));
+                    show_toast(
+                        ui,
+                        "success",
+                        "Firmware",
+                        &format!("Up to date — v{running_firmware_version}"),
+                    );
+                }
+                OtaCheckResult::UpdateAvailable(ver) => {
+                    println!(
+                        "Metis Mesh OS: OTA update available v{ver} (running v{running_firmware_version})"
+                    );
+                    ui.set_ota_update_available(true);
+                    ui.set_ota_available_version(SharedString::from(ver.as_str()));
+                    ui.set_firmware_status(SharedString::from(format!(
+                        "Update available: v{ver}"
+                    )));
+                    show_toast(
+                        ui,
+                        "info",
+                        "Firmware update",
+                        &format!("v{ver} is available over Wi-Fi"),
+                    );
+                }
             }
-            OtaCheckResult::UpdateAvailable(ver) => {
-                ui.set_ota_update_available(true);
-                ui.set_ota_available_version(SharedString::from(ver.as_str()));
-                ui.set_firmware_status(SharedString::from(format!(
-                    "Update available: v{ver}"
-                )));
-                show_toast(
-                    ui,
-                    "info",
-                    "Firmware update",
-                    &format!("v{ver} is available over Wi-Fi"),
-                );
-            }
-        },
+        }
         wireless::WirelessEvent::OtaNoPackage => {
+            println!("Metis Mesh OS: OTA check — no package on GitHub (treating as up to date)");
             ota.pending = None;
             ui.set_ota_update_available(false);
             ui.set_ota_available_version(SharedString::from(""));
-            ui.set_firmware_status(SharedString::from("Firmware up to date."));
+            ui.set_firmware_status(SharedString::from(format!(
+                "Firmware up to date (v{running_firmware_version})."
+            )));
+            show_toast(
+                ui,
+                "success",
+                "Firmware",
+                &format!("Up to date — v{running_firmware_version}"),
+            );
         }
         wireless::WirelessEvent::OtaDownloadReady => {
             ui.set_firmware_status(SharedString::from(
