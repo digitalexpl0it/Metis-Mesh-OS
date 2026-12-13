@@ -128,8 +128,13 @@ function init() {
 
     let port;
     try {
+      // Keep the port closed. ESPLoader must open it so USB-JTAG reset runs.
       port = await requestPort();
-      await port.open({ baudRate: 115200, bufferSize: 8192 });
+      const info = (port.getInfo && port.getInfo()) || {};
+      appendLog(
+        logEl,
+        `Port selected (VID=${info.usbVendorId != null ? "0x" + info.usbVendorId.toString(16) : "?"}, PID=${info.usbProductId != null ? "0x" + info.usbProductId.toString(16) : "?"})`,
+      );
     } catch (err) {
       statusEl.textContent = err.message || String(err);
       statusEl.className = "flash-status error";
@@ -146,16 +151,14 @@ function init() {
       const resp = await fetch(manifestPath);
       if (!resp.ok) throw new Error(`Manifest fetch failed (${resp.status})`);
       manifest = await resp.json();
-      appendLog(logEl, `Firmware ${manifest.version || "?"} — ${manifest.name || "Metis Mesh OS"}`);
+      appendLog(
+        logEl,
+        `Firmware ${manifest.version || "?"} · ${manifest.name || "Metis Mesh OS"}`,
+      );
     } catch (err) {
       statusEl.textContent = err.message || String(err);
       statusEl.className = "flash-status error";
       appendLog(logEl, `Error: ${err.message || err}`);
-      try {
-        await port.close();
-      } catch (_) {
-        /* ignore */
-      }
       startBtn.dataset.busy = "0";
       doneBtn.hidden = false;
       return;

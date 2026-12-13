@@ -28,6 +28,10 @@
     <main>
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-copy">
+          <p class="beta-pill">
+            <span class="icon icon-sm icon-demo" aria-hidden="true"></span>
+            Beta
+          </p>
           <h1 id="hero-title" class="hero-wordmark">
             <span class="metis">Metis</span> <span class="mesh">Mesh OS</span>
           </h1>
@@ -235,8 +239,13 @@
               <li>Use a <strong>data</strong> USB cable. Charge-only cables will not show a serial port.</li>
               <li>Prefer a direct port (avoid unpowered hubs).</li>
               <li>
-                If no port appears: hold <code>BOOT</code>, tap <code>RESET</code>,
-                release <code>BOOT</code>.
+                Close any CLI serial monitor first (<code>cargo run</code> / espflash
+                <code>--monitor</code>), or the browser cannot claim the port.
+              </li>
+              <li>
+                The flasher enters USB-JTAG download mode automatically. Only if
+                that fails: hold <code>BOOT</code>, tap <code>RESET</code>, release
+                <code>BOOT</code>.
               </li>
               <li>
                 On Linux, your user usually needs the <code>dialout</code> group:
@@ -286,7 +295,8 @@
             <h4>While flashing</h4>
             <ul>
               <li>Do not unplug the cable until the progress bar finishes.</li>
-              <li>If initialize fails, use BOOT+RESET download mode and retry.</li>
+              <li>Close any CLI serial monitor (<code>cargo run</code> / espflash) before flashing.</li>
+              <li>If initialize still fails, hold <code>BOOT</code>, tap <code>RESET</code>, release <code>BOOT</code>, then retry.</li>
               <li>Linux permission errors → confirm you are in the <code>dialout</code> group.</li>
             </ul>
           </div>

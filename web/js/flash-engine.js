@@ -1,27 +1,88 @@
 /**
  * Thin flash engine adapted from esp-web-tools@10.1.0 flash.js,
- * using the vendored esptool-js@0.5.3 ESM bundle.
+ * using the vendored esptool-js ESM bundle.
+ *
+ * T-Deck Plus uses ESP32-S3 native USB Serial/JTAG (VID 0x303A, PID 0x1001).
+ * That path needs UsbJtagSerialReset, not classic DTR/RTS UART-bridge reset.
  */
-import { ESPLoader, Transport } from "../vendor/esptool-js/bundle.js";
+import {
+  ESPLoader,
+  Transport,
+  UsbJtagSerialReset,
+  HardReset,
+} from "../vendor/esptool-js/bundle.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function resetTransport(transport) {
-  await transport.device.setSignals({
-    dataTerminalReady: false,
-    requestToSend: true,
-  });
-  await sleep(250);
-  await transport.device.setSignals({
-    dataTerminalReady: false,
-    requestToSend: false,
-  });
-  await sleep(250);
+/** Espressif USB Serial/JTAG product id (ESP32-S3 native USB). */
+const USB_JTAG_SERIAL_PID = 0x1001;
+/** Espressif USB vendor id. */
+const ESPRESSIF_VID = 0x303a;
+
+async function hardResetTransport(transport) {
+  try {
+    await new HardReset(transport).reset();
+  } catch {
+    try {
+      await transport.device.setSignals({
+        dataTerminalReady: false,
+        requestToSend: true,
+      });
+      await sleep(200);
+      await transport.device.setSignals({
+        dataTerminalReady: false,
+        requestToSend: false,
+      });
+      await sleep(200);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+function portLooksLikeUsbJtag(port) {
+  const info = (port.getInfo && port.getInfo()) || {};
+  if (info.usbProductId === USB_JTAG_SERIAL_PID) return true;
+  if (info.usbVendorId === ESPRESSIF_VID) return true;
+  // Chromium sometimes omits IDs; this flasher is T-Deck native USB only.
+  if (info.usbProductId == null && info.usbVendorId == null) return true;
+  return false;
+}
+
+/**
+ * Vendored esptool-js picks UsbJtagSerialReset only when getPid() === 0x1001.
+ * Force that path for Espressif / unknown IDs so we match meshcore.io / WADAMESH.
+ */
+function forceUsbJtagPid(transport) {
+  const original = transport.getPid.bind(transport);
+  transport.getPid = () => {
+    try {
+      const pid = original();
+      if (pid === USB_JTAG_SERIAL_PID) return pid;
+    } catch {
+      /* fall through */
+    }
+    return USB_JTAG_SERIAL_PID;
+  };
+}
+
+/**
+ * Older esptool-js detectChip() calls connect(mode, romBaudrate), passing 115200
+ * as the *attempt count*. Clamp absurd attempt counts back to a sane retry budget.
+ */
+function patchConnectAttempts(esploader) {
+  const original = esploader.connect.bind(esploader);
+  esploader.connect = async (mode = "default_reset", attempts = 7, detecting = false) => {
+    if (typeof attempts === "number" && attempts > 32) {
+      attempts = 9;
+    }
+    return original(mode, attempts, detecting);
+  };
 }
 
 /**
  * @param {(state: object) => void} onEvent
- * @param {SerialPort} port
+ * @param {SerialPort} port  Must be closed; ESPLoader opens it.
  * @param {string} manifestPath
  * @param {object} manifest
  * @param {boolean} eraseFirst
@@ -38,33 +99,58 @@ export async function flash(onEvent, port, manifestPath, manifest, eraseFirst) {
       chipFamily,
     });
 
+  // Port must stay closed here. Opening it in the UI first makes transport.connect()
+  // throw "already open" and skips UsbJtagSerialReset entirely.
+  if (port.readable || port.writable) {
+    try {
+      await port.close();
+    } catch {
+      /* ignore */
+    }
+  }
+
   const transport = new Transport(port);
+  const useUsbJtag = portLooksLikeUsbJtag(port);
+  if (useUsbJtag) {
+    forceUsbJtagPid(transport);
+  }
+
   const esploader = new ESPLoader({
     transport,
     baudrate: 115200,
     romBaudrate: 115200,
     enableTracing: false,
   });
+  patchConnectAttempts(esploader);
 
   fire({
     state: "initializing",
-    message: "Initializing…",
+    message: useUsbJtag
+      ? "Initializing (USB-JTAG download mode)…"
+      : "Initializing…",
     details: { done: false },
   });
 
   try {
+    // Prefetch the class used by constructResetSequency when getPid() is 0x1001.
+    if (useUsbJtag && typeof UsbJtagSerialReset !== "function") {
+      throw new Error("UsbJtagSerialReset missing from esptool-js bundle");
+    }
     await esploader.main();
     await esploader.flashId();
   } catch (err) {
     console.error(err);
+    const detail = err && err.message ? String(err.message) : String(err);
     fire({
       state: "error",
       message:
-        "Failed to initialize. Hold BOOT, tap RESET, release BOOT, then try again.",
+        "Failed to initialize. Close any serial monitor (cargo/espflash), unplug/replug, then retry. " +
+        "If it still fails: hold BOOT, tap RESET, release BOOT. " +
+        `(${detail})`,
       details: { error: "failed_initialize", details: err },
     });
     try {
-      await resetTransport(transport);
+      await hardResetTransport(transport);
       await transport.disconnect();
     } catch (_) {
       /* ignore */
@@ -75,7 +161,7 @@ export async function flash(onEvent, port, manifestPath, manifest, eraseFirst) {
   chipFamily = esploader.chip.CHIP_NAME;
   fire({
     state: "initializing",
-    message: `Initialized — found ${chipFamily}`,
+    message: `Initialized. Found ${chipFamily}`,
     details: { done: true },
   });
 
@@ -86,7 +172,7 @@ export async function flash(onEvent, port, manifestPath, manifest, eraseFirst) {
       message: `Your ${chipFamily} board is not supported.`,
       details: { error: "not_supported", details: chipFamily },
     });
-    await resetTransport(transport);
+    await hardResetTransport(transport);
     await transport.disconnect();
     return;
   }
@@ -110,7 +196,7 @@ export async function flash(onEvent, port, manifestPath, manifest, eraseFirst) {
         message: `Downloading ${part.path} failed (${resp.status})`,
         details: { error: "failed_firmware_download" },
       });
-      await resetTransport(transport);
+      await hardResetTransport(transport);
       await transport.disconnect();
       return;
     }
@@ -182,7 +268,7 @@ export async function flash(onEvent, port, manifestPath, manifest, eraseFirst) {
       message: err.message || "Write failed",
       details: { error: "write_failed", details: err },
     });
-    await resetTransport(transport);
+    await hardResetTransport(transport);
     await transport.disconnect();
     return;
   }
@@ -198,7 +284,7 @@ export async function flash(onEvent, port, manifestPath, manifest, eraseFirst) {
   });
 
   await sleep(100);
-  await resetTransport(transport);
+  await hardResetTransport(transport);
   await transport.disconnect();
 
   fire({
