@@ -1,5 +1,7 @@
 # Metis Mesh OS
 
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/A2G62CBZPW)
+
 Bare-metal **Rust + Slint** MeshCore firmware for the **LILYGO T-Deck Plus** (`ESP32-S3FN16R8`, 16 MB Flash, 8 MB Octal PSRAM, `320×240` ST7789 IPS LCD, GT911 capacitive touch, BlackBerry Q10 I2C keyboard, Hall-effect trackball, SX1262 LoRa, MIA-M10Q / L76K GNSS, MAX98357A I2S speaker, microSD).
 
 Built around a shared `no_std` core and `320×240` Slint UI so the firmware runs natively on ESP32-S3 hardware while keeping a fast desktop simulator for UI iteration and host unit tests.
