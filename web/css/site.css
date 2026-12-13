@@ -233,8 +233,8 @@ main {
 .hero {
   padding: 1.5rem 0 2.25rem;
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(140px, 0.75fr);
-  gap: 1.5rem 2rem;
+  grid-template-columns: minmax(0, 1.4fr) minmax(110px, 0.45fr);
+  gap: 1.25rem 1.5rem;
   align-items: center;
 }
 
@@ -245,11 +245,12 @@ main {
 .hero-wordmark {
   font-family: var(--display);
   font-weight: 700;
-  font-size: clamp(2.1rem, 6vw, 3.4rem);
-  letter-spacing: 0.12em;
+  font-size: clamp(1.75rem, 4.2vw, 2.75rem);
+  letter-spacing: 0.1em;
   text-transform: uppercase;
   line-height: 1.05;
   margin: 0 0 0.85rem;
+  white-space: nowrap;
 }
 
 .hero-wordmark .metis {
@@ -286,12 +287,13 @@ main {
 
 .hero-device {
   justify-self: end;
-  align-self: stretch;
+  align-self: center;
   display: flex;
   align-items: center;
   justify-content: center;
-  max-height: min(420px, 58vh);
+  max-height: min(280px, 42vh);
   width: 100%;
+  max-width: 200px;
 }
 
 .hero-device img {
@@ -299,9 +301,9 @@ main {
   width: auto;
   height: auto;
   max-width: 100%;
-  max-height: min(420px, 58vh);
+  max-height: min(280px, 42vh);
   object-fit: contain;
-  filter: drop-shadow(0 18px 40px rgba(0, 0, 0, 0.45));
+  filter: drop-shadow(0 14px 28px rgba(0, 0, 0, 0.45));
 }
 
 .fw-version {
@@ -965,6 +967,52 @@ esp-web-install-button[install-unsupported] .unsupported {
   color: var(--accent);
 }
 
+.gesture-list {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 0.85rem;
+}
+
+.gesture-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.85rem;
+  align-items: start;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--bg2) 70%, transparent);
+}
+
+.gesture-badge {
+  width: 2.1rem;
+  height: 2.1rem;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.gesture-row strong {
+  display: block;
+  color: var(--ink);
+  font-size: 0.95rem;
+  margin-bottom: 0.2rem;
+}
+
+.gesture-row p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
 .page-title {
   font-family: var(--display);
   font-weight: 700;
@@ -990,17 +1038,23 @@ esp-web-install-button[install-unsupported] .unsupported {
 @media (max-width: 800px) {
   .hero {
     grid-template-columns: 1fr;
-    gap: 1.25rem;
+    gap: 1.1rem;
+  }
+
+  .hero-wordmark {
+    white-space: normal;
+    font-size: clamp(1.7rem, 7vw, 2.4rem);
   }
 
   .hero-device {
     justify-self: center;
     order: -1;
-    max-height: min(280px, 42vh);
+    max-width: 150px;
+    max-height: min(220px, 36vh);
   }
 
   .hero-device img {
-    max-height: min(280px, 42vh);
+    max-height: min(220px, 36vh);
   }
 }
 
