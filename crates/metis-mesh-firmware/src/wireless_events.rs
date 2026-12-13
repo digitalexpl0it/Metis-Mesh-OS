@@ -460,6 +460,7 @@ pub(crate) fn drain_wireless_events(
             // Handled above with `continue` before this match.
             wireless::WirelessEvent::CompanionIntents(_) => {}
             wireless::WirelessEvent::OtaManifest(_)
+            | wireless::WirelessEvent::OtaNoPackage
             | wireless::WirelessEvent::OtaDownloadReady
             | wireless::WirelessEvent::OtaDownloadDone { .. }
             | wireless::WirelessEvent::OtaError(_) => {
@@ -482,7 +483,7 @@ fn handle_ota_event(
             OtaCheckResult::UpToDate => {
                 ui.set_ota_update_available(false);
                 ui.set_ota_available_version(SharedString::from(""));
-                ui.set_firmware_status(SharedString::from("Up to date."));
+                ui.set_firmware_status(SharedString::from("Firmware up to date."));
             }
             OtaCheckResult::UpdateAvailable(ver) => {
                 ui.set_ota_update_available(true);
@@ -498,6 +499,12 @@ fn handle_ota_event(
                 );
             }
         },
+        wireless::WirelessEvent::OtaNoPackage => {
+            ota.pending = None;
+            ui.set_ota_update_available(false);
+            ui.set_ota_available_version(SharedString::from(""));
+            ui.set_firmware_status(SharedString::from("Firmware up to date."));
+        }
         wireless::WirelessEvent::OtaDownloadReady => {
             ui.set_firmware_status(SharedString::from(
                 "Downloading firmware. Keep Wi-Fi connected.",

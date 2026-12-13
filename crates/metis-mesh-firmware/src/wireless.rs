@@ -284,6 +284,8 @@ pub enum WirelessEvent {
     MarketNetError(String),
     /// Wi-Fi OTA: parsed Release manifest (or error string via [`WirelessEvent::OtaError`]).
     OtaManifest(metis_mesh_core::ota::OtaManifest),
+    /// Wi-Fi OTA check: Release has no `ota-manifest.json` (404) — treat as no update.
+    OtaNoPackage,
     /// Wi-Fi OTA: signature fetched; main takes [`take_ota_install_start`] and starts writing.
     OtaDownloadReady,
     /// Wi-Fi OTA: image stream finished (all chunks queued/sent).
@@ -729,7 +731,11 @@ async fn session_cmd_loop(
                             emit(WirelessEvent::OtaError(format!("Manifest: {e:?}")));
                         }
                     },
-                    Err(err) => emit(WirelessEvent::OtaError(format!("Check: {err}"))),
+                    // Missing Release asset is not a broken device link — nothing to install yet.
+                    Err(err) if err.contains("HTTP 404") => {
+                        emit(WirelessEvent::OtaNoPackage);
+                    }
+                    Err(err) => emit(WirelessEvent::OtaError(format!("Check failed: {err}"))),
                 }
             }
 
@@ -746,7 +752,12 @@ async fn session_cmd_loop(
                 let sig = match crate::net_market::fetch_https(stack, &sig_url, 256).await {
                     Ok(s) => s,
                     Err(err) => {
-                        emit(WirelessEvent::OtaError(format!("Sig: {err}")));
+                        let msg = if err.contains("HTTP 404") {
+                            String::from("Signature asset missing on GitHub (broken release)")
+                        } else {
+                            format!("Sig: {err}")
+                        };
+                        emit(WirelessEvent::OtaError(msg));
                         continue;
                     }
                 };
@@ -777,7 +788,12 @@ async fn session_cmd_loop(
                     Err(err) => {
                         clear_ota_install_start();
                         while OTA_CHUNKS.try_receive().is_ok() {}
-                        emit(WirelessEvent::OtaError(format!("Download: {err}")));
+                        let msg = if err.contains("HTTP 404") {
+                            String::from("Image asset missing on GitHub (broken release)")
+                        } else {
+                            format!("Download: {err}")
+                        };
+                        emit(WirelessEvent::OtaError(msg));
                     }
                 }
             }
