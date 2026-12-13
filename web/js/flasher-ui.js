@@ -183,7 +183,8 @@ function init() {
           setProgress(bar, fill, pctLabel, ev.details?.done ? 3 : 1, ev.message);
         } else if (ev.state === "finished") {
           setProgress(bar, fill, pctLabel, 100, "All done!");
-          statusEl.textContent = "Flash complete. You can unplug or reset the T-Deck.";
+          statusEl.textContent =
+            "Flash complete. Device should reboot into Metis Mesh OS.";
           statusEl.className = "flash-status ok";
         } else if (ev.state === "error") {
           statusEl.textContent = ev.message;

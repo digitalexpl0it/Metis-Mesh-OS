@@ -57,8 +57,23 @@
       </section>
 
       <section id="flash" class="section" aria-labelledby="flash-title">
-        <p class="section-label"><span class="icon icon-sm icon-flash" aria-hidden="true"></span>Install</p>
-        <h2 id="flash-title">Flash your device</h2>
+        <div class="flash-section-head">
+          <div id="kofi-widget-slot" class="kofi-widget-slot" aria-label="Support on Ko-fi">
+            <a
+              class="kofi-donate-btn"
+              data-kofi-static="1"
+              href="https://ko-fi.com/digitalexpl0it"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Support on Ko-fi"
+              >Donate</a
+            >
+          </div>
+          <div class="flash-section-titles">
+            <p class="section-label"><span class="icon icon-sm icon-flash" aria-hidden="true"></span>Install</p>
+            <h2 id="flash-title">Flash your device</h2>
+          </div>
+        </div>
         <p>
           One button opens the flasher. Choose Upgrade or Fresh install, optionally
           erase settings, then connect over Web Serial.
@@ -313,5 +328,6 @@
     </div>
 
     <script type="module" src="./js/flasher-ui.js"></script>
+    <script type="module" src="./js/kofi-boot.js"></script>
   </body>
 </html>

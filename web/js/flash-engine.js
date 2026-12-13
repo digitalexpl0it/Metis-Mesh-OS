@@ -33,21 +33,101 @@ function uint8ToBinaryString(bytes) {
   return out;
 }
 
-async function hardResetTransport(transport) {
+/**
+ * RTC WDT registers for chips where DTR/RTS hard-reset does not leave
+ * download/stub mode (notably ESP32-S3 USB Serial/JTAG). From esptool / ESPHome.
+ */
+const WDT_RESET_CHIPS = {
+  "ESP32-S2": { wdtConfig0: 0x3f408094, wdtConfig1: 0x3f408098, wdtWProtect: 0x3f4080ac },
+  "ESP32-S3": { wdtConfig0: 0x60008098, wdtConfig1: 0x6000809c, wdtWProtect: 0x600080b0 },
+  "ESP32-C2": { wdtConfig0: 0x60008084, wdtConfig1: 0x60008088, wdtWProtect: 0x6000809c },
+  "ESP32-C3": { wdtConfig0: 0x60008090, wdtConfig1: 0x60008094, wdtWProtect: 0x600080a8 },
+};
+const RTC_CNTL_WDT_WKEY = 0x50d83aa1;
+
+/** Classic EN pulse with GPIO0 released so the chip boots the app. */
+async function classicEnPulse(transport) {
+  await transport.setDTR(false);
+  await transport.setRTS(true);
+  await sleep(100);
+  await transport.setRTS(false);
+}
+
+/**
+ * esptool-js HardReset only calls setRTS(false), which leaves ESP32-S3 USB-JTAG
+ * sitting in the stub. Prefer RTC watchdog reset, then UsbJtagSerialReset.
+ */
+async function rebootIntoApp(esploader, transport, preferUsbJtag) {
+  const chipName = esploader?.chip?.CHIP_NAME;
+  const regs = chipName ? WDT_RESET_CHIPS[chipName] : undefined;
+
   try {
-    await new HardReset(transport).reset();
+    await transport.setDTR(false);
+    await transport.setRTS(false);
+  } catch {
+    /* setSignals may fail mid-disconnect */
+  }
+
+  if (regs && typeof esploader.writeReg === "function") {
+    try {
+      await esploader.writeReg(regs.wdtWProtect, RTC_CNTL_WDT_WKEY);
+      await esploader.writeReg(regs.wdtConfig1, 2000);
+      await esploader.writeReg(
+        regs.wdtConfig0,
+        (1 << 31) | (5 << 28) | (1 << 8) | 2,
+      );
+      await esploader.writeReg(regs.wdtWProtect, 0);
+    } catch {
+      // writeReg can race the WDT firing; the reset may already be in progress.
+    }
+    await sleep(250);
+    return;
+  }
+
+  try {
+    if (preferUsbJtag && typeof UsbJtagSerialReset === "function") {
+      await new UsbJtagSerialReset(transport).reset();
+    } else if (typeof esploader?.hardReset === "function") {
+      await esploader.hardReset();
+    } else {
+      await classicEnPulse(transport);
+    }
+  } catch {
+    try {
+      await classicEnPulse(transport);
+    } catch {
+      try {
+        await new HardReset(transport).reset();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  await sleep(150);
+}
+
+/** Best-effort reset used on error paths. */
+async function hardResetTransport(transport, preferUsbJtag = false) {
+  try {
+    if (preferUsbJtag && typeof UsbJtagSerialReset === "function") {
+      await new UsbJtagSerialReset(transport).reset();
+    } else if (typeof transport.setRTS === "function") {
+      await classicEnPulse(transport);
+    } else {
+      await new HardReset(transport).reset();
+    }
   } catch {
     try {
       await transport.device.setSignals({
         dataTerminalReady: false,
         requestToSend: true,
       });
-      await sleep(200);
+      await sleep(100);
       await transport.device.setSignals({
         dataTerminalReady: false,
         requestToSend: false,
       });
-      await sleep(200);
+      await sleep(100);
     } catch {
       /* ignore */
     }
@@ -164,7 +244,7 @@ export async function flash(onEvent, port, manifestPath, manifest, eraseFirst) {
       details: { error: "failed_initialize", details: err },
     });
     try {
-      await hardResetTransport(transport);
+      await hardResetTransport(transport, useUsbJtag);
       await transport.disconnect();
     } catch (_) {
       /* ignore */
@@ -186,7 +266,7 @@ export async function flash(onEvent, port, manifestPath, manifest, eraseFirst) {
       message: `Your ${chipFamily} board is not supported.`,
       details: { error: "not_supported", details: chipFamily },
     });
-    await hardResetTransport(transport);
+    await hardResetTransport(transport, useUsbJtag);
     await transport.disconnect();
     return;
   }
@@ -210,7 +290,7 @@ export async function flash(onEvent, port, manifestPath, manifest, eraseFirst) {
         message: `Downloading ${part.path} failed (${resp.status})`,
         details: { error: "failed_firmware_download" },
       });
-      await hardResetTransport(transport);
+      await hardResetTransport(transport, useUsbJtag);
       await transport.disconnect();
       return;
     }
@@ -283,7 +363,7 @@ export async function flash(onEvent, port, manifestPath, manifest, eraseFirst) {
       message: err.message || "Write failed",
       details: { error: "write_failed", details: err },
     });
-    await hardResetTransport(transport);
+    await hardResetTransport(transport, useUsbJtag);
     await transport.disconnect();
     return;
   }
@@ -298,13 +378,27 @@ export async function flash(onEvent, port, manifestPath, manifest, eraseFirst) {
     },
   });
 
+  fire({
+    state: "writing",
+    message: "Rebooting device…",
+    details: {
+      bytesTotal: totalSize,
+      bytesWritten: totalWritten || totalSize,
+      percentage: 100,
+    },
+  });
+
   await sleep(100);
-  await hardResetTransport(transport);
-  await transport.disconnect();
+  await rebootIntoApp(esploader, transport, useUsbJtag);
+  try {
+    await transport.disconnect();
+  } catch {
+    /* port may already be gone after USB re-enumerate */
+  }
 
   fire({
     state: "finished",
-    message: "All done!",
+    message: "All done! Device rebooted.",
   });
 }
 
