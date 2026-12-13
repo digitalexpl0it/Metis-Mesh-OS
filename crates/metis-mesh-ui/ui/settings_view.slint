@@ -158,11 +158,18 @@ export component SettingsView inherits Rectangle {
     in-out property <string> keep-chat-history: "Forever";
     in-out property <bool> save-to-sd: false;
     property <string> sd-storage-notice: "";
+    in property <string> firmware-version: "0.0.0";
     in-out property <string> firmware-status: "";
     in-out property <float> firmware-progress: -1;
     in-out property <bool> firmware-installable: true;
+    in-out property <bool> ota-update-available: false;
+    in-out property <string> ota-available-version: "";
+    in property <bool> ota-wifi-ready: false;
     property <bool> firmware-confirm-open: false;
+    property <bool> firmware-wifi-confirm-open: false;
     callback install-firmware();
+    callback check-firmware-update();
+    callback install-firmware-wifi();
     in-out property <string> backup-status: "";
     property <bool> factory-reset-open: false;
     callback factory-reset-requested();
@@ -248,18 +255,23 @@ export component SettingsView inherits Rectangle {
                         { page: "connections", title: "▂ " + I18n.connections,     sub: "Wi-Fi, BT, GPS, USB" },
                         { page: "display",     title: "☀ " + I18n.display-theme,   sub: "Theme, Layout & Lock" },
                         { page: "device",      title: "⚡ " + I18n.battery-device,  sub: "Sound, KB & Battery" },
-                        { page: "system",      title: "⚙ " + I18n.system,          sub: "Time, Lang, Storage & OTA" },
+                        { page: "system",      title: "⚙ " + I18n.system,          sub: root.ota-update-available ? ("Update " + root.ota-available-version) : "Time, Lang, Storage & OTA" },
                     ] : Rectangle {
                         x: Math.mod(idx, 2) * 155px;
                         y: Math.floor(idx / 2) * 57px;
                         width: 149px; height: 52px; clip: true;
                         border-radius: 7px; background: Theme.card-bg;
-                        border-width: 1px; border-color: Theme.card-border;
+                        border-width: 1px;
+                        border-color: (tile.page == "system" && root.ota-update-available) ? Theme.accent : Theme.card-border;
                         TouchArea { clicked => { root.active-page = tile.page; settings-flick.content-y = 0px; } }
                         VerticalLayout {
                             padding: 6px; alignment: center; spacing: 2px;
                             MarqueeText { text: tile.title; text-color: Theme.text-primary; font-size: 11px * Theme.font-scale; font-weight: 700; }
-                            MarqueeText { text: tile.sub; text-color: Theme.text-secondary; font-size: 9.5px * Theme.font-scale; }
+                            MarqueeText {
+                                text: tile.sub;
+                                text-color: (tile.page == "system" && root.ota-update-available) ? Theme.accent : Theme.text-secondary;
+                                font-size: 9.5px * Theme.font-scale;
+                            }
                         }
                     }
                 }
@@ -1085,6 +1097,35 @@ export component SettingsView inherits Rectangle {
 
                     SettingSectionHeader { text: "FIRMWARE & BACKUPS"; }
 
+                    Text {
+                        text: "Running Metis Mesh OS v" + root.firmware-version;
+                        color: Theme.text-muted;
+                        font-size: 10px * Theme.font-scale;
+                    }
+
+                    SettingActionRow {
+                        title: "Check for update";
+                        subtitle: root.ota-wifi-ready
+                            ? (root.ota-update-available
+                                ? ("Update available: v" + root.ota-available-version)
+                                : "GitHub Releases over Wi-Fi")
+                            : "Connect Wi-Fi to check GitHub Releases";
+                        value: "Check ›";
+                        enabled: root.firmware-installable && root.firmware-progress < 0 && root.ota-wifi-ready;
+                        clicked => { root.check-firmware-update(); }
+                    }
+
+                    SettingActionRow {
+                        title: root.firmware-progress >= 0 ? "Installing over Wi-Fi..." : "Install over Wi-Fi";
+                        subtitle: root.ota-update-available
+                            ? ("Download & flash v" + root.ota-available-version)
+                            : "Check for an update first";
+                        value: "Install ›";
+                        enabled: root.firmware-installable && root.firmware-progress < 0
+                            && root.ota-wifi-ready && root.ota-update-available;
+                        clicked => { root.firmware-wifi-confirm-open = true; }
+                    }
+
                     SettingActionRow {
                         title: root.firmware-progress >= 0 ? "Installing firmware..." : "⬇ Install firmware from SD";
                         subtitle: "FIRMWARE/UPDATE.BIN + UPDATE.SIG (signed)";
@@ -1156,7 +1197,7 @@ export component SettingsView inherits Rectangle {
                         VerticalLayout {
                             padding: 8px; spacing: 2px; alignment: center;
                             Text {
-                                text: "Metis Mesh OS v0.1.12 • T-Deck Plus";
+                                text: "Metis Mesh OS v" + root.firmware-version + " • T-Deck Plus";
                                 color: Theme.text-primary;
                                 font-size: 11px * Theme.font-scale;
                                 font-weight: 700;
@@ -1591,11 +1632,19 @@ export component SettingsView inherits Rectangle {
     }
 
     if root.firmware-confirm-open : ConfirmModal {
-        title: "Install firmware?";
+        title: "Install from SD?";
         body: "Installs FIRMWARE/UPDATE.BIN from microSD once its signature verifies. Restarts on completion and rolls back automatically if boot fails.";
         confirm-label: "Install";
         confirmed => { root.install-firmware(); }
         closed => { root.firmware-confirm-open = false; }
+    }
+
+    if root.firmware-wifi-confirm-open : ConfirmModal {
+        title: "Install over Wi-Fi?";
+        body: "Downloads the signed image from GitHub Releases and flashes the inactive slot. Keep Wi-Fi connected and power on. Rolls back automatically if boot fails.";
+        confirm-label: "Install";
+        confirmed => { root.install-firmware-wifi(); }
+        closed => { root.firmware-wifi-confirm-open = false; }
     }
 
     if root.factory-reset-open : ConfirmModal {

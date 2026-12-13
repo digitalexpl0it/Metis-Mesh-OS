@@ -381,10 +381,18 @@
         <h4>System</h4>
         <p>
           12h / 24h clock, timezone, language packs; Save to SD (mirrors chats,
-          battery history, and backups when a card is mounted); install signed
-          firmware from <code>FIRMWARE/UPDATE.BIN</code> +
-          <code>UPDATE.SIG</code> on the card; export / restore backups; Factory
-          Reset (defaults only).
+          battery history, and backups when a card is mounted); firmware updates;
+          export / restore backups; Factory Reset (defaults only).
+        </p>
+        <p>
+          <strong>Firmware OTA:</strong> with Wi‑Fi connected, use
+          <em>Check for update</em> (GitHub Releases). When a newer version is
+          found, Settings shows an Update available badge — tap
+          <em>Install over Wi‑Fi</em> to stream the signed image into the
+          inactive slot (no microSD required). Offline installs still work from
+          <code>FIRMWARE/UPDATE.BIN</code> + <code>UPDATE.SIG</code> on the card.
+          After either path, the device restarts into a trial boot and rolls
+          back automatically if the lock screen is never reached.
         </p>
         <p>
           <strong>Device hardware</strong> at the bottom of System shows the OS

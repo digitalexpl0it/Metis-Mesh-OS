@@ -24,6 +24,7 @@ use crate::display::EmojiRegistry;
 use crate::flash_fs::FlashFs;
 use crate::history::SdAppendCursor;
 use crate::maps;
+use crate::ota_session::{OtaCheckResult, OtaSession};
 use crate::packs;
 use crate::sd::SdService;
 use crate::storage::{ContactStore, InternalFlash};
@@ -351,6 +352,8 @@ pub(crate) fn drain_wireless_events(
     contacts_search: &str,
     contacts_page: &mut usize,
     companion_intents_out: &mut Vec<metis_mesh_core::companion::CompanionIntent>,
+    ota: &mut OtaSession,
+    running_firmware_version: &str,
 ) {
     while let Ok(ev) = wireless::WIRELESS_EVENTS.try_receive() {
         if let wireless::WirelessEvent::BtBondsChanged(blob) = &ev {
@@ -456,6 +459,64 @@ pub(crate) fn drain_wireless_events(
             }
             // Handled above with `continue` before this match.
             wireless::WirelessEvent::CompanionIntents(_) => {}
+            wireless::WirelessEvent::OtaManifest(_)
+            | wireless::WirelessEvent::OtaDownloadReady
+            | wireless::WirelessEvent::OtaDownloadDone { .. }
+            | wireless::WirelessEvent::OtaError(_) => {
+                handle_ota_event(ui, ev, ota, running_firmware_version);
+            }
         }
+    }
+}
+
+#[inline(never)]
+fn handle_ota_event(
+    ui: &MetisMeshWindow,
+    ev: wireless::WirelessEvent,
+    ota: &mut OtaSession,
+    running_firmware_version: &str,
+) {
+    match ev {
+        wireless::WirelessEvent::OtaManifest(m) => match ota.on_manifest(m, running_firmware_version)
+        {
+            OtaCheckResult::UpToDate => {
+                ui.set_ota_update_available(false);
+                ui.set_ota_available_version(SharedString::from(""));
+                ui.set_firmware_status(SharedString::from("Up to date."));
+            }
+            OtaCheckResult::UpdateAvailable(ver) => {
+                ui.set_ota_update_available(true);
+                ui.set_ota_available_version(SharedString::from(ver.as_str()));
+                ui.set_firmware_status(SharedString::from(format!(
+                    "Update available: v{ver}"
+                )));
+                show_toast(
+                    ui,
+                    "info",
+                    "Firmware update",
+                    &format!("v{ver} is available over Wi-Fi"),
+                );
+            }
+        },
+        wireless::WirelessEvent::OtaDownloadReady => {
+            ui.set_firmware_status(SharedString::from(
+                "Downloading firmware. Keep Wi-Fi connected.",
+            ));
+        }
+        wireless::WirelessEvent::OtaDownloadDone { bytes_written } => {
+            ota.download_done_bytes = Some(bytes_written);
+        }
+        wireless::WirelessEvent::OtaError(msg) => {
+            println!("Metis Mesh OS: Wi-Fi OTA error ({msg})");
+            ota.abort_install = true;
+            ota.download_active = false;
+            ota.download_done_bytes = None;
+            crate::wireless::clear_ota_install_start();
+            while crate::wireless::OTA_CHUNKS.try_receive().is_ok() {}
+            ui.set_firmware_progress(-1.0);
+            ui.set_firmware_status(SharedString::from(msg.as_str()));
+            show_toast(ui, "error", "Firmware update", &msg);
+        }
+        _ => {}
     }
 }

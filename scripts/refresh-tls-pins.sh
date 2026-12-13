@@ -7,6 +7,8 @@ set -euo pipefail
 
 hosts=(
   raw.githubusercontent.com
+  objects.githubusercontent.com
+  github.com
   tile.openstreetmap.org
 )
 

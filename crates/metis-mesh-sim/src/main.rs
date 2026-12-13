@@ -1349,6 +1349,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let ui = MetisMeshWindow::new()?;
+    ui.set_firmware_version(SharedString::from(env!("CARGO_PKG_VERSION")));
 
     // Restore persisted settings before the first frame (mirrors the firmware boot path).
     // A corrupt file is replaced with defaults on the first save, as on the device.
@@ -2420,7 +2421,7 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
                 }
             }
         });
-        // Firmware install only exists on the device (it flashes the OTA partitions).
+        // Firmware install / Wi-Fi OTA only exist on the device (flash + HTTPS stream).
         ui.on_install_firmware({
             let ui_weak = ui.as_weak();
             move || {
@@ -2431,6 +2432,29 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
                 }
             }
         });
+        ui.on_check_firmware_update({
+            let ui_weak = ui.as_weak();
+            move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_ota_update_available(true);
+                    ui.set_ota_available_version(SharedString::from("9.9.9"));
+                    ui.set_firmware_status(SharedString::from(
+                        "Simulator stub: update available v9.9.9 (device only to install).",
+                    ));
+                }
+            }
+        });
+        ui.on_install_firmware_wifi({
+            let ui_weak = ui.as_weak();
+            move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_firmware_status(SharedString::from(
+                        "Wi-Fi firmware install runs on the device only.",
+                    ));
+                }
+            }
+        });
+        ui.set_ota_wifi_ready(true);
         ui.on_import_backup_sd({
             let ui_weak = ui.as_weak();
             let slot = entry_slot.clone();

@@ -17,7 +17,10 @@ use alloc::vec::Vec;
 
 use embassy_futures::select::{select, Either};
 use embassy_net::{Config as NetConfig, Stack as NetStack, StackResources};
+use core::cell::RefCell;
+
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::blocking_mutex::Mutex as BlockingMutex;
 use embassy_sync::channel::Channel;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use esp_hal::peripherals::{BT, WIFI};
@@ -156,6 +159,16 @@ pub enum WirelessCmd {
         file: String,
         url: String,
     },
+    /// Fetch `ota-manifest.json` from GitHub Releases (small buffered GET).
+    OtaCheck {
+        manifest_url: String,
+    },
+    /// Fetch `UPDATE.SIG`, then stream `UPDATE.BIN` into [`OTA_CHUNKS`] (sig first so flash can start).
+    OtaDownload {
+        image_url: String,
+        sig_url: String,
+        expected_size: u32,
+    },
     /// Maps app: fetch a batch of tile PNGs from the public tile servers.
     MapTilesFetch { tiles: Vec<MapTileReq> },
     /// Consent HTTPS JSON POST (Wardrive / NETWORK). Host builds body; allowlisted URL only.
@@ -269,6 +282,16 @@ pub enum WirelessEvent {
     },
     /// Network/HTTP/TLS error during a Metis Market sync or download.
     MarketNetError(String),
+    /// Wi-Fi OTA: parsed Release manifest (or error string via [`WirelessEvent::OtaError`]).
+    OtaManifest(metis_mesh_core::ota::OtaManifest),
+    /// Wi-Fi OTA: signature fetched; main takes [`take_ota_install_start`] and starts writing.
+    OtaDownloadReady,
+    /// Wi-Fi OTA: image stream finished (all chunks queued/sent).
+    OtaDownloadDone {
+        bytes_written: u32,
+    },
+    /// Wi-Fi OTA network/parse failure.
+    OtaError(String),
     /// Maps app: one tile PNG downloaded (decode + SD write happen in the main loop).
     MapTileFetched {
         topo: bool,
@@ -320,6 +343,26 @@ static WIFI_CMDS: Channel<CriticalSectionRawMutex, WirelessCmd, 8> = Channel::ne
 static BLE_CMDS: Channel<CriticalSectionRawMutex, WirelessCmd, 8> = Channel::new();
 pub static WIRELESS_EVENTS: Channel<CriticalSectionRawMutex, WirelessEvent, 16> = Channel::new();
 
+/// Back-pressured Wi-Fi OTA image chunks (4 KiB-ish). Main drains while writing flash.
+pub static OTA_CHUNKS: Channel<CriticalSectionRawMutex, Vec<u8>, 2> = Channel::new();
+
+/// `(expected_size, UPDATE.SIG bytes)` set just before the image stream starts.
+/// Main takes this to call [`crate::installer::Install::start_wifi`] (survives a dropped Ready event).
+pub static OTA_INSTALL_START: BlockingMutex<
+    CriticalSectionRawMutex,
+    RefCell<Option<(u32, Vec<u8>)>>,
+> = BlockingMutex::new(RefCell::new(None));
+
+pub fn take_ota_install_start() -> Option<(u32, Vec<u8>)> {
+    OTA_INSTALL_START.lock(|cell| cell.borrow_mut().take())
+}
+
+pub fn clear_ota_install_start() {
+    OTA_INSTALL_START.lock(|cell| {
+        *cell.borrow_mut() = None;
+    });
+}
+
 /// Advertisement reports collected by [`ScanHandler`] while a BLE scan is running.
 static SCAN_REPORTS: Channel<CriticalSectionRawMutex, ScanReport, 16> = Channel::new();
 
@@ -332,6 +375,8 @@ pub fn send_cmd(cmd: WirelessCmd) {
         | WirelessCmd::WifiDisconnect
         | WirelessCmd::MarketSync
         | WirelessCmd::MarketDownload { .. }
+        | WirelessCmd::OtaCheck { .. }
+        | WirelessCmd::OtaDownload { .. }
         | WirelessCmd::MapTilesFetch { .. }
         | WirelessCmd::HttpsPost { .. } => WIFI_CMDS.try_send(cmd).map_err(|_| "Wi-Fi"),
         _ => BLE_CMDS.try_send(cmd).map_err(|_| "BLE"),
@@ -379,6 +424,9 @@ pub async fn wifi_task(wifi: WIFI<'static>) {
                 emit(WirelessEvent::MarketNetError(String::from(
                     "Connect Wi-Fi first",
                 )));
+            }
+            WirelessCmd::OtaCheck { .. } | WirelessCmd::OtaDownload { .. } => {
+                emit(WirelessEvent::OtaError(String::from("Connect Wi-Fi first")));
             }
             WirelessCmd::HttpsPost { .. } => {
                 emit(WirelessEvent::HttpsPostDone {
@@ -659,6 +707,77 @@ async fn session_cmd_loop(
                     Err(err) => {
                         println!("Metis Mesh OS: download '{}' failed: {}", file, err);
                         emit(WirelessEvent::MarketNetError(format!("Download: {err}")));
+                    }
+                }
+            }
+
+            WirelessCmd::OtaCheck { manifest_url } => {
+                if !stack.is_config_up() {
+                    emit(WirelessEvent::OtaError(String::from("No Wi-Fi IP yet")));
+                    continue;
+                }
+                match crate::net_market::fetch_https(
+                    stack,
+                    &manifest_url,
+                    8 * 1024,
+                )
+                .await
+                {
+                    Ok(bytes) => match metis_mesh_core::ota::parse_ota_manifest(&bytes) {
+                        Ok(m) => emit(WirelessEvent::OtaManifest(m)),
+                        Err(e) => {
+                            emit(WirelessEvent::OtaError(format!("Manifest: {e:?}")));
+                        }
+                    },
+                    Err(err) => emit(WirelessEvent::OtaError(format!("Check: {err}"))),
+                }
+            }
+
+            WirelessCmd::OtaDownload {
+                image_url,
+                sig_url,
+                expected_size,
+            } => {
+                if !stack.is_config_up() {
+                    emit(WirelessEvent::OtaError(String::from("No Wi-Fi IP yet")));
+                    continue;
+                }
+                while OTA_CHUNKS.try_receive().is_ok() {}
+                let sig = match crate::net_market::fetch_https(stack, &sig_url, 256).await {
+                    Ok(s) => s,
+                    Err(err) => {
+                        emit(WirelessEvent::OtaError(format!("Sig: {err}")));
+                        continue;
+                    }
+                };
+                OTA_INSTALL_START.lock(|cell| {
+                    *cell.borrow_mut() = Some((expected_size, sig));
+                });
+                emit(WirelessEvent::OtaDownloadReady);
+                match crate::net_market::stream_https_to_channel(
+                    stack,
+                    &image_url,
+                    crate::net_market::MAX_FIRMWARE_DOWNLOAD_BYTES,
+                    "MetisMeshOS/0.1",
+                    &OTA_CHUNKS,
+                )
+                .await
+                {
+                    Ok(n) => {
+                        if expected_size != 0 && n != expected_size {
+                            clear_ota_install_start();
+                            while OTA_CHUNKS.try_receive().is_ok() {}
+                            emit(WirelessEvent::OtaError(format!(
+                                "Size mismatch ({n} vs {expected_size})"
+                            )));
+                        } else {
+                            emit(WirelessEvent::OtaDownloadDone { bytes_written: n });
+                        }
+                    }
+                    Err(err) => {
+                        clear_ota_install_start();
+                        while OTA_CHUNKS.try_receive().is_ok() {}
+                        emit(WirelessEvent::OtaError(format!("Download: {err}")));
                     }
                 }
             }

@@ -1,8 +1,13 @@
 //! Firmware install support: OTA slot metadata, boot selection, the install boot record, and
-//! the signature check on firmware images read from the microSD card.
+//! the signature check on firmware images (microSD or Wi-Fi OTA).
 //!
 //! Everything here is pure logic, so it runs on the host. The firmware does the flash and
-//! SD I/O (see `metis-mesh-firmware/src/installer.rs`).
+//! SD / HTTPS I/O (see `metis-mesh-firmware/src/installer.rs`).
+//!
+//! # Wi-Fi OTA manifest
+//!
+//! GitHub Releases publish `ota-manifest.json` next to `UPDATE.BIN` / `UPDATE.SIG`. See
+//! [`OtaManifest`] and [`DEFAULT_OTA_MANIFEST_URL`].
 //!
 //! # Slots and otadata
 //!
@@ -23,12 +28,138 @@
 //! string, the image length, and the image's SHA-256 digest (see [`signing_message`]). The
 //! device hashes the image as it streams from the card, so the image is never held in RAM.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use ed25519_compact::{PublicKey, Signature};
 use sha2::{Digest, Sha256};
 
 use crate::crc::{crc32, crc32_raw};
+use crate::mapp::version_is_newer;
+
+/// Well-known GitHub Releases manifest (floating `latest` tag).
+pub const DEFAULT_OTA_MANIFEST_URL: &str =
+    "https://github.com/digitalexpl0it/Metis-Mesh-OS/releases/latest/download/ota-manifest.json";
+/// Directory URL for release assets named in the manifest (`UPDATE.BIN`, `UPDATE.SIG`).
+pub const DEFAULT_OTA_ASSET_BASE: &str =
+    "https://github.com/digitalexpl0it/Metis-Mesh-OS/releases/latest/download/";
+
+/// Parsed `ota-manifest.json` from a GitHub Release.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OtaManifest {
+    pub version: String,
+    pub image: String,
+    pub sig: String,
+    pub size: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OtaManifestError {
+    Truncated,
+    BadJson,
+    MissingField,
+    BadSize,
+    BadName,
+}
+
+impl OtaManifest {
+    /// Absolute HTTPS URL for the image asset.
+    pub fn image_url(&self) -> String {
+        asset_url(&self.image)
+    }
+
+    /// Absolute HTTPS URL for the signature asset.
+    pub fn sig_url(&self) -> String {
+        asset_url(&self.sig)
+    }
+
+    /// True when `self.version` is strictly newer than the running firmware version.
+    pub fn is_newer_than(&self, installed: &str) -> bool {
+        version_is_newer(installed, &self.version)
+    }
+}
+
+fn asset_url(name: &str) -> String {
+    let mut out = String::from(DEFAULT_OTA_ASSET_BASE);
+    out.push_str(name);
+    out
+}
+
+fn json_string_field<'a>(input: &'a str, key: &str) -> Result<&'a str, OtaManifestError> {
+    let needle = alloc::format!("\"{key}\"");
+    let Some(pos) = input.find(&needle) else {
+        return Err(OtaManifestError::MissingField);
+    };
+    let after = &input[pos + needle.len()..];
+    let after = after.trim_start();
+    let after = after
+        .strip_prefix(':')
+        .ok_or(OtaManifestError::BadJson)?
+        .trim_start();
+    let after = after
+        .strip_prefix('"')
+        .ok_or(OtaManifestError::BadJson)?;
+    let end = after.find('"').ok_or(OtaManifestError::BadJson)?;
+    Ok(&after[..end])
+}
+
+fn json_u32_field(input: &str, key: &str) -> Result<u32, OtaManifestError> {
+    let needle = alloc::format!("\"{key}\"");
+    let Some(pos) = input.find(&needle) else {
+        return Err(OtaManifestError::MissingField);
+    };
+    let after = &input[pos + needle.len()..];
+    let after = after.trim_start();
+    let after = after
+        .strip_prefix(':')
+        .ok_or(OtaManifestError::BadJson)?
+        .trim_start();
+    let end = after
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(after.len());
+    if end == 0 {
+        return Err(OtaManifestError::BadSize);
+    }
+    after[..end]
+        .parse()
+        .map_err(|_| OtaManifestError::BadSize)
+}
+
+fn safe_asset_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains("..")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+}
+
+/// Parses a Release `ota-manifest.json` body (UTF-8 JSON object).
+pub fn parse_ota_manifest(bytes: &[u8]) -> Result<OtaManifest, OtaManifestError> {
+    if bytes.is_empty() {
+        return Err(OtaManifestError::Truncated);
+    }
+    let input = core::str::from_utf8(bytes).map_err(|_| OtaManifestError::BadJson)?;
+    let version = String::from(json_string_field(input, "version")?);
+    let image = String::from(json_string_field(input, "image")?);
+    let sig = String::from(json_string_field(input, "sig")?);
+    let size = json_u32_field(input, "size")?;
+    if !safe_asset_name(&image) || !safe_asset_name(&sig) {
+        return Err(OtaManifestError::BadName);
+    }
+    if version.is_empty() || version.len() > 32 {
+        return Err(OtaManifestError::BadJson);
+    }
+    check_image_len(size).map_err(|_| OtaManifestError::BadSize)?;
+    Ok(OtaManifest {
+        version,
+        image,
+        sig,
+        size,
+    })
+}
 
 /// Size of one otadata entry.
 pub const OTA_ENTRY_LEN: usize = 32;
@@ -688,5 +819,28 @@ mod tests {
         let mut raw = [0u8; OTA_ENTRY_LEN];
         raw.copy_from_slice(&blank);
         assert_eq!(select_boot(&[parse_entry(&raw), None]).seq, 0);
+    }
+
+    #[test]
+    fn ota_manifest_parses_and_rejects_bad_names() {
+        let ok = br#"{
+          "version": "0.1.13",
+          "image": "UPDATE.BIN",
+          "sig": "UPDATE.SIG",
+          "size": 5000000
+        }"#;
+        let m = parse_ota_manifest(ok).unwrap();
+        assert_eq!(m.version, "0.1.13");
+        assert_eq!(m.image, "UPDATE.BIN");
+        assert_eq!(m.sig, "UPDATE.SIG");
+        assert_eq!(m.size, 5_000_000);
+        assert!(m.is_newer_than("0.1.12"));
+        assert!(!m.is_newer_than("0.1.13"));
+        assert!(m.image_url().ends_with("/UPDATE.BIN"));
+
+        let bad = br#"{"version":"1.0.0","image":"../x.bin","sig":"UPDATE.SIG","size":4096}"#;
+        assert_eq!(parse_ota_manifest(bad), Err(OtaManifestError::BadName));
+        let tiny = br#"{"version":"1.0.0","image":"UPDATE.BIN","sig":"UPDATE.SIG","size":16}"#;
+        assert_eq!(parse_ota_manifest(tiny), Err(OtaManifestError::BadSize));
     }
 }

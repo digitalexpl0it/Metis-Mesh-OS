@@ -326,11 +326,17 @@ export component MetisMeshWindow inherits Window {
     callback export-backup-sd();
     callback import-backup-sd();
 
-    // Firmware install from the microSD card (Rust drives progress; see installer.rs).
+    // Firmware install (SD and Wi-Fi OTA; Rust drives progress — see installer.rs).
+    in property <string> firmware-version: "0.0.0";
     in-out property <string> firmware-status: "";
     in-out property <float> firmware-progress: -1; // -1 idle, 0..100 while installing
     in-out property <bool> firmware-installable: true;
+    in-out property <bool> ota-update-available: false;
+    in-out property <string> ota-available-version: "";
+    in property <bool> ota-wifi-ready: false;
     callback install-firmware();
+    callback check-firmware-update();
+    callback install-firmware-wifi();
 
     // Encrypted backups: status line in Settings, and the passphrase overlay. The Rust
     // side owns the passphrase text; these properties only mirror what to draw.
@@ -962,10 +968,16 @@ export component MetisMeshWindow inherits Window {
                 temp-fahrenheit <=> root.temp-fahrenheit;
                 keep-chat-history <=> root.keep-chat-history;
                 backup-status <=> root.backup-status;
+                firmware-version: root.firmware-version;
                 firmware-status <=> root.firmware-status;
                 firmware-progress <=> root.firmware-progress;
                 firmware-installable <=> root.firmware-installable;
+                ota-update-available <=> root.ota-update-available;
+                ota-available-version <=> root.ota-available-version;
+                ota-wifi-ready: root.ota-wifi-ready;
                 install-firmware => { root.install-firmware(); }
+                check-firmware-update => { root.check-firmware-update(); }
+                install-firmware-wifi => { root.install-firmware-wifi(); }
                 clock-format-changed(v) => { root.clock-format-changed(v); }
                 factory-reset-requested => { root.factory-reset-requested(); }
                 export-backup-sd => { root.export-backup-sd(); }

@@ -46,8 +46,13 @@ const SIG_NAME: &str = "UPDATE.SIG";
 
 /// Ed25519 public key that signed firmware must verify against. `None` refuses every install
 /// until a key is provisioned. Generate the key pair with `sign-firmware keygen` (see the
-/// `metis-mesh-tools` crate) and paste the printed value here.
-pub const FIRMWARE_PUBLIC_KEY: Option<[u8; 32]> = None;
+/// `metis-mesh-tools` crate) and paste the printed value here. Keep the secret **outside**
+/// the git tree; release builds sign `UPDATE.BIN` with that secret.
+pub const FIRMWARE_PUBLIC_KEY: Option<[u8; 32]> = Some([
+    0x2c, 0x24, 0x04, 0xc7, 0x48, 0x4e, 0xc2, 0x1d, 0x4a, 0x34, 0xec, 0xfe, 0x4a, 0x74, 0x70,
+    0x81, 0x2c, 0xf4, 0xe5, 0x59, 0x8d, 0xdb, 0x9c, 0x56, 0xc1, 0x83, 0x00, 0xbf, 0xeb, 0xc4,
+    0x79, 0xc6,
+]);
 
 /// Copy and erase unit. Matches the flash sector size, so each frame is one erase.
 const FRAME: usize = 4096;
@@ -270,6 +275,14 @@ enum Phase {
     Commit,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImageSource {
+    /// Hash then re-read from microSD.
+    Sd,
+    /// Single-pass: chunks arrive from Wi-Fi into Write, then ReadBack.
+    Wifi,
+}
+
 /// Outcome of one [`Install::step`].
 pub enum Step {
     /// Still working. Progress is 0..=99.
@@ -279,10 +292,12 @@ pub enum Step {
     Failed(InstallFailure),
 }
 
-/// One install in progress. Created by [`Install::start`] and advanced by [`Install::step`].
+/// One install in progress. Created by [`Install::start`] / [`Install::start_wifi`] and
+/// advanced by [`Install::step`] (SD) or [`Install::push_wifi_chunk`] + [`Install::step_flash`].
 pub struct Install {
     public_key: [u8; 32],
     phase: Phase,
+    source: ImageSource,
     offset: u32,
     len: u32,
     signature: [u8; 64],
@@ -292,6 +307,8 @@ pub struct Install {
     choice: BootChoice,
     new_seq: u32,
     buf: Vec<u8>,
+    /// Bytes already staged in `buf` for the current Wi-Fi write frame.
+    wifi_fill: usize,
 }
 
 impl Install {
@@ -334,6 +351,7 @@ impl Install {
         Ok(Self {
             public_key,
             phase: Phase::Verify,
+            source: ImageSource::Sd,
             offset: 0,
             len,
             signature,
@@ -343,16 +361,159 @@ impl Install {
             choice: boot.choice,
             new_seq,
             buf: alloc::vec![0u8; FRAME],
+            wifi_fill: 0,
         })
     }
 
-    /// Advances the install by one frame (or by the commit).
+    /// Starts a Wi-Fi OTA install. Signature bytes are the full `UPDATE.SIG` file.
+    /// Image bytes arrive later via [`Install::push_wifi_chunk`].
+    pub fn start_wifi(
+        boot: &BootState,
+        len: u32,
+        sig_file: &[u8],
+    ) -> Result<Self, InstallFailure> {
+        if let Some(blocker) = boot.install_blocker {
+            return Err(blocker);
+        }
+        let public_key = FIRMWARE_PUBLIC_KEY.ok_or(InstallFailure::NoPublicKey)?;
+        check_image_len(len).map_err(|_| InstallFailure::BadImageSize)?;
+        let signature = parse_sig_file(sig_file).map_err(|_| InstallFailure::BadSignatureFile)?;
+        let target = other_slot(boot.choice.slot);
+        let new_seq =
+            next_seq_for_slot(boot.choice.seq, target).ok_or(InstallFailure::Internal)?;
+        println!(
+            "ota: wifi install {len} bytes into slot {target} as seq {new_seq} (running slot {})",
+            boot.choice.slot
+        );
+        Ok(Self {
+            public_key,
+            phase: Phase::Write,
+            source: ImageSource::Wifi,
+            offset: 0,
+            len,
+            signature,
+            digest: [0; 32],
+            hasher: ImageHasher::new(),
+            target,
+            choice: boot.choice,
+            new_seq,
+            buf: alloc::vec![0u8; FRAME],
+            wifi_fill: 0,
+        })
+    }
+
+    /// Feeds one image chunk from the Wi-Fi stream (single-pass write + hash).
+    pub fn push_wifi_chunk(
+        &mut self,
+        flash: &mut InternalFlash,
+        chunk: &[u8],
+    ) -> Result<Step, InstallFailure> {
+        if self.source != ImageSource::Wifi || self.phase != Phase::Write {
+            return Err(InstallFailure::Internal);
+        }
+        if chunk.is_empty() {
+            return Ok(Step::Working(self.percent()));
+        }
+        let remaining = (self.len as usize)
+            .saturating_sub(self.offset as usize)
+            .saturating_sub(self.wifi_fill);
+        if chunk.len() > remaining {
+            return Err(InstallFailure::SourceChanged);
+        }
+        if self.offset == 0 && self.wifi_fill == 0 && chunk[0] != ESP_IMAGE_MAGIC {
+            return Err(InstallFailure::NotFirmware);
+        }
+
+        let mut pos = 0usize;
+        while pos < chunk.len() {
+            let need = self.frame_len().saturating_sub(self.wifi_fill);
+            let take = core::cmp::min(need, chunk.len() - pos);
+            self.buf[self.wifi_fill..self.wifi_fill + take]
+                .copy_from_slice(&chunk[pos..pos + take]);
+            self.wifi_fill += take;
+            pos += take;
+            let frame_need = self.frame_len();
+            if self.wifi_fill < frame_need {
+                continue;
+            }
+            let n = frame_need;
+            let padded = pad4(n);
+            self.buf[n..padded].fill(0xFF);
+            let addr = self.slot_base() + self.offset;
+            flash
+                .erase_sector(addr)
+                .map_err(|_| InstallFailure::FlashWrite)?;
+            flash
+                .write(addr, &self.buf[..padded])
+                .map_err(|_| InstallFailure::FlashWrite)?;
+            self.hasher.update(&self.buf[..n]);
+            self.offset += n as u32;
+            self.wifi_fill = 0;
+            if self.offset == self.len {
+                let (digest, _) = core::mem::take(&mut self.hasher).finish();
+                if !verify_firmware(&self.public_key, self.len, &digest, &self.signature) {
+                    return Err(InstallFailure::BadSignature);
+                }
+                self.digest = digest;
+                println!("ota: wifi signature verified after write");
+                self.begin_phase(Phase::ReadBack);
+                return Ok(Step::Working(self.percent()));
+            }
+        }
+        Ok(Step::Working(self.percent()))
+    }
+
+    /// Advances SD installs, or Wi-Fi ReadBack / Commit after the stream finishes.
     pub fn step(&mut self, sd: &mut SdService<'_, '_>, flash: &mut InternalFlash) -> Step {
+        if self.source == ImageSource::Wifi && self.phase == Phase::Write {
+            return Step::Working(self.percent());
+        }
         let result = match self.phase {
-            Phase::Verify => self.verify_frame(sd).map(|()| false),
-            Phase::Write => self.write_frame(sd, flash).map(|()| false),
+            Phase::Verify => {
+                if self.source != ImageSource::Sd {
+                    return Step::Failed(InstallFailure::Internal);
+                }
+                self.verify_frame(sd).map(|()| false)
+            }
+            Phase::Write => {
+                if self.source != ImageSource::Sd {
+                    return Step::Failed(InstallFailure::Internal);
+                }
+                self.write_frame(sd, flash).map(|()| false)
+            }
             Phase::ReadBack => self.read_back_frame(flash).map(|()| false),
             Phase::Commit => self.commit(flash).map(|()| true),
+        };
+        match result {
+            Ok(false) => Step::Working(self.percent()),
+            Ok(true) => Step::Installed,
+            Err(failure) => {
+                println!("ota: install stopped ({failure:?})");
+                Step::Failed(failure)
+            }
+        }
+    }
+
+    /// True when this job is waiting on Wi-Fi image chunks.
+    pub fn needs_wifi_chunks(&self) -> bool {
+        self.source == ImageSource::Wifi && self.phase == Phase::Write
+    }
+
+    /// True when Wi-Fi write finished and flash verify/commit should run on the main loop.
+    pub fn needs_flash_steps(&self) -> bool {
+        self.source == ImageSource::Wifi
+            && matches!(self.phase, Phase::ReadBack | Phase::Commit)
+    }
+
+    /// Advances ReadBack / Commit without touching the SD card (Wi-Fi path).
+    pub fn step_flash(&mut self, flash: &mut InternalFlash) -> Step {
+        if self.source != ImageSource::Wifi {
+            return Step::Failed(InstallFailure::Internal);
+        }
+        let result = match self.phase {
+            Phase::ReadBack => self.read_back_frame(flash).map(|()| false),
+            Phase::Commit => self.commit(flash).map(|()| true),
+            _ => return Step::Working(self.percent()),
         };
         match result {
             Ok(false) => Step::Working(self.percent()),
@@ -482,7 +643,21 @@ impl Install {
         Ok(())
     }
 
-    fn percent(&self) -> u8 {
+    pub fn percent(&self) -> u8 {
+        if self.source == ImageSource::Wifi {
+            // Write (0..70) + ReadBack (70..95) + Commit (99).
+            return match self.phase {
+                Phase::Write => {
+                    let pct = (u64::from(self.offset) * 70) / u64::from(self.len).max(1);
+                    pct.min(69) as u8
+                }
+                Phase::ReadBack => {
+                    let pct = 70 + (u64::from(self.offset) * 25) / u64::from(self.len).max(1);
+                    pct.min(94) as u8
+                }
+                Phase::Commit | Phase::Verify => 99,
+            };
+        }
         let phase_index: u64 = match self.phase {
             Phase::Verify => 0,
             Phase::Write => 1,

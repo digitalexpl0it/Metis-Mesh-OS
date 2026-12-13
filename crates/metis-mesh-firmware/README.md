@@ -100,7 +100,11 @@ Tracked under **Security hardening (firmware)** in root `TODO.md`:
 2. **Flash encryption / secure boot** — see “Physical access & flash dumps” above.
 3. **BLE Xfer Contact write gate** — NUS companion **writes** are rejected with ATT `INSUFFICIENT_AUTHENTICATION` until `EncryptedAuthenticated` (same bar as reply secret redaction). Still open: gate Xfer Contact/Status **writes** the same way once Contact Exchange adds SMP/security-request (ungated today so T-Deck↔T-Deck exchange works without pairing).
 
-## Firmware Installer
+## Firmware Installer (SD + Wi-Fi OTA)
+
+Two install paths share the same dual-slot trial/rollback logic. Images must be Ed25519-signed (`UPDATE.SIG`, MMFS format). Release builds must ship a real `FIRMWARE_PUBLIC_KEY` in `src/installer.rs` (today installs are refused when the key is `None`).
+
+### Build, size gate, and sign
 
 1. Build the new image and convert it to an ESP app image:
 
@@ -108,18 +112,41 @@ Tracked under **Security hardening (firmware)** in root `TODO.md`:
    cd crates/metis-mesh-firmware
    cargo +esp build --release
    espflash save-image --chip esp32s3 target/xtensa-esp32s3-none-elf/release/metis-mesh-firmware update.bin
+   # from repo root:
+   ./scripts/check-firmware-size.sh   # must stay under 5 MiB − 128 KiB
    ```
 
-2. Sign it on a computer that holds the secret key:
+2. Sign it on a computer that holds the secret key (secret **outside** git):
 
    ```bash
    cargo run -p metis-mesh-tools --bin sign-firmware -- sign --secret ~/keys/metis.mmkey --image update.bin --out update.sig
    ```
 
-3. Copy both files to `FIRMWARE/` on the microSD card (any USB reader works; the BLE Contact Exchange app swaps contacts only, not files).
-4. On the device, open **Settings > System > Install firmware from SD** and confirm.
+### microSD path (offline)
 
-The device verifies the signature before writing anything, writes the inactive slot, reads it back, and restarts. If the new image does not reach the lock screen within three boots, the next boot restores the previous slot and shows a notice.
+3. Copy `update.bin` / `update.sig` to `FIRMWARE/` on the card (8.3 names: `UPDATE.BIN` / `UPDATE.SIG`).
+4. On the device: **Settings → System → Install firmware from SD**.
+
+### Wi-Fi path (GitHub Releases)
+
+Publish a GitHub Release whose floating `latest` tag includes three assets:
+
+| Asset | Contents |
+| --- | --- |
+| `ota-manifest.json` | `{ "version": "<semver>", "image": "UPDATE.BIN", "sig": "UPDATE.SIG", "size": <u32> }` — `version` must match Cargo package rules used by Market’s `version_is_newer`. |
+| `UPDATE.BIN` | `espflash save-image` output (magic `0xE9`, ≤ 5 MiB). |
+| `UPDATE.SIG` | From `sign-firmware sign`. |
+
+Well-known URLs:
+
+- `https://github.com/digitalexpl0it/Metis-Mesh-OS/releases/latest/download/ota-manifest.json`
+- `…/UPDATE.BIN`, `…/UPDATE.SIG`
+
+On the device (Wi-Fi connected): **Settings → System → Check for update**. When newer, an Update available badge appears on the System tile — then **Install over Wi‑Fi**. The image streams over HTTPS in chunks (not buffered in RAM); signature verify + flash read-back happen before otadata commit. TLS hosts/pins for `github.com` and `objects.githubusercontent.com` live in `net_market.rs`; refresh with `./scripts/refresh-tls-pins.sh` when CDN leaves rotate.
+
+### Trial and rollback
+
+After either path, the device restarts into the new slot on trial. If the lock screen is not reached within three boots, the next boot restores the previous slot and shows a notice. A mid-stream disconnect or bad signature does **not** commit otadata — the current slot stays bootable.
 
 ### Signing key setup (one time)
 
@@ -134,6 +161,7 @@ cargo run -p metis-mesh-tools --bin sign-firmware -- keygen --secret ~/keys/meti
 
 ## Hardware Checklist (2026-12-02 additions — awaiting verification on T-Deck Plus)
 
+- **Wi-Fi OTA:** connect Wi-Fi → Settings → System → Check for update → badge when newer → Install over Wi‑Fi → reboot → lock screen confirms trial. Interrupt mid-download or use a bad `UPDATE.SIG`: previous slot must still boot. Offline SD install path unchanged.
 - **Boot readiness rail:** cold boot — curtain, then five icons solid in order (storage, input, SD, LoRa, GNSS) before lock. Touch and LoRa usable immediately after unlock; with Wi-Fi on, association still happens after unlock without holding the splash.
 - **Contact Exchange (needs two T-Decks):** Exchange in both directions — the receiver's Save stores the sender's card and the automatic return card lands on the initiator without a second prompt; both devices can then DM each other. Also: Decline path, 30 s no-answer decline, 60 s screen timeout, Send with the companion phone connected (scan/send guard), and Bluetooth-off prompt. Serial markers: `Xfer send queued until disconnect`, `Xfer contact write`, `contact upserted via Transfer`.
 - **Terminal (`TERM.MAP` host shell):** open from the drawer (launches via Market) — same console UI as the old built-in. Local: `help` / `ver` / `status` / Clear / quick-command `+` / Back. Remote: select a claimed repeater, run `get radio` — expect "Logging in with saved admin password…", "Logged in · admin", then the raw reply. Guest-only and wrong saved passwords must produce their specific terminal messages, not silence. Re-pin after upgrade if an old built-in dock pin vanished.

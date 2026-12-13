@@ -10,13 +10,15 @@
 //! carries a content `sha256` checked before install. `.mapp` bundles keep their
 //! own Ed25519 trailer. OSM map tiles remain TLS-pin-only (visual; not executable).
 //!
-//! Allowed hosts: `raw.githubusercontent.com`, `tile.openstreetmap.org`.
+//! Allowed hosts: `raw.githubusercontent.com`, `tile.openstreetmap.org`,
+//! `github.com`, `objects.githubusercontent.com` (Releases CDN), plus upload self-test hosts.
 
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
+use metis_mesh_core::ota::MAX_IMAGE_BYTES;
 
 use embassy_net::dns::DnsQueryType;
 use embassy_net::tcp::TcpSocket;
@@ -35,6 +37,12 @@ use sha2::{Digest, Sha256};
 /// (`288 × 4 KiB = 1,152 KiB`) so the full WADAMESH `emoji.pack` (~1.0 MiB) can
 /// OTA via Market; apps/themes/wallpapers stay far under this ceiling.
 pub const MAX_MARKET_DOWNLOAD_BYTES: usize = 288 * 4096;
+
+/// Firmware image stream cap (one 5 MiB OTA slot). Used only by streaming GETs.
+pub const MAX_FIRMWARE_DOWNLOAD_BYTES: usize = MAX_IMAGE_BYTES as usize;
+
+/// Max redirects when following GitHub Releases `Location` headers.
+const MAX_HTTPS_REDIRECTS: usize = 5;
 
 /// Maximum HTTP response header slack before rejecting a response.
 const MAX_HEADER_BYTES: usize = 8 * 1024;
@@ -82,8 +90,10 @@ impl rand_core::CryptoRng for HwTlsRng {}
 /// - `tile.openstreetmap.org` leaf (2026-12-07)
 /// - `httpbin.org` leaf (2026-12-10) — Wardrive POST self-test
 /// - `map.meshcore.dev` leaf (2026-12-10) — reserved for future advert uploader
+/// - `github.com` leaf (2026-12-13) — Releases redirect
+/// - `objects.githubusercontent.com` shares the raw.githubusercontent.com leaf pin
 const PINNED_CERT_SHA256: &[[u8; 32]] = &[
-    // raw.githubusercontent.com / *.github.io leaf (Let's Encrypt YR2)
+    // raw.githubusercontent.com / objects.githubusercontent.com leaf (Let's Encrypt)
     [
         0x8b, 0xe5, 0x75, 0x50, 0xd6, 0x3d, 0x66, 0x8c, 0x07, 0x7e, 0x57, 0xef, 0xa6, 0x7a, 0x7f,
         0x2b, 0xe6, 0x61, 0x18, 0xf3, 0xec, 0xf5, 0xe2, 0x9f, 0x92, 0x72, 0x0e, 0x69, 0xe6, 0x8a,
@@ -107,10 +117,19 @@ const PINNED_CERT_SHA256: &[[u8; 32]] = &[
         0x0f, 0x1a, 0xfa, 0x62, 0x08, 0x64, 0x21, 0x71, 0x8d, 0xd4, 0xd2, 0x0e, 0x63, 0x71, 0xdc,
         0x15, 0x68,
     ],
+    // github.com leaf (2026-12-13)
+    [
+        0x7d, 0xc4, 0xd8, 0x5c, 0xf1, 0xe3, 0x10, 0x97, 0x12, 0x25, 0xbc, 0x9a, 0x92, 0x57, 0x67,
+        0x90, 0x43, 0xa2, 0x43, 0xd7, 0x0a, 0x3c, 0xc2, 0xa9, 0x1c, 0xc5, 0xd3, 0x89, 0x89, 0x2c,
+        0x27, 0x76,
+    ],
 ];
 
 fn host_allowed(host: &str) -> bool {
     host.eq_ignore_ascii_case("raw.githubusercontent.com")
+        || host.eq_ignore_ascii_case("objects.githubusercontent.com")
+        || host.eq_ignore_ascii_case("release-assets.githubusercontent.com")
+        || host.eq_ignore_ascii_case("github.com")
         || host.eq_ignore_ascii_case("tile.openstreetmap.org")
         || host.eq_ignore_ascii_case("httpbin.org")
         || host.eq_ignore_ascii_case("map.meshcore.dev")
@@ -285,26 +304,76 @@ pub async fn fetch_https(
 }
 
 /// HTTPS GET with a caller-provided User-Agent (tile servers require a
-/// descriptive one per their usage policy).
+/// descriptive one per their usage policy). Follows up to [`MAX_HTTPS_REDIRECTS`]
+/// allowlisted redirects (GitHub Releases).
 pub async fn fetch_https_with_ua(
     stack: Stack<'_>,
     url: &str,
     max_bytes: usize,
     user_agent: &str,
 ) -> Result<Vec<u8>, String> {
-    let (host, port, path) = parse_https_url(url).map_err(String::from)?;
-    println!("Metis Mesh OS: HTTPS GET https://{}:{}{}", host, port, path);
+    let mut current = String::from(url);
+    for _ in 0..=MAX_HTTPS_REDIRECTS {
+        match https_get_buffered(stack, &current, max_bytes, user_agent).await? {
+            HttpsOutcome::Body(body) => {
+                println!("Metis Mesh OS: HTTPS 200 OK ({} B)", body.len());
+                return Ok(body);
+            }
+            HttpsOutcome::Redirect(next) => {
+                println!("Metis Mesh OS: HTTPS redirect -> {next}");
+                current = next;
+            }
+        }
+    }
+    Err(String::from("Too many redirects"))
+}
 
-    // 1. DNS lookup
-    let addrs = with_timeout(Duration::from_secs(10), stack.dns_query(host, DnsQueryType::A))
-        .await
-        .map_err(|_| String::from("DNS timed out"))?
-        .map_err(|e| format!("DNS failed ({e:?})"))?;
+enum HttpsOutcome {
+    Body(Vec<u8>),
+    Redirect(String),
+}
+
+fn location_to_url(host: &str, location: &str) -> Result<String, String> {
+    let loc = location.trim();
+    if loc.starts_with("https://") {
+        parse_https_url(loc).map_err(String::from)?;
+        return Ok(String::from(loc));
+    }
+    if loc.starts_with('/') {
+        let mut out = String::from("https://");
+        out.push_str(host);
+        out.push_str(loc);
+        parse_https_url(&out).map_err(String::from)?;
+        return Ok(out);
+    }
+    Err(String::from("Unsupported redirect Location"))
+}
+
+async fn https_get_buffered(
+    stack: Stack<'_>,
+    url: &str,
+    max_bytes: usize,
+    user_agent: &str,
+) -> Result<HttpsOutcome, String> {
+    let (host, port, path) = parse_https_url(url).map_err(String::from)?;
+    let host_owned = String::from(host);
+    let path_owned = String::from(path);
+    println!(
+        "Metis Mesh OS: HTTPS GET https://{}:{}{}",
+        host_owned, port, path_owned
+    );
+
+    let addrs = with_timeout(
+        Duration::from_secs(10),
+        stack.dns_query(&host_owned, DnsQueryType::A),
+    )
+    .await
+    .map_err(|_| String::from("DNS timed out"))?
+    .map_err(|e| format!("DNS failed ({e:?})"))?;
     let Some(&ip) = addrs.first() else {
         return Err(String::from("DNS returned no address"));
     };
 
-    // 2. TCP connect (PSRAM-backed socket buffers)
     let mut tcp_rx = Box::new([0u8; 8192]);
     let mut tcp_tx = Box::new([0u8; 8192]);
     let mut socket = TcpSocket::new(stack, &mut *tcp_rx, &mut *tcp_tx);
@@ -315,11 +384,10 @@ pub async fn fetch_https_with_ua(
         .map_err(|_| String::from("TCP connect timed out"))?
         .map_err(|e| format!("TCP connect failed ({e:?})"))?;
 
-    // 3. TLS 1.3 handshake (PSRAM-backed record buffers)
     let mut tls_rx = Box::new([0u8; 16_640]);
     let mut tls_tx = Box::new([0u8; 16_640]);
     let config = TlsConfig::new()
-        .with_server_name(host)
+        .with_server_name(host_owned.as_str())
         .enable_rsa_signatures();
     let mut tls = TlsConnection::new(socket, &mut *tls_rx, &mut *tls_tx);
     let mut provider = PinnedCertProvider::new();
@@ -331,9 +399,8 @@ pub async fn fetch_https_with_ua(
     .map_err(|_| String::from("TLS handshake timed out"))?
     .map_err(|e| format!("TLS failed ({e:?})"))?;
 
-    // 4. Send HTTP/1.1 GET request
     let req = format!(
-        "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {user_agent}\r\nAccept: */*\r\nConnection: close\r\n\r\n"
+        "GET {path_owned} HTTP/1.1\r\nHost: {host_owned}\r\nUser-Agent: {user_agent}\r\nAccept: */*\r\nConnection: close\r\n\r\n"
     );
     with_timeout(Duration::from_secs(10), tls.write_all(req.as_bytes()))
         .await
@@ -341,7 +408,6 @@ pub async fn fetch_https_with_ua(
         .map_err(|e| format!("HTTP write failed ({e:?})"))?;
     let _ = with_timeout(Duration::from_secs(5), tls.flush()).await;
 
-    // 5. Read response until EOF / CloseNotify
     let hard_cap = max_bytes.saturating_add(MAX_HEADER_BYTES);
     let mut raw = Vec::with_capacity(4096);
     let mut chunk = alloc::vec![0u8; 4096];
@@ -355,9 +421,6 @@ pub async fn fetch_https_with_ua(
                 raw.extend_from_slice(&chunk[..n]);
             }
             Ok(Err(_e)) => {
-                // Some servers close TCP immediately after sending the body without
-                // waiting for a TLS CloseNotify exchange; if we already got headers
-                // + body, proceed to parse and validate.
                 if !raw.is_empty() {
                     break;
                 }
@@ -374,7 +437,6 @@ pub async fn fetch_https_with_ua(
 
     let _ = tls.close().await;
 
-    // 6. Parse HTTP status + headers
     let hdr_end = raw
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
@@ -387,6 +449,20 @@ pub async fn fetch_https_with_ua(
         .nth(1)
         .and_then(|s| s.parse::<u16>().ok())
         .unwrap_or(0);
+
+    if matches!(status_code, 301 | 302 | 303 | 307 | 308) {
+        let mut location = None;
+        for line in headers_str.lines().skip(1) {
+            if let Some((k, v)) = line.split_once(':') {
+                if k.eq_ignore_ascii_case("location") {
+                    location = Some(v.trim());
+                    break;
+                }
+            }
+        }
+        let loc = location.ok_or_else(|| String::from("Redirect without Location"))?;
+        return Ok(HttpsOutcome::Redirect(location_to_url(&host_owned, loc)?));
+    }
     if status_code != 200 {
         return Err(format!("HTTP {status_code}"));
     }
@@ -408,25 +484,232 @@ pub async fn fetch_https_with_ua(
     let body_slice = &raw[hdr_end + 4..];
     let body = if is_chunked {
         decode_chunked(body_slice, max_bytes).map_err(String::from)?
-    } else {
-        if let Some(expected) = content_len {
-            if expected > max_bytes {
-                return Err(String::from("File too large"));
-            }
-            if body_slice.len() < expected {
-                return Err(String::from("Truncated download"));
-            }
-            body_slice[..expected].to_vec()
-        } else {
-            if body_slice.len() > max_bytes {
-                return Err(String::from("File too large"));
-            }
-            body_slice.to_vec()
+    } else if let Some(expected) = content_len {
+        if expected > max_bytes {
+            return Err(String::from("File too large"));
         }
+        if body_slice.len() < expected {
+            return Err(String::from("Truncated download"));
+        }
+        body_slice[..expected].to_vec()
+    } else {
+        if body_slice.len() > max_bytes {
+            return Err(String::from("File too large"));
+        }
+        body_slice.to_vec()
+    };
+    Ok(HttpsOutcome::Body(body))
+}
+
+/// Streams an HTTPS GET body into an embassy channel (back-pressure via `send`).
+/// Follows allowlisted redirects. Chunked transfer-encoding is not supported
+/// (GitHub CDN uses Content-Length for release assets).
+pub async fn stream_https_to_channel<const N: usize>(
+    stack: Stack<'_>,
+    url: &str,
+    max_bytes: usize,
+    user_agent: &str,
+    chunks: &embassy_sync::channel::Channel<
+        embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
+        Vec<u8>,
+        N,
+    >,
+) -> Result<u32, String> {
+    let mut current = String::from(url);
+    for _ in 0..=MAX_HTTPS_REDIRECTS {
+        match https_get_stream(stack, &current, max_bytes, user_agent, chunks).await? {
+            HttpsStreamOutcome::Done(n) => {
+                println!("Metis Mesh OS: HTTPS stream 200 OK ({n} B)");
+                return Ok(n);
+            }
+            HttpsStreamOutcome::Redirect(next) => {
+                println!("Metis Mesh OS: HTTPS stream redirect -> {next}");
+                current = next;
+            }
+        }
+    }
+    Err(String::from("Too many redirects"))
+}
+
+enum HttpsStreamOutcome {
+    Done(u32),
+    Redirect(String),
+}
+
+async fn https_get_stream<const N: usize>(
+    stack: Stack<'_>,
+    url: &str,
+    max_bytes: usize,
+    user_agent: &str,
+    chunks: &embassy_sync::channel::Channel<
+        embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
+        Vec<u8>,
+        N,
+    >,
+) -> Result<HttpsStreamOutcome, String> {
+    let (host, port, path) = parse_https_url(url).map_err(String::from)?;
+    let host_owned = String::from(host);
+    let path_owned = String::from(path);
+    println!(
+        "Metis Mesh OS: HTTPS STREAM https://{}:{}{}",
+        host_owned, port, path_owned
+    );
+
+    let addrs = with_timeout(
+        Duration::from_secs(10),
+        stack.dns_query(&host_owned, DnsQueryType::A),
+    )
+    .await
+    .map_err(|_| String::from("DNS timed out"))?
+    .map_err(|e| format!("DNS failed ({e:?})"))?;
+    let Some(&ip) = addrs.first() else {
+        return Err(String::from("DNS returned no address"));
     };
 
-    println!("Metis Mesh OS: HTTPS 200 OK ({} B)", body.len());
-    Ok(body)
+    let mut tcp_rx = Box::new([0u8; 8192]);
+    let mut tcp_tx = Box::new([0u8; 8192]);
+    let mut socket = TcpSocket::new(stack, &mut *tcp_rx, &mut *tcp_tx);
+    socket.set_timeout(Some(Duration::from_secs(30)));
+
+    with_timeout(Duration::from_secs(12), socket.connect((ip, port)))
+        .await
+        .map_err(|_| String::from("TCP connect timed out"))?
+        .map_err(|e| format!("TCP connect failed ({e:?})"))?;
+
+    let mut tls_rx = Box::new([0u8; 16_640]);
+    let mut tls_tx = Box::new([0u8; 16_640]);
+    let config = TlsConfig::new()
+        .with_server_name(host_owned.as_str())
+        .enable_rsa_signatures();
+    let mut tls = TlsConnection::new(socket, &mut *tls_rx, &mut *tls_tx);
+    let mut provider = PinnedCertProvider::new();
+    with_timeout(
+        Duration::from_secs(15),
+        tls.open(TlsContext::new(&config, &mut provider)),
+    )
+    .await
+    .map_err(|_| String::from("TLS handshake timed out"))?
+    .map_err(|e| format!("TLS failed ({e:?})"))?;
+
+    let req = format!(
+        "GET {path_owned} HTTP/1.1\r\nHost: {host_owned}\r\nUser-Agent: {user_agent}\r\nAccept: */*\r\nConnection: close\r\n\r\n"
+    );
+    with_timeout(Duration::from_secs(10), tls.write_all(req.as_bytes()))
+        .await
+        .map_err(|_| String::from("HTTP write timed out"))?
+        .map_err(|e| format!("HTTP write failed ({e:?})"))?;
+    let _ = with_timeout(Duration::from_secs(5), tls.flush()).await;
+
+    let mut header_buf = Vec::with_capacity(1024);
+    let mut chunk = alloc::vec![0u8; 4096];
+    let mut hdr_end = None;
+    loop {
+        match with_timeout(Duration::from_secs(30), tls.read(&mut chunk)).await {
+            Ok(Ok(0)) => break,
+            Ok(Ok(n)) => {
+                if header_buf.len().saturating_add(n) > MAX_HEADER_BYTES + 4096 {
+                    return Err(String::from("HTTP headers too large"));
+                }
+                header_buf.extend_from_slice(&chunk[..n]);
+                if let Some(pos) = header_buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    hdr_end = Some(pos);
+                    break;
+                }
+            }
+            Ok(Err(_)) | Err(_) => {
+                if header_buf.is_empty() {
+                    return Err(String::from("TLS read error before headers"));
+                }
+                break;
+            }
+        }
+    }
+    let hdr_end = hdr_end.ok_or_else(|| String::from("Malformed HTTP response"))?;
+    let headers_str = core::str::from_utf8(&header_buf[..hdr_end])
+        .map_err(|_| String::from("Invalid HTTP headers"))?;
+    let status_line = headers_str.lines().next().unwrap_or("");
+    let status_code = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(0);
+
+    if matches!(status_code, 301 | 302 | 303 | 307 | 308) {
+        let mut location = None;
+        for line in headers_str.lines().skip(1) {
+            if let Some((k, v)) = line.split_once(':') {
+                if k.eq_ignore_ascii_case("location") {
+                    location = Some(v.trim());
+                    break;
+                }
+            }
+        }
+        let loc = location.ok_or_else(|| String::from("Redirect without Location"))?;
+        let _ = tls.close().await;
+        return Ok(HttpsStreamOutcome::Redirect(location_to_url(
+            &host_owned, loc,
+        )?));
+    }
+    if status_code != 200 {
+        return Err(format!("HTTP {status_code}"));
+    }
+
+    let mut is_chunked = false;
+    let mut content_len: Option<usize> = None;
+    for line in headers_str.lines().skip(1) {
+        if let Some((k, v)) = line.split_once(':') {
+            if k.eq_ignore_ascii_case("transfer-encoding")
+                && v.to_ascii_lowercase().contains("chunked")
+            {
+                is_chunked = true;
+            } else if k.eq_ignore_ascii_case("content-length") {
+                content_len = v.trim().parse::<usize>().ok();
+            }
+        }
+    }
+    if is_chunked {
+        return Err(String::from("Chunked stream not supported for firmware"));
+    }
+    if let Some(expected) = content_len {
+        if expected > max_bytes {
+            return Err(String::from("File too large"));
+        }
+    }
+
+    let mut total = 0u32;
+    let initial = &header_buf[hdr_end + 4..];
+    if !initial.is_empty() {
+        total = total.saturating_add(initial.len() as u32);
+        if total as usize > max_bytes {
+            return Err(String::from("File too large"));
+        }
+        chunks.send(initial.to_vec()).await;
+    }
+    loop {
+        match with_timeout(Duration::from_secs(30), tls.read(&mut chunk)).await {
+            Ok(Ok(0)) => break,
+            Ok(Ok(n)) => {
+                total = total.saturating_add(n as u32);
+                if total as usize > max_bytes {
+                    return Err(String::from("File too large"));
+                }
+                chunks.send(chunk[..n].to_vec()).await;
+            }
+            Ok(Err(_)) | Err(_) => break,
+        }
+        if let Some(expected) = content_len {
+            if total as usize >= expected {
+                break;
+            }
+        }
+    }
+    let _ = tls.close().await;
+    if let Some(expected) = content_len {
+        if total as usize != expected {
+            return Err(String::from("Truncated download"));
+        }
+    }
+    Ok(HttpsStreamOutcome::Done(total))
 }
 
 /// HTTPS POST with JSON body. Optional `api_key` becomes `X-API-Key`.

@@ -33,6 +33,7 @@ mod loop_storage_hotplug;
 mod loop_time_gps;
 mod maps;
 mod net_market;
+mod ota_session;
 mod packs;
 mod wallpapers;
 mod pending;
@@ -399,6 +400,8 @@ async fn main(spawner: Spawner) {
         .expect("Slint platform set failed");
 
     let ui = MetisMeshWindow::new().expect("MetisMeshWindow init failed");
+    const FIRMWARE_VERSION: &str = env!("CARGO_PKG_VERSION");
+    ui.set_firmware_version(SharedString::from(FIRMWARE_VERSION));
     let mut frame_buffer = DisplayFrameBuffer::new(&mut lcd);
     let focus = FocusController::attach(&ui);
     let unlock = UnlockController::attach(&ui);
@@ -1384,14 +1387,24 @@ async fn main(spawner: Spawner) {
     let mut market_banner_until: Option<Instant> = None;
     let mut wifi_connected_toast_sent = false;
 
-    // Firmware install: the Settings button only raises a flag. The job itself runs in the
-    // main loop, where the SD card and flash are owned.
+    // Firmware install: Settings buttons raise flags; jobs run in the main loop (SD / flash).
     let install_requested = Rc::new(Cell::new(false));
+    let check_ota_requested = Rc::new(Cell::new(false));
+    let install_wifi_requested = Rc::new(Cell::new(false));
     {
         let install_requested = install_requested.clone();
         ui.on_install_firmware(move || install_requested.set(true));
     }
+    {
+        let check_ota_requested = check_ota_requested.clone();
+        ui.on_check_firmware_update(move || check_ota_requested.set(true));
+    }
+    {
+        let install_wifi_requested = install_wifi_requested.clone();
+        ui.on_install_firmware_wifi(move || install_wifi_requested.set(true));
+    }
     let mut installer_job: Option<Install> = None;
+    let mut ota_session = ota_session::OtaSession::default();
     let mut confirm_retry_at_ms: u64 = 0;
     // Tracks `save_to_sd` so turning it on live catches the SD archives up.
     // Seeded from settings before the early boot SD poll (which may archive).
@@ -2105,6 +2118,8 @@ async fn main(spawner: Spawner) {
                 &contacts_search,
                 &mut contacts_page,
                 &mut companion_intents,
+                &mut ota_session,
+                FIRMWARE_VERSION,
             );
             if !companion_intents.is_empty() {
                 let mut companion_ctx = companion_bridge::CompanionBridgeCtx {
@@ -3339,7 +3354,78 @@ async fn main(spawner: Spawner) {
             }
         }
 
-        // Firmware install: start when requested (one at a time), then one frame per tick.
+        // Wi-Fi OTA: Check for update / Install over Wi-Fi.
+        let wifi_up = ui.get_wifi_status().as_str().starts_with("Connected");
+        ui.set_ota_wifi_ready(wifi_up && installer::FIRMWARE_PUBLIC_KEY.is_some());
+        if check_ota_requested.replace(false) {
+            if !wifi_up {
+                ui.set_firmware_status(SharedString::from("Connect Wi-Fi to check for updates."));
+            } else if installer::FIRMWARE_PUBLIC_KEY.is_none() {
+                ui.set_firmware_status(SharedString::from(
+                    InstallFailure::NoPublicKey.message(),
+                ));
+            } else {
+                ui.set_firmware_status(SharedString::from("Checking GitHub Releases…"));
+                wireless::send_cmd(wireless::WirelessCmd::OtaCheck {
+                    manifest_url: alloc::string::String::from(
+                        metis_mesh_core::ota::DEFAULT_OTA_MANIFEST_URL,
+                    ),
+                });
+            }
+        }
+        if install_wifi_requested.replace(false) && installer_job.is_none() {
+            match ota_session.pending.clone() {
+                Some(manifest) if wifi_up => {
+                    ota_session.download_active = true;
+                    ota_session.download_done_bytes = None;
+                    ui.set_ota_update_available(false);
+                    ui.set_firmware_progress(0.0);
+                    ui.set_firmware_status(SharedString::from(
+                        "Fetching signature, then downloading image…",
+                    ));
+                    wireless::send_cmd(wireless::WirelessCmd::OtaDownload {
+                        image_url: manifest.image_url(),
+                        sig_url: manifest.sig_url(),
+                        expected_size: manifest.size,
+                    });
+                    println!(
+                        "Metis Mesh OS: Wi-Fi OTA download started (v{})",
+                        manifest.version
+                    );
+                }
+                Some(_) => {
+                    ui.set_firmware_status(SharedString::from("Connect Wi-Fi to install."));
+                }
+                None => {
+                    ui.set_firmware_status(SharedString::from(
+                        "Check for an update first.",
+                    ));
+                }
+            }
+        }
+        // Start Wi-Fi install once the signature handshake is ready.
+        if installer_job.is_none() {
+            if let Some((len, sig)) = wireless::take_ota_install_start() {
+                match Install::start_wifi(&boot_state, len, &sig) {
+                    Ok(job) => {
+                        installer_job = Some(job);
+                        ota_session.pending = None;
+                        ui.set_firmware_status(SharedString::from(
+                            "Writing firmware. Keep the device powered on.",
+                        ));
+                        println!("Metis Mesh OS: Wi-Fi firmware install started");
+                    }
+                    Err(failure) => {
+                        ota_session.clear_download();
+                        ui.set_firmware_progress(-1.0);
+                        ui.set_firmware_status(SharedString::from(failure.message()));
+                        show_toast(&ui, "error", "Install stopped", failure.message());
+                    }
+                }
+            }
+        }
+
+        // SD firmware install: start when requested (one at a time).
         if install_requested.replace(false) && installer_job.is_none() {
             match sd.as_mut() {
                 Some(service) => match Install::start(service, &boot_state) {
@@ -3359,14 +3445,38 @@ async fn main(spawner: Spawner) {
                 None => ui.set_firmware_status(SharedString::from(InstallFailure::NoCard.message())),
             }
         }
+        if ota_session.abort_install {
+            installer_job = None;
+            ota_session.clear_download();
+        }
         if let Some(job) = installer_job.as_mut() {
-            let step = match sd.as_mut() {
-                Some(service) => job.step(service, &mut kv),
-                None => Step::Failed(InstallFailure::Card),
+            let step = if job.needs_wifi_chunks() {
+                let mut last = Step::Working(job.percent());
+                while let Ok(chunk) = wireless::OTA_CHUNKS.try_receive() {
+                    match job.push_wifi_chunk(&mut kv, &chunk) {
+                        Ok(s) => last = s,
+                        Err(failure) => last = Step::Failed(failure),
+                    }
+                    if matches!(last, Step::Failed(_) | Step::Installed) {
+                        break;
+                    }
+                    if job.needs_flash_steps() {
+                        break;
+                    }
+                }
+                last
+            } else if job.needs_flash_steps() {
+                job.step_flash(&mut kv)
+            } else {
+                match sd.as_mut() {
+                    Some(service) => job.step(service, &mut kv),
+                    None => Step::Failed(InstallFailure::Card),
+                }
             };
             match step {
                 Step::Working(percent) => ui.set_firmware_progress(f32::from(percent)),
                 Step::Installed => {
+                    ota_session.clear_download();
                     ui.set_firmware_progress(100.0);
                     ui.set_firmware_status(SharedString::from(
                         "Firmware written and verified. Restarting...",
@@ -3377,6 +3487,7 @@ async fn main(spawner: Spawner) {
                 }
                 Step::Failed(failure) => {
                     installer_job = None;
+                    ota_session.clear_download();
                     ui.set_firmware_progress(-1.0);
                     ui.set_firmware_status(SharedString::from(failure.message()));
                     show_toast(&ui, "error", "Install stopped", failure.message());
