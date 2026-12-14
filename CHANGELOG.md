@@ -1,7 +1,15 @@
 # Changelog
 
 All notable changes to **Metis Mesh OS** are documented here.
-The firmware on the device is **v0.1.15**.
+The firmware on the device is **v0.1.16**.
+
+## Firmware v0.1.16 — 2026-12-13
+
+### Changed
+- **Firmware OTA signing key rotated** to a durable `~/keys/metis-firmware.mmkey` pair (`FIRMWARE_PUBLIC_KEY` updated). Devices built with the old ephemeral key need a one-time USB/web flash before Wi‑Fi OTA will accept new signatures. CI signs Release assets with `FIRMWARE_OTA_SIGNING_KEY`.
+
+### Notes
+- Web flasher builds this version when tagged `v0.1.16` (or on `main` as `0.1.16-<sha>`).
 
 ## Firmware v0.1.15 — 2026-12-13
 
