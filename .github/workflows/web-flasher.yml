@@ -8,10 +8,18 @@ name: Web Flasher (Cloudflare)
 # Required repository secrets:
 #   CLOUDFLARE_API_TOKEN  (Edit Cloudflare Workers template is enough)
 #   CLOUDFLARE_ACCOUNT_ID
+# Optional (tag builds only — Wi-Fi OTA Release assets):
+#   FIRMWARE_OTA_SIGNING_KEY  64-char hex Ed25519 seed (same file contents as
+#                             sign-firmware keygen --secret). Must match
+#                             FIRMWARE_PUBLIC_KEY in installer.rs. Written to
+#                             $RUNNER_TEMP only; never committed.
 #
 # Deploy uses `wrangler deploy` + root wrangler.toml ([assets] → ./web).
 # Do NOT use `wrangler pages deploy` — that hits /pages/projects and fails with
 # code 8000007 when the project only exists as a Worker.
+#
+# On tags `v*`, after the size gate, CI also builds UPDATE.BIN / UPDATE.SIG /
+# ota-manifest.json and uploads them to the GitHub Release for that tag.
 
 on:
   push:
@@ -20,7 +28,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: web-flasher-${{ github.ref }}
@@ -83,6 +91,7 @@ jobs:
             web-flasher-v2-${{ runner.os }}-
 
       - name: Prepare web flash artifacts
+        id: flash
         run: |
           set -euo pipefail
           # shellcheck disable=SC1091
@@ -96,11 +105,49 @@ jobs:
             export VERSION="${FW_VER}-${GITHUB_SHA::7}"
           fi
           echo "VERSION=${VERSION}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           rustc +esp --version
           # Drop any leftover firmware target from a prior broken cache restore.
           rm -rf crates/metis-mesh-firmware/target
           ./scripts/prepare-web-flash.sh
           ./scripts/check-firmware-size.sh
+
+      - name: Prepare Wi-Fi OTA Release assets
+        id: ota
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          FIRMWARE_OTA_SIGNING_KEY: ${{ secrets.FIRMWARE_OTA_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${FIRMWARE_OTA_SIGNING_KEY:-}" ]]; then
+            echo "::warning::FIRMWARE_OTA_SIGNING_KEY secret is not set; skipping OTA Release assets. Add the 64-char hex seed (matches installer FIRMWARE_PUBLIC_KEY) then re-run this workflow on the tag."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # shellcheck disable=SC1091
+          source "${HOME}/export-esp.sh"
+          SECRET_FILE="${RUNNER_TEMP}/firmware.ota.secret"
+          umask 077
+          printf '%s\n' "${FIRMWARE_OTA_SIGNING_KEY}" >"${SECRET_FILE}"
+          chmod 600 "${SECRET_FILE}"
+          export SECRET="${SECRET_FILE}"
+          export VERSION="${{ steps.flash.outputs.version }}"
+          export SKIP_BUILD=1
+          export OTA_OUT="${RUNNER_TEMP}/metis-ota-${VERSION}"
+          ./scripts/prepare-ota-release.sh
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "dir=${OTA_OUT}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload OTA assets to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') && steps.ota.outputs.skip != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ steps.ota.outputs.dir }}/ota-manifest.json
+            ${{ steps.ota.outputs.dir }}/UPDATE.BIN
+            ${{ steps.ota.outputs.dir }}/UPDATE.SIG
+          fail_on_unmatched_files: true
+          generate_release_notes: true
 
       - name: Build browser Try-demo (WASM)
         run: |

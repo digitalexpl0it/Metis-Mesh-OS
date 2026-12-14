@@ -1,7 +1,19 @@
 # Changelog
 
 All notable changes to **Metis Mesh OS** are documented here.
-The firmware on the device is **v0.1.14**.
+The firmware on the device is **v0.1.15**.
+
+## Firmware v0.1.15 — 2026-12-13
+
+### Fixed
+- **Wi-Fi OTA vs DHCP:** Check/Install require a real IPv4 (not `Connected: … (DHCP…)` / `(no IP)`); longer DHCP wait + one DNS retry; clearer status when the lease is still pending.
+
+### Changed
+- **OTA release hygiene:** tagged CI builds sign and upload `ota-manifest.json`, `UPDATE.BIN`, and `UPDATE.SIG` to the GitHub Release when `FIRMWARE_OTA_SIGNING_KEY` is set (`scripts/prepare-ota-release.sh`).
+
+### Notes
+- Web flasher builds this version when tagged `v0.1.15` (or on `main` as `0.1.15-<sha>`).
+- Set repository secret `FIRMWARE_OTA_SIGNING_KEY` to the 64-char hex Ed25519 seed that matches `FIRMWARE_PUBLIC_KEY` in `installer.rs`.
 
 ## Firmware v0.1.14 — 2026-12-13
 

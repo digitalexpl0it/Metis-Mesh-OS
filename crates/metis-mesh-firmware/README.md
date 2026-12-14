@@ -142,7 +142,14 @@ Well-known URLs:
 - `https://github.com/digitalexpl0it/Metis-Mesh-OS/releases/latest/download/ota-manifest.json`
 - `…/UPDATE.BIN`, `…/UPDATE.SIG`
 
-On the device (Wi-Fi connected): **Settings → System → Check for update**. When newer, an Update available badge appears on the System tile — then **Install over Wi‑Fi**. The image streams over HTTPS in chunks (not buffered in RAM); signature verify + flash read-back happen before otadata commit. TLS hosts/pins for `github.com` and `objects.githubusercontent.com` live in `net_market.rs`; refresh with `./scripts/refresh-tls-pins.sh` when CDN leaves rotate.
+On the device (Wi-Fi connected with an IPv4): **Settings → System → Check for update**. When newer, an Update available badge appears on the System tile — then **Install over Wi‑Fi**. The image streams over HTTPS in chunks (not buffered in RAM); signature verify + flash read-back happen before otadata commit. TLS hosts/pins for `github.com`, `objects.githubusercontent.com`, and `release-assets.githubusercontent.com` live in `net_market.rs`; refresh with `./scripts/refresh-tls-pins.sh` when CDN leaves rotate.
+
+**CI (preferred):** push an annotated tag `vX.Y.Z`. The web-flasher workflow builds the image, and when repository secret `FIRMWARE_OTA_SIGNING_KEY` is set (64-char hex seed matching `FIRMWARE_PUBLIC_KEY`), it runs `scripts/prepare-ota-release.sh` and uploads the three assets to that GitHub Release. Local equivalent:
+
+```bash
+SECRET=~/keys/metis.mmkey VERSION=0.1.15 ./scripts/prepare-ota-release.sh
+# then: gh release upload v0.1.15 "$OTA_OUT"/{ota-manifest.json,UPDATE.BIN,UPDATE.SIG}
+```
 
 ### Trial and rollback
 
