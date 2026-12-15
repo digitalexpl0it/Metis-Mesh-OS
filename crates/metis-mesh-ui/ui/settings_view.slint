@@ -1106,7 +1106,10 @@ export component SettingsView inherits Rectangle {
                         font-size: 10px * Theme.font-scale;
                     }
 
+                    // Idle: Check / Install rows. Busy: one in-place progress card
+                    // (bar used to sit below SD Install + backups — easy to miss).
                     SettingActionRow {
+                        visible: root.firmware-progress < 0;
                         title: "Check for update";
                         subtitle: !root.ota-wifi-ready
                             ? "Need Wi-Fi with an IP (wait for DHCP)"
@@ -1116,7 +1119,7 @@ export component SettingsView inherits Rectangle {
                                     ? ("Update available: v" + root.ota-available-version)
                                     : "GitHub Releases over Wi-Fi"));
                         value: "Check ›";
-                        enabled: root.firmware-installable && root.firmware-progress < 0 && root.ota-wifi-ready;
+                        enabled: root.firmware-installable && root.ota-wifi-ready;
                         clicked => {
                             root.firmware-status = "Checking GitHub Releases…";
                             root.check-firmware-update();
@@ -1124,41 +1127,72 @@ export component SettingsView inherits Rectangle {
                     }
 
                     SettingActionRow {
-                        title: root.firmware-progress >= 0 ? "Installing over Wi-Fi..." : "Install over Wi-Fi";
+                        visible: root.firmware-progress < 0;
+                        title: "Install over Wi-Fi";
                         subtitle: root.ota-update-available
                             ? ("Download & flash v" + root.ota-available-version)
                             : "Check for an update first";
                         value: "Install ›";
-                        enabled: root.firmware-installable && root.firmware-progress < 0
+                        enabled: root.firmware-installable
                             && root.ota-wifi-ready && root.ota-update-available;
                         clicked => { root.firmware-wifi-confirm-open = true; }
                     }
 
                     SettingActionRow {
-                        title: root.firmware-progress >= 0 ? "Installing firmware..." : "⬇ Install firmware from SD";
+                        visible: root.firmware-progress < 0;
+                        title: "⬇ Install firmware from SD";
                         subtitle: "FIRMWARE/UPDATE.BIN + UPDATE.SIG (signed)";
                         value: "Install ›";
-                        enabled: root.firmware-installable && root.firmware-progress < 0;
+                        enabled: root.firmware-installable;
                         clicked => { root.firmware-confirm-open = true; }
                     }
 
                     Rectangle {
                         visible: root.firmware-progress >= 0;
-                        height: self.visible ? 4px : 0px; border-radius: 2px; background: Theme.card-border;
-                        Rectangle {
-                            x: 0px; y: 0px; height: parent.height;
-                            width: parent.width * max(0, min(100, root.firmware-progress)) / 100;
-                            border-radius: 2px; background: Theme.accent;
+                        height: self.visible ? 52px : 0px;
+                        border-radius: 7px;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: Theme.accent;
+                        VerticalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            padding-top: 5px;
+                            padding-bottom: 5px;
+                            spacing: 4px;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: root.firmware-status != ""
+                                        ? root.firmware-status
+                                        : "Installing firmware…";
+                                    color: Theme.text-primary;
+                                    font-size: 11px * Theme.font-scale;
+                                    font-weight: 700;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: round(max(0, min(100, root.firmware-progress))) + "%";
+                                    color: Theme.accent;
+                                    font-size: 11px * Theme.font-scale;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            Rectangle {
+                                height: 6px;
+                                border-radius: 3px;
+                                background: Theme.card-border;
+                                Rectangle {
+                                    x: 0px; y: 0px; height: parent.height;
+                                    width: parent.width * max(0, min(100, root.firmware-progress)) / 100;
+                                    border-radius: 3px;
+                                    background: Theme.accent;
+                                }
+                            }
                         }
-                    }
-
-                    Text {
-                        visible: root.firmware-status != "";
-                        height: self.visible ? self.preferred-height : 0px;
-                        text: root.firmware-status;
-                        color: Theme.text-secondary;
-                        font-size: 10px * Theme.font-scale;
-                        wrap: word-wrap;
                     }
 
                     HorizontalLayout {

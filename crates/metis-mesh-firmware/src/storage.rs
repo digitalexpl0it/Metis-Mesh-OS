@@ -61,6 +61,23 @@ pub const OTADATA_SECTOR: u32 = 0x1000;
 /// Absolute offsets of the two app slots. Must match `partitions.csv`.
 pub const OTA_SLOT_OFFSETS: [u32; 2] = [0x60000, 0x560000];
 
+/// Physical flash offset of the app partition the CPU is executing from (ESP32-S3 MMU).
+///
+/// Used to detect bootloader fallback: otadata may select `ota_1` while the running image
+/// is still `ota_0` (silent Wi-Fi OTA failure mode).
+pub fn booted_ota_slot() -> Option<u8> {
+    // Same MMU probe as `esp_bootloader_esp_idf::partitions::PartitionTable::booted_partition`
+    // for ESP32-S3: entry 0 physical address, 64 KiB granularity.
+    let paddr = unsafe { ((0x600C_5000 as *const u32).read_volatile() & 0xff) << 16 };
+    if paddr == OTA_SLOT_OFFSETS[0] {
+        Some(0)
+    } else if paddr == OTA_SLOT_OFFSETS[1] {
+        Some(1)
+    } else {
+        None
+    }
+}
+
 // Settings, boot-record, identity, channels, FS marker, BLE bonds, claims, and wall-clock
 // pairs (sectors 0..15) must fit inside kv. otadata must be sector-aligned.
 const _: () = assert!(KV_SIZE >= 16 * FlashStorage::SECTOR_SIZE);

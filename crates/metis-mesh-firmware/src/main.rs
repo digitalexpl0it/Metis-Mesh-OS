@@ -600,6 +600,30 @@ async fn main(spawner: Spawner) {
             restart();
         }
     };
+    let booted_slot = storage::booted_ota_slot();
+    println!(
+        "Metis Mesh OS: OTA selected slot {} seq {} ({:?}); MMU booted slot {:?}",
+        boot_state.choice.slot,
+        boot_state.choice.seq,
+        boot_state.choice.state,
+        booted_slot
+    );
+    if let (Some(booted), selected) = (booted_slot, boot_state.choice.slot) {
+        if booted != selected {
+            println!(
+                "Metis Mesh OS: OTA MISMATCH — otadata wants slot {selected} but MMU is on slot {booted}"
+            );
+            ui.set_firmware_status(SharedString::from(alloc::format!(
+                "OTA mismatch: otadata slot {selected}, running slot {booted}. Use USB Update."
+            )));
+            show_toast(
+                &ui,
+                "warn",
+                "Firmware slot",
+                "Update did not switch slots — flash over USB, then retry Wi-Fi OTA.",
+            );
+        }
+    }
     if installer::FIRMWARE_PUBLIC_KEY.is_none() {
         ui.set_firmware_installable(false);
         ui.set_firmware_status(SharedString::from(
@@ -612,6 +636,13 @@ async fn main(spawner: Spawner) {
     }
     if let Some(blocker) = boot_state.install_blocker {
         println!("Metis Mesh OS: installs are off this boot ({blocker:?})");
+    }
+    // Surface which slot is running next to the version string (helps diagnose Wi-Fi OTA).
+    {
+        let slot = booted_slot.unwrap_or(boot_state.choice.slot);
+        ui.set_firmware_version(SharedString::from(alloc::format!(
+            "{FIRMWARE_VERSION} (ota_{slot})"
+        )));
     }
 
     // Wire brightness slider -> AW9364 GPIO42 16-step pulse driver.
@@ -3490,6 +3521,19 @@ async fn main(spawner: Spawner) {
                     }
                     if job.needs_flash_steps() {
                         break;
+                    }
+                }
+                // HTTPS finished: if chunks are drained but Write is incomplete, fail loudly
+                // instead of sitting at ~69% until a manual reboot leaves the old slot running.
+                if !matches!(last, Step::Failed(_))
+                    && job.needs_wifi_chunks()
+                    && wireless::OTA_CHUNKS.is_empty()
+                {
+                    if let Some(done) = ota_session.download_done_bytes {
+                        match job.finish_wifi_stream(done) {
+                            Ok(s) => last = s,
+                            Err(failure) => last = Step::Failed(failure),
+                        }
                     }
                 }
                 last

@@ -653,18 +653,22 @@ mod tests {
 
     #[test]
     fn install_then_confirm_sequence_is_consistent() {
-        // Start on slot 0 (seq 1). Install to slot 1, then confirm slot 1.
+        // Start on slot 0 (seq 1). Install to slot 1, then confirm in-place (same seq → Valid).
         let mut entries: [Option<OtaEntry>; 2] = [Some(entry(1, OtaState::Valid)), None];
         let choice = select_boot(&entries);
         let seq = next_seq_for_slot(choice.seq, 1).unwrap();
-        entries[sector_for_new_entry(&choice) as usize] = Some(entry(seq, OtaState::New));
+        let sector = sector_for_new_entry(&choice) as usize;
+        entries[sector] = Some(entry(seq, OtaState::New));
         let installed = select_boot(&entries);
         assert_eq!((installed.slot, installed.state), (1, OtaState::New));
 
-        let seq = next_seq_for_slot(installed.seq, installed.slot).unwrap();
-        entries[sector_for_new_entry(&installed) as usize] = Some(entry(seq, OtaState::Valid));
+        let sector = installed.sector.expect("installed entry has a sector") as usize;
+        entries[sector] = Some(entry(installed.seq, OtaState::Valid));
         let confirmed = select_boot(&entries);
-        assert_eq!((confirmed.slot, confirmed.state), (1, OtaState::Valid));
+        assert_eq!(
+            (confirmed.slot, confirmed.seq, confirmed.state),
+            (1, installed.seq, OtaState::Valid)
+        );
     }
 
     #[test]

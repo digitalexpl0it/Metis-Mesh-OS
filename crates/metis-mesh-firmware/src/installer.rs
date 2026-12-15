@@ -243,19 +243,22 @@ fn rollback(flash: &mut InternalFlash, choice: &BootChoice) -> Result<(), Instal
 }
 
 /// Marks the trialled firmware VALID once it has reached the lock screen, and clears the
-/// trial. Writes the otadata entry first, so a power cut between the two writes is harmless:
-/// the stale marker is cleared at the next boot.
+/// trial. Rewrites the **same** otadata sector with the same `seq` and state VALID (ESP-IDF
+/// `mark_app_valid` shape). A power cut mid-write leaves the previous copy or a torn sector;
+/// the other sector still holds the prior Valid entry for rollback.
 pub fn confirm_trial(flash: &mut InternalFlash, choice: &BootChoice) -> Result<(), InstallFailure> {
-    let seq = next_seq_for_slot(choice.seq, choice.slot).ok_or(InstallFailure::Internal)?;
+    let sector = choice.sector.ok_or(InstallFailure::Internal)?;
     let entry = OtaEntry {
-        seq,
+        seq: choice.seq,
         label: LABEL,
         state: OtaState::Valid,
     };
-    storage::write_otadata_entry(flash, sector_for_new_entry(choice), &entry)
-        .map_err(|_| InstallFailure::Storage)?;
+    storage::write_otadata_entry(flash, sector, &entry).map_err(|_| InstallFailure::Storage)?;
     storage::save_boot_record(flash, &BootRecord::EMPTY).map_err(|_| InstallFailure::Storage)?;
-    println!("ota: firmware seq {seq} confirmed");
+    println!(
+        "ota: firmware seq {} slot {} confirmed (sector {})",
+        choice.seq, choice.slot, sector
+    );
     Ok(())
 }
 
@@ -505,6 +508,33 @@ impl Install {
             && matches!(self.phase, Phase::ReadBack | Phase::Commit)
     }
 
+    /// Bytes accepted from the Wi-Fi stream so far (written + buffered toward the next frame).
+    pub fn wifi_bytes_received(&self) -> u32 {
+        self.offset.saturating_add(self.wifi_fill as u32)
+    }
+
+    /// After `OtaDownloadDone` with an empty chunk queue: fail if the installer saw fewer
+    /// bytes than the signed image (stuck progress / silent reboot-to-old-slot failure mode).
+    pub fn finish_wifi_stream(&mut self, bytes_written: u32) -> Result<Step, InstallFailure> {
+        if self.source != ImageSource::Wifi || self.phase != Phase::Write {
+            return Ok(Step::Working(self.percent()));
+        }
+        if bytes_written != self.len || self.wifi_bytes_received() != self.len {
+            println!(
+                "ota: wifi stream incomplete (http {bytes_written}, got {}, want {})",
+                self.wifi_bytes_received(),
+                self.len
+            );
+            return Err(InstallFailure::SourceChanged);
+        }
+        // Frame boundary complete — `push_wifi_chunk` already moved to ReadBack when
+        // `offset == len`; if we are still in Write with a full byte count, that is a bug.
+        if self.wifi_fill != 0 {
+            return Err(InstallFailure::Internal);
+        }
+        Ok(Step::Working(self.percent()))
+    }
+
     /// Advances ReadBack / Commit without touching the SD card (Wi-Fi path).
     pub fn step_flash(&mut self, flash: &mut InternalFlash) -> Step {
         if self.source != ImageSource::Wifi {
@@ -621,6 +651,11 @@ impl Install {
 
     /// Record first, then the otadata entry. If power is cut between them, the old entry still
     /// boots and the stale record is cleared at the next boot.
+    ///
+    /// Commits as [`OtaState::Valid`] (not `New`): espflash's bootloader may treat `New` /
+    /// `PendingVerify` as auto-rollback candidates before our lock-screen confirm runs, which
+    /// left devices on the previous slot after a "successful" Wi-Fi install. App-level trial
+    /// still uses [`BootRecord::pending_seq`].
     fn commit(&mut self, flash: &mut InternalFlash) -> Result<(), InstallFailure> {
         let record = BootRecord {
             pending_seq: self.new_seq,
@@ -629,16 +664,26 @@ impl Install {
         };
         storage::save_boot_record(flash, &record).map_err(|_| InstallFailure::Storage)?;
 
+        let sector = sector_for_new_entry(&self.choice);
         let entry = OtaEntry {
             seq: self.new_seq,
             label: LABEL,
-            state: OtaState::New,
+            state: OtaState::Valid,
         };
-        storage::write_otadata_entry(flash, sector_for_new_entry(&self.choice), &entry)
-            .map_err(|_| InstallFailure::Storage)?;
+        storage::write_otadata_entry(flash, sector, &entry).map_err(|_| InstallFailure::Storage)?;
+
+        // Refuse to reboot if otadata still selects the old slot (silent OTA failure mode).
+        let choice = storage::read_boot_choice(flash).map_err(|_| InstallFailure::Storage)?;
+        if choice.slot != self.target || choice.seq != self.new_seq {
+            println!(
+                "ota: commit verify failed (want slot {} seq {}, got slot {} seq {})",
+                self.target, self.new_seq, choice.slot, choice.seq
+            );
+            return Err(InstallFailure::Storage);
+        }
         println!(
-            "ota: committed seq {} to slot {}; restarting",
-            self.new_seq, self.target
+            "ota: committed seq {} to slot {} (otadata sector {}); restarting",
+            self.new_seq, self.target, sector
         );
         Ok(())
     }

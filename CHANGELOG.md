@@ -1,7 +1,17 @@
 # Changelog
 
 All notable changes to **Metis Mesh OS** are documented here.
-The firmware on the device is **v0.1.17**.
+The firmware on the device is **v0.1.18**.
+
+## Firmware v0.1.18 — 2026-12-14
+
+### Fixed
+- **Wi-Fi OTA still booting the old slot:** commit otadata as `Valid` (not `New`), confirm the same seq in-place, verify the selected slot before restart, and surface `ota_N` plus otadata/MMU mismatches in Settings. Incomplete Wi-Fi streams fail instead of hanging until a manual reboot leaves the old firmware running.
+- **Firmware install progress:** Check/Install rows hide during an install; an in-place status + % + progress bar replaces them until finished.
+
+### Notes
+- **USB/web flash this build once** if you are still on v0.1.16/v0.1.17 after a Wi-Fi install that reported success — then future Wi-Fi OTAs can be trusted. Signing key unchanged from v0.1.16.
+- Web flasher builds this version when tagged `v0.1.18`.
 
 ## Firmware v0.1.17 — 2026-12-14
 
