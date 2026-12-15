@@ -142,6 +142,7 @@ pub(crate) struct CompanionBridgeCtx<'a> {
     pub public_secret: &'a ChannelSecret,
     pub pending_advert: &'a Rc<RefCell<Option<String>>>,
     pub pending_chat_tx: &'a Rc<RefCell<Option<String>>>,
+    pub pending_dm_tx: &'a Rc<RefCell<Option<crate::loop_dm_tx::PendingDm>>>,
     pub active_radio_cfg: &'a mut RadioConfig,
     pub admin: &'a mut AdminState,
     pub rng: &'a mut Rng,
@@ -285,15 +286,36 @@ pub(crate) fn apply_intents(
                 ctx.ui.invoke_open_conversation(conv_id);
                 *ctx.pending_chat_tx.borrow_mut() = Some(text);
             }
-            CompanionIntent::SendTxtMsg { pubkey_prefix, text, .. } => {
-                let found = ctx.heard_contacts.iter().any(|(c, _, _)| {
-                    !c.deleted && c.public_key[..6] == pubkey_prefix
-                });
-                if found {
-                    show_toast(ctx.ui, "info", "Companion DM", "DM via companion (TX stub)");
-                    println!("Metis Mesh OS: companion DM to prefix {:02X?}: {}", pubkey_prefix, text);
-                } else {
-                    show_toast(ctx.ui, "warn", "Companion DM", "Contact not found on device");
+            CompanionIntent::SendTxtMsg {
+                txt_type,
+                attempt,
+                timestamp,
+                pubkey_prefix,
+                text,
+            } => {
+                let peer = ctx
+                    .heard_contacts
+                    .iter()
+                    .find(|(c, _, _)| !c.deleted && c.public_key[..6] == pubkey_prefix)
+                    .map(|(c, _, _)| c.public_key);
+                match peer {
+                    Some(peer_pubkey) => {
+                        *ctx.pending_dm_tx.borrow_mut() =
+                            Some(crate::loop_dm_tx::PendingDm {
+                                peer_pubkey,
+                                timestamp,
+                                txt_type,
+                                attempt,
+                                text,
+                            });
+                        println!(
+                            "Metis Mesh OS: companion DM queued for {:02X?}",
+                            pubkey_prefix
+                        );
+                    }
+                    None => {
+                        show_toast(ctx.ui, "warn", "Companion DM", "Contact not found on device");
+                    }
                 }
             }
             CompanionIntent::AddUpdateContact(cc) => {

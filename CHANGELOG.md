@@ -1,7 +1,16 @@
 # Changelog
 
 All notable changes to **Metis Mesh OS** are documented here.
-The firmware on the device is **v0.1.16**.
+The firmware on the device is **v0.1.17**.
+
+## Firmware v0.1.17 — 2026-12-14
+
+### Added
+- **Companion DM Flood TX:** MeshCore app `CMD_SEND_TXT_MSG` now queues an encrypted LoRa `TxtMsg` (ECDH + `PeerDatagram` / `CliTextMsg`) instead of a stub toast. Direct routing, real `expected_ack`, and `SEND_CONFIRMED` remain deferred.
+
+### Notes
+- Web flasher builds this version when tagged `v0.1.17` (or on `main` as `0.1.17-<sha>`).
+- Wi-Fi OTA signing key unchanged from v0.1.16 — a 0.1.16 device can Check → Install over Wi‑Fi once this Release has `ota-manifest.json` / `UPDATE.BIN` / `UPDATE.SIG`.
 
 ## Firmware v0.1.16 — 2026-12-13
 
@@ -111,7 +120,7 @@ Current release image: **4,966,496 B** (**145,312 B / ~141 KiB under** the OTA b
 - **Market path sanitization:** `market_download_url` rejects `..` / schemes / odd chars (TLS CertificateVerify still a documented flash-budget limit).
 - **Market catalog integrity:** schema 2 + per-file `sha256`; devices verify `catalog.json.sig` (Ed25519) then hash-check downloads before install. TLS pin matches the **leaf** only. Sign with `sign-firmware sign-catalog` / `./scripts/sign-market-catalog.sh`.
 - **BLE NUS write gate:** companion NUS RX writes are rejected with ATT `INSUFFICIENT_AUTHENTICATION` until `EncryptedAuthenticated` (bonded + MITM PIN); replies already redact secrets the same way.
-- **MeshCore companion protocol bridge:** `dispatch` multi-frame replies + intents (`metis-mesh-core/src/companion/`); phone can sync contacts/channels/time, send channel text, self-advert, and pull offline RX. Private-key export/import stay disabled. Docs: `docs/companion_protocol.md`. DM TX and deep repeater Admin bridge remain follow-ups.
+- **MeshCore companion protocol bridge:** `dispatch` multi-frame replies + intents (`metis-mesh-core/src/companion/`); phone can sync contacts/channels/time, send channel text and Flood DMs, self-advert, and pull offline RX. Private-key export/import stay disabled. Docs: `docs/companion_protocol.md`. Direct DM routing / ACK polish and deep repeater Admin bridge remain follow-ups.
 - **Open (deferred) security work:** (1) Market TLS CertificateVerify / stronger chain check once flash allows; (2) eFuse flash encryption + secure boot against physical `kv` dumps; (3) BLE Xfer Contact write gate (after Xfer SMP). Tracked in `TODO.md` Security hardening.
 
 ### Changed (Settings honesty)

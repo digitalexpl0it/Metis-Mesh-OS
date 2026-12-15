@@ -32,7 +32,7 @@ This file documents **Metis deltas** only.
 
 - **Private key export/import** (`CMD_EXPORT_PRIVATE_KEY` / `CMD_IMPORT_PRIVATE_KEY`): always `RESP_CODE_DISABLED`. Identity stays on-device.
 - **Factory reset** via companion: settings defaults only (same as Settings factory reset), not a full `kv` wipe.
-- **DM send** (`CMD_SEND_TXT_MSG`): contact lookup works; LoRa DM TX path is still a stub (toast + log). Channel text TX is live.
+- **DM send** (`CMD_SEND_TXT_MSG`): contact lookup + Flood encrypted `TxtMsg` TX (ECDH/`PeerDatagram`/`CliTextMsg`). Direct routing, real `expected_ack`, and `SEND_CONFIRMED` remain deferred (`MSG_SENT` still reports flood=1, ack=0, timeout=500). Channel text TX is live.
 - **Repeater bridge** intents (login/status/telemetry/anon/binary/control/trace/discovery): parsed and acknowledged; full Admin job-engine bridge is progressive.
 - **Path hash**: `CMD_SET_PATH_HASH_MODE` maps to Settings `path_hash_bytes` (`mode + 1`).
 - Offline RX for the phone: accepted `#Public` / joined-channel `GrpTxt` enqueue v3 channel-msg frames + `PUSH_CODE_MSG_WAITING`.

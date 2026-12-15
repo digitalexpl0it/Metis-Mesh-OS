@@ -27,6 +27,7 @@ mod hw_rng;
 mod installer;
 mod keyboard;
 mod loop_chat_tx;
+mod loop_dm_tx;
 mod loop_mesh_rx;
 mod loop_power;
 mod loop_storage_hotplug;
@@ -1014,6 +1015,7 @@ async fn main(spawner: Spawner) {
         mention_unread,
         next_msg_id,
         pending_chat_tx,
+        pending_dm_tx,
         heard_logs,
         open_heard_msg_id,
         blocked_senders,
@@ -2139,6 +2141,7 @@ async fn main(spawner: Spawner) {
                     public_secret: &public_secret,
                     pending_advert: &pending_advert,
                     pending_chat_tx: &pending_chat_tx,
+                    pending_dm_tx: &pending_dm_tx,
                     active_radio_cfg: &mut active_radio_cfg,
                     admin: &mut admin,
                     rng: &mut rng,
@@ -2400,6 +2403,19 @@ async fn main(spawner: Spawner) {
             &next_msg_id,
             wall_clock,
             &refresh_public_conv,
+        );
+
+        // Companion MeshCore app DM → encrypted Flood TxtMsg.
+        loop_dm_tx::pump_outgoing(
+            &ui,
+            &pending_dm_tx,
+            &identity,
+            spec_owns_radio,
+            &mut radio,
+            &mut airtime,
+            &mut dedup,
+            &mut tx_flood_total,
+            wall_clock,
         );
 
         // Clear #Public chat history (RAM + internal flash ring).
@@ -3024,6 +3040,7 @@ async fn main(spawner: Spawner) {
                     public_secret: &public_secret,
                     pending_advert: &pending_advert,
                     pending_chat_tx: &pending_chat_tx,
+                    pending_dm_tx: &pending_dm_tx,
                     active_radio_cfg: &mut active_radio_cfg,
                     admin: &mut admin,
                     rng: &mut rng,

@@ -406,6 +406,77 @@ mod tests {
     }
 
     #[test]
+    fn send_txt_msg_emits_intent_and_msg_sent() {
+        let mut snap = snapshot();
+        let mut pk = [0u8; 32];
+        pk[..6].copy_from_slice(&[0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF]);
+        snap.contacts.push(CompanionContact {
+            public_key: pk,
+            adv_type: 1,
+            flags: 0,
+            out_path_len: 0xFF,
+            out_path: [0; MAX_PATH_SIZE],
+            name: String::from("Peer"),
+            last_advert_timestamp: 1,
+            gps_lat: 0,
+            gps_lon: 0,
+            lastmod: 1,
+        });
+        let mut offline = OfflineMsgQueue::new();
+        let mut ctx = CompanionCtx {
+            snapshot: &snap,
+            ble_pin: 0,
+            authenticated: true,
+            offline: &mut offline,
+        };
+        // cmd | txt_type | attempt | timestamp_le | pubkey_prefix[6] | text
+        let mut frame = alloc::vec![cmd::SEND_TXT_MSG, 0, 1];
+        frame.extend_from_slice(&0x2Au32.to_le_bytes());
+        frame.extend_from_slice(&[0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF]);
+        frame.extend_from_slice(b"dm-hi");
+        let result = dispatch(&frame, &mut ctx);
+        assert_eq!(result.replies[0], encode_msg_sent(true, 0, 500));
+        match &result.intents[0] {
+            CompanionIntent::SendTxtMsg {
+                txt_type,
+                attempt,
+                timestamp,
+                pubkey_prefix,
+                text,
+            } => {
+                assert_eq!(*txt_type, 0);
+                assert_eq!(*attempt, 1);
+                assert_eq!(*timestamp, 0x2A);
+                assert_eq!(pubkey_prefix, &[0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF]);
+                assert_eq!(text, "dm-hi");
+            }
+            other => panic!("unexpected intent: {other:?}"),
+        }
+
+        let missing = dispatch(
+            &[
+                cmd::SEND_TXT_MSG,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0x11,
+                0x22,
+                0x33,
+                0x44,
+                0x55,
+                0x66,
+                b'x',
+            ],
+            &mut ctx,
+        );
+        assert_eq!(missing.replies[0], encode_error(err::NOT_FOUND));
+        assert!(missing.intents.is_empty());
+    }
+
+    #[test]
     fn sync_next_message_pops_offline_queue() {
         let snap = snapshot();
         let mut offline = OfflineMsgQueue::new();
