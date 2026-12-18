@@ -1,7 +1,25 @@
 # Changelog
 
 All notable changes to **Metis Mesh OS** are documented here.
-The firmware on the device is **v0.1.18**.
+The firmware on the device is **v0.1.19**.
+
+## Firmware v0.1.19 — 2026-12-17
+
+### Added
+- **Theme filmstrip (Settings → Display & Theme):** swipe through themes as cards with a mini-window preview, source tag (Built-in / Market / Mine), five palette dots and a selected badge; tap the centre card to apply live. A "Get more themes" card opens the Market.
+- **Wallpaper filmstrip:** Theme, Black and image wallpapers as thumbnail cards, plus "Get more" → Market Wallpapers.
+- **Customize panel:** accent, card tint + gradient, background gradient or solid colour, **Reset to theme**, and **Save as theme** (writes `/flash/THEMES/USRn.THE`, shown as "Mine").
+- **High Contrast accessibility switch** under Text Size; it overrides any theme. High Contrast is also a built-in theme.
+
+### Changed
+- The old presets are now built-in theme packs: Cyan Steel (default), Amber Night, Daylight Crisp, High Contrast, Solar Amber, Nordic Frost, Emerald Night.
+- Light Mode / High Contrast toggles and the separate accent / background / card pickers left the theme section. Selecting a theme clears your customizations.
+- Existing settings migrate automatically on first boot (old preset → matching pack, custom looks kept as customizations).
+
+### Notes
+- OTA image grows ~25.5 KiB (still under the 5 MiB slot budget). Signing key unchanged from v0.1.16.
+- Settings filmstrips are touch/swipe + edge arrows; trackball left/right on them comes later.
+- Web flasher builds this version when tagged `v0.1.19`.
 
 ## Firmware v0.1.18 — 2026-12-14
 

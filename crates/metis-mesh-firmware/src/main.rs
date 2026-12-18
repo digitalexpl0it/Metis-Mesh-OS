@@ -36,6 +36,7 @@ mod maps;
 mod net_market;
 mod ota_session;
 mod packs;
+mod theme_ui;
 mod wallpapers;
 mod pending;
 mod power;
@@ -122,7 +123,7 @@ use metis_mesh_core::meshcore::{
 use metis_mesh_core::ota::Notice;
 use metis_mesh_core::records::{StoredChannel, StoredContact};
 use metis_mesh_core::settings::{advert_interval_secs, Settings, SettingsDebouncer};
-use metis_mesh_ui::pack_bridge::{apply_lang_pack, apply_theme_pack};
+use metis_mesh_ui::pack_bridge::apply_lang_pack;
 use metis_mesh_ui::passphrase::{self as passphrase_ui, EntrySlot, Purpose, QueueSlot};
 use metis_mesh_ui::settings_bridge::{apply_settings, read_settings};
 use metis_mesh_ui::{ContactItem, MessageItem, SdEntry};
@@ -490,65 +491,19 @@ async fn main(spawner: Spawner) {
         ui.set_booting(false);
         println!("Metis Mesh OS: power: skipped boot curtain (Saver toggle reboot)");
     }
+    // Themes: catalog + resolved palette are applied before the first frame.
+    let mut theme_ui = theme_ui::ThemeUi::new(&ui);
     {
-        let lang_names = packs::list_lang_packs(&mut flash_fs);
-        let theme_names = packs::list_theme_packs(&mut flash_fs);
-        let lang_model: alloc::vec::Vec<SharedString> = lang_names
-            .iter()
-            .map(|n| SharedString::from(n.as_str()))
-            .collect();
-        let theme_model: alloc::vec::Vec<SharedString> = theme_names
+        let lang_model: alloc::vec::Vec<SharedString> = packs::list_lang_packs(&mut flash_fs)
             .iter()
             .map(|n| SharedString::from(n.as_str()))
             .collect();
         ui.set_installed_lang_packs(ModelRc::new(VecModel::from(lang_model)));
-        ui.set_installed_theme_packs(ModelRc::new(VecModel::from(theme_model)));
         let active_lang = packs::load_lang_pack(&mut flash_fs, &loaded.language);
         apply_lang_pack(&ui, active_lang.as_ref());
-        let active_theme = packs::load_theme_pack(&mut flash_fs, &loaded.theme_pack);
-        // Keep Settings bg_mode / wallpaper — pack palette only on boot.
-        apply_theme_pack(&ui, active_theme.as_ref(), false);
-        wallpapers::publish_wallpaper_models(&ui, &mut flash_fs, None);
-        wallpapers::refresh_wallpaper_image(&ui, &mut flash_fs, None);
-    }
-    {
-        let ui_weak = ui.as_weak();
-        ui.on_cycle_theme_pack(move || {
-            use slint::Model;
-            let Some(ui) = ui_weak.upgrade() else { return; };
-            let cur = ui.get_theme_pack();
-            let model = ui.get_installed_theme_packs();
-            let count = model.row_count();
-            if count == 0 {
-                ui.set_theme_pack(SharedString::from(""));
-                return;
-            }
-            if cur.is_empty() {
-                if let Some(first) = model.row_data(0) {
-                    ui.set_theme_pack(first);
-                }
-                return;
-            }
-            for i in 0..count {
-                if model.row_data(i).as_ref() == Some(&cur) {
-                    if i + 1 < count {
-                        if let Some(next) = model.row_data(i + 1) {
-                            ui.set_theme_pack(next);
-                        }
-                    } else {
-                        ui.set_theme_pack(SharedString::from(""));
-                    }
-                    return;
-                }
-            }
-            ui.set_theme_pack(SharedString::from(""));
-        });
+        theme_ui.poll(&ui, &mut flash_fs, None);
     }
     let mut last_language = loaded.language.clone();
-    let mut last_theme_pack = loaded.theme_pack.clone();
-    let mut last_bg_mode = loaded.bg_mode.clone();
-    let mut last_bg_image_name =
-        metis_mesh_core::wallpaper::migrate_legacy_name(&loaded.bg_image_name);
     let launcher_apps = apps::populate_app_shortcuts(&ui, &loaded.pinned_apps);
     set_backlight_mode(loaded.kb_backlight.into());
 
@@ -1522,7 +1477,6 @@ async fn main(spawner: Spawner) {
                     &launcher_apps,
                     &mut battery_samples,
                     last_language.as_str(),
-                    last_theme_pack.as_str(),
                     &mut sd_msg_archive,
                     &mut sd_contact_archive,
                     sd_archive_enabled,
@@ -1767,7 +1721,6 @@ async fn main(spawner: Spawner) {
             &launcher_apps,
             &mut battery_samples,
             &last_language,
-            &last_theme_pack,
             &mut sd_msg_archive,
             &mut sd_contact_archive,
             &mut sd_archive_enabled,
@@ -2066,31 +2019,8 @@ async fn main(spawner: Spawner) {
             let pack = packs::load_lang_pack(&mut flash_fs, &last_language);
             apply_lang_pack(&ui, pack.as_ref());
         }
-        let cur_theme_pack = ui.get_theme_pack();
-        if cur_theme_pack.as_str() != last_theme_pack.as_str() {
-            last_theme_pack = alloc::string::String::from(cur_theme_pack.as_str());
-            let pack = packs::load_theme_pack(&mut flash_fs, &last_theme_pack);
-            // User picked a new pack — apply its default background too.
-            apply_theme_pack(&ui, pack.as_ref(), true);
-        }
-        {
-            use metis_mesh_ui::Theme;
-            use slint::ComponentHandle;
-            let theme = ui.global::<Theme>();
-            let cur_bg_mode = alloc::string::String::from(theme.get_bg_mode().as_str());
-            let cur_bg_image = metis_mesh_core::wallpaper::migrate_legacy_name(
-                theme.get_bg_image_name().as_str(),
-            );
-            if cur_bg_image.as_str() != theme.get_bg_image_name().as_str() {
-                theme.set_bg_image_name(SharedString::from(cur_bg_image.as_str()));
-            }
-            if cur_bg_mode != last_bg_mode || cur_bg_image != last_bg_image_name {
-                last_bg_mode = cur_bg_mode;
-                last_bg_image_name = cur_bg_image;
-                wallpapers::publish_wallpaper_models(&ui, &mut flash_fs, sd.as_mut());
-                wallpapers::refresh_wallpaper_image(&ui, &mut flash_fs, sd.as_mut());
-            }
-        }
+        // Theme picker: lazy thumbnails, save requests, live palette apply.
+        theme_ui.poll(&ui, &mut flash_fs, sd.as_mut());
         // Invalid / empty PIN strings keep the last good value — never silently
         // re-apply the factory `123456` fallback.
         if let Some(cur_bt_pin) = wireless::parse_bt_pin(ui.get_bt_pin().as_str()) {

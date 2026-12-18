@@ -89,6 +89,39 @@ pub struct ThemePack {
     pub bg_grad_end: Option<u32>,
 }
 
+impl ThemePack {
+    /// Captures a fully resolved palette as a standalone pack ("Save as theme").
+    pub fn from_resolved(name: &str, author: &str, r: &crate::theme::ResolvedTheme) -> Self {
+        let image = r.bg_mode == "Image" && !r.bg_image_name.is_empty();
+        Self {
+            name: String::from(name),
+            author: String::from(author),
+            light_mode: Some(r.light_mode),
+            high_contrast: Some(r.high_contrast),
+            card_gradient: Some(r.card_gradient),
+            bg_mode: Some(String::from(r.bg_mode.as_str())),
+            bg_image_name: image.then(|| r.bg_image_name.clone()),
+            bg_deep: Some(r.bg_deep),
+            bg_mid: Some(r.bg_mid),
+            bg_top_bar: Some(r.bg_top_bar),
+            rail_glass: Some(r.rail_glass),
+            card_tint: Some(r.card_tint),
+            card_bg_hover: Some(r.card_bg_hover),
+            card_border: Some(r.card_border),
+            dock_bg: Some(r.dock_bg),
+            drawer_bg: Some(r.drawer_bg),
+            text_primary: Some(r.text_primary),
+            text_secondary: Some(r.text_secondary),
+            text_muted: Some(r.text_muted),
+            accent: Some(r.accent),
+            accent_soft: Some(r.accent_soft),
+            bg_solid: Some(r.bg_solid),
+            bg_grad_start: Some(r.bg_grad_start),
+            bg_grad_end: Some(r.bg_grad_end),
+        }
+    }
+}
+
 /// Errors returned while decoding a `.theme` pack.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThemePackError {
@@ -351,6 +384,20 @@ mod tests {
         let raw = encode(&pack);
         assert!(raw.len() < MAX_PACK_BYTES);
         assert_eq!(decode(&raw).expect("decode"), pack);
+    }
+
+    #[test]
+    fn saved_theme_reproduces_resolved_palette() {
+        use crate::theme::{resolve, resolve_pack, ov, ThemePrefs};
+        let prefs = ThemePrefs {
+            override_mask: ov::ACCENT,
+            accent_name: String::from("Teal"),
+            ..ThemePrefs::default()
+        };
+        let resolved = resolve(None, &prefs);
+        let saved = ThemePack::from_resolved("My Teal", "Me", &resolved);
+        let back = decode(&encode(&saved)).expect("decode saved theme");
+        assert_eq!(resolve_pack(Some(&back)), resolved);
     }
 
     #[test]

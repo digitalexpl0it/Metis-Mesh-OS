@@ -37,6 +37,10 @@ const BUILTIN_PACKS: &[(&str, &str, &[u8])] = &[
     (LANG_DIR, "ES.LPK", include_bytes!("../assets/packs/LANG/ES.LPK")),
     (LANG_DIR, "DE.LPK", include_bytes!("../assets/packs/LANG/DE.LPK")),
     (LANG_DIR, "FR.LPK", include_bytes!("../assets/packs/LANG/FR.LPK")),
+    (THEME_DIR, "CYAN.THE", include_bytes!("../assets/packs/THEMES/CYAN.THE")),
+    (THEME_DIR, "AMBER.THE", include_bytes!("../assets/packs/THEMES/AMBER.THE")),
+    (THEME_DIR, "DAYLIGHT.THE", include_bytes!("../assets/packs/THEMES/DAYLIGHT.THE")),
+    (THEME_DIR, "HICON.THE", include_bytes!("../assets/packs/THEMES/HICON.THE")),
     (THEME_DIR, "SOLAR.THE", include_bytes!("../assets/packs/THEMES/SOLAR.THE")),
     (THEME_DIR, "NORDIC.THE", include_bytes!("../assets/packs/THEMES/NORDIC.THE")),
     (THEME_DIR, "EMERALD.THE", include_bytes!("../assets/packs/THEMES/EMERALD.THE")),
@@ -279,35 +283,59 @@ fn fold_lang_key(s: &str) -> String {
     out
 }
 
-/// Lists display names of valid `.the`/`.theme` packs installed in `/flash/THEMES/`.
-pub fn list_theme_packs(fs: &mut FlashFs) -> Vec<String> {
-    let mut out = Vec::new();
+/// Where an installed theme came from (drives the card's source tag).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThemeSource {
+    Builtin,
+    Market,
+    User,
+}
+
+impl ThemeSource {
+    pub fn label(self) -> &'static str {
+        match self {
+            ThemeSource::Builtin => "Built-in",
+            ThemeSource::Market => "Market",
+            ThemeSource::User => "Mine",
+        }
+    }
+}
+
+/// One decoded theme available on the device.
+#[derive(Clone, Debug)]
+pub struct ThemeEntry {
+    pub file: String,
+    pub source: ThemeSource,
+    pub pack: ThemePack,
+}
+
+/// Filename stem prefix for themes saved on the device ("Save as theme").
+const USER_THEME_PREFIX: &str = "USR";
+/// Cap on saved user themes (each ~180 B on LittleFS).
+const MAX_USER_THEMES: usize = 24;
+
+fn builtin_theme_rank(file: &str) -> Option<usize> {
+    BUILTIN_PACKS
+        .iter()
+        .filter(|(dir, _, _)| *dir == THEME_DIR)
+        .position(|(_, f, _)| f.eq_ignore_ascii_case(file))
+}
+
+fn is_user_theme_file(file: &str) -> bool {
+    let stem = strip_ext(file);
+    stem.len() > USER_THEME_PREFIX.len()
+        && stem[..USER_THEME_PREFIX.len()].eq_ignore_ascii_case(USER_THEME_PREFIX)
+        && stem[USER_THEME_PREFIX.len()..].bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Decodes every valid `.the`/`.theme` in `/flash/THEMES/`: built-ins first (seed order),
+/// then Market themes, then the user's own, each group alphabetical. Duplicate names keep the
+/// first. Corrupt files are logged and skipped.
+pub fn list_theme_entries(fs: &mut FlashFs) -> Vec<ThemeEntry> {
+    let mut out: Vec<ThemeEntry> = Vec::new();
     let Ok(entries) = fs.list(THEME_DIR) else {
         return out;
     };
-    for e in entries {
-        if e.is_dir || !is_theme_ext(&e.name) {
-            continue;
-        }
-        let path = format!("{THEME_DIR}/{}", e.name);
-        if let Ok(Some(raw)) = fs.read(&path) {
-            if let Ok(pack) = theme_pack::decode(&raw) {
-                if !out.iter().any(|n| n == &pack.name) {
-                    out.push(pack.name);
-                }
-            }
-        }
-    }
-    out
-}
-
-/// Loads a `.the`/`.theme` pack matching `target` (by pack name or filename stem).
-/// Returns `None` for empty `target` (built-in theme) or when no valid matching pack is found.
-pub fn load_theme_pack(fs: &mut FlashFs, target: &str) -> Option<ThemePack> {
-    if target.is_empty() {
-        return None;
-    }
-    let entries = fs.list(THEME_DIR).ok()?;
     for e in entries {
         if e.is_dir || !is_theme_ext(&e.name) {
             continue;
@@ -322,18 +350,95 @@ pub fn load_theme_pack(fs: &mut FlashFs, target: &str) -> Option<ThemePack> {
             }
         };
         match theme_pack::decode(&raw) {
-            Ok(pack) => {
-                let stem = strip_ext(&e.name);
-                if pack.name.eq_ignore_ascii_case(target) || stem.eq_ignore_ascii_case(target) {
-                    return Some(pack);
-                }
+            Ok(pack) if !pack.name.trim().is_empty() => {
+                let source = if builtin_theme_rank(&e.name).is_some() {
+                    ThemeSource::Builtin
+                } else if is_user_theme_file(&e.name) {
+                    ThemeSource::User
+                } else {
+                    ThemeSource::Market
+                };
+                out.push(ThemeEntry {
+                    file: e.name,
+                    source,
+                    pack,
+                });
             }
-            Err(err) => {
-                println!("packs: invalid theme pack {path} ({err:?})");
-            }
+            Ok(_) => println!("packs: theme pack {path} has no name (skipped)"),
+            Err(err) => println!("packs: invalid theme pack {path} ({err:?})"),
         }
     }
-    None
+    // Insertion sort: the list is a handful of entries and this avoids a generic sort
+    // instantiation in flash.
+    let key = |t: &ThemeEntry| match t.source {
+        ThemeSource::Builtin => (0usize, builtin_theme_rank(&t.file).unwrap_or(0)),
+        ThemeSource::Market => (1, 0),
+        ThemeSource::User => (2, 0),
+    };
+    let before = |a: &ThemeEntry, b: &ThemeEntry| {
+        (key(a), a.pack.name.to_ascii_lowercase()) < (key(b), b.pack.name.to_ascii_lowercase())
+    };
+    for i in 1..out.len() {
+        let mut j = i;
+        while j > 0 && before(&out[j], &out[j - 1]) {
+            out.swap(j, j - 1);
+            j -= 1;
+        }
+    }
+    let mut seen: Vec<String> = Vec::new();
+    out.retain(|t| {
+        let lower = t.pack.name.to_ascii_lowercase();
+        if seen.contains(&lower) {
+            false
+        } else {
+            seen.push(lower);
+            true
+        }
+    });
+    out
+}
+
+/// Writes a user theme to `/flash/THEMES/USRn.THE` (power-cut safe: temp file + rename).
+/// A saved theme with the same name is replaced in place. Returns the filename.
+pub fn save_user_theme(fs: &mut FlashFs, pack: &ThemePack) -> Result<String, String> {
+    let existing = list_theme_entries(fs);
+    if existing
+        .iter()
+        .any(|t| t.source != ThemeSource::User && t.pack.name.eq_ignore_ascii_case(&pack.name))
+    {
+        return Err(format!("\"{}\" is already a theme name", pack.name));
+    }
+    let file = match existing
+        .iter()
+        .find(|t| t.source == ThemeSource::User && t.pack.name.eq_ignore_ascii_case(&pack.name))
+    {
+        Some(t) => t.file.clone(),
+        None => {
+            let users = existing.iter().filter(|t| t.source == ThemeSource::User).count();
+            if users >= MAX_USER_THEMES {
+                return Err(format!("Theme limit reached ({MAX_USER_THEMES})"));
+            }
+            // Includes corrupt files the catalog skipped, so they are never overwritten blindly.
+            let on_disk: Vec<String> = fs
+                .list(THEME_DIR)
+                .map(|v| v.into_iter().map(|e| e.name.to_ascii_uppercase()).collect())
+                .unwrap_or_default();
+            let n = (1..=99usize)
+                .find(|n| !on_disk.contains(&format!("{USER_THEME_PREFIX}{n}.THE")))
+                .ok_or_else(|| String::from("No free theme slot"))?;
+            format!("{USER_THEME_PREFIX}{n}.THE")
+        }
+    };
+    let raw = theme_pack::encode(pack);
+    let _ = fs.mkdir(THEME_DIR);
+    let tmp = format!("{THEME_DIR}/SAVE.TMP");
+    fs.write(&tmp, &raw)
+        .map_err(|e| format!("Flash write failed: {e:?}"))?;
+    let dst = format!("{THEME_DIR}/{file}");
+    let _ = fs.remove(&dst);
+    fs.rename(&tmp, &dst)
+        .map_err(|e| format!("Flash commit failed: {e:?}"))?;
+    Ok(file)
 }
 
 /// Kind of a Market / flash pack install.

@@ -5,7 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use esp_println::println;
 use metis_mesh_core::wallpaper::{self, WALLPAPER_H, WALLPAPER_W};
-use slint::{Image, Rgba8Pixel, SharedPixelBuffer, SharedString};
+use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 use crate::flash_fs::FlashFs;
 use crate::packs::{WPAPER_FLASH_DIR, WPAPER_SD_DIR};
@@ -16,7 +16,8 @@ use crate::sd::SdService;
 pub struct WallpaperEntry {
     pub filename: String,
     pub label: String,
-    /// True when the flash copy exists (path hint prefers `/flash/WPAPER/`).
+    /// True when the flash copy exists (SD copies disappear with the card).
+    #[allow(dead_code)]
     pub on_flash: bool,
 }
 
@@ -89,31 +90,6 @@ pub fn list_wallpapers(
     out
 }
 
-/// Resolves where a selected wallpaper lives for the Settings path hint.
-pub fn resolve_path_hint(
-    filename: &str,
-    fs: &mut FlashFs,
-    sd: Option<&mut SdService<'_, '_>>,
-) -> String {
-    let file = wallpaper::migrate_legacy_name(filename);
-    if file.is_empty() {
-        return String::from("/flash/WPAPER/");
-    }
-    let flash_path = format!("{WPAPER_FLASH_DIR}/{file}");
-    if matches!(fs.read(&flash_path), Ok(Some(_))) {
-        return format!("/flash/WPAPER/{file}");
-    }
-    if let Some(sd) = sd {
-        if sd.is_mounted() {
-            let sd_path = format!("{WPAPER_SD_DIR}/{file}");
-            if matches!(sd.read_file(&sd_path), Ok(Some(_))) {
-                return format!("/sd/wpaper/{file}");
-            }
-        }
-    }
-    format!("/flash/WPAPER/{file}")
-}
-
 /// Loads `bg_image_name` (filename or legacy pretty) into a Slint RGBA image.
 pub fn load_wallpaper_image(
     stored_name: &str,
@@ -133,6 +109,23 @@ pub fn load_wallpaper_image(
         }
     };
     Some(rgb565_to_slint(&img.rgb565))
+}
+
+/// Decodes one installed wallpaper into a small filmstrip thumbnail (PNG decode + box filter;
+/// the full-size RGB565 buffer is freed before returning).
+pub fn load_wallpaper_thumb(
+    file: &str,
+    fs: &mut FlashFs,
+    sd: Option<&mut SdService<'_, '_>>,
+) -> Option<metis_mesh_ui::theme_catalog::Pixels> {
+    let raw = read_wallpaper_bytes(file, fs, sd)?;
+    match wallpaper::decode_wallpaper_rgb565(&raw) {
+        Ok(img) => metis_mesh_ui::theme_catalog::thumb_from_rgb565(&img.rgb565, WALLPAPER_W, WALLPAPER_H),
+        Err(e) => {
+            println!("wallpapers: thumb {file} failed ({e})");
+            None
+        }
+    }
 }
 
 fn read_wallpaper_bytes(
@@ -196,50 +189,6 @@ fn rgb565_to_slint(rgb565: &[u16]) -> Image {
         };
     }
     Image::from_rgba8(buf)
-}
-
-/// Publishes wallpaper list models + path hint onto the UI.
-pub fn publish_wallpaper_models(
-    ui: &metis_mesh_ui::MetisMeshWindow,
-    fs: &mut FlashFs,
-    mut sd: Option<&mut SdService<'_, '_>>,
-) {
-    use metis_mesh_ui::Theme;
-    use slint::{ComponentHandle, ModelRc, VecModel};
-
-    let theme = ui.global::<Theme>();
-    let entries = list_wallpapers(fs, sd.as_deref_mut());
-    let labels: Vec<SharedString> = entries
-        .iter()
-        .map(|e| SharedString::from(e.label.as_str()))
-        .collect();
-    let files: Vec<SharedString> = entries
-        .iter()
-        .map(|e| SharedString::from(e.filename.as_str()))
-        .collect();
-    ui.set_installed_wallpaper_labels(ModelRc::new(VecModel::from(labels)));
-    ui.set_installed_wallpaper_files(ModelRc::new(VecModel::from(files)));
-
-    let selected = wallpaper::migrate_legacy_name(theme.get_bg_image_name().as_str());
-    if selected.as_str() != theme.get_bg_image_name().as_str() {
-        theme.set_bg_image_name(SharedString::from(selected.as_str()));
-    }
-    // Prefer flash/SD presence from the just-built list (avoids a second SD borrow).
-    let hint = if let Some(e) = entries.iter().find(|e| e.filename == selected) {
-        if e.on_flash {
-            format!("/flash/WPAPER/{selected}")
-        } else {
-            format!("/sd/wpaper/{selected}")
-        }
-    } else if selected.is_empty() {
-        String::from("/flash/WPAPER/")
-    } else {
-        resolve_path_hint(&selected, fs, sd.as_deref_mut())
-    };
-    ui.set_wallpaper_path_hint(SharedString::from(hint.as_str()));
-    ui.set_wallpaper_selected_label(SharedString::from(
-        wallpaper::pretty_label(&selected).as_str(),
-    ));
 }
 
 /// Reloads the desktop wallpaper image when Image mode is active.

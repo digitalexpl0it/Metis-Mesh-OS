@@ -138,8 +138,11 @@ pub struct Settings {
     pub bt_companion_ble: bool,
     /// 6-digit BLE pairing PIN override (defaults to `"123456"`).
     pub bt_pin: String,
-    /// Active external theme pack name (empty = built-in OS theme).
+    /// Selected theme pack name (every theme, including the built-ins, is a pack).
     pub theme_pack: String,
+    /// [`crate::theme::ov`] bits: which of `accent_name` / `card_tint_argb` / `card_gradient`
+    /// override the selected theme.
+    pub theme_override_mask: u8,
     /// Signal app: periodically send a Discover probe to refresh live RF stats.
     pub signal_auto_discover: bool,
     /// Signal app auto-probe interval in minutes (1, 5, 15, or 30).
@@ -467,7 +470,7 @@ impl Default for Settings {
             light_mode: false,
             high_contrast: false,
             accent_name: String::from("Cyan"),
-            bg_mode: String::from("Gradient"),
+            bg_mode: String::from(crate::theme::bg::THEME),
             bg_image_name: String::from("TOPO.PNG"),
             card_gradient: true,
             color_chat_bubbles: true,
@@ -502,7 +505,8 @@ impl Default for Settings {
             wifi_passphrase: String::new(),
             bt_companion_ble: true,
             bt_pin: String::from("123456"),
-            theme_pack: String::new(),
+            theme_pack: String::from(crate::theme::DEFAULT_THEME),
+            theme_override_mask: 0,
             signal_auto_discover: false,
             signal_poll_mins: 5,
             map_night_mode: true,
@@ -669,6 +673,7 @@ mod tag {
     pub const WARD_UPLOAD_URL: u8 = 77;
     pub const WARD_UPLOAD_API_KEY: u8 = 78;
     pub const PUBLIC_CHANNEL_VISIBLE: u8 = 79;
+    pub const THEME_OVERRIDE_MASK: u8 = 80;
 }
 
 /// UI / Settings labels for [`Settings::gps_power_mode`].
@@ -773,6 +778,11 @@ impl Settings {
         put_bool(&mut out, tag::BT_COMPANION_BLE, self.bt_companion_ble);
         put_str(&mut out, tag::BT_PIN, &self.bt_pin, MAX_BT_PIN);
         put_str(&mut out, tag::THEME_PACK, &self.theme_pack, MAX_THEME_PACK);
+        put_u8(
+            &mut out,
+            tag::THEME_OVERRIDE_MASK,
+            self.theme_override_mask & crate::theme::ov::ALL,
+        );
         put_bool(&mut out, tag::SIGNAL_AUTO_DISCOVER, self.signal_auto_discover);
         put_u8(&mut out, tag::SIGNAL_POLL_MINS, self.signal_poll_mins);
         put_bool(&mut out, tag::MAP_NIGHT_MODE, self.map_night_mode);
@@ -827,6 +837,9 @@ impl Settings {
 
         let mut s = Settings::default();
         let mut saw_gps_power_mode = false;
+        let mut saw_theme_mask = false;
+        // Absent tags must read as the legacy (pre-tag) values, not the new defaults.
+        s.theme_pack.clear();
         let mut pos = 5;
         while pos + 2 <= body.len() {
             let t = body[pos];
@@ -840,7 +853,16 @@ impl Settings {
             if t == tag::GPS_POWER_MODE {
                 saw_gps_power_mode = true;
             }
+            if t == tag::THEME_OVERRIDE_MASK {
+                saw_theme_mask = true;
+            }
             s.apply_tag(t, value);
+        }
+        if !saw_theme_mask {
+            s.migrate_legacy_theme();
+        }
+        if s.theme_pack.is_empty() {
+            s.theme_pack = String::from(crate::theme::DEFAULT_THEME);
         }
         // Pre-tag-75 records only had `gps_on`; derive mode from it.
         if !saw_gps_power_mode {
@@ -849,6 +871,75 @@ impl Settings {
             s.gps_on = s.gps_power_mode != 0;
         }
         Ok(s)
+    }
+
+    /// One-time upgrade of records written before themes became packs (no override-mask tag):
+    /// the old preset name picks a built-in pack, a `"Custom"` look keeps its edits as
+    /// overrides, and the old default background follows the theme again.
+    fn migrate_legacy_theme(&mut self) {
+        use crate::theme::{accent_swatch, bg, legacy_preset_to_pack, ov, DEFAULT_THEME};
+        let custom = self.theme_pack.is_empty() && self.theme_accent == "Custom";
+        if self.theme_pack.is_empty() {
+            let pack = if custom {
+                if self.light_mode { "Daylight Crisp" } else { DEFAULT_THEME }
+            } else {
+                legacy_preset_to_pack(&self.theme_accent).unwrap_or(DEFAULT_THEME)
+            };
+            self.theme_pack = String::from(pack);
+        }
+        let mut mask = 0u8;
+        if custom {
+            if accent_swatch(&self.accent_name, self.light_mode).is_some() {
+                mask |= ov::ACCENT;
+            }
+            if !self.light_mode && self.card_tint_argb != Settings::default().card_tint_argb {
+                mask |= ov::CARD_TINT;
+            }
+            if !self.card_gradient {
+                mask |= ov::CARD_GRADIENT;
+            }
+        } else if matches!(self.bg_mode.as_str(), "Gradient" | "Color" | "") {
+            self.bg_mode = String::from(bg::THEME);
+        }
+        if self.theme_pack == "High Contrast" {
+            // The pack itself is high contrast; the accessibility override stays off.
+            self.high_contrast = false;
+        }
+        self.theme_override_mask = mask;
+    }
+
+    /// Theme preferences slice used by [`crate::theme::resolve`].
+    pub fn theme_prefs(&self) -> crate::theme::ThemePrefs {
+        crate::theme::ThemePrefs {
+            theme_pack: self.theme_pack.clone(),
+            override_mask: self.theme_override_mask,
+            accent_name: self.accent_name.clone(),
+            card_tint: self.card_tint_argb,
+            card_gradient: self.card_gradient,
+            bg_mode: self.bg_mode.clone(),
+            bg_solid: self.bg_solid_argb,
+            bg_grad_start: self.bg_grad_start_argb,
+            bg_grad_end: self.bg_grad_end_argb,
+            bg_image_name: self.bg_image_name.clone(),
+            high_contrast: self.high_contrast,
+        }
+    }
+
+    /// Stores theme preferences back into the persisted fields.
+    pub fn set_theme_prefs(&mut self, p: &crate::theme::ThemePrefs) {
+        self.theme_pack = p.theme_pack.clone();
+        self.theme_override_mask = p.override_mask & crate::theme::ov::ALL;
+        self.accent_name = p.accent_name.clone();
+        self.card_tint_argb = p.card_tint;
+        self.card_gradient = p.card_gradient;
+        self.bg_mode = p.bg_mode.clone();
+        self.bg_solid_argb = p.bg_solid;
+        self.bg_grad_start_argb = p.bg_grad_start;
+        self.bg_grad_end_argb = p.bg_grad_end;
+        self.bg_image_name = p.bg_image_name.clone();
+        self.high_contrast = p.high_contrast;
+        // Older firmware reads the preset label; keep it meaningful on downgrade.
+        self.theme_accent = p.theme_pack.clone();
     }
 
     fn apply_tag(&mut self, t: u8, v: &[u8]) {
@@ -968,6 +1059,11 @@ impl Settings {
             tag::BT_COMPANION_BLE => set_bool(&mut self.bt_companion_ble, v),
             tag::BT_PIN => set_str(&mut self.bt_pin, v, MAX_BT_PIN),
             tag::THEME_PACK => set_str(&mut self.theme_pack, v, MAX_THEME_PACK),
+            tag::THEME_OVERRIDE_MASK => {
+                if let Some(b) = one_byte(v) {
+                    self.theme_override_mask = b & crate::theme::ov::ALL;
+                }
+            }
             tag::MAP_NIGHT_MODE => set_bool(&mut self.map_night_mode, v),
             tag::MAP_TOPO => set_bool(&mut self.map_topo, v),
             tag::PIN_LOCK_ENABLED => set_bool(&mut self.pin_lock_enabled, v),
@@ -1368,6 +1464,92 @@ mod tests {
         assert_eq!(back.bg_grad_start_argb, 0xFF22_3344);
         assert_eq!(back.bg_grad_end_argb, 0xFF05_0A10);
         assert_eq!(back.card_tint_argb, 0xCC22_1233);
+    }
+
+    /// Re-encodes `s` without the given tags, as a record from older firmware would look.
+    fn legacy_record(s: &Settings, drop: &[u8]) -> Vec<u8> {
+        let raw = s.encode();
+        let body = &raw[..raw.len() - 4];
+        let mut out = body[..5].to_vec();
+        let mut pos = 5;
+        while pos + 2 <= body.len() {
+            let len = usize::from(body[pos + 1]);
+            if !drop.contains(&body[pos]) {
+                out.extend_from_slice(&body[pos..pos + 2 + len]);
+            }
+            pos += 2 + len;
+        }
+        let crc = crc32(&out);
+        out.extend_from_slice(&crc.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn theme_override_mask_round_trips() {
+        let s = Settings {
+            theme_pack: String::from("Nordic Frost"),
+            theme_override_mask: crate::theme::ov::ACCENT | crate::theme::ov::CARD_GRADIENT,
+            ..Settings::default()
+        };
+        let back = Settings::decode(&s.encode()).expect("valid record");
+        assert_eq!(back.theme_override_mask, s.theme_override_mask);
+        assert_eq!(back.theme_pack, "Nordic Frost");
+        assert_eq!(back.theme_prefs(), s.theme_prefs());
+    }
+
+    #[test]
+    fn legacy_preset_migrates_to_builtin_pack() {
+        let old = Settings {
+            theme_accent: String::from("Emerald Tactical"),
+            accent_name: String::from("Emerald"),
+            bg_mode: String::from("Gradient"),
+            ..Settings::default()
+        };
+        let back =
+            Settings::decode(&legacy_record(&old, &[tag::THEME_PACK, tag::THEME_OVERRIDE_MASK]))
+                .expect("valid legacy record");
+        assert_eq!(back.theme_pack, "Emerald Night");
+        assert_eq!(back.theme_override_mask, 0);
+        assert_eq!(back.bg_mode, "Theme");
+    }
+
+    #[test]
+    fn legacy_custom_look_keeps_edits_as_overrides() {
+        let old = Settings {
+            theme_accent: String::from("Custom"),
+            accent_name: String::from("Coral"),
+            card_tint_argb: 0xCC22_1233,
+            card_gradient: false,
+            bg_mode: String::from("Color"),
+            high_contrast: true,
+            ..Settings::default()
+        };
+        let back =
+            Settings::decode(&legacy_record(&old, &[tag::THEME_PACK, tag::THEME_OVERRIDE_MASK]))
+                .expect("valid legacy record");
+        use crate::theme::ov;
+        assert_eq!(back.theme_pack, "Cyan Steel");
+        assert_eq!(
+            back.theme_override_mask,
+            ov::ACCENT | ov::CARD_TINT | ov::CARD_GRADIENT
+        );
+        assert_eq!(back.bg_mode, "Color");
+        assert!(back.high_contrast);
+    }
+
+    #[test]
+    fn legacy_external_pack_and_wallpaper_are_kept() {
+        let old = Settings {
+            theme_pack: String::from("Solar Amber"),
+            bg_mode: String::from("Image"),
+            bg_image_name: String::from("ORBIT.PNG"),
+            ..Settings::default()
+        };
+        let back = Settings::decode(&legacy_record(&old, &[tag::THEME_OVERRIDE_MASK]))
+            .expect("valid legacy record");
+        assert_eq!(back.theme_pack, "Solar Amber");
+        assert_eq!(back.bg_mode, "Image");
+        assert_eq!(back.bg_image_name, "ORBIT.PNG");
     }
 
     #[test]

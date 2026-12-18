@@ -494,8 +494,9 @@ fn hex_nibble(c: u8) -> Result<u8, String> {
     }
 }
 
-/// Generates the official starter Language Packs (`LANG/ES.LPK`, `DE.LPK`, `FR.LPK`) and
-/// Theme Packs (`THEMES/SOLAR.THE`, `NORDIC.THE`, `EMERALD.THE`) into `--out <DIR>`.
+/// Generates the official starter Language Packs (`LANG/ES.LPK`, `DE.LPK`, `FR.LPK`) and the
+/// built-in Theme Packs (`THEMES/CYAN|AMBER|DAYLIGHT|HICON|SOLAR|NORDIC|EMERALD.THE`) into
+/// `--out <DIR>`.
 /// Filenames use 8.3-clean names so they copy cleanly onto FAT32 microSD cards as well as LittleFS.
 fn build_packs(args: &Args) -> Result<(), String> {
     use metis_mesh_core::lang_pack::{self, LangEntry, LangPack};
@@ -727,7 +728,75 @@ fn build_packs(args: &Args) -> Result<(), String> {
         println!("wrote {} ({} bytes)", p.display(), raw.len());
     }
 
+    // The former Settings presets are now regular built-in packs. Each one is written with a
+    // complete palette (resolved against the OS defaults) so previews never depend on
+    // fallback colors.
     let theme_packs = [
+        (
+            "CYAN.THE",
+            ThemePack {
+                name: "Cyan Steel".into(),
+                author: "Metis".into(),
+                light_mode: Some(false),
+                card_gradient: Some(true),
+                bg_mode: Some("Gradient".into()),
+                bg_solid: Some(0xFF0E2140),
+                bg_grad_start: Some(0xFF16335E),
+                bg_grad_end: Some(0xFF081224),
+                card_tint: Some(0xCC0D1D38),
+                accent: Some(0xFF38BDF8),
+                accent_soft: Some(0x331D4ED8),
+                ..ThemePack::default()
+            },
+        ),
+        (
+            "AMBER.THE",
+            ThemePack {
+                name: "Amber Night".into(),
+                author: "Metis".into(),
+                light_mode: Some(false),
+                card_gradient: Some(true),
+                bg_mode: Some("Gradient".into()),
+                bg_solid: Some(0xFF2B1D0E),
+                bg_grad_start: Some(0xFF3B240C),
+                bg_grad_end: Some(0xFF120B05),
+                card_tint: Some(0xCC291C0E),
+                accent: Some(0xFFF59E0B),
+                accent_soft: Some(0x33D97706),
+                ..ThemePack::default()
+            },
+        ),
+        (
+            "DAYLIGHT.THE",
+            ThemePack {
+                name: "Daylight Crisp".into(),
+                author: "Metis".into(),
+                light_mode: Some(true),
+                card_gradient: Some(true),
+                bg_mode: Some("Gradient".into()),
+                bg_solid: Some(0xFFE8EEF6),
+                bg_grad_start: Some(0xFFDBEAFE),
+                bg_grad_end: Some(0xFFCBD5E1),
+                card_tint: Some(0xC8FFFFFF),
+                accent: Some(0xFF3B82F6),
+                accent_soft: Some(0x332563EB),
+                ..ThemePack::default()
+            },
+        ),
+        (
+            "HICON.THE",
+            ThemePack {
+                name: "High Contrast".into(),
+                author: "Metis".into(),
+                light_mode: Some(false),
+                high_contrast: Some(true),
+                card_gradient: Some(false),
+                bg_mode: Some("Black".into()),
+                accent: Some(0xFF38BDF8),
+                accent_soft: Some(0x331D4ED8),
+                ..ThemePack::default()
+            },
+        ),
         (
             "SOLAR.THE",
             ThemePack {
@@ -779,7 +848,12 @@ fn build_packs(args: &Args) -> Result<(), String> {
     ];
 
     for (file, pack) in &theme_packs {
-        let raw = theme_pack::encode(pack);
+        let full = ThemePack::from_resolved(
+            &pack.name,
+            &pack.author,
+            &metis_mesh_core::theme::resolve_pack(Some(pack)),
+        );
+        let raw = theme_pack::encode(&full);
         let p = theme_dir.join(file);
         fs::write(&p, &raw).map_err(|e| format!("write {}: {e}", p.display()))?;
         println!("wrote {} ({} bytes)", p.display(), raw.len());

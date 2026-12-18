@@ -1,5 +1,6 @@
-import { Theme } from "theme.slint";
+import { Theme, ThemeSettings } from "theme.slint";
 import { I18n } from "i18n.slint";
+import { PickerStrip, SwatchRow } from "theme_picker.slint";
 import {
     ToggleSwitch,
     PillToggleCard,
@@ -18,6 +19,14 @@ export component SettingsView inherits Rectangle {
     // "" = Settings Hub Grid; otherwise sub-page id:
     // "profile", "radio", "connections", "display", "device", "system"
     in-out property <string> active-page: "";
+    changed active-page => {
+        if (self.active-page == "display") {
+            ThemeSettings.thumbs-needed();
+        } else {
+            root.customize-open = false;
+            root.save-theme-open = false;
+        }
+    }
 
     // Profile & General
     in-out property <string> node-name: "Metis";
@@ -73,16 +82,10 @@ export component SettingsView inherits Rectangle {
 
     // Display, Theme, Lock, Sound, Keyboard, Language, Clock
     in-out property <bool> sd-card-mounted: true;
-    property <bool> bg-image-picker-open: false;
-    in-out property <string> theme-accent: "Cyan Steel";
-    in-out property <string> theme-pack: "";
-    in property <[string]> installed-theme-packs: [];
     in property <[string]> installed-lang-packs: [];
-    in property <[string]> installed-wallpaper-labels: [];
-    in property <[string]> installed-wallpaper-files: [];
-    in property <string> wallpaper-path-hint: "/flash/WPAPER/";
-    in property <string> wallpaper-selected-label: "";
-    callback cycle-theme-pack();
+    property <bool> customize-open: false;
+    property <bool> save-theme-open: false;
+    property <string> save-theme-name: "";
     in-out property <int> screen-timeout-idx: 1; // 0=30s, 1=60s, 2=2m, 3=5m, 4=10m, 5=Never
     in-out property <string> text-size: "Large"; // Normal, Large, Huge
     in-out property <bool> hide-device-name: false;
@@ -653,201 +656,193 @@ export component SettingsView inherits Rectangle {
                         value <=> root.screen-timeout-idx;
                     }
 
-                    SettingActionRow {
-                        title: "Theme Preset";
-                        value: root.theme-accent;
-                        clicked => {
-                            if (root.theme-accent == "Cyan Steel") {
-                                root.theme-accent = "Emerald Tactical";
-                                Theme.light-mode = false; Theme.high-contrast = false; Theme.accent-name = "Emerald";
-                                Theme.bg-mode = "Gradient"; Theme.bg-grad-start = #0f3a2e; Theme.bg-grad-end = #071412; Theme.card-tint-color = #0d261fcc;
-                            } else if (root.theme-accent == "Emerald Tactical") {
-                                root.theme-accent = "Amber Night";
-                                Theme.light-mode = false; Theme.high-contrast = false; Theme.accent-name = "Amber";
-                                Theme.bg-mode = "Gradient"; Theme.bg-grad-start = #3b240c; Theme.bg-grad-end = #120b05; Theme.card-tint-color = #291c0ecc;
-                            } else if (root.theme-accent == "Amber Night") {
-                                root.theme-accent = "Daylight Crisp";
-                                Theme.light-mode = true; Theme.high-contrast = false; Theme.accent-name = "Cobalt";
-                                Theme.bg-mode = "Gradient"; Theme.card-tint-color = #0000008c;
-                            } else if (root.theme-accent == "Daylight Crisp") {
-                                root.theme-accent = "High Contrast";
-                                Theme.light-mode = false; Theme.high-contrast = true; Theme.accent-name = "Cyan";
-                                Theme.bg-mode = "Black"; Theme.card-tint-color = #0000008c;
-                            } else {
-                                root.theme-accent = "Cyan Steel";
-                                Theme.light-mode = false; Theme.high-contrast = false; Theme.accent-name = "Cyan";
-                                Theme.bg-mode = "Gradient"; Theme.bg-grad-start = #16335e; Theme.bg-grad-end = #081224; Theme.card-tint-color = #0d1d38cc;
-                            }
-                        }
-                    }
-
-                    SettingActionRow {
-                        title: "Theme Pack";
-                        value: root.theme-pack != "" ? root.theme-pack : (root.installed-theme-packs.length > 0 ? "Built-in ▶" : "Built-in");
-                        accent-value: root.theme-pack != "";
-                        enabled: root.installed-theme-packs.length > 0 || root.theme-pack != "";
-                        clicked => { root.cycle-theme-pack(); }
-                    }
-
+                    // ---- THEMES filmstrip (built-in, Market and saved themes) ----
                     HorizontalLayout {
-                        spacing: 6px; height: 52px;
-                        PillToggleCard {
-                            title: "Light Mode";
-                            subtitle: Theme.light-mode ? "Daylight palette" : "Night palette";
-                            checked: Theme.light-mode;
-                            on-text: "DAY";
-                            off-text: "NITE";
-                            pill-on-color: Theme.accent;
-                            toggled => { Theme.light-mode = !Theme.light-mode; root.theme-accent = "Custom"; }
+                        height: 16px;
+                        spacing: 6px;
+                        Text {
+                            text: "THEMES";
+                            color: Theme.text-muted;
+                            font-size: 9.5px * Theme.font-scale;
+                            font-weight: 700;
+                            letter-spacing: 1px;
+                            vertical-alignment: center;
                         }
-                        PillToggleCard {
-                            title: "High Contrast";
-                            subtitle: "Max readability";
-                            checked: Theme.high-contrast;
-                            toggled => { Theme.high-contrast = !Theme.high-contrast; root.theme-accent = "Custom"; }
-                        }
-                    }
-
-                    // Accent Swatches
-                    Rectangle {
-                        height: 48px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
-                        VerticalLayout {
-                            padding-left: 8px; padding-right: 8px; padding-top: 5px; padding-bottom: 5px; spacing: 4px;
-                            HorizontalLayout {
-                                alignment: space-between;
-                                Text { text: "Accent Color"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 600; }
-                                Text { text: Theme.accent-name; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
-                            }
-                            HorizontalLayout {
-                                spacing: 6px;
-                                for sw in [
-                                    { name: "Cyan",    col: #38bdf8 },
-                                    { name: "Emerald", col: #22c55e },
-                                    { name: "Amber",   col: #f59e0b },
-                                    { name: "Violet",  col: #a855f7 },
-                                    { name: "Coral",   col: #f43f5e },
-                                    { name: "Cobalt",  col: #3b82f6 },
-                                    { name: "Teal",    col: #14b8a6 },
-                                ] : Rectangle {
-                                    width: 16px; height: 16px; border-radius: 8px; background: sw.col;
-                                    border-width: Theme.accent-name == sw.name ? 2px : 1px;
-                                    border-color: Theme.accent-name == sw.name ? #ffffff : #00000044;
-                                    TouchArea { clicked => { Theme.accent-name = sw.name; root.theme-accent = "Custom"; } }
-                                }
-                            }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: ThemeSettings.edited ? ThemeSettings.theme-pack + " · edited" : ThemeSettings.theme-pack;
+                            color: Theme.accent;
+                            font-size: 10px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                            overflow: elide;
                         }
                     }
+                    PickerStrip {
+                        cards: ThemeSettings.cards;
+                        preview-w: 114px;
+                        preview-h: 78px;
+                        more-label: "Get more themes";
+                        index <=> ThemeSettings.theme-index;
+                        picked(i) => { ThemeSettings.select-theme(ThemeSettings.cards[i].key); }
+                        more => { ThemeSettings.open-market("themes"); }
+                    }
+                    Text {
+                        text: "Swipe to browse · tap the centre card to apply";
+                        color: Theme.text-muted;
+                        font-size: 9px * Theme.font-scale;
+                        horizontal-alignment: center;
+                    }
 
-                    // Background Style
-                    Rectangle {
-                        height: Theme.bg-mode == "Black" ? 44px : 68px;
-                        border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
-                        VerticalLayout {
-                            padding: 6px; spacing: 4px;
-                            HorizontalLayout {
-                                alignment: space-between;
-                                Text { text: "Background"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 600; }
-                                Text { text: Theme.bg-mode == "Black" ? "None (Black)" : Theme.bg-mode; color: Theme.accent; font-size: 10.5px * Theme.font-scale; font-weight: 700; }
+                    // ---- WALLPAPER filmstrip ----
+                    HorizontalLayout {
+                        height: 16px;
+                        spacing: 6px;
+                        Text {
+                            text: "WALLPAPER";
+                            color: Theme.text-muted;
+                            font-size: 9.5px * Theme.font-scale;
+                            font-weight: 700;
+                            letter-spacing: 1px;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: ThemeSettings.bg-mode == "Image" ? ThemeSettings.bg-image-name
+                                : ThemeSettings.bg-mode == "Black" ? "Black"
+                                : ThemeSettings.bg-mode == "Gradient" || ThemeSettings.bg-mode == "Color" ? "Custom"
+                                : "Theme";
+                            color: Theme.accent;
+                            font-size: 10px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    PickerStrip {
+                        cards: ThemeSettings.wallpapers;
+                        preview-w: 80px;
+                        preview-h: 60px;
+                        index <=> ThemeSettings.wallpaper-index;
+                        picked(i) => { ThemeSettings.select-wallpaper(ThemeSettings.wallpapers[i].key); }
+                        more => { ThemeSettings.open-market("wallpapers"); }
+                    }
+
+                    // ---- Customize (overrides on top of the selected theme) ----
+                    SettingActionRow {
+                        title: "Customize";
+                        value: root.customize-open ? "Hide" : (ThemeSettings.edited ? "Edited ▾" : "Accent, cards ▾");
+                        accent-value: ThemeSettings.edited;
+                        clicked => { root.customize-open = !root.customize-open; }
+                    }
+
+                    if root.customize-open : VerticalLayout {
+                        spacing: 5px;
+
+                        SwatchRow {
+                            title: "Accent";
+                            items: ThemeSettings.accent-swatches;
+                            picked(i) => { ThemeSettings.customize("accent", i); }
+                        }
+                        SwatchRow {
+                            title: "Cards";
+                            items: ThemeSettings.tint-swatches;
+                            picked(i) => { ThemeSettings.customize("tint", i); }
+                            TouchArea {
+                                x: parent.width - 36px; y: 4px; width: 30px; height: 16px;
+                                clicked => { ThemeSettings.customize("gradient", 0); }
+                                ToggleSwitch { checked: Theme.card-gradient; }
                             }
-                            HorizontalLayout {
-                                spacing: 4px; height: 18px;
-                                for bm in [
-                                    { mode: "Gradient", label: "Gradient" },
-                                    { mode: "Color",    label: "Color" },
-                                    { mode: "Image",    label: "Image" },
-                                    { mode: "Black",    label: "None" },
-                                ] : Rectangle {
-                                    horizontal-stretch: 1; border-radius: 4px;
-                                    background: Theme.bg-mode == bm.mode ? Theme.accent-soft : Theme.bg-mid;
-                                    border-width: 1px; border-color: Theme.bg-mode == bm.mode ? Theme.accent : Theme.card-border;
-                                    TouchArea {
-                                        clicked => {
-                                            Theme.bg-mode = bm.mode;
-                                            if (bm.mode == "Image") { root.bg-image-picker-open = true; }
-                                        }
-                                    }
-                                    Text { text: bm.label; color: Theme.bg-mode == bm.mode ? Theme.accent : Theme.text-secondary; font-size: 10px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                                }
+                            Text {
+                                x: parent.width - 92px; y: 4px; width: 52px; height: 16px;
+                                text: "Gradient";
+                                color: Theme.text-secondary;
+                                font-size: 10px * Theme.font-scale;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
                             }
-                            HorizontalLayout {
-                                visible: Theme.bg-mode == "Gradient";
-                                spacing: 5px; height: Theme.bg-mode == "Gradient" ? 18px : 0px;
-                                for g in [
-                                    { s: #16335e, e: #081224 }, { s: #0f3a2e, e: #071412 },
-                                    { s: #3b240c, e: #120b05 }, { s: #2e164a, e: #0d081a },
-                                    { s: #3d1226, e: #12070d }, { s: #1e293b, e: #090e18 },
-                                ] : Rectangle {
-                                    horizontal-stretch: 1; border-radius: 4px;
-                                    background: @linear-gradient(135deg, g.s 0%, g.e 100%);
-                                    border-width: Theme.bg-grad-start == g.s ? 1.5px : 1px;
-                                    border-color: Theme.bg-grad-start == g.s ? Theme.accent : Theme.card-border;
-                                    TouchArea { clicked => { Theme.bg-grad-start = g.s; Theme.bg-grad-end = g.e; root.theme-accent = "Custom"; } }
+                        }
+                        SwatchRow {
+                            title: "Background gradient";
+                            items: ThemeSettings.gradient-swatches;
+                            picked(i) => { ThemeSettings.customize("bg-gradient", i); }
+                        }
+                        SwatchRow {
+                            title: "Background colour";
+                            items: ThemeSettings.solid-swatches;
+                            picked(i) => { ThemeSettings.customize("bg-solid", i); }
+                        }
+
+                        // Reset / Save as theme
+                        HorizontalLayout {
+                            height: 28px; spacing: 6px;
+                            Rectangle {
+                                horizontal-stretch: 1; border-radius: 6px;
+                                background: Theme.bg-mid;
+                                border-width: 1px; border-color: Theme.card-border;
+                                TouchArea {
+                                    enabled: ThemeSettings.edited;
+                                    clicked => { ThemeSettings.customize("reset", 0); }
                                 }
-                            }
-                            HorizontalLayout {
-                                visible: Theme.bg-mode == "Color";
-                                spacing: 5px; height: Theme.bg-mode == "Color" ? 18px : 0px;
-                                for c in [#0e2140, #0d2b26, #2b1d0e, #241438, #2b121e, #18202c] : Rectangle {
-                                    horizontal-stretch: 1; border-radius: 4px; background: c;
-                                    border-width: Theme.bg-solid-color == c ? 1.5px : 1px;
-                                    border-color: Theme.bg-solid-color == c ? Theme.accent : Theme.card-border;
-                                    TouchArea { clicked => { Theme.bg-solid-color = c; root.theme-accent = "Custom"; } }
-                                }
+                                Text { text: "↺ Reset to theme"; color: ThemeSettings.edited ? Theme.text-primary : Theme.text-muted; font-size: 10px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                             Rectangle {
-                                visible: Theme.bg-mode == "Image";
-                                height: Theme.bg-mode == "Image" ? 18px : 0px; border-radius: 4px; background: Theme.bg-mid; border-width: 1px; border-color: Theme.card-border;
-                                TouchArea { clicked => { root.bg-image-picker-open = true; } }
-                                HorizontalLayout {
-                                    padding-left: 6px; padding-right: 6px; alignment: space-between;
-                                    MarqueeText {
-                                        horizontal-stretch: 1;
-                                        text: root.installed-wallpaper-labels.length == 0
-                                            ? "Install from Market or /sd/wpaper"
-                                            : root.wallpaper-path-hint;
-                                        text-color: Theme.text-secondary;
-                                        font-size: 10px * Theme.font-scale;
-                                    }
-                                    Text {
-                                        text: root.installed-wallpaper-labels.length == 0 ? "Empty" : "Browse ▾";
-                                        color: Theme.accent;
-                                        font-size: 10px * Theme.font-scale;
-                                        font-weight: 700;
-                                        vertical-alignment: center;
+                                horizontal-stretch: 1; border-radius: 6px;
+                                background: Theme.accent-soft;
+                                border-width: 1px; border-color: Theme.accent;
+                                TouchArea {
+                                    clicked => {
+                                        root.save-theme-name = "My " + ThemeSettings.theme-pack;
+                                        ThemeSettings.save-status = "";
+                                        root.save-theme-open = !root.save-theme-open;
                                     }
                                 }
+                                Text { text: "+ Save as theme"; color: Theme.accent; font-size: 10px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                         }
-                    }
 
-                    // Card Color & Gradient
-                    Rectangle {
-                        height: 64px; border-radius: 6px; background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
-                        VerticalLayout {
-                            padding: 6px; spacing: 5px;
-                            HorizontalLayout {
-                                alignment: space-between;
-                                Text { text: "Card Color"; color: Theme.text-primary; font-size: 10.5px * Theme.font-scale; font-weight: 600; vertical-alignment: center; }
-                                HorizontalLayout {
-                                    spacing: 5px;
-                                    Text { text: "Gradient"; color: Theme.text-secondary; font-size: 10px * Theme.font-scale; vertical-alignment: center; }
-                                    TouchArea {
-                                        width: 28px; height: 15px;
-                                        clicked => { Theme.card-gradient = !Theme.card-gradient; }
-                                        ToggleSwitch { checked: Theme.card-gradient; }
+                        if root.save-theme-open : HorizontalLayout {
+                            height: 30px; spacing: 6px;
+                            Rectangle {
+                                horizontal-stretch: 1; border-radius: 6px;
+                                background: Theme.bg-mid; border-width: 1px; border-color: Theme.accent;
+                                name-input := TextInput {
+                                    x: 8px; width: parent.width - 16px;
+                                    text <=> root.save-theme-name;
+                                    color: Theme.text-primary;
+                                    font-size: 11px * Theme.font-scale;
+                                    single-line: true;
+                                    vertical-alignment: center;
+                                    accepted => {
+                                        ThemeSettings.save-theme(root.save-theme-name);
+                                        root.save-theme-open = false;
                                     }
                                 }
+                                init => { name-input.focus(); }
                             }
-                            HorizontalLayout {
-                                spacing: 5px; height: 18px;
-                                for cc in [#0000008c, #161e2ccc, #0d1d38cc, #0d261fcc, #291c0ecc, #221233cc] : Rectangle {
-                                    horizontal-stretch: 1; border-radius: 4px;
-                                    background: Theme.card-gradient ? @linear-gradient(180deg, cc.brighter(0.45) 0%, cc 100%) : cc;
-                                    border-width: Theme.card-tint-color == cc ? 1.5px : 1px;
-                                    border-color: Theme.card-tint-color == cc ? Theme.accent : Theme.card-border;
-                                    TouchArea { clicked => { Theme.card-tint-color = cc; root.theme-accent = "Custom"; } }
+                            Rectangle {
+                                width: 54px; border-radius: 6px;
+                                background: Theme.accent;
+                                TouchArea {
+                                    clicked => {
+                                        ThemeSettings.save-theme(root.save-theme-name);
+                                        root.save-theme-open = false;
+                                    }
                                 }
+                                Text { text: "Save"; color: Theme.bg-deep; font-size: 10.5px * Theme.font-scale; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
+                        }
+
+                        Text {
+                            visible: ThemeSettings.save-status != "";
+                            height: ThemeSettings.save-status != "" ? 14px : 0px;
+                            text: ThemeSettings.save-status;
+                            color: Theme.text-secondary;
+                            font-size: 9.5px * Theme.font-scale;
+                            horizontal-alignment: center;
+                            overflow: elide;
                         }
                     }
 
@@ -870,6 +865,15 @@ export component SettingsView inherits Rectangle {
                                 }
                             }
                         }
+                    }
+
+                    // Accessibility: forces the solid high-contrast palette over any theme.
+                    PillToggleCard {
+                        height: 52px;
+                        title: "High Contrast";
+                        subtitle: ThemeSettings.high-contrast ? "Solid, max readability" : "Overrides any theme";
+                        checked: ThemeSettings.high-contrast;
+                        toggled => { ThemeSettings.high-contrast = !ThemeSettings.high-contrast; }
                     }
 
                     Rectangle {
@@ -1553,26 +1557,6 @@ export component SettingsView inherits Rectangle {
                 }
             }
         }
-    }
-
-    if root.bg-image-picker-open : ListPickerModal {
-        title: root.installed-wallpaper-labels.length == 0
-            ? "No Wallpapers Yet"
-            : "Select Wallpaper";
-        first-item: "";
-        items: root.installed-wallpaper-labels;
-        selected: root.wallpaper-selected-label;
-        picked(label) => {
-            Theme.bg-mode = "Image";
-            Theme.bg-image-name =
-                label == "Alpine Mesh" ? "ALPINE.PNG" :
-                label == "Deep Orbit"  ? "ORBIT.PNG" :
-                label == "Sierra Dusk" ? "SIERRA.PNG" :
-                label == "Topo Ridge"  ? "TOPO.PNG" :
-                label == "Mesh Color"  ? "MESHCOL.PNG" :
-                (label + ".PNG");
-        }
-        closed => { root.bg-image-picker-open = false; }
     }
 
     if root.pin-setup-open : ModalShell {

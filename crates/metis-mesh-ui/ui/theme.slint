@@ -1,103 +1,50 @@
 // BlackBerry 10 (Q10) + Ripe Launcher Live-Reactive Theme
 // Tuned for crisp 16-bit RGB565 rendering on a 320x240 IPS display.
-// Supports external `.theme` packs (`/flash/THEMES/` + `/sd/THEMES/`) via
-// `custom-pack-active` and the `custom-*` palette overrides.
+//
+// The palette is resolved in Rust (`metis_mesh_core::theme::resolve`: theme pack, then user
+// overrides, then the high-contrast override) and pushed here by
+// `pack_bridge::apply_resolved_theme`. Views only read these values. User choices live in the
+// `ThemeSettings` global below.
 
 export global Theme {
-    // Live-configurable theme state (updated directly from Settings -> Display & Theme)
+    // ---- Resolved by Rust ---------------------------------------------------
     in-out property <bool> light-mode: false;
     in-out property <bool> high-contrast: false;
-    in-out property <string> text-size: "Large"; // Normal, Large, Huge
-    out property <float> font-scale:
-        text-size == "Huge"  ? 1.38 :
-        text-size == "Large" ? 1.25 : 1.12;
-    in-out property <string> accent-name: "Cyan"; // Cyan, Emerald, Amber, Violet, Coral, Cobalt, Teal
     in-out property <string> bg-mode: "Gradient"; // Gradient, Color, Image, Black
     in-out property <color> bg-solid-color: #0e2140;
     in-out property <color> bg-grad-start: #16335e;
     in-out property <color> bg-grad-end: #081224;
-    in-out property <string> bg-image-name: "TOPO.PNG";
+    in-out property <string> bg-image-name: "";
     in-out property <color> card-tint-color: #0d1d38cc;
     in-out property <bool> card-gradient: true;
+
+    in-out property <color> bg-deep: #06080c;
+    in-out property <color> bg-mid: #1c222ecc;
+    in-out property <color> bg-top-bar: #000000b8;
+    in-out property <color> rail-glass: #000000a8;
+    in-out property <color> card-bg-hover: #000000b8;
+    in-out property <color> card-border: #ffffff24;
+    in-out property <color> dock-bg: #000000b8;
+    in-out property <color> drawer-bg: #05070bf0;
+    in-out property <color> text-primary: #f1f5f9;
+    in-out property <color> text-secondary: #94a3b8;
+    in-out property <color> text-muted: #64748b;
+    in-out property <color> accent: #38bdf8;
+    in-out property <color> accent-soft: #1d4ed833;
+
+    out property <brush> card-bg: card-gradient
+        ? (light-mode
+            ? @linear-gradient(180deg, #ffffffe8 0%, card-tint-color.darker(0.12) 100%)
+            : @linear-gradient(180deg, card-tint-color.brighter(0.45) 0%, card-tint-color 100%))
+        : card-tint-color;
+
+    // ---- Layout / chat preferences (not part of the palette) ----------------
+    in-out property <string> text-size: "Large"; // Normal, Large, Huge
+    out property <float> font-scale:
+        text-size == "Huge"  ? 1.38 :
+        text-size == "Large" ? 1.25 : 1.12;
     in-out property <bool> color-chat-bubbles: true;
     in-out property <bool> compact-messages: false;
-
-    // External theme pack overrides (populated by `pack_bridge::apply_theme_pack`)
-    in-out property <bool> custom-pack-active: false;
-    in-out property <color> custom-bg-deep: #06080c;
-    in-out property <color> custom-bg-mid: #1c222ecc;
-    in-out property <color> custom-bg-top-bar: #000000b8;
-    in-out property <color> custom-rail-glass: #000000a8;
-    in-out property <color> custom-card-bg-hover: #000000b8;
-    in-out property <color> custom-card-border: #ffffff24;
-    in-out property <color> custom-dock-bg: #000000b8;
-    in-out property <color> custom-drawer-bg: #05070bf0;
-    in-out property <color> custom-text-primary: #f1f5f9;
-    in-out property <color> custom-text-secondary: #94a3b8;
-    in-out property <color> custom-text-muted: #64748b;
-    in-out property <color> custom-accent: #38bdf8;
-    in-out property <color> custom-accent-soft: #1d4ed833;
-
-    // Base surfaces (neutral translucent black/white glass so any background or accent shines cleanly)
-    out property <color> bg-deep: custom-pack-active ? custom-bg-deep : (high-contrast
-        ? (light-mode ? #ffffff : #000000)
-        : (light-mode ? #e8eef6 : #06080c));
-    out property <color> bg-mid: custom-pack-active ? custom-bg-mid : (high-contrast
-        ? (light-mode ? #f1f5f9 : #141414)
-        : (light-mode ? #dce4ee : #1c222ecc));
-    out property <color> bg-top-bar: custom-pack-active ? custom-bg-top-bar : (high-contrast
-        ? (light-mode ? #ffffff : #000000)
-        : (light-mode ? #f1f5f9dd : #000000b8));
-    out property <color> rail-glass: custom-pack-active ? custom-rail-glass : (high-contrast
-        ? (light-mode ? #ffffffeb : #000000eb)
-        : (light-mode ? #ffffffcc : #000000a8));
-    out property <brush> card-bg: high-contrast
-        ? (light-mode ? #ffffff : #000000)
-        : (card-gradient
-            ? (light-mode
-                ? @linear-gradient(180deg, #ffffffe8 0%, #dbe4f0cc 100%)
-                : @linear-gradient(180deg, card-tint-color.brighter(0.45) 0%, card-tint-color 100%))
-            : (light-mode ? #ffffffc8 : card-tint-color));
-    out property <color> card-bg-hover: custom-pack-active ? custom-card-bg-hover : (high-contrast
-        ? (light-mode ? #e2e8f0 : #161616)
-        : (light-mode ? #ffffffe6 : #000000b8));
-    out property <color> card-border: custom-pack-active ? custom-card-border : (high-contrast
-        ? (light-mode ? #0f172a : #ffffff)
-        : (light-mode ? #0f172a28 : #ffffff24));
-    out property <color> dock-bg: custom-pack-active ? custom-dock-bg : (high-contrast
-        ? (light-mode ? #fffffff2 : #000000f2)
-        : (light-mode ? #f1f5f9e0 : #000000b8));
-    out property <color> drawer-bg: custom-pack-active ? custom-drawer-bg : (high-contrast
-        ? (light-mode ? #fffffff8 : #000000f8)
-        : (light-mode ? #f8fafcf2 : #05070bf0));
-
-    // Typography
-    out property <color> text-primary: custom-pack-active ? custom-text-primary : (light-mode ? #0b1220 : #f1f5f9);
-    out property <color> text-secondary: custom-pack-active ? custom-text-secondary : (high-contrast
-        ? (light-mode ? #1e293b : #e2e8f0)
-        : (light-mode ? #334155 : #94a3b8));
-    out property <color> text-muted: custom-pack-active ? custom-text-muted : (high-contrast
-        ? (light-mode ? #334155 : #cbd5e1)
-        : (light-mode ? #475569 : #64748b));
-
-    // Accents (reactive to accent-name or custom theme pack)
-    out property <color> accent: custom-pack-active ? custom-accent : (
-        accent-name == "Emerald" ? #22c55e :
-        accent-name == "Amber"   ? #f59e0b :
-        accent-name == "Violet"  ? #a855f7 :
-        accent-name == "Coral"   ? #f43f5e :
-        accent-name == "Cobalt"  ? #3b82f6 :
-        accent-name == "Teal"    ? #14b8a6 :
-        (light-mode ? #0284c7 : #38bdf8));
-
-    out property <color> accent-soft: custom-pack-active ? custom-accent-soft : (
-        accent-name == "Emerald" ? #16a34a33 :
-        accent-name == "Amber"   ? #d9770633 :
-        accent-name == "Violet"  ? #9333ea33 :
-        accent-name == "Coral"   ? #e11d4833 :
-        accent-name == "Cobalt"  ? #2563eb33 :
-        accent-name == "Teal"    ? #0d948833 :
-        #1d4ed833);
 
     out property <color> unread-red: #ef4444;
     out property <color> mention-gold: #f59e0b;
@@ -112,4 +59,83 @@ export global Theme {
     out property <length> dock-h: 48px;
     out property <length> viewport-h: 168px;
     out property <length> full-viewport-h: 216px;
+}
+
+// One card in a Display & Theme filmstrip (themes or wallpapers). The preview is drawn in
+// Rust (`theme_catalog`): a miniature window in the theme's colors over its background or the
+// chosen wallpaper, plus palette dots, or a wallpaper thumbnail.
+export struct PickerCardData {
+    // Theme name, wallpaper file, or "@theme" / "@black" for the built-in backgrounds.
+    key: string,
+    label: string,
+    tag: string,        // "Built-in" | "Market" | "Mine" | ""
+    preview: image,
+    selected: bool,
+}
+
+export struct SwatchData {
+    a: color,
+    b: color,           // == a for flat swatches
+    selected: bool,
+}
+
+// User-owned theme preferences (persisted via Settings) plus the picker models.
+export global ThemeSettings {
+    // ---- Preferences (read by Rust, which resolves the palette) -------------
+    in-out property <string> theme-pack: "Cyan Steel";
+    // Bits: 1 = accent, 2 = card tint, 4 = card gradient (see core `theme::ov`).
+    in-out property <int> override-mask: 0;
+    in-out property <string> accent-name: "Cyan";
+    in-out property <color> card-tint: #0d1d38cc;
+    in-out property <bool> card-gradient: true;
+    // "Theme" | "Black" | "Image" | "Gradient" (custom) | "Color" (custom)
+    in-out property <string> bg-mode: "Theme";
+    in-out property <color> bg-solid: #0e2140;
+    in-out property <color> bg-grad-start: #16335e;
+    in-out property <color> bg-grad-end: #081224;
+    in-out property <string> bg-image-name: "";
+    in-out property <bool> high-contrast: false;
+
+    // ---- Picker models (written by Rust) ------------------------------------
+    in-out property <[PickerCardData]> cards: [];
+    in-out property <[PickerCardData]> wallpapers: [];
+    in-out property <[SwatchData]> accent-swatches: [];
+    in-out property <[SwatchData]> tint-swatches: [];
+    in-out property <[SwatchData]> gradient-swatches: [];
+    in-out property <[SwatchData]> solid-swatches: [];
+    in-out property <string> save-status: "";
+    // Centered card in each strip (Rust snaps these to the selection when models rebuild).
+    in-out property <int> theme-index: 0;
+    in-out property <int> wallpaper-index: 0;
+
+    out property <bool> edited: override-mask != 0 || bg-mode == "Gradient" || bg-mode == "Color";
+
+    // ---- Requests to Rust ---------------------------------------------------
+    callback save-theme(string);
+    // "themes" | "wallpapers"
+    callback open-market(string);
+    // The Display page became visible: build wallpaper thumbnails if needed.
+    callback thumbs-needed();
+    // kind: "accent" | "tint" | "gradient" | "bg-gradient" | "bg-solid" | "reset"; index into
+    // the matching swatch model (ignored for "gradient" / "reset").
+    callback customize(string, int);
+
+    public function select-theme(name: string) {
+        root.theme-pack = name;
+        root.override-mask = 0;
+        if (root.bg-mode == "Gradient" || root.bg-mode == "Color" || root.bg-mode == "") {
+            root.bg-mode = "Theme";
+        }
+    }
+
+    public function select-wallpaper(key: string) {
+        if (key == "@black") {
+            root.bg-mode = "Black";
+        } else if (key == "@theme" || key == "") {
+            root.bg-mode = "Theme";
+        } else {
+            root.bg-image-name = key;
+            root.bg-mode = "Image";
+        }
+    }
 }

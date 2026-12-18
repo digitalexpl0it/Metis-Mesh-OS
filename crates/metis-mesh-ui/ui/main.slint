@@ -1,5 +1,5 @@
 // import "../assets/fonts/NotoEmoji-Subset.ttf";
-import { Theme } from "theme.slint";
+import { Theme, ThemeSettings, PickerCardData, SwatchData } from "theme.slint";
 import { I18n } from "i18n.slint";
 import { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, EmojiPickerEntry, ComposerRun, PktGraphPoint, WifiNetworkItem, BleDeviceItem, MarketAppItem, HostWidgetItem, MarketListRow, SatDot, AdminClaimedNode, AdminNeighbor, AdminAclEntry, AdminRegion, MapPin } from "types.slint";
 import { LockScreen } from "lock_screen.slint";
@@ -18,7 +18,7 @@ import { DeviceInfoOverlay } from "device_info_overlay.slint";
 import { BootScreen } from "boot_screen.slint";
 import { ToastOverlay } from "components.slint";
 import { FocusRegistry, FocusTarget } from "focus_target.slint";
-export { FocusRegistry, Theme, I18n }
+export { FocusRegistry, Theme, ThemeSettings, PickerCardData, SwatchData, I18n }
 
 export { ConversationItem, MessageItem, RxHeardEntry, ContactItem, SparkBar, AppShortcut, SdEntry, MentionItem, DiscoveredNode, PktGraphPoint, WifiNetworkItem, BleDeviceItem, AdminClaimedNode, AdminNeighbor, AdminAclEntry, AdminRegion }
 
@@ -216,17 +216,9 @@ export component MetisMeshWindow inherits Window {
     in-out property <bool> audio-chime: true;
     in-out property <string> language: "English (US)";
     in-out property <string> timezone: "America/Los_Angeles (UTC-8)";
-    in-out property <string> theme-accent: "Cyan Steel";
-    in-out property <string> theme-pack: "";
-    in property <[string]> installed-theme-packs: [];
     in property <[string]> installed-lang-packs: [];
-    in property <[string]> installed-wallpaper-labels: [];
-    in property <[string]> installed-wallpaper-files: [];
-    in property <string> wallpaper-path-hint: "/flash/WPAPER/";
-    in property <string> wallpaper-selected-label: "";
     in property <image> wallpaper-image;
     in property <bool> wallpaper-image-ready: false;
-    callback cycle-theme-pack();
     in-out property <bool> distance-miles: true;
     in-out property <bool> temp-fahrenheit: true;
     in-out property <string> keep-chat-history: "Forever";
@@ -663,15 +655,8 @@ export component MetisMeshWindow inherits Window {
             background:
                 Theme.bg-mode == "Black" ? #000000 :
                 Theme.bg-mode == "Color" ? Theme.bg-solid-color :
-                Theme.bg-mode == "Image" && !root.wallpaper-image-ready ? (
-                    Theme.light-mode
-                        ? @linear-gradient(155deg, #dbeafe 0%, #e8eef6 55%, #cbd5e1 100%)
-                        : @linear-gradient(155deg, Theme.bg-grad-start 0%, Theme.bg-grad-end 100%)
-                ) :
-                Theme.bg-mode == "Image" ? #000000 :
-                (Theme.light-mode
-                    ? @linear-gradient(155deg, #dbeafe 0%, #e8eef6 55%, #cbd5e1 100%)
-                    : @linear-gradient(155deg, Theme.bg-grad-start 0%, Theme.bg-grad-end 100%));
+                Theme.bg-mode == "Image" && root.wallpaper-image-ready ? #000000 :
+                @linear-gradient(155deg, Theme.bg-grad-start 0%, Theme.bg-grad-end 100%);
 
             Image {
                 visible: Theme.bg-mode == "Image" && root.wallpaper-image-ready;
@@ -955,15 +940,7 @@ export component MetisMeshWindow inherits Window {
                 audio-chime <=> root.audio-chime;
                 language <=> root.language;
                 timezone <=> root.timezone;
-                theme-accent <=> root.theme-accent;
-                theme-pack <=> root.theme-pack;
-                installed-theme-packs: root.installed-theme-packs;
                 installed-lang-packs: root.installed-lang-packs;
-                installed-wallpaper-labels: root.installed-wallpaper-labels;
-                installed-wallpaper-files: root.installed-wallpaper-files;
-                wallpaper-path-hint: root.wallpaper-path-hint;
-                wallpaper-selected-label: root.wallpaper-selected-label;
-                cycle-theme-pack => { root.cycle-theme-pack(); }
                 distance-miles <=> root.distance-miles;
                 temp-fahrenheit <=> root.temp-fahrenheit;
                 keep-chat-history <=> root.keep-chat-history;

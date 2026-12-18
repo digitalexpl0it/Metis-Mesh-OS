@@ -1,5 +1,6 @@
 mod backup_file;
 mod settings_file;
+mod sim_themes;
 mod tiles;
 
 use std::cell::RefCell;
@@ -78,78 +79,28 @@ fn initial_sd_nodes() -> Vec<SimSdNode> {
     ]
 }
 
-fn market_wpaper_dir() -> std::path::PathBuf {
-    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../market/packs/WPAPER")
-}
-
-fn sync_sim_wallpapers(ui: &MetisMeshWindow) {
-    use metis_mesh_core::wallpaper::{self, WALLPAPER_H, WALLPAPER_W};
+/// Loads the desktop wallpaper for the resolved theme (`Theme.bg-mode == "Image"`).
+fn refresh_sim_wallpaper_image(ui: &MetisMeshWindow) {
+    use metis_mesh_core::wallpaper::{WALLPAPER_H, WALLPAPER_W};
     use metis_mesh_ui::Theme;
     use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
-    let dir = market_wpaper_dir();
-    let mut labels = Vec::new();
-    let mut files = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(&dir) {
-        let mut names: Vec<String> = rd
-            .filter_map(|e| e.ok())
-            .filter_map(|e| {
-                let n = e.file_name().to_string_lossy().to_string();
-                if n.to_ascii_lowercase().ends_with(".png") {
-                    Some(n.to_ascii_uppercase())
-                } else {
-                    None
-                }
-            })
-            .collect();
-        names.sort();
-        for name in names {
-            labels.push(SharedString::from(
-                wallpaper::pretty_label(&name).as_str(),
-            ));
-            files.push(SharedString::from(name.as_str()));
-        }
-    }
-    ui.set_installed_wallpaper_labels(ModelRc::new(VecModel::from(labels)));
-    ui.set_installed_wallpaper_files(ModelRc::new(VecModel::from(files)));
-
     let theme = ui.global::<Theme>();
-    let selected = wallpaper::migrate_legacy_name(theme.get_bg_image_name().as_str());
-    if selected.as_str() != theme.get_bg_image_name().as_str() {
-        theme.set_bg_image_name(SharedString::from(selected.as_str()));
-    }
-    ui.set_wallpaper_selected_label(SharedString::from(
-        wallpaper::pretty_label(&selected).as_str(),
-    ));
-    let hint = if selected.is_empty() {
-        String::from("/flash/WPAPER/")
-    } else {
-        format!("/sd/wpaper/{selected}")
-    };
-    ui.set_wallpaper_path_hint(SharedString::from(hint.as_str()));
-
-    if theme.get_bg_mode().as_str() != "Image" || selected.is_empty() {
+    let file = theme.get_bg_image_name().to_string();
+    if theme.get_bg_mode().as_str() != "Image" || file.is_empty() {
         ui.set_wallpaper_image_ready(false);
         return;
     }
-    let path = dir.join(&selected);
-    let Ok(raw) = std::fs::read(&path) else {
-        ui.set_wallpaper_image_ready(false);
-        return;
-    };
-    let Ok(img) = wallpaper::decode_wallpaper_rgb565(&raw) else {
+    let Some(px) = sim_themes::decode_wallpaper(&file) else {
         ui.set_wallpaper_image_ready(false);
         return;
     };
     let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(WALLPAPER_W, WALLPAPER_H);
-    let pixels = buf.make_mut_slice();
-    let n = (WALLPAPER_W as usize) * (WALLPAPER_H as usize);
-    for i in 0..n {
-        let px = img.rgb565.get(i).copied().unwrap_or(0);
-        let r = (((px >> 11) & 0x1F) as u8) << 3;
-        let g = (((px >> 5) & 0x3F) as u8) << 2;
-        let b = ((px & 0x1F) as u8) << 3;
-        pixels[i] = Rgba8Pixel { r, g, b, a: 255 };
+    for (dst, src) in buf.make_mut_slice().iter_mut().zip(px.iter()) {
+        let r = (((src >> 11) & 0x1F) as u8) << 3;
+        let g = (((src >> 5) & 0x3F) as u8) << 2;
+        let b = ((src & 0x1F) as u8) << 3;
+        *dst = Rgba8Pixel { r, g, b, a: 255 };
     }
     ui.set_wallpaper_image(Image::from_rgba8(buf));
     ui.set_wallpaper_image_ready(true);
@@ -1362,7 +1313,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     apply_settings(&ui, &loaded_settings);
-    sync_sim_wallpapers(&ui);
+    // Theme pickers + live palette (same controller as the firmware). Polled every 50 ms.
+    let sim_themes = Rc::new(RefCell::new(sim_themes::SimThemes::new(&ui)));
+    if sim_themes.borrow_mut().poll(&ui).wallpaper_changed {
+        refresh_sim_wallpaper_image(&ui);
+    }
+    let theme_timer = Timer::default();
+    {
+        let ui_weak = ui.as_weak();
+        let sim_themes = sim_themes.clone();
+        theme_timer.start(TimerMode::Repeated, Duration::from_millis(50), move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                if sim_themes.borrow_mut().poll(&ui).wallpaper_changed {
+                    refresh_sim_wallpaper_image(&ui);
+                }
+            }
+        });
+    }
     ui.set_region_label(SharedString::from(
         metis_mesh_core::meshcore::region_label_from_preset(loaded_settings.lora_preset.as_str()),
     ));
@@ -1528,9 +1495,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 debouncer.on_saved();
             }
         }
-        let mut last_bg_mode = loaded_settings.bg_mode.clone();
-        let mut last_bg_image =
-            metis_mesh_core::wallpaper::migrate_legacy_name(&loaded_settings.bg_image_name);
         let mut last_share_name = loaded_settings.node_name.clone();
         let mut last_region_preset = loaded_settings.lora_preset.clone();
         let mut last_flood_advert = Instant::now();
@@ -1541,11 +1505,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let kb = state.borrow().kb_mode;
                 let snapshot = read_settings(&ui, kb);
                 let now = started.elapsed().as_millis() as u64;
-                if snapshot.bg_mode != last_bg_mode || snapshot.bg_image_name != last_bg_image {
-                    last_bg_mode = snapshot.bg_mode.clone();
-                    last_bg_image = snapshot.bg_image_name.clone();
-                    sync_sim_wallpapers(&ui);
-                }
                 if snapshot.node_name != last_share_name {
                     last_share_name = snapshot.node_name.clone();
                     let (img, uri) = metis_mesh_ui::qr_img::render_contact_qr(

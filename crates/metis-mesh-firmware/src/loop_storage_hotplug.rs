@@ -7,7 +7,7 @@ use core::cell::RefCell;
 use embassy_time::{Duration, Instant};
 use esp_println::println;
 use metis_mesh_core::battery::BatterySample;
-use metis_mesh_ui::pack_bridge::{apply_lang_pack, apply_theme_pack};
+use metis_mesh_ui::pack_bridge::apply_lang_pack;
 use metis_mesh_ui::{AppShortcut, MetisMeshWindow};
 use slint::{ModelRc, SharedString, VecModel};
 
@@ -38,7 +38,6 @@ pub fn on_sd_mounted(
     launcher_apps: &Rc<RefCell<Vec<AppShortcut>>>,
     battery_samples: &mut Vec<BatterySample>,
     last_language: &str,
-    last_theme_pack: &str,
     sd_msg_archive: &mut SdAppendCursor,
     sd_contact_archive: &mut SdAppendCursor,
     archive_enabled: bool,
@@ -84,11 +83,10 @@ pub fn on_sd_mounted(
     // when the SD card is removed.
     let (lang_imp, theme_imp, _wallpaper_imp) = packs::import_from_sd(service, flash_fs);
     if lang_imp > 0 || theme_imp > 0 {
-        refresh_installed_packs(ui, flash_fs, last_language, last_theme_pack);
+        refresh_installed_packs(ui, flash_fs, last_language);
     }
     // Always refresh discovery on SD mount so /sd/wpaper sideloads appear.
-    crate::wallpapers::publish_wallpaper_models(ui, flash_fs, Some(&mut *service));
-    crate::wallpapers::refresh_wallpaper_image(ui, flash_fs, Some(&mut *service));
+    crate::theme_ui::request_wallpaper_refresh();
     // Refresh Metis Market & App Drawer so SD-hosted apps, Move to SD/Flash
     // buttons, and /sd/MARKET/ sideloads appear immediately on SD mount.
     market_rt.rescan_and_sync(ui, launcher_apps, flash_fs, kv, Some(service));
@@ -109,7 +107,6 @@ pub fn poll_sd(
     launcher_apps: &Rc<RefCell<Vec<AppShortcut>>>,
     battery_samples: &mut Vec<BatterySample>,
     last_language: &str,
-    last_theme_pack: &str,
     sd_msg_archive: &mut SdAppendCursor,
     sd_contact_archive: &mut SdAppendCursor,
     sd_archive_enabled: &mut bool,
@@ -138,7 +135,6 @@ pub fn poll_sd(
                     launcher_apps,
                     battery_samples,
                     last_language,
-                    last_theme_pack,
                     sd_msg_archive,
                     sd_contact_archive,
                     archive_enabled,
@@ -158,6 +154,8 @@ pub fn poll_sd(
                 sd_contact_archive.reset();
                 ui.set_sd_card_mounted(false);
                 publish_sd_usage(ui, None);
+                // SD-only wallpapers disappear with the card.
+                crate::theme_ui::request_wallpaper_refresh();
                 market_rt.rescan_and_sync(ui, launcher_apps, flash_fs, kv, None);
             }
             SdEvent::NoChange => {}
@@ -247,38 +245,17 @@ fn load_emoji_pack_from_sd(
     }
 }
 
-/// Republishes installed language/theme pack lists and re-applies the active ones after
-/// new packs were imported into /flash (SD hotplug or Market Wi‑Fi install).
-pub(crate) fn refresh_installed_packs(
-    ui: &MetisMeshWindow,
-    flash_fs: &mut FlashFs,
-    last_language: &str,
-    last_theme_pack: &str,
-) {
+/// Republishes installed language packs, re-applies the active one, and flags the theme
+/// catalog for reload after new packs were imported into /flash (SD hotplug or Market install).
+pub(crate) fn refresh_installed_packs(ui: &MetisMeshWindow, flash_fs: &mut FlashFs, last_language: &str) {
     publish_flash_usage(ui, flash_fs);
-    let to_model = |names: Vec<alloc::string::String>| {
-        ModelRc::new(VecModel::from(
-            names
-                .iter()
-                .map(|n| SharedString::from(n.as_str()))
-                .collect::<Vec<_>>(),
-        ))
-    };
-    ui.set_installed_lang_packs(to_model(packs::list_lang_packs(flash_fs)));
-    ui.set_installed_theme_packs(to_model(packs::list_theme_packs(flash_fs)));
+    let names: Vec<SharedString> = packs::list_lang_packs(flash_fs)
+        .iter()
+        .map(|n| SharedString::from(n.as_str()))
+        .collect();
+    ui.set_installed_lang_packs(ModelRc::new(VecModel::from(names)));
     let active_lang = packs::load_lang_pack(flash_fs, last_language);
     apply_lang_pack(ui, active_lang.as_ref());
-    let active_theme = packs::load_theme_pack(flash_fs, last_theme_pack);
-    // Refresh palette only — do not clobber the user's Display background / wallpaper.
-    apply_theme_pack(ui, active_theme.as_ref(), false);
-}
-
-/// Refresh wallpaper picker + image after Market wallpaper install (no SD required).
-pub(crate) fn refresh_wallpapers_after_install(
-    ui: &MetisMeshWindow,
-    flash_fs: &mut FlashFs,
-    mut sd: Option<&mut SdService<'_, '_>>,
-) {
-    crate::wallpapers::publish_wallpaper_models(ui, flash_fs, sd.as_deref_mut());
-    crate::wallpapers::refresh_wallpaper_image(ui, flash_fs, sd.as_deref_mut());
+    crate::theme_ui::request_theme_refresh();
+    crate::theme_ui::request_wallpaper_refresh();
 }

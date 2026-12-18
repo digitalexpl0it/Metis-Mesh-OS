@@ -10,8 +10,9 @@ use alloc::vec::Vec;
 
 use metis_mesh_core::models::KeyboardBacklightMode;
 use metis_mesh_core::settings::{Settings, BRIGHTNESS_MAX, BRIGHTNESS_MIN, SCREEN_TIMEOUT_MAX_IDX};
-use slint::{Color, ComponentHandle, Model, SharedString};
+use slint::{ComponentHandle, Model, SharedString};
 
+use crate::theme_catalog::{read_theme_prefs, write_theme_prefs};
 use crate::{I18n, MetisMeshWindow, Theme};
 
 /// Captures the current UI state. Out-of-range values are clamped so a bad property can
@@ -19,6 +20,7 @@ use crate::{I18n, MetisMeshWindow, Theme};
 pub fn read_settings(ui: &MetisMeshWindow, kb_backlight: KeyboardBacklightMode) -> Settings {
     let theme = ui.global::<Theme>();
     let i18n = ui.global::<I18n>();
+    let prefs = read_theme_prefs(ui);
     let pinned_apps: Vec<String> = ui
         .get_pinned_apps()
         .iter()
@@ -59,20 +61,20 @@ pub fn read_settings(ui: &MetisMeshWindow, kb_backlight: KeyboardBacklightMode) 
         temp_fahrenheit: ui.get_temp_fahrenheit(),
         language: i18n.get_lang().to_string(),
         timezone: ui.get_timezone().to_string(),
-        theme_accent: ui.get_theme_accent().to_string(),
+        // Older firmware reads the preset label; keep it meaningful on downgrade.
+        theme_accent: prefs.theme_pack.clone(),
         keep_chat_history: ui.get_keep_chat_history().to_string(),
         // User calibration UI removed; always persist the built-in curve (0 = default).
         battery_full_mv: 0,
         pinned_apps,
         text_size: theme.get_text_size().to_string(),
+        // Resolved (informational for older firmware); the theme pack decides it now.
         light_mode: theme.get_light_mode(),
-        high_contrast: theme.get_high_contrast(),
-        accent_name: theme.get_accent_name().to_string(),
-        bg_mode: theme.get_bg_mode().to_string(),
-        bg_image_name: metis_mesh_core::wallpaper::migrate_legacy_name(
-            theme.get_bg_image_name().as_str(),
-        ),
-        card_gradient: theme.get_card_gradient(),
+        high_contrast: prefs.high_contrast,
+        accent_name: prefs.accent_name.clone(),
+        bg_mode: prefs.bg_mode.clone(),
+        bg_image_name: prefs.bg_image_name.clone(),
+        card_gradient: prefs.card_gradient,
         color_chat_bubbles: theme.get_color_chat_bubbles(),
         compact_messages: theme.get_compact_messages(),
         advert_on_boot: ui.get_advert_on_boot(),
@@ -96,15 +98,16 @@ pub fn read_settings(ui: &MetisMeshWindow, kb_backlight: KeyboardBacklightMode) 
         muted_mentions_csv: ui.get_muted_mentions_csv().to_string(),
         blocked_senders_csv: ui.get_blocked_senders_csv().to_string(),
         hide_device_name: ui.get_hide_device_name(),
-        bg_solid_argb: theme.get_bg_solid_color().as_argb_encoded(),
-        bg_grad_start_argb: theme.get_bg_grad_start().as_argb_encoded(),
-        bg_grad_end_argb: theme.get_bg_grad_end().as_argb_encoded(),
-        card_tint_argb: theme.get_card_tint_color().as_argb_encoded(),
+        bg_solid_argb: prefs.bg_solid,
+        bg_grad_start_argb: prefs.bg_grad_start,
+        bg_grad_end_argb: prefs.bg_grad_end,
+        card_tint_argb: prefs.card_tint,
         wifi_ssid: ui.get_wifi_ssid().to_string(),
         wifi_passphrase: ui.get_wifi_saved_passphrase().to_string(),
         bt_companion_ble: ui.get_bt_companion_ble(),
         bt_pin: ui.get_bt_pin().to_string(),
-        theme_pack: ui.get_theme_pack().to_string(),
+        theme_pack: prefs.theme_pack.clone(),
+        theme_override_mask: prefs.override_mask,
         signal_auto_discover: ui.get_signal_auto_discover(),
         signal_poll_mins: poll_label_to_mins(ui.get_signal_poll_interval().as_str()),
         map_night_mode: ui.get_map_night_mode(),
@@ -173,21 +176,10 @@ pub fn apply_settings(ui: &MetisMeshWindow, s: &Settings) {
     ui.set_language(SharedString::from(s.language.as_str()));
     i18n.set_lang(SharedString::from(s.language.as_str()));
     ui.set_timezone(SharedString::from(s.timezone.as_str()));
-    ui.set_theme_accent(SharedString::from(s.theme_accent.as_str()));
     ui.set_keep_chat_history(SharedString::from(s.keep_chat_history.as_str()));
     theme.set_text_size(SharedString::from(s.text_size.as_str()));
-    theme.set_light_mode(s.light_mode);
-    theme.set_high_contrast(s.high_contrast);
-    theme.set_accent_name(SharedString::from(s.accent_name.as_str()));
-    theme.set_bg_mode(SharedString::from(s.bg_mode.as_str()));
-    theme.set_bg_solid_color(Color::from_argb_encoded(s.bg_solid_argb));
-    theme.set_bg_grad_start(Color::from_argb_encoded(s.bg_grad_start_argb));
-    theme.set_bg_grad_end(Color::from_argb_encoded(s.bg_grad_end_argb));
-    theme.set_bg_image_name(SharedString::from(
-        metis_mesh_core::wallpaper::migrate_legacy_name(s.bg_image_name.as_str()).as_str(),
-    ));
-    theme.set_card_tint_color(Color::from_argb_encoded(s.card_tint_argb));
-    theme.set_card_gradient(s.card_gradient);
+    // The palette itself is resolved from these by `theme_catalog::ThemeController::sync`.
+    write_theme_prefs(ui, &s.theme_prefs());
     theme.set_color_chat_bubbles(s.color_chat_bubbles);
     theme.set_compact_messages(s.compact_messages);
 
@@ -216,7 +208,6 @@ pub fn apply_settings(ui: &MetisMeshWindow, s: &Settings) {
     ui.set_wifi_saved_passphrase(SharedString::from(s.wifi_passphrase.as_str()));
     ui.set_bt_companion_ble(s.bt_companion_ble);
     ui.set_bt_pin(SharedString::from(if s.bt_pin.is_empty() { "123456" } else { s.bt_pin.as_str() }));
-    ui.set_theme_pack(SharedString::from(s.theme_pack.as_str()));
     ui.set_signal_auto_discover(s.signal_auto_discover);
     ui.set_signal_poll_interval(SharedString::from(poll_mins_to_label(s.signal_poll_mins)));
     ui.set_map_night_mode(s.map_night_mode);

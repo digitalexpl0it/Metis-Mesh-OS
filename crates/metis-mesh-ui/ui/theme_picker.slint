@@ -1,0 +1,225 @@
+// Display & Theme pickers: one swipeable filmstrip component (used for themes and wallpapers)
+// and one swatch row (used by every Customize row).
+//
+// Card previews are images drawn in Rust (`theme_catalog`), so each card is just an image,
+// a label and a selection frame. One component type per widget keeps the generated code small.
+
+import { Theme, PickerCardData, SwatchData } from "theme.slint";
+
+// Horizontal pager: `index` is the centered card. Swipe, or tap the edge arrows / side cards.
+// Tapping the centered card emits `picked`; the trailing "Get more" card emits `more`.
+export component PickerStrip inherits Rectangle {
+    in property <[PickerCardData]> cards;
+    in property <length> preview-w;
+    in property <length> preview-h;
+    in property <string> more-label: "Get more";
+    in-out property <int> index: 0;
+    callback picked(int);
+    callback more();
+
+    property <length> card-w: root.preview-w + 10px;
+    property <length> card-h: root.preview-h + 28px;
+    property <length> pitch: root.card-w + 8px;
+    property <int> count: root.cards.length + 1;
+    property <length> base: (root.width - root.card-w) / 2 - root.index * root.pitch;
+    animate base { duration: 180ms; easing: ease-out; }
+    property <length> drag-dx: swipe.swiping
+        ? max(-root.pitch, min(root.pitch, swipe.current-position.x - swipe.pressed-position.x))
+        : 0px;
+
+    height: root.card-h + 4px;
+    clip: true;
+
+    function step(delta: int) {
+        root.index = max(0, min(root.count - 1, root.index + delta));
+    }
+
+    swipe := SwipeGestureHandler {
+        handle-swipe-left: true;
+        handle-swipe-right: true;
+        swiped => {
+            if (self.current-position.x - self.pressed-position.x < -20px) {
+                root.step(1);
+            } else if (self.current-position.x - self.pressed-position.x > 20px) {
+                root.step(-1);
+            }
+        }
+
+        for card[i] in root.cards : Rectangle {
+            x: root.base + root.drag-dx + i * root.pitch;
+            y: 2px;
+            width: root.card-w;
+            height: root.card-h;
+            border-radius: 9px;
+            background: card.selected ? Theme.accent-soft : Theme.card-bg;
+            border-width: card.selected ? 2px : 1px;
+            border-color: card.selected ? Theme.accent : Theme.card-border;
+
+            TouchArea {
+                clicked => {
+                    if (i == root.index) {
+                        root.picked(i);
+                    } else {
+                        root.index = i;
+                    }
+                }
+            }
+            Image {
+                x: 5px;
+                y: 5px;
+                width: root.preview-w;
+                height: root.preview-h;
+                source: card.preview;
+            }
+            Rectangle {
+                visible: card.selected;
+                x: parent.width - 21px;
+                y: 9px;
+                width: 14px;
+                height: 14px;
+                border-radius: 7px;
+                background: Theme.accent;
+                border-width: 1px;
+                border-color: #ffffffcc;
+                Text {
+                    text: "✓";
+                    color: #0b1220;
+                    font-size: 11px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                x: 7px;
+                y: root.preview-h + 8px;
+                width: parent.width - 14px;
+                height: 16px;
+                text: card.label;
+                color: Theme.text-primary;
+                font-size: 11px;
+                font-weight: 700;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            Text {
+                x: 7px;
+                y: root.preview-h + 8px;
+                width: parent.width - 14px;
+                height: 16px;
+                text: card.tag;
+                color: Theme.text-muted;
+                font-size: 11px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+            // Side cards are dimmed (cheaper than layer opacity on the software renderer).
+            Rectangle {
+                visible: i != root.index;
+                border-radius: parent.border-radius;
+                background: #00000059;
+            }
+        }
+
+        Rectangle {
+            x: root.base + root.drag-dx + root.cards.length * root.pitch;
+            y: 2px;
+            width: root.card-w;
+            height: root.card-h;
+            border-radius: 9px;
+            background: Theme.card-bg;
+            border-width: 1px;
+            border-color: Theme.card-border;
+            TouchArea { clicked => { root.more(); } }
+            Rectangle {
+                x: 5px;
+                y: 5px;
+                width: root.preview-w;
+                height: root.preview-h;
+                border-radius: 5px;
+                background: Theme.bg-mid;
+                border-width: 1px;
+                border-color: Theme.card-border;
+                Text {
+                    text: "+";
+                    color: Theme.accent;
+                    font-size: 20px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                x: 7px;
+                y: root.preview-h + 8px;
+                width: parent.width - 14px;
+                height: 16px;
+                text: root.more-label;
+                color: Theme.accent;
+                font-size: 11px;
+                font-weight: 700;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    for dir in [-1, 1] : Rectangle {
+        visible: dir < 0 ? root.index > 0 : root.index < root.count - 1;
+        x: dir < 0 ? 2px : root.width - self.width - 2px;
+        y: (root.preview-h - self.height) / 2 + 7px;
+        width: 20px;
+        height: 32px;
+        border-radius: 10px;
+        background: Theme.drawer-bg;
+        border-width: 1px;
+        border-color: Theme.card-border;
+        TouchArea { clicked => { root.step(dir); } }
+        Text {
+            text: dir < 0 ? "◀" : "▶";
+            color: Theme.text-primary;
+            font-size: 13px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// A titled row of color swatches (Customize panel). `b` != `a` draws a gradient swatch.
+export component SwatchRow inherits Rectangle {
+    in property <string> title;
+    in property <[SwatchData]> items;
+    callback picked(int);
+
+    height: 46px;
+    border-radius: 6px;
+    background: Theme.card-bg;
+    border-width: 1px;
+    border-color: Theme.card-border;
+
+    VerticalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: 5px;
+        padding-bottom: 6px;
+        spacing: 5px;
+        Text {
+            text: root.title;
+            color: Theme.text-primary;
+            font-size: 10.5px * Theme.font-scale;
+            font-weight: 600;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            height: 18px;
+            for sw[i] in root.items : Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 4px;
+                background: @linear-gradient(135deg, sw.a 0%, sw.b 100%);
+                border-width: sw.selected ? 2px : 1px;
+                border-color: sw.selected ? Theme.text-primary : Theme.card-border;
+                TouchArea { clicked => { root.picked(i); } }
+            }
+        }
+    }
+}

@@ -38,6 +38,7 @@ pub mod records;
 pub mod settings;
 pub mod spectrum;
 pub mod store;
+pub mod theme;
 pub mod theme_pack;
 pub mod transfer;
 pub mod wallpaper;
