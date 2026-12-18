@@ -13,10 +13,11 @@ use super::parse::{parse_contact_from_add_frame, MAX_FRAME_LEN};
 use super::util::{read_i32_le, read_u32_le};
 use super::types::{
     CompanionContact, CompanionCtx, CompanionIntent, CompanionResult, DeviceInfo, SelfInfo,
-    DEVICE_BUILD, DEVICE_MODEL, DEVICE_VERSION,
+    DEVICE_BUILD, DEVICE_MODEL, DEVICE_VERSION, MAX_PATH_SIZE,
 };
 use super::util::name_from_fixed32;
 use super::parse::CHANNEL_NAME_LEN;
+use super::link;
 
 fn find_contact_by_prefix<'a>(
     contacts: &'a [CompanionContact],
@@ -60,6 +61,12 @@ fn channel_secret(authenticated: bool, secret: [u8; 16]) -> [u8; 16] {
     } else {
         [0u8; 16]
     }
+}
+
+fn prefix6(key: &[u8; 32]) -> [u8; 6] {
+    let mut p = [0u8; 6];
+    p.copy_from_slice(&key[..6]);
+    p
 }
 
 fn read_pubkey(frame: &[u8]) -> Option<[u8; 32]> {
@@ -232,12 +239,44 @@ pub fn dispatch(frame: &[u8], ctx: &mut CompanionCtx<'_>) -> CompanionResult {
             };
             let mut prefix = [0u8; 6];
             prefix.copy_from_slice(&payload[6..12]);
-            let text = String::from_utf8_lossy(&payload[12..]).into_owned();
-            if find_contact_by_prefix(&snapshot.contacts, &prefix).is_none() {
+            let raw_text = link::c_text(&payload[12..]);
+            let Some(contact) = find_contact_by_prefix(&snapshot.contacts, &prefix) else {
                 return CompanionResult::single_error(err::NOT_FOUND);
+            };
+            if !matches!(
+                txt_type,
+                link::TXT_TYPE_PLAIN | link::TXT_TYPE_CLI_DATA | link::TXT_TYPE_CLI_COMMAND
+            ) {
+                return CompanionResult::single_error(err::UNSUPPORTED_CMD);
             }
+            let text = String::from_utf8_lossy(raw_text).into_owned();
+            if text.len() > link::MAX_TEXT_LEN {
+                return CompanionResult::single_error(err::TABLE_FULL);
+            }
+            let route_len = contact.out_path_len;
+            let (plain, ack_len) =
+                link::dm_plaintext(timestamp, txt_type, attempt, text.as_bytes());
+            // CLI types use the node clock at TX time and expect no ACK (MeshCore parity).
+            let expected_ack = if txt_type == link::TXT_TYPE_PLAIN {
+                link::expected_ack(&plain[..ack_len], &snapshot.public_key)
+            } else {
+                0
+            };
+            let path_bytes = link::path_byte_len(route_len).unwrap_or(0);
+            let airtime = link::snapshot_radio(
+                snapshot.radio_frequency_khz,
+                snapshot.radio_bandwidth_khz,
+                snapshot.radio_spreading_factor,
+                snapshot.radio_coding_rate,
+            )
+            .estimate_airtime_ms(link::datagram_wire_len(plain.len(), path_bytes));
+            let flood = link::path_byte_len(route_len).is_none();
             CompanionResult {
-                replies: alloc::vec![encode_msg_sent(true, 0, 500)],
+                replies: alloc::vec![encode_msg_sent(
+                    flood,
+                    expected_ack,
+                    link::est_timeout_ms(airtime, if flood { link::OUT_PATH_UNKNOWN } else { route_len }),
+                )],
                 intents: alloc::vec![CompanionIntent::SendTxtMsg {
                     txt_type,
                     attempt,
@@ -449,42 +488,59 @@ pub fn dispatch(frame: &[u8], ctx: &mut CompanionCtx<'_>) -> CompanionResult {
             CompanionResult::single_ok_intent(encode_ok(), CompanionIntent::Reboot)
         }
 
+        // Repeater bridge: the reply (`RESP_CODE_SENT` with tag + timeout, or an error) is
+        // sent by firmware after the LoRa TX, so the phone sees the real route and tag.
         cmd::SEND_LOGIN => {
-            if frame.len() < 33 {
+            let Some(pubkey) = read_pubkey(frame) else {
                 return CompanionResult::single_error(err::ILLEGAL_ARG);
+            };
+            if find_contact_by_key(&snapshot.contacts, &pubkey).is_none() {
+                return CompanionResult::single_error(err::NOT_FOUND);
             }
-            let mut pubkey = [0u8; 32];
-            pubkey.copy_from_slice(&frame[1..33]);
-            let password = String::from_utf8_lossy(&frame[33..]).into_owned();
-            CompanionResult::single_ok_intent(
-                encode_ok(),
-                CompanionIntent::SendLogin { pubkey, password },
-            )
+            let password = String::from_utf8_lossy(link::c_text(&frame[33..])).into_owned();
+            CompanionResult::deferred(CompanionIntent::SendLogin { pubkey, password })
         }
 
         cmd::LOGOUT => {
-            if read_pubkey(frame).is_none() {
+            let Some(key) = read_pubkey(frame) else {
+                return CompanionResult::single_error(err::ILLEGAL_ARG);
+            };
+            CompanionResult::single_ok_intent(encode_ok(), CompanionIntent::Logout(key))
+        }
+
+        cmd::HAS_CONNECTION => match read_pubkey(frame) {
+            Some(key) => CompanionResult::deferred(CompanionIntent::HasConnection(key)),
+            None => CompanionResult::single_error(err::ILLEGAL_ARG),
+        },
+
+        cmd::SEND_STATUS_REQ => {
+            let Some(key) = read_pubkey(frame) else {
+                return CompanionResult::single_error(err::ILLEGAL_ARG);
+            };
+            if find_contact_by_key(&snapshot.contacts, &key).is_none() {
+                return CompanionResult::single_error(err::NOT_FOUND);
+            }
+            CompanionResult::deferred(CompanionIntent::SendStatusReq(key))
+        }
+
+        // `cmd | reserved[3] | pubkey[32]`, or just `cmd | reserved[3]` for self telemetry.
+        cmd::SEND_TELEMETRY_REQ => {
+            if frame.len() == 4 {
+                return CompanionResult::single(super::encode::encode_push_prefixed_response(
+                    super::constants::push::TELEMETRY_RESPONSE,
+                    &prefix6(&snapshot.public_key),
+                    &link::lpp_self_voltage(snapshot.battery_mv),
+                ));
+            }
+            if frame.len() < 4 + 32 {
                 return CompanionResult::single_error(err::ILLEGAL_ARG);
             }
-            CompanionResult::single_ok_intent(encode_ok(), CompanionIntent::Logout)
-        }
-
-        cmd::HAS_CONNECTION => {
-            let _key = read_pubkey(frame);
-            CompanionResult::single(encode_ok())
-        }
-
-        cmd::SEND_STATUS_REQ | cmd::SEND_TELEMETRY_REQ => {
-            let key = match read_pubkey(frame) {
-                Some(k) => k,
-                None => return CompanionResult::single_error(err::ILLEGAL_ARG),
-            };
-            let intent = if frame[0] == cmd::SEND_STATUS_REQ {
-                CompanionIntent::SendStatusReq(key)
-            } else {
-                CompanionIntent::SendTelemetryReq(key)
-            };
-            CompanionResult::single_ok_intent(encode_ok(), intent)
+            let mut key = [0u8; 32];
+            key.copy_from_slice(&frame[4..36]);
+            if find_contact_by_key(&snapshot.contacts, &key).is_none() {
+                return CompanionResult::single_error(err::NOT_FOUND);
+            }
+            CompanionResult::deferred(CompanionIntent::SendTelemetryReq(key))
         }
 
         cmd::SEND_ANON_REQ => {
@@ -493,13 +549,10 @@ pub fn dispatch(frame: &[u8], ctx: &mut CompanionCtx<'_>) -> CompanionResult {
             }
             let mut pubkey = [0u8; 32];
             pubkey.copy_from_slice(&frame[1..33]);
-            CompanionResult::single_ok_intent(
-                encode_ok(),
-                CompanionIntent::SendAnonReq {
-                    pubkey,
-                    payload: frame[33..].to_vec(),
-                },
-            )
+            CompanionResult::deferred(CompanionIntent::SendAnonReq {
+                pubkey,
+                payload: frame[33..].to_vec(),
+            })
         }
 
         cmd::SEND_BINARY_REQ => {
@@ -508,41 +561,52 @@ pub fn dispatch(frame: &[u8], ctx: &mut CompanionCtx<'_>) -> CompanionResult {
             }
             let mut pubkey = [0u8; 32];
             pubkey.copy_from_slice(&frame[1..33]);
-            let req_type = frame[33];
-            CompanionResult::single_ok_intent(
-                encode_ok(),
-                CompanionIntent::SendBinaryReq {
-                    pubkey,
-                    req_type,
-                    payload: frame[34..].to_vec(),
-                },
-            )
+            if find_contact_by_key(&snapshot.contacts, &pubkey).is_none() {
+                return CompanionResult::single_error(err::NOT_FOUND);
+            }
+            CompanionResult::deferred(CompanionIntent::SendBinaryReq {
+                pubkey,
+                req_type: frame[33],
+                payload: frame[34..].to_vec(),
+            })
         }
 
         cmd::SEND_CONTROL_DATA => {
+            if payload.is_empty() || payload[0] & 0x80 == 0 {
+                return CompanionResult::single_error(err::ILLEGAL_ARG);
+            }
             CompanionResult::single_ok_intent(
                 encode_ok(),
                 CompanionIntent::SendControlData(payload.to_vec()),
             )
         }
 
+        // `cmd | tag[4] | auth[4] | flags | path…` — path must be whole hops of the flag size.
         cmd::SEND_TRACE_PATH => {
             if frame.len() <= 10 {
                 return CompanionResult::single_error(err::ILLEGAL_ARG);
             }
-            CompanionResult::single_ok_intent(
-                encode_ok(),
-                CompanionIntent::SendTracePath(frame.to_vec()),
-            )
+            let path_len = frame.len() - 10;
+            let path_sz = frame[9] & 0x03;
+            if (path_len >> path_sz) > MAX_PATH_SIZE
+                || path_len % (1usize << path_sz) != 0
+                || path_len + 9 > crate::meshcore::MAX_PACKET_LEN - 2
+            {
+                return CompanionResult::single_error(err::ILLEGAL_ARG);
+            }
+            CompanionResult::deferred(CompanionIntent::SendTracePath(frame.to_vec()))
         }
 
         cmd::SEND_PATH_DISCOVERY_REQ => {
-            if frame.len() < 3 + 32 || payload.first() != Some(&0) {
+            if frame.len() < 2 + 32 || payload.first() != Some(&0) {
                 return CompanionResult::single_error(err::ILLEGAL_ARG);
             }
             let mut key = [0u8; 32];
             key.copy_from_slice(&frame[2..34]);
-            CompanionResult::single_ok_intent(encode_ok(), CompanionIntent::SendPathDiscovery(key))
+            if find_contact_by_key(&snapshot.contacts, &key).is_none() {
+                return CompanionResult::single_error(err::NOT_FOUND);
+            }
+            CompanionResult::deferred(CompanionIntent::SendPathDiscovery(key))
         }
 
         cmd::EXPORT_PRIVATE_KEY | cmd::IMPORT_PRIVATE_KEY => {

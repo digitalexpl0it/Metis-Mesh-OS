@@ -163,7 +163,9 @@ pub enum CompanionIntent {
     SendControlData(Vec<u8>),
     SendTracePath(Vec<u8>),
     SendPathDiscovery([u8; 32]),
-    Logout,
+    Logout([u8; 32]),
+    /// Reply (`OK` / `NOT_FOUND`) is sent by firmware from its live session table.
+    HasConnection([u8; 32]),
     SetFloodScopeKey {
         scoped: bool,
         key: Option<[u8; 16]>,
@@ -208,6 +210,14 @@ impl CompanionResult {
     pub fn single_ok_intent(reply: Vec<u8>, intent: CompanionIntent) -> Self {
         Self {
             replies: alloc::vec![reply],
+            intents: alloc::vec![intent],
+        }
+    }
+
+    /// No immediate reply: firmware answers after the radio TX (`RESP_CODE_SENT` or error).
+    pub fn deferred(intent: CompanionIntent) -> Self {
+        Self {
+            replies: Vec::new(),
             intents: alloc::vec![intent],
         }
     }

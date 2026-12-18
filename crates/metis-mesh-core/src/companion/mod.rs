@@ -6,6 +6,7 @@
 mod constants;
 mod dispatch;
 mod encode;
+pub mod link;
 mod offline;
 mod parse;
 mod types;
@@ -17,7 +18,11 @@ pub use encode::{
     encode_battery, encode_channel_info, encode_channel_msg_recv_v3, encode_contact_frame,
     encode_contact_msg_recv_v3, encode_contacts_start, encode_curr_time, encode_device_info,
     encode_disabled, encode_end_of_contacts, encode_error, encode_msg_sent, encode_no_more_msgs,
-    encode_ok, encode_push_msg_waiting, encode_self_info,
+    encode_ok, encode_push_advert, encode_push_binary_response, encode_push_control_data,
+    encode_push_login_fail, encode_push_login_success, encode_push_msg_waiting,
+    encode_push_new_advert, encode_push_path_discovery, encode_push_path_updated,
+    encode_push_prefixed_response, encode_push_send_confirmed, encode_push_trace_data,
+    encode_self_info,
 };
 pub use offline::OfflineMsgQueue;
 pub use parse::{
@@ -435,7 +440,14 @@ mod tests {
         frame.extend_from_slice(&[0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF]);
         frame.extend_from_slice(b"dm-hi");
         let result = dispatch(&frame, &mut ctx);
-        assert_eq!(result.replies[0], encode_msg_sent(true, 0, 500));
+        let (plain, ack_len) = link::dm_plaintext(0x2A, 0, 1, b"dm-hi");
+        let ack = link::expected_ack(&plain[..ack_len], &[0x42; 32]);
+        let reply = &result.replies[0];
+        assert_eq!(reply[0], rsp::SENT);
+        assert_eq!(reply[1], 1, "unknown route reports flood");
+        assert_eq!(&reply[2..6], &ack.to_le_bytes());
+        let timeout = u32::from_le_bytes([reply[6], reply[7], reply[8], reply[9]]);
+        assert!(timeout > 500, "flood timeout scales with airtime");
         match &result.intents[0] {
             CompanionIntent::SendTxtMsg {
                 txt_type,
@@ -474,6 +486,133 @@ mod tests {
         );
         assert_eq!(missing.replies[0], encode_error(err::NOT_FOUND));
         assert!(missing.intents.is_empty());
+    }
+
+    fn contact_with_route(key: [u8; 32], out_path_len: u8) -> CompanionContact {
+        CompanionContact {
+            public_key: key,
+            adv_type: 2,
+            flags: 0,
+            out_path_len,
+            out_path: [0; MAX_PATH_SIZE],
+            name: String::from("Rpt"),
+            last_advert_timestamp: 1,
+            gps_lat: 0,
+            gps_lon: 0,
+            lastmod: 1,
+        }
+    }
+
+    #[test]
+    fn send_txt_msg_direct_route_and_cli_have_no_flood_flag_or_ack() {
+        let mut snap = snapshot();
+        snap.contacts.push(contact_with_route([0x33; 32], 0x01));
+        let mut offline = OfflineMsgQueue::new();
+        let mut ctx = CompanionCtx {
+            snapshot: &snap,
+            ble_pin: 0,
+            authenticated: true,
+            offline: &mut offline,
+        };
+        let mut frame = alloc::vec![cmd::SEND_TXT_MSG, link::TXT_TYPE_CLI_DATA, 0, 1, 0, 0, 0];
+        frame.extend_from_slice(&[0x33; 6]);
+        frame.extend_from_slice(b"ver");
+        let r = dispatch(&frame, &mut ctx);
+        assert_eq!(r.replies[0][1], 0, "known path is direct");
+        assert_eq!(&r.replies[0][2..6], &[0, 0, 0, 0], "CLI expects no ack");
+
+        frame[1] = link::TXT_TYPE_SIGNED_PLAIN;
+        assert_eq!(dispatch(&frame, &mut ctx).replies[0], encode_error(err::UNSUPPORTED_CMD));
+    }
+
+    #[test]
+    fn repeater_requests_defer_reply_and_check_contacts() {
+        let mut snap = snapshot();
+        snap.contacts.push(contact_with_route([0x55; 32], 0xFF));
+        let mut offline = OfflineMsgQueue::new();
+        let mut ctx = CompanionCtx {
+            snapshot: &snap,
+            ble_pin: 0,
+            authenticated: true,
+            offline: &mut offline,
+        };
+        let mut login = alloc::vec![cmd::SEND_LOGIN];
+        login.extend_from_slice(&[0x55; 32]);
+        login.extend_from_slice(b"pw\0junk");
+        let r = dispatch(&login, &mut ctx);
+        assert!(r.replies.is_empty());
+        assert_eq!(
+            r.intents[0],
+            CompanionIntent::SendLogin {
+                pubkey: [0x55; 32],
+                password: String::from("pw")
+            }
+        );
+
+        let mut status = alloc::vec![cmd::SEND_STATUS_REQ];
+        status.extend_from_slice(&[0x66; 32]);
+        assert_eq!(dispatch(&status, &mut ctx).replies[0], encode_error(err::NOT_FOUND));
+
+        let mut telem = alloc::vec![cmd::SEND_TELEMETRY_REQ, 0, 0, 0];
+        telem.extend_from_slice(&[0x55; 32]);
+        let r = dispatch(&telem, &mut ctx);
+        assert_eq!(r.intents[0], CompanionIntent::SendTelemetryReq([0x55; 32]));
+
+        let mut has = alloc::vec![cmd::HAS_CONNECTION];
+        has.extend_from_slice(&[0x55; 32]);
+        let r = dispatch(&has, &mut ctx);
+        assert!(r.replies.is_empty());
+        assert_eq!(r.intents[0], CompanionIntent::HasConnection([0x55; 32]));
+    }
+
+    #[test]
+    fn self_telemetry_reports_battery_voltage() {
+        let reply = respond(&[cmd::SEND_TELEMETRY_REQ, 0, 0, 0], &snapshot(), 0, true);
+        assert_eq!(reply[0], push::TELEMETRY_RESPONSE);
+        assert_eq!(&reply[2..8], &[0x42; 6]);
+        assert_eq!(&reply[8..], &[1, 116, 0x01, 0x9A]);
+    }
+
+    #[test]
+    fn trace_path_validates_hop_size() {
+        let snap = snapshot();
+        let mut offline = OfflineMsgQueue::new();
+        let mut ctx = CompanionCtx {
+            snapshot: &snap,
+            ble_pin: 0,
+            authenticated: true,
+            offline: &mut offline,
+        };
+        let mut ok = alloc::vec![cmd::SEND_TRACE_PATH, 1, 0, 0, 0, 2, 0, 0, 0, 1];
+        ok.extend_from_slice(&[0xA1, 0xA2, 0xB1, 0xB2]);
+        assert!(dispatch(&ok, &mut ctx).replies.is_empty());
+        ok.push(0xC1);
+        assert_eq!(dispatch(&ok, &mut ctx).replies[0], encode_error(err::ILLEGAL_ARG));
+    }
+
+    #[test]
+    fn push_frames_have_meshcore_layouts() {
+        assert_eq!(encode_push_send_confirmed(0x0403_0201, 900)[..5], [0x82, 1, 2, 3, 4]);
+        assert_eq!(encode_push_advert(&[9; 32]).len(), 33);
+        assert_eq!(encode_push_path_updated(&[9; 32])[0], push::PATH_UPDATED);
+        let n = encode_push_new_advert(&contact_with_route([7; 32], 0xFF));
+        assert_eq!(n[0], push::NEW_ADVERT);
+        assert_eq!(n.len(), encode_contact_frame(rsp::CONTACT, &contact_with_route([7; 32], 0xFF)).len());
+        let ok = encode_push_login_success(1, &[1, 2, 3, 4, 5, 6], Some((7, 3, 2)));
+        assert_eq!(ok, alloc::vec![0x85, 1, 1, 2, 3, 4, 5, 6, 7, 0, 0, 0, 3, 2]);
+        assert_eq!(encode_push_login_fail(&[1; 6]), alloc::vec![0x86, 0, 1, 1, 1, 1, 1, 1]);
+        let v3 = encode_contact_msg_recv_v3(8, [1; 6], 0xFF, 2, 5, &[9, 9, 9, 9], "hi");
+        assert_eq!(&v3[16..], &[9, 9, 9, 9, b'h', b'i']);
+    }
+
+    #[test]
+    fn offline_queue_keeps_newest_when_full_of_dms() {
+        let mut q = OfflineMsgQueue::new();
+        for i in 0..(OFFLINE_QUEUE_CAP as u8 + 2) {
+            q.push(alloc::vec![rsp::CONTACT_MSG_RECV_V3, i]);
+        }
+        assert_eq!(q.len(), OFFLINE_QUEUE_CAP);
+        assert_eq!(q.pop().unwrap()[1], 2);
     }
 
     #[test]

@@ -1164,6 +1164,8 @@ impl AdminState {
     }
 
     /// Handles a `Response` / `Path` / `TxtMsg` packet addressed to us from the active session peer.
+    /// Returns `true` when the packet was the session peer's (decrypted here), so other
+    /// consumers (companion link) must not process it again.
     #[inline(never)]
     pub fn on_rx(
         &mut self,
@@ -1171,25 +1173,26 @@ impl AdminState {
         identity: &NodeIdentity,
         pkt: &Packet,
         heard: &mut Heard,
-    ) {
-        let Some((peer, secret)) = self.peer_secret() else { return };
+    ) -> bool {
+        let Some((peer, secret)) = self.peer_secret() else { return false };
         if self.pending.is_none() || pkt.payload.len() < 2 {
-            return;
+            return false;
         }
         if pkt.payload[0] != identity.short_prefix() || pkt.payload[1] != peer[0] {
-            return;
+            return false;
         }
         let Some(plain) = open_payload(&pkt.payload, &secret) else {
             // Same 1-byte hash can collide with unrelated Path packets — ignore quietly.
-            return;
+            return false;
         };
         let (kind, body) = match pkt.payload_type {
             PayloadType::Response | PayloadType::TxtMsg => (pkt.payload_type, plain),
             PayloadType::Path => {
                 if let Some((path, hash_size)) = path_bytes_from_return(&plain) {
                     if let Some(s) = self.session.as_mut() {
-                        // Reverse hop units so we can Direct-route back to the peer.
-                        s.out_path = reverse_path_hops(&path, hash_size);
+                        // The returned path is already in outbound order (first hop nearest
+                        // us), exactly like MeshCore's `onContactPathRecv` stores it.
+                        s.out_path = path;
                         s.out_path_hash_size = hash_size.clamp(1, 3) as u8;
                         s.has_out_path = true;
                         s.route_stale = false;
@@ -1202,16 +1205,17 @@ impl AdminState {
                 }
                 match unwrap_path_return(&plain) {
                     Some(v) => v,
-                    None => return,
+                    None => return true,
                 }
             }
-            _ => return,
+            _ => return true,
         };
         match kind {
             PayloadType::Response => self.on_response(ui, &body, &peer, identity, heard),
             PayloadType::TxtMsg => self.on_text(ui, &body, heard),
             _ => {}
         }
+        true
     }
 
     #[inline(never)]
@@ -1973,18 +1977,6 @@ fn path_bytes_from_return(plain: &[u8]) -> Option<(Vec<u8>, usize)> {
     }
     // Empty path = zero-hop Direct neighbor (still mark has_out_path).
     Some((plain[1..end].to_vec(), hash_size))
-}
-
-fn reverse_path_hops(path: &[u8], hash_size: usize) -> Vec<u8> {
-    let size = hash_size.max(1);
-    if path.is_empty() || path.len() % size != 0 {
-        return path.iter().rev().copied().collect();
-    }
-    let mut out = Vec::with_capacity(path.len());
-    for hop in path.chunks(size).rev() {
-        out.extend_from_slice(hop);
-    }
-    out
 }
 
 fn approx_distance_m(a: (i32, i32), b: (i32, i32)) -> f32 {

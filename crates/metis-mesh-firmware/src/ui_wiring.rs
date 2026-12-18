@@ -525,8 +525,6 @@ pub struct ChatCells {
     pub mention_unread: Rc<Cell<i32>>,
     pub next_msg_id: Rc<Cell<i32>>,
     pub pending_chat_tx: Rc<RefCell<Option<String>>>,
-    /// Companion MeshCore app DM waiting for LoRa Flood TX (`loop_dm_tx`).
-    pub pending_dm_tx: Rc<RefCell<Option<crate::loop_dm_tx::PendingDm>>>,
     /// Per-outgoing-message RX repeater echo log (shown when long-pressing a sent bubble).
     pub heard_logs: Rc<RefCell<Vec<(i32, Vec<RxHeardEntry>)>>>,
     pub open_heard_msg_id: Rc<Cell<i32>>,
@@ -547,7 +545,6 @@ impl ChatCells {
             mention_unread: Rc::new(Cell::new(0)),
             next_msg_id: Rc::new(Cell::new(1)),
             pending_chat_tx: Rc::new(RefCell::new(None)),
-            pending_dm_tx: Rc::new(RefCell::new(None)),
             heard_logs: Rc::new(RefCell::new(Vec::new())),
             open_heard_msg_id: Rc::new(Cell::new(-1)),
             blocked_senders: Rc::new(RefCell::new(Vec::new())),

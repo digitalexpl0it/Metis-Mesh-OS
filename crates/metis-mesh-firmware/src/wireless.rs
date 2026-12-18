@@ -1721,7 +1721,10 @@ async fn run_app(
                         continue;
                     }
                 };
-                if let Some(flow) = serve_connection(server, conn, cfg).await {
+                crate::companion_link::set_phone_live(false);
+                let flow = serve_connection(server, conn, cfg).await;
+                crate::companion_link::set_phone_live(false);
+                if let Some(flow) = flow {
                     return flow;
                 }
             }
@@ -2032,6 +2035,9 @@ async fn handle_gatt_event<'stack, 'server>(
                 reply.send().await;
             }
 
+            // An authenticated app frame proves the phone is subscribed and listening, so the
+            // main loop may now push live mesh events (adverts, ACKs, DMs, responses).
+            crate::companion_link::set_phone_live(true);
             let result = match cfg.snapshot.as_ref() {
                 Some(snapshot) => {
                     let mut ctx = CompanionCtx {

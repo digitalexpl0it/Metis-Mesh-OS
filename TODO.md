@@ -173,12 +173,13 @@ Flash-backed `Settings` + `settings_bridge` are solid for fields firmware actual
 See [`docs/companion_protocol.md`](docs/companion_protocol.md). Codec/`dispatch` in `metis-mesh-core/src/companion/`; BLE + intents in `wireless.rs` / `companion_bridge.rs`.
 
 - [x] **Phase 0 — Architecture:** multi-reply `dispatch` + `CompanionIntent`; NUS notify loop; offline msg queue + `MSG_WAITING`; snapshot contacts/time/path-hash.
-- [x] **Phase 1 — Connect + chat:** time, contacts sync/CRUD, `SET_CHANNEL`, channel text TX, advert name/latlon/self, real `SYNC_NEXT_MESSAGE`, group RX enqueue. Companion DM Flood `TxtMsg` TX live.
-- [x] **Phase 2 — Contact polish:** `RESET_PATH` (no-op until paths stored), share/export/import contact frames + intents.
+- [x] **Phase 1 — Connect + chat:** time, contacts sync/CRUD, `SET_CHANNEL`, channel text TX, advert name/latlon/self, real `SYNC_NEXT_MESSAGE`, group RX enqueue. Companion DM TX/RX live.
+- [x] **Phase 2 — Contact polish:** `RESET_PATH` (clears the RAM route), share/export/import contact frames + intents.
 - [x] **Phase 3 — Radio/device params:** radio params/TX power, tuning/other params stash, device PIN, `path.hash.mode` → Settings, reboot, factory settings reset.
-- [x] **Phase 4 — Repeater bridge (partial):** login/status/telemetry/anon/binary/control/trace/discovery **parsed + intented**; Admin job-engine wiring progressive (toast/log until fully bridged).
+- [x] **Phase 4 — Repeater bridge:** login/logout/has-connection/status/telemetry/anon/binary/control/trace/discovery sent over the mesh with ECDH; responses pushed to the app.
 - [x] **Phase 5 — Advanced (partial):** flood scope/autoadd/stats/CLI/sign/raw/channel-data intents; **private-key export/import DISABLED**; factory reset = settings-defaults only.
-- [ ] **Follow-up:** Direct DM routing / `out_path`; real `expected_ack` + `SEND_CONFIRMED`; companion DM RX enqueue; deepen Phase 4 Admin ECDH reuse; push ADVERT/NEW_ADVERT/PATH_UPDATED on mesh events.
+- [x] **Follow-up:** Direct DM routing / RAM `out_path` (+ `RESET_PATH`, import/export); real `expected_ack` + `SEND_CONFIRMED`; companion DM RX enqueue + MeshCore-style ACK/PATH return; Phase 4 repeater requests over ECDH (`companion_link.rs`) with deferred `MSG_SENT` + response pushes; ADVERT/NEW_ADVERT/PATH_UPDATED/CONTROL_DATA pushes. Admin PATH learn no longer reverses hops (MeshCore parity).
+- [ ] **Later:** persist companion routes to flash (currently RAM, re-learned after reboot); `SIGNED_PLAIN` DM send; on-device DM inbox UI.
 
 ## Phase 8: Release & Web Flasher
 - [x] **WebSerial Web Flasher (Cloudflare Pages):** `web/` hosts a dual-button installer (Chrome / Edge / Chromium + WebSerial / vendored `esp-web-tools@10.1.0` under `web/vendor/`). CI builds firmware, runs `scripts/prepare-web-flash.sh`, and deploys `web/` (+ binaries) to Cloudflare Pages (`.github/workflows/web-flasher.yml`). Headers: CSP + `Permissions-Policy: serial=(self)` (no CDN script, no `Access-Control-Allow-Origin: *`).

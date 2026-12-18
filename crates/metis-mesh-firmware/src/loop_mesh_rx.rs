@@ -42,7 +42,7 @@ use crate::clock::{
     record_peer_clock_vote, rtc_save_wall_clock, WallClock, MIN_VALID_UNIX,
 };
 use crate::admin_ui::apply_admin_outcomes;
-use crate::{admin, audio, show_toast, ExtraChannel, DEFAULT_VISIBLE_MESSAGES};
+use crate::{admin, audio, companion_link, show_toast, ExtraChannel, DEFAULT_VISIBLE_MESSAGES};
 /// Live heard-node / contact table capacity.
 const MAX_HEARD: usize = 128;
 /// RAM window per conversation; older bubbles stay in the flash ring only.
@@ -214,6 +214,7 @@ impl MeshRx<'_, '_, '_> {
         if !is_dup {
             self.record_pkt_log(pkt, meta);
         }
+        let mut admin_took = false;
         if !is_dup && pkt.payload_type == PayloadType::Advert {
             match NodeAdvert::parse_and_verify(&pkt.payload) {
                 Ok(adv) => self.handle_advert(&adv, pkt, meta),
@@ -241,7 +242,7 @@ impl MeshRx<'_, '_, '_> {
         {
             // Admin correlates replies itself; the shared dedup cache must not veto a reply
             // whose first copy arrived before the request was outstanding.
-            self.admin.on_rx(self.ui, self.identity, pkt, self.heard_contacts);
+            admin_took = self.admin.on_rx(self.ui, self.identity, pkt, self.heard_contacts);
             *self.claims_dirty |= apply_admin_outcomes(
                 self.ui,
                 self.identity,
@@ -261,6 +262,29 @@ impl MeshRx<'_, '_, '_> {
             self.handle_own_echo(pkt, meta);
         } else if !is_dup && pkt.payload_type == PayloadType::GrpTxt {
             return self.handle_group_text(pkt, meta);
+        }
+        if !admin_took
+            && matches!(
+                pkt.payload_type,
+                PayloadType::Ack
+                    | PayloadType::Control
+                    | PayloadType::Trace
+                    | PayloadType::TxtMsg
+                    | PayloadType::Response
+                    | PayloadType::Path
+            )
+        {
+            companion_link::on_rx(
+                &mut companion_link::LinkRx {
+                    ui: self.ui,
+                    identity: self.identity,
+                    heard: self.heard_contacts,
+                    contacts_dirty: self.contacts_dirty,
+                },
+                pkt,
+                meta,
+                is_dup,
+            );
         }
         RxFlow::Proceed
     }
@@ -349,6 +373,7 @@ impl MeshRx<'_, '_, '_> {
             location_e6: adv.location_e6,
         };
         let mut should_persist = false;
+        let mut is_new = false;
         // Exact key, or prefix-only Discover/Claim placeholder. Never merge a different
         // full key that only shares the 8-byte MeshCore node-id prefix.
         if let Some(existing) = self.heard_contacts.iter_mut().find(|(c, _, _)| {
@@ -380,6 +405,7 @@ impl MeshRx<'_, '_, '_> {
             }
         } else if self.heard_contacts.len() < MAX_HEARD {
             should_persist = true;
+            is_new = true;
             let mut item = stored_contact_to_item(&stored);
             item.last_heard = SharedString::from("just now");
             self.heard_contacts.push((stored.clone(), item, Some(now)));
@@ -394,6 +420,7 @@ impl MeshRx<'_, '_, '_> {
             );
         }
         *self.contacts_dirty = true;
+        companion_link::notify_advert(&stored, is_new);
         if self.discover_scanning && pkt.path.is_empty() {
             upsert_discover_entry(
                 self.discover_results,

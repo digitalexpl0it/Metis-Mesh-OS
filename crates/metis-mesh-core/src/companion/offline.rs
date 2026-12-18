@@ -15,15 +15,20 @@ impl OfflineMsgQueue {
         }
     }
 
+    /// Queues `frame`; when full, evicts the oldest channel message first, else the oldest frame,
+    /// so the newest message always lands.
     pub fn push(&mut self, frame: Vec<u8>) {
         if self.frames.len() >= super::types::OFFLINE_QUEUE_CAP {
-            if let Some(pos) = self.frames.iter().position(|f| is_channel_msg(f)) {
-                self.frames.remove(pos);
+            match self.frames.iter().position(|f| is_channel_msg(f)) {
+                Some(pos) => {
+                    self.frames.remove(pos);
+                }
+                None => {
+                    self.frames.pop_front();
+                }
             }
         }
-        if self.frames.len() < super::types::OFFLINE_QUEUE_CAP {
-            self.frames.push_back(frame);
-        }
+        self.frames.push_back(frame);
     }
 
     pub fn pop(&mut self) -> Option<Vec<u8>> {

@@ -13,8 +13,8 @@ use esp_hal::rng::Rng;
 use esp_hal::rtc_cntl::Rtc;
 use esp_println::println;
 use metis_mesh_core::companion::{
-    self, encode_channel_msg_recv_v3, encode_push_msg_waiting, CompanionContact, CompanionIntent,
-    MAX_PATH_SIZE,
+    self, encode_channel_msg_recv_v3, encode_push_msg_waiting, link, CompanionContact,
+    CompanionIntent,
 };
 use metis_mesh_core::contact_keys::pubkey_prefix_hex;
 use metis_mesh_core::identity::NodeIdentity;
@@ -29,6 +29,7 @@ use crate::admin::AdminState;
 use crate::clock::{rtc_save_wall_clock, WallClock};
 use crate::contacts::{self, stored_contact_to_item};
 use crate::loop_mesh_rx::HeardContacts;
+use crate::companion_link::{self, ReqKind, TxJob};
 use crate::storage::{save_wall_clock_unix, ContactStore, InternalFlash};
 use crate::ui_wiring::refresh_conversations_from_public;
 use crate::{randomize_bt_pin_settings, show_toast, wireless, ExtraChannel};
@@ -83,18 +84,24 @@ pub(crate) fn contact_from_stored(c: &StoredContact) -> CompanionContact {
     if c.favorite {
         flags |= 1;
     }
+    let (out_path_len, out_path) = companion_link::route_of(&c.public_key);
     CompanionContact {
         public_key: c.public_key,
         adv_type,
         flags,
-        out_path_len: 0xFF,
-        out_path: [0u8; MAX_PATH_SIZE],
+        out_path_len,
+        out_path,
         name: c.name.clone(),
         last_advert_timestamp: c.last_seen_ts,
         gps_lat,
         gps_lon,
         lastmod: c.last_seen_ts,
     }
+}
+
+/// Adopts the phone-supplied out-path (`0xFF` clears it) for a contact it pushed to us.
+fn adopt_contact_route(cc: &CompanionContact) {
+    companion_link::set_route(&cc.public_key, cc.out_path_len, &cc.out_path);
 }
 
 fn companion_contact_to_stored(cc: &CompanionContact) -> StoredContact {
@@ -142,7 +149,6 @@ pub(crate) struct CompanionBridgeCtx<'a> {
     pub public_secret: &'a ChannelSecret,
     pub pending_advert: &'a Rc<RefCell<Option<String>>>,
     pub pending_chat_tx: &'a Rc<RefCell<Option<String>>>,
-    pub pending_dm_tx: &'a Rc<RefCell<Option<crate::loop_dm_tx::PendingDm>>>,
     pub active_radio_cfg: &'a mut RadioConfig,
     pub admin: &'a mut AdminState,
     pub rng: &'a mut Rng,
@@ -233,6 +239,13 @@ fn upsert_heard_contact(ctx: &mut CompanionBridgeCtx<'_>, stored: StoredContact)
     *ctx.contacts_dirty = true;
 }
 
+/// MeshCore `sendRequest` body after the tag: `req_type | perm_mask | 0 0 0 | random[4]`.
+fn req_body(rng: &mut Rng, req_type: u8, perm_mask: u8) -> Vec<u8> {
+    let mut body = alloc::vec![req_type, perm_mask, 0, 0, 0];
+    body.extend_from_slice(&rng.random().to_le_bytes());
+    body
+}
+
 fn companion_not_bridged(ui: &MetisMeshWindow, label: &str) {
     println!("Metis Mesh OS: Companion intent not fully bridged: {label}");
     show_toast(ui, "info", "Companion", label);
@@ -299,19 +312,16 @@ pub(crate) fn apply_intents(
                     .find(|(c, _, _)| !c.deleted && c.public_key[..6] == pubkey_prefix)
                     .map(|(c, _, _)| c.public_key);
                 match peer {
-                    Some(peer_pubkey) => {
-                        *ctx.pending_dm_tx.borrow_mut() =
-                            Some(crate::loop_dm_tx::PendingDm {
-                                peer_pubkey,
-                                timestamp,
-                                txt_type,
-                                attempt,
-                                text,
-                            });
-                        println!(
-                            "Metis Mesh OS: companion DM queued for {:02X?}",
-                            pubkey_prefix
-                        );
+                    Some(peer) => {
+                        if !companion_link::enqueue(TxJob::Txt {
+                            peer,
+                            timestamp,
+                            txt_type,
+                            attempt,
+                            text,
+                        }) {
+                            show_toast(ctx.ui, "warn", "Companion DM", "Send queue full — try again");
+                        }
                     }
                     None => {
                         show_toast(ctx.ui, "warn", "Companion DM", "Contact not found on device");
@@ -319,10 +329,12 @@ pub(crate) fn apply_intents(
                 }
             }
             CompanionIntent::AddUpdateContact(cc) => {
+                adopt_contact_route(&cc);
                 upsert_heard_contact(ctx, companion_contact_to_stored(&cc));
                 snapshot_refresh = true;
             }
             CompanionIntent::RemoveContact(pk) => {
+                companion_link::forget_peer(&pk);
                 let prefix = pubkey_prefix_hex(&pk);
                 let _ = contacts::delete_contact(
                     ctx.ui,
@@ -343,7 +355,11 @@ pub(crate) fn apply_intents(
                 );
                 snapshot_refresh = true;
             }
-            CompanionIntent::ResetPath(_pk) => {}
+            CompanionIntent::ResetPath(pk) => {
+                if companion_link::reset_route(&pk) {
+                    snapshot_refresh = true;
+                }
+            }
             CompanionIntent::SetChannel {
                 index,
                 name,
@@ -383,6 +399,7 @@ pub(crate) fn apply_intents(
             }
             CompanionIntent::ImportContact(bytes) => {
                 if let Some(cc) = companion::parse_contact_from_add_frame(&bytes) {
+                    adopt_contact_route(&cc);
                     upsert_heard_contact(ctx, companion_contact_to_stored(&cc));
                     snapshot_refresh = true;
                 } else {
@@ -487,6 +504,85 @@ pub(crate) fn apply_intents(
             }
             CompanionIntent::RunCli(cmd) => {
                 println!("Metis Mesh OS: Companion CLI: {cmd}");
+            }
+            CompanionIntent::SendLogin { pubkey, password } => {
+                let room = ctx
+                    .heard_contacts
+                    .iter()
+                    .any(|(c, _, _)| c.public_key == pubkey && c.role == 2);
+                companion_link::enqueue(TxJob::Login {
+                    peer: pubkey,
+                    password,
+                    room,
+                });
+            }
+            CompanionIntent::Logout(pk) => companion_link::logout(&pk),
+            CompanionIntent::HasConnection(pk) => companion_link::reply_has_connection(&pk),
+            CompanionIntent::SendStatusReq(pk) => {
+                let body = req_body(ctx.rng, metis_mesh_core::meshcore::REQ_TYPE_GET_STATUS, 0);
+                companion_link::enqueue(TxJob::Request {
+                    peer: pk,
+                    kind: ReqKind::Status,
+                    body,
+                });
+            }
+            CompanionIntent::SendTelemetryReq(pk) => {
+                let body = req_body(ctx.rng, link::REQ_TYPE_GET_TELEMETRY_DATA, 0);
+                companion_link::enqueue(TxJob::Request {
+                    peer: pk,
+                    kind: ReqKind::Telemetry,
+                    body,
+                });
+            }
+            CompanionIntent::SendPathDiscovery(pk) => {
+                // Base telemetry only (inverse permission mask) + random blob, then Flood.
+                let body = req_body(ctx.rng, link::REQ_TYPE_GET_TELEMETRY_DATA, !link::TELEM_PERM_BASE);
+                companion_link::enqueue(TxJob::Request {
+                    peer: pk,
+                    kind: ReqKind::Discovery,
+                    body,
+                });
+            }
+            CompanionIntent::SendBinaryReq {
+                pubkey,
+                req_type,
+                payload,
+            } => {
+                let mut body = Vec::with_capacity(1 + payload.len());
+                body.push(req_type);
+                body.extend_from_slice(&payload);
+                companion_link::enqueue(TxJob::Request {
+                    peer: pubkey,
+                    kind: ReqKind::Binary,
+                    body,
+                });
+            }
+            CompanionIntent::SendAnonReq { pubkey, payload } => {
+                let is_contact = ctx
+                    .heard_contacts
+                    .iter()
+                    .any(|(c, _, _)| c.public_key == pubkey && !c.deleted);
+                companion_link::enqueue(TxJob::Anon {
+                    peer: pubkey,
+                    data: payload,
+                    is_contact,
+                });
+            }
+            CompanionIntent::SendTracePath(frame) => {
+                // `cmd | tag | auth | flags | path…` (validated by dispatch).
+                if frame.len() > 10 {
+                    let tag = u32::from_le_bytes([frame[1], frame[2], frame[3], frame[4]]);
+                    let auth = u32::from_le_bytes([frame[5], frame[6], frame[7], frame[8]]);
+                    companion_link::enqueue(TxJob::Trace {
+                        tag,
+                        auth,
+                        flags: frame[9],
+                        path: frame[10..].to_vec(),
+                    });
+                }
+            }
+            CompanionIntent::SendControlData(data) => {
+                companion_link::enqueue(TxJob::Control(data));
             }
             other => {
                 companion_not_bridged(

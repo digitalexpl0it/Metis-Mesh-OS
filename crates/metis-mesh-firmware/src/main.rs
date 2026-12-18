@@ -15,6 +15,7 @@ mod boot;
 mod chat_ui;
 mod clock;
 mod companion_bridge;
+mod companion_link;
 mod contacts;
 mod discover;
 mod display;
@@ -27,7 +28,6 @@ mod hw_rng;
 mod installer;
 mod keyboard;
 mod loop_chat_tx;
-mod loop_dm_tx;
 mod loop_mesh_rx;
 mod loop_power;
 mod loop_storage_hotplug;
@@ -1046,7 +1046,6 @@ async fn main(spawner: Spawner) {
         mention_unread,
         next_msg_id,
         pending_chat_tx,
-        pending_dm_tx,
         heard_logs,
         open_heard_msg_id,
         blocked_senders,
@@ -2172,7 +2171,6 @@ async fn main(spawner: Spawner) {
                     public_secret: &public_secret,
                     pending_advert: &pending_advert,
                     pending_chat_tx: &pending_chat_tx,
-                    pending_dm_tx: &pending_dm_tx,
                     active_radio_cfg: &mut active_radio_cfg,
                     admin: &mut admin,
                     rng: &mut rng,
@@ -2436,17 +2434,18 @@ async fn main(spawner: Spawner) {
             &refresh_public_conv,
         );
 
-        // Companion MeshCore app DM → encrypted Flood TxtMsg.
-        loop_dm_tx::pump_outgoing(
-            &ui,
-            &pending_dm_tx,
-            &identity,
+        // Companion MeshCore app: DMs, repeater requests, ACKs and PATH returns (one per loop).
+        companion_link::pump(
+            &mut companion_link::LinkTx {
+                ui: &ui,
+                identity: &identity,
+                radio: &mut radio,
+                airtime: &mut airtime,
+                dedup: &mut dedup,
+                tx_flood_total: &mut tx_flood_total,
+                wall_clock,
+            },
             spec_owns_radio,
-            &mut radio,
-            &mut airtime,
-            &mut dedup,
-            &mut tx_flood_total,
-            wall_clock,
         );
 
         // Clear #Public chat history (RAM + internal flash ring).
@@ -3071,7 +3070,6 @@ async fn main(spawner: Spawner) {
                     public_secret: &public_secret,
                     pending_advert: &pending_advert,
                     pending_chat_tx: &pending_chat_tx,
-                    pending_dm_tx: &pending_dm_tx,
                     active_radio_cfg: &mut active_radio_cfg,
                     admin: &mut admin,
                     rng: &mut rng,
