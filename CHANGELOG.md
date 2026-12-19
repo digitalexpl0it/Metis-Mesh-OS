@@ -1,9 +1,9 @@
 # Changelog
 
 All notable changes to **Metis Mesh OS** are documented here.
-The firmware on the device is **v0.1.20**.
+The firmware on the device is **v0.1.21**.
 
-## Unreleased
+## Firmware v0.1.21 — 2026-12-19
 
 ### Added
 - **RF Doctor (new built-in app, `RF.MAP`):** helps when your device hears the mesh but can't send. Four tabs:
@@ -20,7 +20,9 @@ The firmware on the device is **v0.1.20**.
 - **Battery stuck on "charging" and 100%:** the charge detector and percentage curve assumed a full resting cell read 3.72 V, but the T-Deck Plus reads real LiPo voltages (about 4.04 V at ~88%, up to ~4.6 V on USB). Any reading over 3.95 V counted as USB, so unplugging flipped straight back to charging, and anything over 3.72 V showed 100%. Plug-in / unplug are now detected from the rise / drop (200 mV) with a 4.35 V absolute "must be USB" level, and the percentage uses a standard LiPo resting curve (4.19 V = 100%, 3.72 V = 50%). The Battery Stats graph updates again; samples recorded before the fix stay at 100% until they roll off.
 
 ### Notes
-- Firmware stays inside the 5 MiB OTA budget (about 29 KiB under the cap) after replacing several library sorts with a small insertion sort. The Market catalog is re-signed for `RF.MAP`; the signing key is unchanged.
+- OTA image still fits the 5 MiB slot budget (about 25 KiB under the cap) after replacing several library sorts with a small insertion sort. The Market catalog is re-signed for `RF.MAP` and the new `min_os_api` fields; the signing key is unchanged.
+- RF Doctor needs this firmware (app API 7). Existing apps are seeded again on first boot (seed v10) so RF Doctor appears without Wi-Fi.
+- Web flasher builds this version when tagged `v0.1.21`.
 
 ## Firmware v0.1.20 — 2026-12-18
 
