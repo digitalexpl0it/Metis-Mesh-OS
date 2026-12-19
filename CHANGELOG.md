@@ -1,16 +1,22 @@
 # Changelog
 
 All notable changes to **Metis Mesh OS** are documented here.
-The firmware on the device is **v0.1.19**.
+The firmware on the device is **v0.1.20**.
 
-## Unreleased
+## Firmware v0.1.20 — 2026-12-18
 
 ### Added
 - **Eight new Market wallpapers:** PCB Schematic, PCB Dark, Electro Wave, Electro Wave Color, Radio Waves, Radio Wave Color, Solar System, Sound Wave (`market/packs/WPAPER/`, signed catalog). Firmware gains their display labels; older firmware shows the 8.3 stem instead.
 
 ### Changed
+- **Market hub tiles:** the plain colour dots are now tinted icon chips (apps grid, globe, palette, picture, smiley).
 - **Theme / wallpaper filmstrips:** strips start flush-left and end flush-right instead of centring the first card; tap any card to apply it (the strip scrolls to it). Only unselected cards are dimmed.
-- **Web Try-demo:** Display & Theme now has the seven built-in themes, the Market themes and the five Market wallpapers, with live previews, Customize and Save as theme (kept for the session).
+- **Web Try-demo:** Display & Theme now has the seven built-in themes, the Market themes and all 13 Market wallpapers, with live previews, Customize and Save as theme (kept for the session).
+
+### Notes
+- OTA image still fits the 5 MiB slot budget (about 8.6 KiB under the cap). Signing key unchanged.
+- The Market catalog was re-signed for the new wallpapers; they appear under Market → Wallpapers.
+- Web flasher builds this version when tagged `v0.1.20`.
 
 ## Firmware v0.1.19 — 2026-12-17
 

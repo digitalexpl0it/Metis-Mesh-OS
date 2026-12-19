@@ -221,4 +221,10 @@ fn display_page_theme_and_wallpaper_strips() {
     frame(&ui, &mut ctl, &window);
     assert_eq!(theme.get_bg_mode().as_str(), "Gradient");
     assert!(!ts.get_edited());
+
+    // Market hub tiles (icon chips) render under the same theme.
+    ui.set_market_category(SharedString::new());
+    ui.set_active_app(SharedString::from("market"));
+    let buf = frame(&ui, &mut ctl, &window);
+    snapshot("7-market-hub", &buf);
 }

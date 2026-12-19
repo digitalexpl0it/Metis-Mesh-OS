@@ -286,7 +286,8 @@ export component MarketView inherits Rectangle {
         }
 
         // ── Hub: 2×3 category tiles (Market tab, no category selected) ──
-        // Flat rectangles (no for-loop / icons) to keep Slint Conditional/.rodata lean.
+        // Flat rectangles (no for-loop / image switch) to keep Slint Conditional/.rodata lean;
+        // each tile has one fixed 18px icon chip.
         // Five buckets + empty spacer; Theme.card-bg follows Settings card tint.
         Rectangle {
             visible: root.tab == 0 && root.category == "";
@@ -303,8 +304,13 @@ export component MarketView inherits Rectangle {
                 border-width: 1px; border-color: Theme.card-border;
                 TouchArea { clicked => { root.category-selected("Applications"); app-list.content-y = 0; } }
                 Rectangle {
-                    x: 37px; y: 8px; width: 24px; height: 24px;
-                    border-radius: 12px; background: Theme.accent;
+                    x: 35px; y: 6px; width: 28px; height: 28px;
+                    border-radius: 8px; background: Theme.accent.transparentize(0.78);
+                    Image {
+                        x: 5px; y: 5px; width: 18px; height: 18px;
+                        source: @image-url("../assets/icons/apps.svg");
+                        colorize: Theme.accent;
+                    }
                 }
                 Text {
                     x: 4px; y: 36px; width: 90px; height: 24px;
@@ -320,8 +326,13 @@ export component MarketView inherits Rectangle {
                 border-width: 1px; border-color: Theme.card-border;
                 TouchArea { clicked => { root.category-selected("Languages"); app-list.content-y = 0; } }
                 Rectangle {
-                    x: 37px; y: 8px; width: 24px; height: 24px;
-                    border-radius: 12px; background: Theme.good-green;
+                    x: 35px; y: 6px; width: 28px; height: 28px;
+                    border-radius: 8px; background: Theme.good-green.transparentize(0.78);
+                    Image {
+                        x: 5px; y: 5px; width: 18px; height: 18px;
+                        source: @image-url("../assets/icons/globe.svg");
+                        colorize: Theme.good-green;
+                    }
                 }
                 Text {
                     x: 4px; y: 36px; width: 90px; height: 24px;
@@ -337,8 +348,13 @@ export component MarketView inherits Rectangle {
                 border-width: 1px; border-color: Theme.card-border;
                 TouchArea { clicked => { root.category-selected("Themes"); app-list.content-y = 0; } }
                 Rectangle {
-                    x: 37px; y: 8px; width: 24px; height: 24px;
-                    border-radius: 12px; background: #a855f7;
+                    x: 35px; y: 6px; width: 28px; height: 28px;
+                    border-radius: 8px; background: #a855f7.transparentize(0.78);
+                    Image {
+                        x: 5px; y: 5px; width: 18px; height: 18px;
+                        source: @image-url("../assets/icons/palette.svg");
+                        colorize: #a855f7;
+                    }
                 }
                 Text {
                     x: 4px; y: 36px; width: 90px; height: 24px;
@@ -354,8 +370,13 @@ export component MarketView inherits Rectangle {
                 border-width: 1px; border-color: Theme.card-border;
                 TouchArea { clicked => { root.category-selected("Wallpapers"); app-list.content-y = 0; } }
                 Rectangle {
-                    x: 37px; y: 8px; width: 24px; height: 24px;
-                    border-radius: 12px; background: Theme.warn-amber;
+                    x: 35px; y: 6px; width: 28px; height: 28px;
+                    border-radius: 8px; background: Theme.warn-amber.transparentize(0.78);
+                    Image {
+                        x: 5px; y: 5px; width: 18px; height: 18px;
+                        source: @image-url("../assets/icons/image.svg");
+                        colorize: Theme.warn-amber;
+                    }
                 }
                 Text {
                     x: 4px; y: 36px; width: 90px; height: 24px;
@@ -371,8 +392,13 @@ export component MarketView inherits Rectangle {
                 border-width: 1px; border-color: Theme.card-border;
                 TouchArea { clicked => { root.category-selected("Emojis"); app-list.content-y = 0; } }
                 Rectangle {
-                    x: 37px; y: 8px; width: 24px; height: 24px;
-                    border-radius: 12px; background: #f472b6;
+                    x: 35px; y: 6px; width: 28px; height: 28px;
+                    border-radius: 8px; background: #f472b6.transparentize(0.78);
+                    Image {
+                        x: 5px; y: 5px; width: 18px; height: 18px;
+                        source: @image-url("../assets/icons/emoji.svg");
+                        colorize: #f472b6;
+                    }
                 }
                 Text {
                     x: 4px; y: 36px; width: 90px; height: 24px;
