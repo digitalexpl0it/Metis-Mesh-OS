@@ -42,8 +42,8 @@ pack (.THE) → user overrides (override mask) → high-contrast override → Re
 - `ui/theme.slint`: `Theme` (plain palette, in-out) and `ThemeSettings` (prefs, card / swatch
   models, `select-theme`, `select-wallpaper`, `customize(kind, index)`, `save-theme(name)`,
   `open-market(kind)`, `thumbs-needed()`).
-- `ui/theme_picker.slint`: `PickerStrip` (swipe + edge arrows; tap the centre card to apply,
-  tap a side card to scroll) and `SwatchRow`.
+- `ui/theme_picker.slint`: `PickerStrip` (swipe + edge arrows; tap any card to apply; the strip
+  centres the selection but starts flush-left and ends flush-right) and `SwatchRow`.
 - `src/theme_catalog.rs`: `ThemeController` owns the theme list and wallpaper thumbnails,
   polls `ThemeSettings` every frame without allocating (`prefs_match`), resolves + applies
   on change and rebuilds the card models. Customize kinds: `accent`, `tint`, `gradient`,

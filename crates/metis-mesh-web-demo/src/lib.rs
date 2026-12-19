@@ -1,6 +1,8 @@
 //! Browser Try-demo: Slint WASM shell with in-memory demo data and a fake Market.
 //! Refreshing the page resets everything (no localStorage / filesystem).
 
+mod demo_themes;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -776,6 +778,20 @@ pub fn run_demo() -> Result<(), slint::PlatformError> {
     let ui = MetisMeshWindow::new()?;
     let settings = Settings::default();
     apply_settings(&ui, &settings);
+
+    let themes = Rc::new(RefCell::new(demo_themes::DemoThemes::new(&ui)));
+    themes.borrow_mut().poll(&ui);
+    let theme_timer = Timer::default();
+    {
+        let ui_weak = ui.as_weak();
+        let themes = themes.clone();
+        theme_timer.start(TimerMode::Repeated, Duration::from_millis(50), move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                themes.borrow_mut().poll(&ui);
+            }
+        });
+    }
+
     ui.set_region_label(SharedString::from(
         metis_mesh_core::meshcore::region_label_from_preset(settings.lora_preset.as_str()),
     ));
@@ -1460,6 +1476,7 @@ pub fn run_demo() -> Result<(), slint::PlatformError> {
     // Timers stay in scope for the duration of ui.run() (same pattern as sim).
     let _focus_timer = focus_timer;
     let _settings_timer = settings_timer;
+    let _theme_timer = theme_timer;
 
     ui.run()
 }

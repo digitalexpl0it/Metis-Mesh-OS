@@ -299,10 +299,12 @@ impl ThemeController {
             selected: black,
         });
         let is_image = prefs.bg_mode == theme::bg::IMAGE;
+        let mut wall_label = SharedString::from(prefs.bg_image_name.as_str());
         for w in &self.wallpapers {
             let selected = is_image && w.info.file == prefs.bg_image_name;
             if selected {
                 wall_idx = walls.len();
+                wall_label = SharedString::from(w.info.label.as_str());
             }
             walls.push(PickerCardData {
                 key: SharedString::from(w.info.file.as_str()),
@@ -313,6 +315,7 @@ impl ThemeController {
             });
         }
         ts.set_wallpapers(ModelRc::new(VecModel::from(walls)));
+        ts.set_wallpaper_label(wall_label);
 
         self.publish_swatches(ui, prefs);
 

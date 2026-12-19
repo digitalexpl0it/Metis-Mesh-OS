@@ -31,6 +31,14 @@ pub fn pretty_label(stored: &str) -> String {
         "SIERRA" => String::from("Sierra Dusk"),
         "TOPO" => String::from("Topo Ridge"),
         "MESHCOL" => String::from("Mesh Color"),
+        "PCBSCHEM" => String::from("PCB Schematic"),
+        "PCBDARK" => String::from("PCB Dark"),
+        "EWAVE" => String::from("Electro Wave"),
+        "EWAVECOL" => String::from("Electro Wave Color"),
+        "RADIOWAV" => String::from("Radio Waves"),
+        "RWAVECOL" => String::from("Radio Wave Color"),
+        "SOLARSYS" => String::from("Solar System"),
+        "SNDWAVE" => String::from("Sound Wave"),
         _ => {
             if stem.is_empty() {
                 file
@@ -137,6 +145,9 @@ mod tests {
     #[test]
     fn pretty_labels_for_known_stems() {
         assert_eq!(pretty_label("ALPINE.PNG"), "Alpine Mesh");
+        assert_eq!(pretty_label("PCBSCHEM.PNG"), "PCB Schematic");
+        assert_eq!(pretty_label("rwavecol.png"), "Radio Wave Color");
+        assert_eq!(pretty_label("SNDWAVE.PNG"), "Sound Wave");
         assert_eq!(pretty_label("Topo Ridge"), "Topo Ridge");
         assert_eq!(pretty_label("CUSTOM.PNG"), "CUSTOM");
     }

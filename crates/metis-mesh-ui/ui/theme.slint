@@ -107,6 +107,8 @@ export global ThemeSettings {
     // Centered card in each strip (Rust snaps these to the selection when models rebuild).
     in-out property <int> theme-index: 0;
     in-out property <int> wallpaper-index: 0;
+    // Display name of the selected image wallpaper (falls back to the file name).
+    in-out property <string> wallpaper-label: "";
 
     out property <bool> edited: override-mask != 0 || bg-mode == "Gradient" || bg-mode == "Color";
 

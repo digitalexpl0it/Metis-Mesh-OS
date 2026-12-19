@@ -689,7 +689,7 @@ export component SettingsView inherits Rectangle {
                         more => { ThemeSettings.open-market("themes"); }
                     }
                     Text {
-                        text: "Swipe to browse · tap the centre card to apply";
+                        text: "Swipe to browse · tap a card to apply";
                         color: Theme.text-muted;
                         font-size: 9px * Theme.font-scale;
                         horizontal-alignment: center;
@@ -709,7 +709,7 @@ export component SettingsView inherits Rectangle {
                         }
                         Text {
                             horizontal-stretch: 1;
-                            text: ThemeSettings.bg-mode == "Image" ? ThemeSettings.bg-image-name
+                            text: ThemeSettings.bg-mode == "Image" ? ThemeSettings.wallpaper-label
                                 : ThemeSettings.bg-mode == "Black" ? "Black"
                                 : ThemeSettings.bg-mode == "Gradient" || ThemeSettings.bg-mode == "Color" ? "Custom"
                                 : "Theme";

@@ -6,8 +6,8 @@
 
 import { Theme, PickerCardData, SwatchData } from "theme.slint";
 
-// Horizontal pager: `index` is the centered card. Swipe, or tap the edge arrows / side cards.
-// Tapping the centered card emits `picked`; the trailing "Get more" card emits `more`.
+// Horizontal pager: `index` is the scroll position (centered when the ends allow). Swipe or
+// tap the edge arrows to browse; tapping a card emits `picked`; "Get more" emits `more`.
 export component PickerStrip inherits Rectangle {
     in property <[PickerCardData]> cards;
     in property <length> preview-w;
@@ -21,7 +21,13 @@ export component PickerStrip inherits Rectangle {
     property <length> card-h: root.preview-h + 28px;
     property <length> pitch: root.card-w + 8px;
     property <int> count: root.cards.length + 1;
-    property <length> base: (root.width - root.card-w) / 2 - root.index * root.pitch;
+    // Center the selected card, but clamp so the strip starts flush-left and ends flush-right.
+    property <length> pad: 4px;
+    property <length> strip-w: root.count * root.pitch - 8px;
+    property <length> centered: (root.width - root.card-w) / 2 - root.index * root.pitch;
+    property <length> base: root.strip-w <= root.width - 2 * root.pad
+        ? root.pad
+        : max(root.width - root.strip-w - root.pad, min(root.pad, root.centered));
     animate base { duration: 180ms; easing: ease-out; }
     property <length> drag-dx: swipe.swiping
         ? max(-root.pitch, min(root.pitch, swipe.current-position.x - swipe.pressed-position.x))
@@ -57,11 +63,8 @@ export component PickerStrip inherits Rectangle {
 
             TouchArea {
                 clicked => {
-                    if (i == root.index) {
-                        root.picked(i);
-                    } else {
-                        root.index = i;
-                    }
+                    root.index = i;
+                    root.picked(i);
                 }
             }
             Image {
@@ -113,9 +116,9 @@ export component PickerStrip inherits Rectangle {
                 horizontal-alignment: right;
                 vertical-alignment: center;
             }
-            // Side cards are dimmed (cheaper than layer opacity on the software renderer).
+            // Unselected cards are dimmed (cheaper than layer opacity on the software renderer).
             Rectangle {
-                visible: i != root.index;
+                visible: !card.selected;
                 border-radius: parent.border-radius;
                 background: #00000059;
             }

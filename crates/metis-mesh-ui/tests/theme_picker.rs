@@ -97,8 +97,10 @@ fn load_wallpapers() -> (Vec<WallpaperInfo>, Vec<(String, Vec<u16>)>) {
         .unwrap_or_default();
     names.sort();
     for file in names.into_iter().filter(|n| n.ends_with(".PNG")) {
-        let Ok(raw) = std::fs::read(dir.join(&file)) else { continue };
-        let Ok(img) = wallpaper::decode_wallpaper_rgb565(&raw) else { continue };
+        // Every Market wallpaper must pass the device's size + 320x240 + PNG decoder gates.
+        let raw = std::fs::read(dir.join(&file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let img = wallpaper::decode_wallpaper_rgb565(&raw).unwrap_or_else(|e| panic!("{file}: {e}"));
+        assert_ne!(wallpaper::pretty_label(&file), file.trim_end_matches(".PNG"), "{file} needs a pretty label");
         infos.push(WallpaperInfo { label: wallpaper::pretty_label(&file), file: file.clone() });
         pixels.push((file, img.rgb565));
     }
@@ -178,6 +180,7 @@ fn display_page_theme_and_wallpaper_strips() {
         frame(&ui, &mut ctl, &window);
         assert_eq!(theme.get_bg_mode().as_str(), "Image");
         assert_eq!(theme.get_bg_image_name().as_str(), file);
+        assert_eq!(ts.get_wallpaper_label().as_str(), wallpaper::pretty_label(&file));
     }
     ts.invoke_select_theme(SharedString::from("Amber Night"));
     let buf = frame(&ui, &mut ctl, &window);
