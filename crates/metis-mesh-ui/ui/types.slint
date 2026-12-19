@@ -201,6 +201,8 @@ export struct MarketAppItem {
     size-label: string,
     installed: bool,
     can-move: bool,
+    // Non-empty when this firmware can't run the app (e.g. "Needs firmware v0.1.21+").
+    needs: string,
 }
 
 export struct MarketRowButton {

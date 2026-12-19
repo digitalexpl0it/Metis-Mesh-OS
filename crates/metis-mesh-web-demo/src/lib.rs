@@ -198,6 +198,7 @@ fn seed_market_catalog() -> Vec<MarketAppItem> {
             size_label: SharedString::from("48 KB"),
             installed: false,
             can_move: false,
+            needs: SharedString::new(),
         },
         MarketAppItem {
             id: SharedString::from("spectrum"),
@@ -210,6 +211,7 @@ fn seed_market_catalog() -> Vec<MarketAppItem> {
             size_label: SharedString::from("64 KB"),
             installed: false,
             can_move: false,
+            needs: SharedString::new(),
         },
         MarketAppItem {
             id: SharedString::from(rf_doctor_demo::APP_ID),
@@ -224,6 +226,7 @@ fn seed_market_catalog() -> Vec<MarketAppItem> {
             size_label: SharedString::from(format!("{} KB", RF_MAP.len().div_ceil(1024))),
             installed: false,
             can_move: false,
+            needs: SharedString::new(),
         },
         MarketAppItem {
             id: SharedString::from("signal"),
@@ -236,6 +239,7 @@ fn seed_market_catalog() -> Vec<MarketAppItem> {
             size_label: SharedString::from("56 KB"),
             installed: false,
             can_move: false,
+            needs: SharedString::new(),
         },
         MarketAppItem {
             id: SharedString::from("theme-terminal"),
@@ -248,6 +252,7 @@ fn seed_market_catalog() -> Vec<MarketAppItem> {
             size_label: SharedString::from("12 KB"),
             installed: false,
             can_move: false,
+            needs: SharedString::new(),
         },
         MarketAppItem {
             id: SharedString::from("lang-pt"),
@@ -260,6 +265,7 @@ fn seed_market_catalog() -> Vec<MarketAppItem> {
             size_label: SharedString::from("8 KB"),
             installed: false,
             can_move: false,
+            needs: SharedString::new(),
         },
     ]
 }

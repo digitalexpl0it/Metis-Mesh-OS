@@ -548,9 +548,10 @@ export component MarketView inherits Rectangle {
                             x: 50px;
                             y: 28px;
                             width: 164px;
-                            text: app.description;
-                            color: Theme.text-secondary;
+                            text: app.needs != "" ? app.needs : app.description;
+                            color: app.needs != "" ? Theme.warn-amber : Theme.text-secondary;
                             font-size: 10.5px * Theme.font-scale;
+                            font-weight: app.needs != "" ? 700 : 400;
                             overflow: elide;
                         }
 
@@ -623,10 +624,10 @@ export component MarketView inherits Rectangle {
                             width: 76px;
                             height: 30px;
                             border-radius: 6px;
-                            background: Theme.accent;
+                            background: app.needs != "" ? Theme.bg-mid : Theme.accent;
                             Text {
-                                text: "Install";
-                                color: Theme.bg-deep;
+                                text: app.needs != "" ? "Locked" : "Install";
+                                color: app.needs != "" ? Theme.text-muted : Theme.bg-deep;
                                 font-size: 11px * Theme.font-scale;
                                 font-weight: 700;
                                 horizontal-alignment: center;
@@ -691,9 +692,10 @@ export component MarketView inherits Rectangle {
                             x: 50px;
                             y: 28px;
                             width: 164px;
-                            text: app.description;
-                            color: Theme.text-secondary;
+                            text: app.needs != "" ? app.needs : app.description;
+                            color: app.needs != "" ? Theme.warn-amber : Theme.text-secondary;
                             font-size: 10.5px * Theme.font-scale;
+                            font-weight: app.needs != "" ? 700 : 400;
                             overflow: elide;
                         }
 
@@ -766,10 +768,10 @@ export component MarketView inherits Rectangle {
                             width: 76px;
                             height: 30px;
                             border-radius: 6px;
-                            background: root.syncing ? Theme.bg-mid : Theme.good-green;
+                            background: root.syncing || app.needs != "" ? Theme.bg-mid : Theme.good-green;
                             Text {
-                                text: app.storage == "Update" ? "Update" : "Install";
-                                color: root.syncing ? Theme.text-muted : #051610;
+                                text: app.needs != "" ? "Locked" : app.storage == "Update" ? "Update" : "Install";
+                                color: root.syncing || app.needs != "" ? Theme.text-muted : #051610;
                                 font-size: 11px * Theme.font-scale;
                                 font-weight: 700;
                                 horizontal-alignment: center;
@@ -886,9 +888,10 @@ export component MarketView inherits Rectangle {
                             x: 50px;
                             y: 28px;
                             width: 248px;
-                            text: app.description;
-                            color: Theme.text-secondary;
+                            text: app.needs != "" ? app.needs : app.description;
+                            color: app.needs != "" ? Theme.warn-amber : Theme.text-secondary;
                             font-size: 10.5px * Theme.font-scale;
+                            font-weight: app.needs != "" ? 700 : 400;
                             overflow: elide;
                         }
 
@@ -903,10 +906,10 @@ export component MarketView inherits Rectangle {
                             Rectangle {
                                 horizontal-stretch: 2;
                                 border-radius: 6px;
-                                background: Theme.accent;
+                                background: app.needs != "" ? Theme.bg-mid : Theme.accent;
                                 Text {
-                                    text: "Open";
-                                    color: Theme.bg-deep;
+                                    text: app.needs != "" ? "Update firmware" : "Open";
+                                    color: app.needs != "" ? Theme.text-muted : Theme.bg-deep;
                                     font-size: 11px * Theme.font-scale;
                                     font-weight: 700;
                                     horizontal-alignment: center;

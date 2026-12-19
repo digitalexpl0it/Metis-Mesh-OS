@@ -36,6 +36,42 @@ pub const SIG_LEN: usize = 64;
 pub const MAX_MAPP_BYTES: usize = 128 * 1024;
 pub const CURRENT_OS_API: u16 = 7;
 
+/// First firmware release that shipped each host API level (`(api, version)`),
+/// ascending. Must end at [`CURRENT_OS_API`]; extend it when bumping the API.
+pub const OS_API_FIRMWARE: &[(u16, &str)] = &[
+    (1, "0.1.0"),
+    (2, "0.1.0"),
+    (3, "0.1.11"),
+    (4, "0.1.11"),
+    (5, "0.1.11"),
+    (6, "0.1.11"),
+    (7, "0.1.21"),
+];
+
+/// Firmware version that first supports `api`, when this build knows it.
+pub fn firmware_for_os_api(api: u16) -> Option<&'static str> {
+    OS_API_FIRMWARE.iter().find(|(a, _)| *a == api).map(|(_, v)| *v)
+}
+
+/// `None` when this firmware can run an app needing `min_os_api`; otherwise a
+/// user-facing reason. `min_firmware` (from the catalog) names the release
+/// when the app is newer than this build's table.
+pub fn os_api_block_reason(min_os_api: u16, min_firmware: &str) -> Option<String> {
+    if min_os_api <= CURRENT_OS_API {
+        return None;
+    }
+    let fw = if min_firmware.is_empty() {
+        firmware_for_os_api(min_os_api).unwrap_or("")
+    } else {
+        min_firmware
+    };
+    Some(if fw.is_empty() {
+        alloc::format!("Needs a firmware update (app API {min_os_api}, device {CURRENT_OS_API})")
+    } else {
+        alloc::format!("Needs firmware v{fw}+")
+    })
+}
+
 const SIG_DOMAIN: &[u8] = b"MAPP-SIG-V1";
 const FLAG_SIGNED: u8 = 0x01;
 
@@ -418,6 +454,41 @@ mod tests {
         assert_eq!(cat.apps[1].id, "spectrum");
         assert_eq!(cat.apps[1].version, "1.2.0");
         assert!(cat.packs.is_empty());
+        assert_eq!(cat.apps[0].min_os_api, 0, "missing min_os_api = no requirement");
+        assert_eq!(cat.apps[0].block_reason(), None);
+    }
+
+    #[test]
+    fn catalog_min_os_api_gates_install_with_firmware_hint() {
+        let json = alloc::format!(
+            r#"{{"schema": 1, "apps": [
+              {{"id": "ok", "name": "Ok", "version": "1.0.0", "file": "apps/OK.MAP", "size": 1, "min_os_api": {cur}}},
+              {{"id": "next", "name": "Next", "version": "1.0.0", "file": "apps/N.MAP", "size": 1,
+                "min_os_api": {next}, "min_firmware": "9.9.9"}},
+              {{"id": "far", "name": "Far", "version": "1.0.0", "file": "apps/F.MAP", "size": 1, "min_os_api": 70000}}
+            ]}}"#,
+            cur = CURRENT_OS_API,
+            next = CURRENT_OS_API + 1,
+        );
+        let cat = parse_catalog_json(&json).expect("valid catalog");
+        assert_eq!(cat.apps[0].min_os_api, CURRENT_OS_API);
+        assert_eq!(cat.apps[0].block_reason(), None);
+        assert_eq!(cat.apps[1].block_reason().as_deref(), Some("Needs firmware v9.9.9+"));
+        assert_eq!(cat.apps[2].min_os_api, u16::MAX, "out-of-range clamps to 'too new'");
+        assert!(cat.apps[2].block_reason().unwrap().starts_with("Needs a firmware update"));
+    }
+
+    #[test]
+    fn os_api_firmware_table_covers_every_api_level() {
+        let mut prev = 0;
+        for &(api, fw) in OS_API_FIRMWARE {
+            assert_eq!(api, prev + 1, "contiguous, ascending");
+            assert!(!fw.is_empty());
+            prev = api;
+        }
+        assert_eq!(prev, CURRENT_OS_API, "add the release for the new API level");
+        assert_eq!(firmware_for_os_api(CURRENT_OS_API), Some("0.1.21"));
+        assert_eq!(os_api_block_reason(CURRENT_OS_API, ""), None);
     }
 
     #[test]
@@ -632,9 +703,21 @@ pub struct CatalogEntry {
     pub category: String,
     /// Lowercase hex SHA-256 of the downloadable file (required for schema ≥ 2).
     pub sha256: String,
+    /// Copy of the bundle's manifest `min_os_api` so the Market can grey out
+    /// apps before downloading them. `0` (missing) = no requirement known; the
+    /// signed manifest is still checked on install.
+    pub min_os_api: u16,
+    /// Firmware release that first ships `min_os_api` (e.g. `"0.1.21"`), for
+    /// messages on firmware that predates that API. May be empty.
+    pub min_firmware: String,
 }
 
 impl CatalogEntry {
+    /// Why this firmware can't install the app, or `None` when it can.
+    pub fn block_reason(&self) -> Option<String> {
+        os_api_block_reason(self.min_os_api, &self.min_firmware)
+    }
+
     /// Display/filter category; entries without one land in "Utilities".
     pub fn category_label(&self) -> &str {
         if self.category.is_empty() {
@@ -1049,6 +1132,8 @@ impl<'a> JsonCursor<'a> {
             size: 0,
             category: String::new(),
             sha256: String::new(),
+            min_os_api: 0,
+            min_firmware: String::new(),
         };
         if self.peek() == Some(b'}') {
             self.pos += 1;
@@ -1064,6 +1149,8 @@ impl<'a> JsonCursor<'a> {
                 "author" => entry.author = self.parse_string()?,
                 "description" => entry.description = self.parse_string()?,
                 "icon" => entry.icon = self.parse_string()?,
+                "min_os_api" => entry.min_os_api = u16::try_from(self.parse_u32()?).unwrap_or(u16::MAX),
+                "min_firmware" => entry.min_firmware = self.parse_string()?,
                 "file" => entry.file = self.parse_string()?,
                 "size" => entry.size = self.parse_u32()?,
                 "category" => entry.category = self.parse_string()?,

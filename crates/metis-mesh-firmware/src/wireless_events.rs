@@ -130,8 +130,11 @@ fn handle_market_event(
                 ui.set_market_syncing(false);
                 let avail = slint::Model::row_count(&ui.get_market_online_apps());
                 let skipped = market_rt.updates_failed;
+                let blocked = market_rt.updates_blocked;
                 let msg = if skipped > 0 {
                     format!("GitHub synced: {skipped} update(s) need the microSD card")
+                } else if blocked > 0 {
+                    format!("GitHub synced: {blocked} update(s) need newer firmware")
                 } else if avail > 0 {
                     format!("GitHub synced: {avail} item(s) available")
                 } else {

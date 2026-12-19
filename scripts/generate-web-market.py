@@ -268,6 +268,14 @@ def main() -> None:
         desc = html.escape(str(app.get("description", "")))
         ver = html.escape(str(app.get("version", "")))
         icon = resolve_icon(app.get("icon"))
+        min_fw = str(app.get("min_firmware", ""))
+        # Every release runs API 2 apps; only call out newer requirements.
+        req = (
+            f'<p style="color:#f59e0b;font-weight:600;font-size:0.8rem;margin-top:0.25rem">'
+            f"Requires firmware v{html.escape(min_fw)}+</p>"
+            if min_fw and min_fw != "0.1.0"
+            else ""
+        )
         parts.append(
             f"""          <article class="market-app">
             <div class="market-thumb" aria-hidden="true">
@@ -275,7 +283,7 @@ def main() -> None:
             </div>
             <div class="market-app-body">
               <h3>{name} <span style="color:var(--muted);font-weight:400;font-size:0.85rem">v{ver}</span></h3>
-              <p>{desc}</p>
+              <p>{desc}</p>{req}
             </div>
             <span class="cat">{cat}</span>
           </article>

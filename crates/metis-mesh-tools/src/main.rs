@@ -2815,6 +2815,28 @@ mod tests {
     use metis_mesh_core::mapp::{perm, MappManifest, RuntimeKind, CURRENT_OS_API};
     use metis_mesh_core::mapp_vm::{run_tick, HostContext, HostWidget, VmError, VmState};
 
+    /// The Market greys out apps from the catalog's `min_os_api` before download,
+    /// so it must match each signed bundle (rerun `scripts/sign-market-catalog.sh`).
+    #[test]
+    fn market_catalog_min_os_api_matches_bundles() {
+        let market = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../market");
+        let text = std::fs::read_to_string(market.join("catalog.json")).expect("catalog.json");
+        let cat = metis_mesh_core::mapp::parse_catalog_json(&text).expect("catalog parses");
+        assert!(!cat.apps.is_empty());
+        for e in &cat.apps {
+            let raw = std::fs::read(market.join(&e.file)).unwrap_or_else(|err| panic!("{}: {err}", e.file));
+            let bundle = metis_mesh_core::mapp::decode(&raw).unwrap_or_else(|err| panic!("{}: {err:?}", e.file));
+            assert_eq!(e.min_os_api, bundle.manifest.min_os_api, "{} min_os_api", e.id);
+            assert_eq!(
+                Some(e.min_firmware.as_str()),
+                metis_mesh_core::mapp::firmware_for_os_api(e.min_os_api),
+                "{} min_firmware",
+                e.id
+            );
+            assert!(e.min_os_api <= CURRENT_OS_API, "{} needs an API this tree doesn't have", e.id);
+        }
+    }
+
     #[derive(Default)]
     struct XferHost {
         sent_to: Option<i32>,

@@ -12,7 +12,9 @@
       "category": "Navigation",
       "file": "apps/GPS.MAP",
       "size": 372,
-      "sha256": "f760f5b2c4038fe8e8c4f5bab5c95d62f8d20f206aed53cbdbdde2e4f12705a0"
+      "sha256": "f760f5b2c4038fe8e8c4f5bab5c95d62f8d20f206aed53cbdbdde2e4f12705a0",
+      "min_os_api": 2,
+      "min_firmware": "0.1.0"
     },
     {
       "id": "spectrum",
@@ -24,7 +26,9 @@
       "category": "Radio",
       "file": "apps/SPECTRUM.MAP",
       "size": 771,
-      "sha256": "3403b3ab982308e1360fbaad10e06126c0a3ab0b4d0e34338219891118686ecc"
+      "sha256": "3403b3ab982308e1360fbaad10e06126c0a3ab0b4d0e34338219891118686ecc",
+      "min_os_api": 2,
+      "min_firmware": "0.1.0"
     },
     {
       "id": "rf_doctor",
@@ -36,7 +40,9 @@
       "category": "Radio",
       "file": "apps/RF.MAP",
       "size": 5806,
-      "sha256": "b4c2af13cedc29c734cfafa86408f89f06e06c6e1acc211d69694a8a6aae1f2c"
+      "sha256": "b4c2af13cedc29c734cfafa86408f89f06e06c6e1acc211d69694a8a6aae1f2c",
+      "min_os_api": 7,
+      "min_firmware": "0.1.21"
     },
     {
       "id": "contact_exchange",
@@ -48,7 +54,9 @@
       "category": "Social",
       "file": "apps/XFER.MAP",
       "size": 1266,
-      "sha256": "8f9ce8f475c1aa3527e9a07d5fe91624ce567d9da4a3dfdd326db43a5fe829c6"
+      "sha256": "8f9ce8f475c1aa3527e9a07d5fe91624ce567d9da4a3dfdd326db43a5fe829c6",
+      "min_os_api": 2,
+      "min_firmware": "0.1.0"
     },
     {
       "id": "node_diag",
@@ -60,7 +68,9 @@
       "category": "Utilities",
       "file": "apps/NODEDIAG.MAP",
       "size": 419,
-      "sha256": "e804e0eed006c050e837b5f6471e8d30498c86358ca416d6ef9c4e74b2282f3e"
+      "sha256": "e804e0eed006c050e837b5f6471e8d30498c86358ca416d6ef9c4e74b2282f3e",
+      "min_os_api": 2,
+      "min_firmware": "0.1.0"
     },
     {
       "id": "beacon_tool",
@@ -72,7 +82,9 @@
       "category": "Utilities",
       "file": "apps/PINGTOOL.MAP",
       "size": 442,
-      "sha256": "7580ba5f7159a81d6dd07e23f23e9a6663346b9d5083f2052dae3d3350f7d95f"
+      "sha256": "7580ba5f7159a81d6dd07e23f23e9a6663346b9d5083f2052dae3d3350f7d95f",
+      "min_os_api": 2,
+      "min_firmware": "0.1.0"
     },
     {
       "id": "signal",
@@ -84,7 +96,9 @@
       "category": "Radio",
       "file": "apps/SIGNAL.MAP",
       "size": 898,
-      "sha256": "1dfd6f0d00bbbede0c81ee9915696a28473bb74fd3b47d543cec66312247871d"
+      "sha256": "1dfd6f0d00bbbede0c81ee9915696a28473bb74fd3b47d543cec66312247871d",
+      "min_os_api": 2,
+      "min_firmware": "0.1.0"
     },
     {
       "id": "airtime",
@@ -96,7 +110,9 @@
       "category": "Radio",
       "file": "apps/AIR.MAP",
       "size": 448,
-      "sha256": "8a4c04da862f433ebb9022b90c5388c564630222ee56aa568663db7af0acf264"
+      "sha256": "8a4c04da862f433ebb9022b90c5388c564630222ee56aa568663db7af0acf264",
+      "min_os_api": 2,
+      "min_firmware": "0.1.0"
     },
     {
       "id": "terminal",
@@ -108,7 +124,9 @@
       "category": "Utilities",
       "file": "apps/TERM.MAP",
       "size": 269,
-      "sha256": "33813a1a4beaf8d180abb383296f1ded557f29e31d7869c34ff026cc4c9a5344"
+      "sha256": "33813a1a4beaf8d180abb383296f1ded557f29e31d7869c34ff026cc4c9a5344",
+      "min_os_api": 2,
+      "min_firmware": "0.1.0"
     },
     {
       "id": "advertise",
@@ -120,7 +138,9 @@
       "category": "Radio",
       "file": "apps/ADV.MAP",
       "size": 275,
-      "sha256": "97a374a4f4258b0392088b60d1a457ad3dec744c0f6563a588c6a6a889304060"
+      "sha256": "97a374a4f4258b0392088b60d1a457ad3dec744c0f6563a588c6a6a889304060",
+      "min_os_api": 2,
+      "min_firmware": "0.1.0"
     },
     {
       "id": "discover",
@@ -132,7 +152,9 @@
       "category": "Radio",
       "file": "apps/DISC.MAP",
       "size": 279,
-      "sha256": "4481dc4d1e6c7b800a7f9e2ee38e63f6cd6546204361a0b2ba3f5c809b923243"
+      "sha256": "4481dc4d1e6c7b800a7f9e2ee38e63f6cd6546204361a0b2ba3f5c809b923243",
+      "min_os_api": 2,
+      "min_firmware": "0.1.0"
     },
     {
       "id": "ward",
@@ -144,7 +166,9 @@
       "category": "Navigation",
       "file": "apps/WARD.MAP",
       "size": 1125,
-      "sha256": "5cdc95dd7c8b29003d75cc0669c27702393510ddde5cdef70d4a6b19b0c3d3a3"
+      "sha256": "5cdc95dd7c8b29003d75cc0669c27702393510ddde5cdef70d4a6b19b0c3d3a3",
+      "min_os_api": 5,
+      "min_firmware": "0.1.11"
     }
   ],
   "packs": [

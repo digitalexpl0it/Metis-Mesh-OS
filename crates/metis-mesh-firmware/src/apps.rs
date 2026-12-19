@@ -356,12 +356,8 @@ pub fn install_sideload(
         .map_err(|e| format!("SD read failed: {e:?}"))?
         .ok_or_else(|| String::from("bundle not found in /sd/MARKET/"))?;
     let bundle = trusted_bundle(&raw)?;
-    if bundle.manifest.min_os_api > mapp::CURRENT_OS_API {
-        return Err(format!(
-            "Needs OS API {} (device has {})",
-            bundle.manifest.min_os_api,
-            mapp::CURRENT_OS_API
-        ));
+    if let Some(why) = mapp::os_api_block_reason(bundle.manifest.min_os_api, "") {
+        return Err(format!("{}: {why}", bundle.manifest.name));
     }
 
     if save_to_sd {
@@ -441,6 +437,9 @@ pub fn install_downloaded_bundle(
     installed: &[InstalledApp],
 ) -> Result<String, String> {
     let bundle = trusted_bundle(raw)?;
+    if let Some(why) = mapp::os_api_block_reason(bundle.manifest.min_os_api, "") {
+        return Err(format!("{}: {why}", bundle.manifest.name));
+    }
     let base = file.rsplit('/').next().unwrap_or(file).trim();
     if base.is_empty() || base.contains("..") {
         return Err(String::from("Invalid bundle filename"));
@@ -585,6 +584,8 @@ pub struct MarketRuntime {
     pub update_inflight: Option<String>,
     pub updates_applied: u32,
     pub updates_failed: u32,
+    /// Catalog updates skipped because they need newer firmware.
+    pub updates_blocked: u32,
     /// API v2 per-session app store (survives Market ticks while an app runs).
     pub app_store_kv: Vec<(String, String)>,
     pub app_store_id: String,
@@ -634,6 +635,7 @@ impl MarketRuntime {
             update_inflight: None,
             updates_applied: 0,
             updates_failed: 0,
+            updates_blocked: 0,
             app_store_kv: Vec::new(),
             app_store_id: String::new(),
             app_log_path: String::new(),
@@ -668,6 +670,7 @@ impl MarketRuntime {
         self.update_queue.clear();
         self.updates_applied = 0;
         self.updates_failed = 0;
+        self.updates_blocked = 0;
         let Some(cat) = self.catalog.as_ref() else {
             return;
         };
@@ -680,6 +683,11 @@ impl MarketRuntime {
                 continue;
             }
             if self.update_inflight.as_deref() == Some(entry.id.as_str()) {
+                continue;
+            }
+            // Keep the working version until the firmware catches up.
+            if entry.block_reason().is_some() {
+                self.updates_blocked = self.updates_blocked.saturating_add(1);
                 continue;
             }
             if inst.location == AppLocation::Sd && !sd_mounted {
@@ -793,6 +801,7 @@ impl MarketRuntime {
                 size_label: SharedString::from(format_size(a.size_bytes).as_str()),
                 installed: true,
                 can_move: sd_mounted,
+                needs: needs_label(a.manifest.min_os_api, ""),
             })
             .collect();
         for pack in self
@@ -818,6 +827,7 @@ impl MarketRuntime {
                 size_label: SharedString::from("~1.0 MB"),
                 installed: true,
                 can_move: false,
+                needs: SharedString::new(),
             });
         }
         // A bundle still sitting in /sd/MARKET/ is only "ready to install" until an app with the
@@ -837,6 +847,7 @@ impl MarketRuntime {
                 size_label: SharedString::from(format_size(a.size_bytes).as_str()),
                 installed: false,
                 can_move: false,
+                needs: needs_label(a.manifest.min_os_api, ""),
             })
             .collect();
         ui.set_market_installed_apps(ModelRc::new(VecModel::from(inst_items)));
@@ -882,6 +893,7 @@ impl MarketRuntime {
                         size_label: SharedString::from(format_size(entry.size as usize).as_str()),
                         installed: false,
                         can_move: false,
+                        needs: needs_label(entry.min_os_api, &entry.min_firmware),
                     });
                 }
             } else {
@@ -922,6 +934,7 @@ impl MarketRuntime {
                         size_label: SharedString::from(format_size(entry.size as usize).as_str()),
                         installed: false,
                         can_move: false,
+                        needs: SharedString::new(),
                     });
                 }
             }
@@ -949,17 +962,28 @@ impl MarketRuntime {
     }
 }
 
+/// Market card reason when this firmware can't run an app (empty when it can).
+fn needs_label(min_os_api: u16, min_firmware: &str) -> slint::SharedString {
+    mapp::os_api_block_reason(min_os_api, min_firmware)
+        .map(|s| slint::SharedString::from(s.as_str()))
+        .unwrap_or_default()
+}
+
 /// Banner text after the auto-update queue drains.
 pub fn update_queue_summary(rt: &MarketRuntime) -> String {
     let applied = rt.updates_applied;
     let failed = rt.updates_failed;
-    if failed == 0 {
+    let mut msg = if failed == 0 {
         format!("Updated {applied} app(s)")
     } else if applied == 0 {
         format!("{failed} update(s) failed")
     } else {
         format!("Updated {applied} app(s), {failed} failed")
+    };
+    if rt.updates_blocked > 0 {
+        msg.push_str(&format!(" · {} need newer firmware", rt.updates_blocked));
     }
+    msg
 }
 
 const BUILTIN_APP_IDS: &[&str] = &[
@@ -2748,15 +2772,9 @@ pub fn handle_action(
             if let Some(app) = rt.installed.iter().find(|a| a.manifest.id == app_id).cloned() {
                 match load_bundle(&app, fs, sd.as_deref_mut()) {
                     Ok(bundle) => {
-                        if bundle.manifest.min_os_api > mapp::CURRENT_OS_API {
-                            ui.set_market_status_banner(SharedString::from(
-                                format!(
-                                    "Needs OS API {} (device has {})",
-                                    bundle.manifest.min_os_api,
-                                    mapp::CURRENT_OS_API
-                                )
-                                .as_str(),
-                            ));
+                        if let Some(why) = mapp::os_api_block_reason(bundle.manifest.min_os_api, "") {
+                            let msg = format!("{}: {why}", bundle.manifest.name);
+                            ui.set_market_status_banner(SharedString::from(msg.as_str()));
                             ui.set_market_status_is_error(true);
                         } else {
                             if rt.app_store_id != bundle.manifest.id {
@@ -2856,7 +2874,13 @@ pub fn handle_action(
                 // The auto-update queue already owns this download.
             } else if let Some(cat) = rt.catalog.as_ref() {
                 if let Some(entry) = cat.apps.iter().find(|e| e.id == app_id) {
-                    dispatch_market_download(&entry.file, &entry.name, ui, "Downloading");
+                    if let Some(why) = entry.block_reason() {
+                        let msg = format!("{}: {why}", entry.name);
+                        ui.set_market_status_banner(SharedString::from(msg.as_str()));
+                        ui.set_market_status_is_error(true);
+                    } else {
+                        dispatch_market_download(&entry.file, &entry.name, ui, "Downloading");
+                    }
                 } else if let Some(entry) = cat.packs.iter().find(|e| e.id == app_id) {
                     dispatch_market_download(&entry.file, &entry.name, ui, "Downloading");
                 }

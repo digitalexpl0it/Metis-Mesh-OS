@@ -14,6 +14,12 @@ Normative contract for the sandboxed Market app host ABI. Firmware Mentions, Adm
 - New IDs only; never reuse or repurpose v1 numbers.
 - Apps with `min_os_api: 1` run on firmware that speaks API 2.
 - Apps with `min_os_api: 2` are refused on older firmware (install + launch gates in `apps.rs`).
+- **Firmware compatibility gates (from v0.1.21):** each `catalog.json` app entry carries `min_os_api` and `min_firmware` (the first release with that API, from `mapp::OS_API_FIRMWARE`). `scripts/sign-market-catalog.sh` fills both from the signed bundles, and a `metis-mesh-tools` test fails if they drift. On a device:
+  - Market cards for apps that are too new show "Needs firmware vX+" and a muted **Locked** button instead of Install / Update.
+  - Online install, SD sideload, and launch all refuse with the same message. The signed manifest's `min_os_api` is authoritative; the catalog copy only avoids a wasted download.
+  - Auto-update skips updates that need newer firmware and keeps the installed version ("N update(s) need newer firmware").
+  - Older firmware ignores the two catalog keys and still refuses at launch.
+- When bumping `CURRENT_OS_API`, append `(api, "next release")` to `OS_API_FIRMWARE` (a core test enforces it).
 - Runtime introspection: `SYS_I32` id **40** `API_VERSION` returns `CURRENT_OS_API` (no permission).
 
 ## Permissions (`mapp::perm`)
