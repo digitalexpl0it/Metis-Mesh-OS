@@ -59,6 +59,7 @@ const AIR_MAP: &[u8] = include_bytes!("../assets/packs/APPS/AIR.MAP");
 const TERM_MAP: &[u8] = include_bytes!("../assets/packs/APPS/TERM.MAP");
 const ADV_MAP: &[u8] = include_bytes!("../assets/packs/APPS/ADV.MAP");
 const DISC_MAP: &[u8] = include_bytes!("../assets/packs/APPS/DISC.MAP");
+const RF_MAP: &[u8] = include_bytes!("../assets/packs/APPS/RF.MAP");
 
 const BUILTIN_APPS: &[(&str, &[u8])] = &[
     ("NODEDIAG.MAP", NODEDIAG_MAP),
@@ -71,6 +72,7 @@ const BUILTIN_APPS: &[(&str, &[u8])] = &[
     ("TERM.MAP", TERM_MAP),
     ("ADV.MAP", ADV_MAP),
     ("DISC.MAP", DISC_MAP),
+    ("RF.MAP", RF_MAP),
 ];
 
 /// Migrated system apps added in seed v2 (seeded once on upgrade from v1 without re-adding v1 apps).
@@ -101,6 +103,9 @@ const V7_MIGRATED_APPS: &[(&str, &[u8])] = &[
     ("ADV.MAP", ADV_MAP),
     ("DISC.MAP", DISC_MAP),
 ];
+
+/// New system app in seed v10: RF Doctor (engine in `rf_diag.rs`, API v7).
+const V8_MIGRATED_APPS: &[(&str, &[u8])] = &[("RF.MAP", RF_MAP)];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppLocation {
@@ -134,11 +139,11 @@ pub struct SideloadApp {
 
 /// Seeds built-in starter `.mapp` bundles into `/flash/APPS/` once on first boot.
 /// After `APPS/.SEEDED` is written, moving a starter app to `/sd/APPS/` or removing it
-/// is preserved across reboots and firmware updates. Seed v9 adds Advertise + Discover;
+/// is preserved across reboots and firmware updates. Seed v10 adds RF Doctor, v9 Advertise + Discover;
 /// v6 still refreshes an already-installed Spectrum bundle in place (a removed copy stays removed).
 pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
     let marker = fs.read(SEEDED_MARKER).ok().flatten();
-    if marker.as_deref() == Some(b"v9") {
+    if marker.as_deref() == Some(b"v10") {
         return 0;
     }
     // Cumulative seeding: devices only receive the migrations they missed, so
@@ -152,6 +157,7 @@ pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
             to_seed.extend_from_slice(V5_MIGRATED_APPS);
             to_seed.extend_from_slice(V6_MIGRATED_APPS);
             to_seed.extend_from_slice(V7_MIGRATED_APPS);
+            to_seed.extend_from_slice(V8_MIGRATED_APPS);
         }
         Some(b"v3") => {
             to_seed.extend_from_slice(V3_MIGRATED_APPS);
@@ -159,23 +165,31 @@ pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
             to_seed.extend_from_slice(V5_MIGRATED_APPS);
             to_seed.extend_from_slice(V6_MIGRATED_APPS);
             to_seed.extend_from_slice(V7_MIGRATED_APPS);
+            to_seed.extend_from_slice(V8_MIGRATED_APPS);
         }
         Some(b"v4") => {
             to_seed.extend_from_slice(V4_MIGRATED_APPS);
             to_seed.extend_from_slice(V5_MIGRATED_APPS);
             to_seed.extend_from_slice(V6_MIGRATED_APPS);
             to_seed.extend_from_slice(V7_MIGRATED_APPS);
+            to_seed.extend_from_slice(V8_MIGRATED_APPS);
         }
         Some(b"v5") | Some(b"v6") => {
             to_seed.extend_from_slice(V5_MIGRATED_APPS);
             to_seed.extend_from_slice(V6_MIGRATED_APPS);
             to_seed.extend_from_slice(V7_MIGRATED_APPS);
+            to_seed.extend_from_slice(V8_MIGRATED_APPS);
         }
         Some(b"v7") => {
             to_seed.extend_from_slice(V6_MIGRATED_APPS);
             to_seed.extend_from_slice(V7_MIGRATED_APPS);
+            to_seed.extend_from_slice(V8_MIGRATED_APPS);
         }
-        Some(b"v8") => to_seed.extend_from_slice(V7_MIGRATED_APPS),
+        Some(b"v8") => {
+            to_seed.extend_from_slice(V7_MIGRATED_APPS);
+            to_seed.extend_from_slice(V8_MIGRATED_APPS);
+        }
+        Some(b"v9") => to_seed.extend_from_slice(V8_MIGRATED_APPS),
         _ => to_seed.extend_from_slice(BUILTIN_APPS),
     }
     let mut written = 0usize;
@@ -209,7 +223,7 @@ pub fn seed_builtin_apps(fs: &mut FlashFs) -> usize {
             }
         }
     }
-    let _ = fs.write(SEEDED_MARKER, b"v9");
+    let _ = fs.write(SEEDED_MARKER, b"v10");
     written
 }
 
@@ -268,7 +282,7 @@ pub fn scan_installed(fs: &mut FlashFs, sd: Option<&mut SdService<'_, '_>>) -> V
         }
     }
 
-    out.sort_by(|a, b| a.manifest.name.cmp(&b.manifest.name));
+    metis_mesh_core::small_sort::insertion_sort_by(&mut out, |a, b| a.manifest.name.cmp(&b.manifest.name));
     out
 }
 
@@ -295,7 +309,7 @@ pub fn scan_sd_sideloads(sd: Option<&mut SdService<'_, '_>>) -> Vec<SideloadApp>
             Err(err) => println!("apps: skipping invalid sideload /sd/{path} ({err:?})"),
         }
     }
-    out.sort_by(|a, b| a.manifest.name.cmp(&b.manifest.name));
+    metis_mesh_core::small_sort::insertion_sort_by(&mut out, |a, b| a.manifest.name.cmp(&b.manifest.name));
     out
 }
 
@@ -981,6 +995,7 @@ pub fn sync_drawer_apps(
             "discover" => Color::from_rgb_u8(0x2D, 0xD4, 0xBF),
             "spectrum" => Color::from_rgb_u8(0xEC, 0x48, 0x99),
             "airtime" => Color::from_rgb_u8(0x81, 0x8C, 0xF8),
+            "rf_doctor" => Color::from_rgb_u8(0xF4, 0x3F, 0x5E),
             "terminal" => Color::from_rgb_u8(0x38, 0xBD, 0xF8),
             _ => Color::from_rgb_u8(0x38, 0xBD, 0xF8),
         };
@@ -1212,6 +1227,11 @@ pub struct HostTelemetry {
     pub fxfer_cancel: bool,
     pub fxfer_send_to: Option<i32>,
     pub fxfer_set_path: Option<String>,
+    // API v7 RF Doctor: engine snapshot (swapped in, not copied) + app intents.
+    pub rfd: metis_mesh_core::rf_diag::RfdSnapshot,
+    pub rfd_selftest: bool,
+    pub rfd_abort: bool,
+    pub rfd_apply: Option<i32>,
 }
 
 impl Default for HostTelemetry {
@@ -1395,6 +1415,10 @@ impl Default for HostTelemetry {
             fxfer_cancel: false,
             fxfer_send_to: None,
             fxfer_set_path: None,
+            rfd: metis_mesh_core::rf_diag::RfdSnapshot::default(),
+            rfd_selftest: false,
+            rfd_abort: false,
+            rfd_apply: None,
         }
     }
 }
@@ -1737,6 +1761,11 @@ impl metis_mesh_core::mapp_vm::HostContext for HostTelemetry {
     fn on_fxfer_set_path(&mut self, path: &str) {
         self.fxfer_set_path = Some(String::from(path));
     }
+    fn rfd_i32_at(&self, packed: i32) -> i32 { self.rfd.i32_at(packed) }
+    fn rfd_graph_path(&self) -> &str { &self.rfd.graph_path }
+    fn on_rfd_selftest(&mut self) { self.rfd_selftest = true; }
+    fn on_rfd_abort(&mut self) { self.rfd_abort = true; }
+    fn on_rfd_apply(&mut self, fix: i32) { self.rfd_apply = Some(fix); }
 }
 
 const APPS_DATA_DIR: &str = "APPS_DATA";

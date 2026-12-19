@@ -21,6 +21,7 @@ use metis_mesh_core::settings::{Settings, SettingsDebouncer};
 use metis_mesh_ui::passphrase::{
     self as passphrase_ui, EntrySlot, PendingPassphrase, Purpose, QueueSlot,
 };
+use metis_mesh_ui::rf_doctor_demo::{self, RfDoctorDemo};
 use metis_mesh_ui::settings_bridge::{apply_settings, read_settings};
 use metis_mesh_ui::{
     AdminAclEntry, AdminClaimedNode, AdminNeighbor, AdminRegion, AppShortcut, ContactItem,
@@ -29,6 +30,9 @@ use metis_mesh_ui::{
 };
 use std::collections::HashMap;
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
+
+/// Signed Market build of RF Doctor; runs in the VM against a simulated radio.
+const RF_MAP: &[u8] = include_bytes!("../../../market/apps/RF.MAP");
 
 const LOCAL_NODE_NAME: &str = "Metis";
 
@@ -1007,6 +1011,15 @@ fn build_app_shortcuts(chat_unread: i32, pinned_ids: &[String]) -> Vec<AppShortc
             accent: rgb_to_color(0x34D399),
             badge: 0,
             pinned: is_pinned("gps"),
+        },
+        // RF Doctor runs its real `.mapp` against a simulated radio.
+        AppShortcut {
+            id: rf_doctor_demo::APP_ID.into(),
+            label: "RF Doctor".into(),
+            glyph: "⌇".into(),
+            accent: rgb_to_color(0xF43F5E),
+            badge: 0,
+            pinned: is_pinned(rf_doctor_demo::APP_ID),
         },
         AppShortcut {
             id: "files".into(),
@@ -2578,6 +2591,73 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
 
     // Spectrum Analyzer is now a standalone `.mapp` bundle (`market/apps/SPECTRUM.MAP`).
 
+    // RF Doctor: the signed `RF.MAP` in the VM against `rf_diag::DemoHost`
+    // (moving floor, simulated self-noise test / reach ping / fixes).
+    let rf_doctor: Rc<RefCell<Option<RfDoctorDemo>>> = Rc::new(RefCell::new(None));
+    let rf_started = Instant::now();
+    let rf_secs = move || rf_started.elapsed().as_secs().min(u64::from(u32::MAX)) as u32;
+    let rf_timer = Timer::default();
+    {
+        let ui_weak = ui.as_weak();
+        let rf_doctor = rf_doctor.clone();
+        rf_timer.start(TimerMode::Repeated, Duration::from_millis(1000), move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut slot = rf_doctor.borrow_mut();
+            if slot.as_mut().is_some_and(|app| app.tick(&ui, 0, rf_secs()).is_err()) {
+                slot.take();
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let rf_doctor = rf_doctor.clone();
+        ui.on_market_app_action(move |act| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut slot = rf_doctor.borrow_mut();
+            if slot.as_mut().is_some_and(|app| app.tick(&ui, act, rf_secs()).is_err()) {
+                slot.take();
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let rf_doctor = rf_doctor.clone();
+        ui.on_market_launch_app(move |id| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if id.as_str() != rf_doctor_demo::APP_ID {
+                ui.set_market_status_banner(SharedString::from("Only RF Doctor runs in the simulator."));
+                ui.set_market_status_is_error(false);
+                return;
+            }
+            match RfDoctorDemo::new(RF_MAP) {
+                Ok(mut app) => {
+                    if app.open(&ui, rf_secs()).is_ok() {
+                        *rf_doctor.borrow_mut() = Some(app);
+                    }
+                }
+                Err(e) => {
+                    ui.set_market_status_banner(SharedString::from(e.as_str()));
+                    ui.set_market_status_is_error(true);
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let rf_doctor = rf_doctor.clone();
+        ui.on_market_close_app(move || {
+            rf_doctor.borrow_mut().take();
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_market_active_app_id(SharedString::new());
+                ui.set_market_active_app_name(SharedString::new());
+                ui.set_market_active_app_version(SharedString::new());
+                ui.set_market_active_app_storage(SharedString::new());
+                ui.set_market_host_widgets(ModelRc::new(VecModel::<metis_mesh_ui::HostWidgetItem>::default()));
+                ui.set_market_host_list_rows(ModelRc::new(VecModel::<metis_mesh_ui::MarketListRow>::default()));
+            }
+        });
+    }
+
     // Discover callbacks remain for Contacts / Device Info; the Discover screen
     // itself is a Market host shell on firmware only.
     sync_discovered_nodes(&ui, &state.borrow());
@@ -3646,6 +3726,7 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
 
     println!("Metis Mesh OS Simulator running (320x240 logical @ 2.5x scale).");
     println!("  • Swipe up = Unlock  |  Hold Enter/Space 3s = Trackball Unlock  |  Esc = Back/Home");
+    let _rf_timer = rf_timer;
     ui.run()?;
     Ok(())
 }

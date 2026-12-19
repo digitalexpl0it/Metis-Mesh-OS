@@ -34,7 +34,7 @@ pub const MAPP_VERSION: u16 = 1;
 pub const HEADER_LEN: usize = 20;
 pub const SIG_LEN: usize = 64;
 pub const MAX_MAPP_BYTES: usize = 128 * 1024;
-pub const CURRENT_OS_API: u16 = 6;
+pub const CURRENT_OS_API: u16 = 7;
 
 const SIG_DOMAIN: &[u8] = b"MAPP-SIG-V1";
 const FLAG_SIGNED: u8 = 0x01;
@@ -73,6 +73,9 @@ pub mod perm {
     pub const BLE: u32 = 1 << 7;
     /// Chunked BLE file transfer (distinct from Contact Exchange).
     pub const BLE_XFER: u32 = 1 << 8;
+    /// Change radio-related settings (RF Doctor fixes) and briefly switch
+    /// Wi-Fi / Bluetooth / GPS / lights off for the self-noise test.
+    pub const RADIO_CFG: u32 = 1 << 9;
 }
 
 /// Metadata parsed from a `.mapp` bundle without executing its payload.

@@ -1302,6 +1302,8 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
     use metis_mesh_core::mapp::{self, perm, MappManifest, RuntimeKind, CURRENT_OS_API};
     use metis_mesh_core::mapp_vm::{sys, ProgramBuilder};
 
+    // Apps that use no API v7 syscalls stay installable on API v6 firmware.
+    const SAMPLE_OS_API: u16 = 6;
     let out_dir = PathBuf::from(args.require("out")?);
     let apps_dir = out_dir.join("APPS");
     fs::create_dir_all(&apps_dir)
@@ -1360,7 +1362,7 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
         icon: "signal".into(),
         runtime: RuntimeKind::MetisBytecodeV1,
         permissions: perm::GPS | perm::RADIO_RX | perm::CONTACTS,
-        min_os_api: CURRENT_OS_API,
+        min_os_api: SAMPLE_OS_API,
         signed: signing_seed.is_some(),
     };
     let diag_bytes = mapp::encode(&diag_manifest, &diag.finish(), signing_seed.as_ref())
@@ -1418,7 +1420,7 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
         icon: "advertise".into(),
         runtime: RuntimeKind::MetisBytecodeV1,
         permissions: perm::RADIO_TX | perm::AUDIO,
-        min_os_api: CURRENT_OS_API,
+        min_os_api: SAMPLE_OS_API,
         signed: signing_seed.is_some(),
     };
     let ping_bytes = mapp::encode(&ping_manifest, &ping.finish(), signing_seed.as_ref())
@@ -1468,7 +1470,7 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
         icon: "gps".into(),
         runtime: RuntimeKind::MetisBytecodeV1,
         permissions: perm::GPS,
-        min_os_api: CURRENT_OS_API,
+        min_os_api: SAMPLE_OS_API,
         signed: signing_seed.is_some(),
     };
     let gps_bytes = mapp::encode(&gps_manifest, &gps.finish(), signing_seed.as_ref())
@@ -1489,7 +1491,7 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
         icon: "spectrum".into(),
         runtime: RuntimeKind::MetisBytecodeV1,
         permissions: perm::RADIO_RX,
-        min_os_api: CURRENT_OS_API,
+        min_os_api: SAMPLE_OS_API,
         signed: signing_seed.is_some(),
     };
     let spec_bytes = mapp::encode(&spec_manifest, &spectrum_payload(), signing_seed.as_ref())
@@ -1510,7 +1512,7 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
         icon: "transfer".into(),
         runtime: RuntimeKind::MetisBytecodeV1,
         permissions: perm::BLE,
-        min_os_api: CURRENT_OS_API,
+        min_os_api: SAMPLE_OS_API,
         signed: signing_seed.is_some(),
     };
     let xfer_bytes = mapp::encode(&xfer_manifest, &contact_exchange_payload(), signing_seed.as_ref())
@@ -1532,7 +1534,7 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
         icon: "signal".into(),
         runtime: RuntimeKind::MetisBytecodeV1,
         permissions: perm::RADIO_RX | perm::RADIO_TX,
-        min_os_api: CURRENT_OS_API,
+        min_os_api: SAMPLE_OS_API,
         signed: signing_seed.is_some(),
     };
     let sig_bytes = mapp::encode(&sig_manifest, &signal_payload(), signing_seed.as_ref())
@@ -1553,7 +1555,7 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
         icon: "airtime".into(),
         runtime: RuntimeKind::MetisBytecodeV1,
         permissions: perm::RADIO_RX,
-        min_os_api: CURRENT_OS_API,
+        min_os_api: SAMPLE_OS_API,
         signed: signing_seed.is_some(),
     };
     let air_bytes = mapp::encode(&air_manifest, &airtime_payload(), signing_seed.as_ref())
@@ -1575,7 +1577,7 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
         icon: "terminal".into(),
         runtime: RuntimeKind::MetisBytecodeV1,
         permissions: perm::RADIO_TX,
-        min_os_api: CURRENT_OS_API,
+        min_os_api: SAMPLE_OS_API,
         signed: signing_seed.is_some(),
     };
     let term_bytes = mapp::encode(&term_manifest, &terminal_payload(), signing_seed.as_ref())
@@ -1596,7 +1598,7 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
         icon: "advertise".into(),
         runtime: RuntimeKind::MetisBytecodeV1,
         permissions: perm::RADIO_TX,
-        min_os_api: CURRENT_OS_API,
+        min_os_api: SAMPLE_OS_API,
         signed: signing_seed.is_some(),
     };
     let adv_bytes = mapp::encode(&adv_manifest, &advertise_payload(), signing_seed.as_ref())
@@ -1617,7 +1619,7 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
         icon: "discover".into(),
         runtime: RuntimeKind::MetisBytecodeV1,
         permissions: perm::RADIO_TX,
-        min_os_api: CURRENT_OS_API,
+        min_os_api: SAMPLE_OS_API,
         signed: signing_seed.is_some(),
     };
     let disc_bytes = mapp::encode(&disc_manifest, &discover_payload(), signing_seed.as_ref())
@@ -1637,7 +1639,7 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
         icon: "discover".into(),
         runtime: RuntimeKind::MetisBytecodeV1,
         permissions: perm::STORAGE | perm::RADIO_RX | perm::RADIO_TX | perm::CONTACTS,
-        min_os_api: CURRENT_OS_API,
+        min_os_api: SAMPLE_OS_API,
         signed: signing_seed.is_some(),
     };
     let demo_bytes = mapp::encode(
@@ -1665,7 +1667,7 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
             | perm::RADIO_TX
             | perm::STORAGE
             | perm::NETWORK,
-        min_os_api: CURRENT_OS_API,
+        min_os_api: SAMPLE_OS_API,
         signed: signing_seed.is_some(),
     };
     let ward_bytes = mapp::encode(
@@ -1689,7 +1691,7 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
         icon: "transfer".into(),
         runtime: RuntimeKind::MetisBytecodeV1,
         permissions: perm::BLE_XFER | perm::STORAGE,
-        min_os_api: CURRENT_OS_API,
+        min_os_api: SAMPLE_OS_API,
         signed: signing_seed.is_some(),
     };
     let fxfer_bytes = mapp::encode(
@@ -1702,6 +1704,28 @@ fn build_sample_apps(args: &Args) -> Result<(), String> {
     fs::write(&fxfer_path, &fxfer_bytes)
         .map_err(|e| format!("write {}: {e}", fxfer_path.display()))?;
     println!("wrote {} ({} bytes)", fxfer_path.display(), fxfer_bytes.len());
+
+    // 14. RF Doctor (`RF.MAP`) — "receives but can't send" diagnostics: live
+    // floor + graph, self-noise A/B, two-way repeater reach, one-tap fixes.
+    // The firmware owns the engine; API v7 (`RFD_*` syscalls, `RADIO_CFG`).
+    let rfd_manifest = MappManifest {
+        id: "rf_doctor".into(),
+        name: "RF Doctor".into(),
+        version: "1.0.0".into(),
+        author: "Metis".into(),
+        description: "Find why messages arrive but sends fail: noise floor, self-noise, repeater reach, fixes.".into(),
+        icon: "rf_doctor".into(),
+        runtime: RuntimeKind::MetisBytecodeV1,
+        permissions: perm::RADIO_RX | perm::RADIO_TX | perm::RADIO_CFG,
+        min_os_api: CURRENT_OS_API,
+        signed: signing_seed.is_some(),
+    };
+    let rfd_bytes = mapp::encode(&rfd_manifest, &rf_doctor_payload(), signing_seed.as_ref())
+        .map_err(|e| format!("encode rf_doctor: {e:?}"))?;
+    let rfd_path = apps_dir.join("RF.MAP");
+    fs::write(&rfd_path, &rfd_bytes)
+        .map_err(|e| format!("write {}: {e}", rfd_path.display()))?;
+    println!("wrote {} ({} bytes)", rfd_path.display(), rfd_bytes.len());
 
     Ok(())
 }
@@ -1796,6 +1820,541 @@ fn airtime_payload() -> Vec<u8> {
     x.push_str("RX packets");
     x.sys_str(sys::AIR_BUDGET_RX_STR);
     x.emit_kpi();
+
+    x.halt();
+    x.finish()
+}
+
+/// RF Doctor event ids (button `action_id`s).
+mod rfd_ev {
+    /// `1..=4` select the Live / Noise / Reach / Verdict tab.
+    pub const TAB_VERDICT: i32 = 4;
+    pub const SELFTEST: i32 = 10;
+    pub const ABORT: i32 = 11;
+    pub const PING: i32 = 12;
+    /// `APPLY_BASE + fix` applies a fix code (`rf_diag::fix`).
+    pub const APPLY_BASE: i32 = 20;
+}
+
+/// Pushes RF Doctor scalar `key`.
+fn rfd_get(x: &mut metis_mesh_core::mapp_vm::ProgramBuilder, key: u16) {
+    x.push_i32(i32::from(key));
+    x.sys_i32(metis_mesh_core::mapp_vm::sys::RFD_I32_AT);
+}
+
+/// Pushes RF Doctor row `field` at the index held in `reg`.
+fn rfd_get_at(x: &mut metis_mesh_core::mapp_vm::ProgramBuilder, field: i32, reg: u8) {
+    x.push_i32(field << 16);
+    x.load_reg(reg);
+    x.add();
+    x.sys_i32(metis_mesh_core::mapp_vm::sys::RFD_I32_AT);
+}
+
+/// Pushes Discover row `field` (`sys` = `DISC_I32_AT` / `DISC_STR_AT`) at the index in `reg`.
+fn disc_at(x: &mut metis_mesh_core::mapp_vm::ProgramBuilder, sys_id: u8, field: i32, reg: u8, is_str: bool) {
+    x.push_i32(field << 16);
+    x.load_reg(reg);
+    x.add();
+    if is_str {
+        x.sys_str_at(sys_id);
+    } else {
+        x.sys_i32(sys_id);
+    }
+}
+
+/// `[v] -> [str]`: "--" for `rf_diag::NO_VALUE`, else `prefix v suffix`
+/// (with a leading `+` for positive values when `signed`).
+fn rfd_fmt(x: &mut metis_mesh_core::mapp_vm::ProgramBuilder, prefix: &str, suffix: &str, signed: bool) {
+    x.dup();
+    x.push_i32(metis_mesh_core::rf_diag::NO_VALUE);
+    x.eq();
+    let have = x.jump_if_zero_placeholder();
+    x.pop();
+    x.push_str("--");
+    let done = x.jump_placeholder();
+    x.patch_jump(have);
+    if signed {
+        x.dup();
+        x.push_i32(0);
+        x.gt();
+        let not_pos = x.jump_if_zero_placeholder();
+        x.fmt_int(&format!("{prefix}+"), suffix);
+        let done2 = x.jump_placeholder();
+        x.patch_jump(not_pos);
+        x.fmt_int(prefix, suffix);
+        x.patch_jump(done2);
+    } else {
+        x.fmt_int(prefix, suffix);
+    }
+    x.patch_jump(done);
+}
+
+/// `[selector] -> [..]`: runs the body of the first matching case, else `default`.
+#[allow(clippy::type_complexity)]
+fn rfd_switch(
+    x: &mut metis_mesh_core::mapp_vm::ProgramBuilder,
+    cases: &[(i32, &dyn Fn(&mut metis_mesh_core::mapp_vm::ProgramBuilder))],
+    default: &dyn Fn(&mut metis_mesh_core::mapp_vm::ProgramBuilder),
+) {
+    let mut ends = Vec::with_capacity(cases.len());
+    for (k, body) in cases {
+        x.dup();
+        x.push_i32(*k);
+        x.eq();
+        let next = x.jump_if_zero_placeholder();
+        x.pop();
+        body(x);
+        ends.push(x.jump_placeholder());
+        x.patch_jump(next);
+    }
+    x.pop();
+    default(x);
+    for e in ends {
+        x.patch_jump(e);
+    }
+}
+
+/// Guard: skips to the returned patch point unless scalar `key == value`.
+fn rfd_if_eq(x: &mut metis_mesh_core::mapp_vm::ProgramBuilder, key: u16, value: i32) -> usize {
+    rfd_get(x, key);
+    x.push_i32(value);
+    x.eq();
+    x.jump_if_zero_placeholder()
+}
+
+/// Bytecode for RF Doctor (API v7). The firmware owns the sampling engine,
+/// the self-noise switching, and the fixes; this program renders numbers and
+/// compact codes from `RFD_I32_AT` and owns every user-facing string.
+/// Tabs (reg 0): Live floor + graph, Noise (self-noise A/B test), Reach
+/// (Discover-based two-way repeater check), Verdict (findings + one-tap fixes).
+fn rf_doctor_payload() -> Vec<u8> {
+    use metis_mesh_core::mapp_vm::{sys, ProgramBuilder};
+    use metis_mesh_core::rf_diag::{code, field, fix, key, test_state, NO_VALUE};
+
+    const TAB: u8 = 0;
+    const I: u8 = 1;
+    let mut x = ProgramBuilder::new();
+
+    // ---- events ----------------------------------------------------------
+    for t in 1..=4 {
+        x.load_event();
+        x.push_i32(t);
+        x.eq();
+        let skip = x.jump_if_zero_placeholder();
+        x.push_i32(t - 1);
+        x.store_reg(TAB);
+        x.patch_jump(skip);
+    }
+    for (ev, act, tab) in [
+        (rfd_ev::SELFTEST, sys::RFD_SELFTEST, Some(1)),
+        (rfd_ev::ABORT, sys::RFD_ABORT, None),
+    ] {
+        x.load_event();
+        x.push_i32(ev);
+        x.eq();
+        let skip = x.jump_if_zero_placeholder();
+        x.sys_act(act);
+        if let Some(t) = tab {
+            x.push_i32(t);
+            x.store_reg(TAB);
+        }
+        x.patch_jump(skip);
+    }
+    x.load_event();
+    x.push_i32(rfd_ev::PING);
+    x.eq();
+    let skip = x.jump_if_zero_placeholder();
+    x.push_i32(1);
+    x.sys_act_at(sys::DISC_SET_FILTER);
+    x.sys_act(sys::DISC_SCAN_NOW);
+    x.push_i32(2);
+    x.store_reg(TAB);
+    x.patch_jump(skip);
+    // APPLY_BASE < ev < APPLY_BASE + 8 => apply fix (ev - APPLY_BASE).
+    x.load_event();
+    x.push_i32(rfd_ev::APPLY_BASE);
+    x.gt();
+    let skip_lo = x.jump_if_zero_placeholder();
+    x.load_event();
+    x.push_i32(rfd_ev::APPLY_BASE + 8);
+    x.lt();
+    let skip_hi = x.jump_if_zero_placeholder();
+    x.load_event();
+    x.push_i32(rfd_ev::APPLY_BASE);
+    x.sub();
+    x.sys_act_at(sys::RFD_APPLY);
+    x.patch_jump(skip_hi);
+    x.patch_jump(skip_lo);
+
+    // ---- header: tabs + dead-radio banner --------------------------------
+    for t in 0..4 {
+        x.load_reg(TAB);
+        x.push_i32(t);
+        x.eq();
+    }
+    x.emit_button_row(&[(1, "Live"), (2, "Noise"), (3, "Reach"), (4, "Verdict")]);
+    let ok = rfd_if_eq(&mut x, key::RADIO_OK, 0);
+    x.emit_banner(rfd_ev::TAB_VERDICT, "Radio not responding", "Details", true);
+    x.patch_jump(ok);
+
+    // ---- Live ------------------------------------------------------------
+    x.load_reg(TAB);
+    x.push_i32(0);
+    x.eq();
+    let not_live = x.jump_if_zero_placeholder();
+    x.push_str("Noise floor");
+    rfd_get(&mut x, key::FLOOR);
+    rfd_fmt(&mut x, "", " dBm", false);
+    x.push_str("Quiet baseline");
+    rfd_get(&mut x, key::EXPECTED);
+    x.fmt_int("", " dBm");
+    x.emit_kpi();
+    x.push_str("Above baseline");
+    rfd_get(&mut x, key::RISE);
+    rfd_fmt(&mut x, "", " dB", true);
+    x.push_str("Channel busy");
+    rfd_get(&mut x, key::BUSY);
+    x.fmt_int("", "%");
+    x.emit_kpi();
+    x.push_str("Noise floor · 60 s");
+    x.sys_str(sys::RFD_GRAPH_PATH);
+    rfd_get(&mut x, key::GRAPH_HI);
+    x.fmt_int("", " dBm");
+    rfd_get(&mut x, key::GRAPH_LO);
+    x.fmt_int("", " dBm");
+    x.emit_line_graph();
+    x.push_str("Loudest");
+    rfd_get(&mut x, key::PEAK);
+    rfd_fmt(&mut x, "", " dBm", false);
+    x.push_str("Hears down to");
+    rfd_get(&mut x, key::SENS);
+    rfd_fmt(&mut x, "", " dBm", false);
+    x.emit_kpi();
+    x.push_str("Sends held");
+    rfd_get(&mut x, key::LBT_DEFERS);
+    x.fmt_int("", "");
+    x.push_str("Held for");
+    rfd_get(&mut x, key::LBT_WAIT_MS);
+    x.fmt_int("", " ms");
+    x.emit_kpi();
+    rfd_get(&mut x, key::SECS);
+    x.push_i32(5);
+    x.lt();
+    let settled = x.jump_if_zero_placeholder();
+    x.push_str("Measuring…");
+    x.push_str("Hold still for a few seconds while the floor settles.");
+    x.emit_card();
+    let after_hint = x.jump_placeholder();
+    x.patch_jump(settled);
+    x.push_str("What this means");
+    x.push_str("The floor is what your radio hears when nobody talks. Every dB above the baseline costs range; sends are held while the channel is busy.");
+    x.emit_card();
+    x.patch_jump(after_hint);
+    x.patch_jump(not_live);
+
+    // ---- Noise (self-noise A/B) ------------------------------------------
+    x.load_reg(TAB);
+    x.push_i32(1);
+    x.eq();
+    let not_noise = x.jump_if_zero_placeholder();
+    x.push_str("Self-noise test");
+    x.push_str("Switches the screen light, keyboard light, Wi-Fi, Bluetooth and GPS off one at a time for about 2 s and measures each. Settings are not changed.");
+    x.emit_card();
+    let not_running = rfd_if_eq(&mut x, key::TEST_STATE, test_state::RUNNING);
+    rfd_get(&mut x, key::TEST_PCT);
+    x.emit_progress("Testing…", "Keep the device still");
+    x.emit_button(rfd_ev::ABORT, "Stop test", "Everything is switched back on", false);
+    let after_run = x.jump_placeholder();
+    x.patch_jump(not_running);
+    x.emit_button(rfd_ev::SELFTEST, "Run self-noise test", "Takes about 15 seconds", true);
+    x.patch_jump(after_run);
+    let not_aborted = rfd_if_eq(&mut x, key::TEST_STATE, test_state::ABORTED);
+    x.push_str("Test stopped");
+    x.push_str("Everything was switched back on. Run it again for complete results.");
+    x.emit_card();
+    x.patch_jump(not_aborted);
+    // Result rows: source, delta, rating.
+    x.push_i32(0);
+    x.store_reg(I);
+    let loop_top = x.pc();
+    x.load_reg(I);
+    rfd_get(&mut x, key::NOISE_COUNT);
+    x.lt();
+    let loop_end = x.jump_if_zero_placeholder();
+    rfd_get_at(&mut x, field::NOISE_SOURCE, I);
+    rfd_switch(
+        &mut x,
+        &[
+            (1, &|x| x.push_str("Screen light")),
+            (2, &|x| x.push_str("Wi-Fi")),
+            (3, &|x| x.push_str("Bluetooth")),
+            (4, &|x| x.push_str("GPS")),
+            (5, &|x| x.push_str("Keyboard light")),
+        ],
+        &|x| x.push_str("Other"),
+    );
+    rfd_get_at(&mut x, field::NOISE_DELTA, I);
+    rfd_fmt(&mut x, "Adds ", " dB", true);
+    rfd_get_at(&mut x, field::NOISE_DELTA, I);
+    x.dup();
+    x.push_i32(NO_VALUE);
+    x.eq();
+    let measured = x.jump_if_zero_placeholder();
+    x.pop();
+    x.push_str("No data");
+    x.emit_list_row_dyn(0, false);
+    let next_row = x.jump_placeholder();
+    x.patch_jump(measured);
+    x.push_i32(5);
+    x.lt();
+    let noisy = x.jump_if_zero_placeholder();
+    x.push_str("OK");
+    x.emit_list_row_dyn(0, false);
+    let next_row2 = x.jump_placeholder();
+    x.patch_jump(noisy);
+    x.push_str("Noisy");
+    x.emit_list_row_dyn(0, true);
+    x.patch_jump(next_row);
+    x.patch_jump(next_row2);
+    x.load_reg(I);
+    x.push_i32(1);
+    x.add();
+    x.store_reg(I);
+    x.jump_to(loop_top);
+    x.patch_jump(loop_end);
+    rfd_get(&mut x, key::NOISE_COUNT);
+    let no_rows = x.jump_if_zero_placeholder();
+    x.emit_list("Results");
+    x.patch_jump(no_rows);
+    x.push_str("USB power");
+    rfd_get(&mut x, key::CHARGING);
+    rfd_switch(&mut x, &[(1, &|x| x.push_str("Plugged in"))], &|x| x.push_str("Battery"));
+    x.push_str("Charger noise");
+    rfd_get(&mut x, key::CHARGER_DELTA);
+    rfd_fmt(&mut x, "", " dB", true);
+    x.emit_kpi();
+    let have_charger = rfd_if_eq(&mut x, key::CHARGER_DELTA, NO_VALUE);
+    x.push_str("Charger check");
+    x.push_str("Leave this tab open about 15 s on battery and 15 s plugged in to compare.");
+    x.emit_card();
+    x.patch_jump(have_charger);
+    x.patch_jump(not_noise);
+
+    // ---- Reach (two-way repeater check) ----------------------------------
+    x.load_reg(TAB);
+    x.push_i32(2);
+    x.eq();
+    let not_reach = x.jump_if_zero_placeholder();
+    x.push_str("Can repeaters hear you?");
+    x.push_str("Pings nearby repeaters. Each reply says how well it heard you, so a one-way link shows up as a gap.");
+    x.emit_card();
+    x.sys_i32(sys::DISC_SCANNING);
+    let idle = x.jump_if_zero_placeholder();
+    x.push_str("Pinging repeaters…");
+    x.sys_i32(sys::DISC_SECS_LEFT);
+    x.fmt_int("Listening for replies · ", " s");
+    x.emit_card();
+    let after_ping = x.jump_placeholder();
+    x.patch_jump(idle);
+    x.emit_button(rfd_ev::PING, "Ping repeaters", "Sends one Discover request", true);
+    x.patch_jump(after_ping);
+    let not_done = rfd_if_eq(&mut x, key::REACH_STATE, 2);
+    x.push_str("Replies");
+    rfd_get(&mut x, key::REACH_REPLIES);
+    x.fmt_int("", "");
+    x.push_str("They hear you");
+    rfd_get(&mut x, key::REACH_GAP);
+    x.dup();
+    x.push_i32(NO_VALUE);
+    x.eq();
+    let real_gap = x.jump_if_zero_placeholder();
+    x.pop();
+    x.push_str("--");
+    let gap_done = x.jump_placeholder();
+    x.patch_jump(real_gap);
+    x.push_i32(10);
+    x.div();
+    // Positive gap = they hear us worse than we hear them.
+    x.dup();
+    x.push_i32(0);
+    x.gt();
+    let even = x.jump_if_zero_placeholder();
+    x.fmt_int("", " dB worse");
+    let gap_done2 = x.jump_placeholder();
+    x.patch_jump(even);
+    x.pop();
+    x.push_str("As well as you hear them");
+    x.patch_jump(gap_done);
+    x.patch_jump(gap_done2);
+    x.emit_kpi();
+    let some = rfd_if_eq(&mut x, key::REACH_REPLIES, 0);
+    x.push_str("No repeater answered");
+    x.push_str("Nobody heard your ping. See Verdict for what to try.");
+    x.emit_card();
+    x.patch_jump(some);
+    x.patch_jump(not_done);
+    // Repeater rows (Discover results, repeaters only).
+    x.push_i32(0);
+    x.store_reg(I);
+    let loop_top = x.pc();
+    x.load_reg(I);
+    x.sys_i32(sys::DISC_COUNT);
+    x.lt();
+    let loop_end = x.jump_if_zero_placeholder();
+    x.load_reg(I);
+    x.push_i32(8);
+    x.lt();
+    let loop_cap = x.jump_if_zero_placeholder();
+    disc_at(&mut x, sys::DISC_I32_AT, 2, I, false);
+    x.push_i32(1);
+    x.eq();
+    let not_rep = x.jump_if_zero_placeholder();
+    disc_at(&mut x, sys::DISC_STR_AT, 0, I, true);
+    disc_at(&mut x, sys::DISC_I32_AT, 5, I, false);
+    x.dup();
+    x.push_i32(0);
+    x.eq();
+    let replied = x.jump_if_zero_placeholder();
+    x.pop();
+    x.push_str("No reply · heard advert only");
+    let sec_done = x.jump_placeholder();
+    x.patch_jump(replied);
+    x.push_i32(10);
+    x.div();
+    x.fmt_int("Hears you ", " dB · ");
+    disc_at(&mut x, sys::DISC_I32_AT, 1, I, false);
+    x.push_i32(10);
+    x.div();
+    x.fmt_int("you hear it ", " dB");
+    x.str_cat();
+    x.patch_jump(sec_done);
+    disc_at(&mut x, sys::DISC_I32_AT, 0, I, false);
+    x.fmt_int("", " dBm");
+    x.emit_list_row_dyn(0, false);
+    x.patch_jump(not_rep);
+    x.load_reg(I);
+    x.push_i32(1);
+    x.add();
+    x.store_reg(I);
+    x.jump_to(loop_top);
+    x.patch_jump(loop_cap);
+    x.patch_jump(loop_end);
+    x.sys_i32(sys::DISC_COUNT);
+    let no_disc = x.jump_if_zero_placeholder();
+    x.emit_list("Repeaters (SNR)");
+    x.patch_jump(no_disc);
+    x.patch_jump(not_reach);
+
+    // ---- Verdict ---------------------------------------------------------
+    x.load_reg(TAB);
+    x.push_i32(3);
+    x.eq();
+    let not_verdict = x.jump_if_zero_placeholder();
+    x.push_str("Health");
+    rfd_get(&mut x, key::HEALTH);
+    rfd_switch(
+        &mut x,
+        &[(0, &|x| x.push_str("Looks good")), (1, &|x| x.push_str("Needs attention"))],
+        &|x| x.push_str("Problem found"),
+    );
+    rfd_get(&mut x, key::HEALTH);
+    x.push_i32(0);
+    x.eq();
+    x.emit_badge();
+    let has_findings = rfd_if_eq(&mut x, key::FINDING_COUNT, 0);
+    x.push_str("No problems found");
+    x.push_str("Nothing here explains failed sends. Run Noise and Reach for a full check.");
+    x.emit_card();
+    x.patch_jump(has_findings);
+    x.push_i32(0);
+    x.store_reg(I);
+    let loop_top = x.pc();
+    x.load_reg(I);
+    rfd_get(&mut x, key::FINDING_COUNT);
+    x.lt();
+    let loop_end = x.jump_if_zero_placeholder();
+    rfd_get_at(&mut x, field::FINDING_CODE, I);
+    let with_value = |pre: &'static str, suf: &'static str, body: &'static str| {
+        move |x: &mut ProgramBuilder| {
+            rfd_get_at(x, field::FINDING_VALUE, I);
+            x.fmt_int(pre, suf);
+            x.push_str(body);
+        }
+    };
+    let plain = |title: &'static str, body: &'static str| {
+        move |x: &mut ProgramBuilder| {
+            x.push_str(title);
+            x.push_str(body);
+        }
+    };
+    let dead = plain("Radio not responding", "The LoRa chip stopped answering. Reboot; if it keeps happening, reseat the antenna and check the radio.");
+    let no_reply = plain("No repeater heard you", "Nearby repeaters did not answer your ping. Raise TX power, move higher or outdoors, or check the antenna.");
+    let asym = with_value("They hear you ", " dB worse", "You hear repeaters better than they hear you, so messages arrive but sends fail. More TX power or a better antenna helps.");
+    let weak = with_value("Weak link: ", " dB margin", "Your best repeater barely decodes you. A sturdier coding rate (4/8) or more TX power helps.");
+    let busy = with_value("Busy channel: ", "%", "The channel is often in use, so sends wait or collide. Keep messages short and retry at quieter times.");
+    let interf = with_value("Noise +", " dB above baseline", "Something nearby raises the noise. Move away from chargers, PCs, LED lights and routers, or try outdoors.");
+    let region = plain("Preset differs from GPS region", "Your radio preset does not match where GPS says you are, so you may be on a different mesh.");
+    let s_bl = with_value("Screen light adds +", " dB", "The display backlight raises your own noise. Lower the brightness while sending.");
+    let s_wifi = with_value("Wi-Fi adds +", " dB", "Wi-Fi raises your own noise floor. Turn it off when you are not using it.");
+    let s_bt = with_value("Bluetooth adds +", " dB", "Bluetooth raises your own noise floor. Turn it off unless a phone is paired.");
+    let s_gps = with_value("GPS adds +", " dB", "The GPS receiver raises your own noise floor. Turn it off if you do not need position.");
+    let s_kb = with_value("Keyboard light adds +", " dB", "The keyboard backlight raises your own noise floor.");
+    let s_chg = with_value("Charger adds +", " dB", "Your USB charger is noisy. Unplug it or use a better charger while on the mesh.");
+    rfd_switch(
+        &mut x,
+        &[
+            (i32::from(code::RADIO_DEAD), &dead),
+            (i32::from(code::NO_REPLY), &no_reply),
+            (i32::from(code::ASYMMETRIC), &asym),
+            (i32::from(code::WEAK_LINK), &weak),
+            (i32::from(code::CONGESTED), &busy),
+            (i32::from(code::INTERFERER), &interf),
+            (i32::from(code::REGION), &region),
+            (i32::from(code::SELF_BACKLIGHT), &s_bl),
+            (i32::from(code::SELF_WIFI), &s_wifi),
+            (i32::from(code::SELF_BT), &s_bt),
+            (i32::from(code::SELF_GPS), &s_gps),
+            (i32::from(code::SELF_KBLIGHT), &s_kb),
+            (i32::from(code::SELF_CHARGER), &s_chg),
+        ],
+        &plain("Check", "Update RF Doctor to explain this finding."),
+    );
+    x.emit_card();
+    rfd_get_at(&mut x, field::FINDING_FIX, I);
+    let no_fix = x.jump_if_zero_placeholder();
+    rfd_get_at(&mut x, field::FINDING_FIX, I);
+    rfd_switch(
+        &mut x,
+        &[
+            (i32::from(fix::TX_MAX), &|x| x.push_str("Raise TX power to max")),
+            (i32::from(fix::WIFI_OFF), &|x| x.push_str("Turn Wi-Fi off")),
+            (i32::from(fix::BT_OFF), &|x| x.push_str("Turn Bluetooth off")),
+            (i32::from(fix::GPS_OFF), &|x| x.push_str("Turn GPS off")),
+            (i32::from(fix::KBLIGHT_OFF), &|x| x.push_str("Turn keyboard light off")),
+            (i32::from(fix::REGION_PRESET), &|x| x.push_str("Use the GPS region preset")),
+            (i32::from(fix::CR_4_8), &|x| x.push_str("Use coding rate 4/8")),
+        ],
+        &|x| x.push_str("Apply fix"),
+    );
+    x.push_str("Applies now and saves to Settings");
+    rfd_get_at(&mut x, field::FINDING_FIX, I);
+    x.push_i32(rfd_ev::APPLY_BASE);
+    x.add();
+    x.emit_button_dyn(true);
+    x.patch_jump(no_fix);
+    x.load_reg(I);
+    x.push_i32(1);
+    x.add();
+    x.store_reg(I);
+    x.jump_to(loop_top);
+    x.patch_jump(loop_end);
+    let tested = rfd_if_eq(&mut x, key::TEST_STATE, test_state::IDLE);
+    x.emit_button(rfd_ev::SELFTEST, "Run self-noise test", "Finds noise your own device makes", false);
+    x.patch_jump(tested);
+    let pinged = rfd_if_eq(&mut x, key::REACH_STATE, 0);
+    x.emit_button(rfd_ev::PING, "Ping repeaters", "Checks whether repeaters hear you", false);
+    x.patch_jump(pinged);
+    x.patch_jump(not_verdict);
 
     x.halt();
     x.finish()
@@ -2254,7 +2813,7 @@ fn verify_app(args: &Args) -> Result<(), String> {
 mod tests {
     use super::*;
     use metis_mesh_core::mapp::{perm, MappManifest, RuntimeKind, CURRENT_OS_API};
-    use metis_mesh_core::mapp_vm::{run_tick, HostContext, HostWidget, VmState};
+    use metis_mesh_core::mapp_vm::{run_tick, HostContext, HostWidget, VmError, VmState};
 
     #[derive(Default)]
     struct XferHost {
@@ -2513,6 +3072,187 @@ mod tests {
         let raw = metis_mesh_core::mapp::encode(&manifest, &payload, None).unwrap();
         let decoded = metis_mesh_core::mapp::decode(&raw).unwrap();
         assert_eq!(decoded.manifest.permissions, perm::RADIO_RX);
+        assert_eq!(decoded.payload, payload);
+    }
+
+    struct RfdHost {
+        snap: metis_mesh_core::rf_diag::RfdSnapshot,
+        scanning: bool,
+        selftests: u32,
+        aborts: u32,
+        applied: Vec<i32>,
+        pings: u32,
+        filter: Option<bool>,
+    }
+
+    impl RfdHost {
+        fn new(snap: metis_mesh_core::rf_diag::RfdSnapshot) -> Self {
+            Self { snap, scanning: false, selftests: 0, aborts: 0, applied: Vec::new(), pings: 0, filter: None }
+        }
+    }
+
+    impl HostContext for RfdHost {
+        fn node_name(&self) -> &str { "Metis-01" }
+        fn public_key_short(&self) -> &str { "8F9188D1" }
+        fn battery_pct(&self) -> i32 { 87 }
+        fn battery_mv(&self) -> i32 { 4080 }
+        fn uptime_secs(&self) -> i32 { 320 }
+        fn lora_freq_mhz(&self) -> &str { "927.875 MHz" }
+        fn lora_rssi(&self) -> i32 { -62 }
+        fn lora_snr_x10(&self) -> i32 { 85 }
+        fn contacts_count(&self) -> i32 { 14 }
+        fn messages_count(&self) -> i32 { 42 }
+        fn gps_has_fix(&self) -> bool { false }
+        fn gps_sats(&self) -> i32 { 0 }
+        fn gps_lat_e6(&self) -> i32 { 0 }
+        fn gps_lon_e6(&self) -> i32 { 0 }
+        fn rfd_i32_at(&self, packed: i32) -> i32 { self.snap.i32_at(packed) }
+        fn rfd_graph_path(&self) -> &str { &self.snap.graph_path }
+        fn on_rfd_selftest(&mut self) { self.selftests += 1; }
+        fn on_rfd_abort(&mut self) { self.aborts += 1; }
+        fn on_rfd_apply(&mut self, fix: i32) { self.applied.push(fix); }
+        fn disc_count(&self) -> i32 { metis_mesh_core::rf_diag::DEMO_REPEATERS.len() as i32 }
+        fn disc_scanning(&self) -> bool { self.scanning }
+        fn disc_secs_left(&self) -> i32 { 4 }
+        fn disc_i32_at(&self, packed: i32) -> i32 {
+            let Some(&(_, local, remote, rssi)) =
+                metis_mesh_core::rf_diag::DEMO_REPEATERS.get((packed & 0xFFFF) as usize)
+            else {
+                return 0;
+            };
+            match packed >> 16 { 0 => rssi, 1 => local, 2 => 1, 5 => remote, _ => 0 }
+        }
+        fn disc_str_at(&self, packed: i32) -> &str {
+            match (packed >> 16, metis_mesh_core::rf_diag::DEMO_REPEATERS.get((packed & 0xFFFF) as usize)) {
+                (0, Some(r)) => r.0,
+                _ => "",
+            }
+        }
+        fn on_disc_scan_now(&mut self) { self.pings += 1; }
+        fn on_disc_set_filter(&mut self, repeaters_only: bool) { self.filter = Some(repeaters_only); }
+    }
+
+    fn rfd_perms() -> u32 {
+        perm::RADIO_RX | perm::RADIO_TX | perm::RADIO_CFG
+    }
+
+    #[test]
+    fn rf_doctor_tabs_render_within_budget() {
+        use metis_mesh_core::mapp_vm::MAX_WIDGETS;
+        let payload = rf_doctor_payload();
+        let mut host = RfdHost::new(metis_mesh_core::rf_diag::demo_snapshot(0));
+        let mut state = VmState::new(rfd_perms());
+
+        // Live (default tab): tabs, floor KPIs, graph.
+        let w = run_tick(&payload, &mut state, 0, &mut host).unwrap();
+        assert!(w.len() <= MAX_WIDGETS);
+        assert!(matches!(&w[0], HostWidget::ButtonRow { buttons } if buttons.len() == 4 && buttons[0].2));
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::KpiRow { label1, val1, label2, val2 }
+            if label1 == "Noise floor" && val1.ends_with(" dBm") && label2 == "Quiet baseline" && val2 == "-120 dBm")));
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::LineGraph { svg_path, max_label, .. } if svg_path.starts_with("M ") && max_label.ends_with(" dBm"))));
+        assert!(!w.iter().any(|x| matches!(x, HostWidget::Banner { .. })));
+
+        // Noise tab: four result rows, Wi-Fi flagged.
+        let w = run_tick(&payload, &mut state, 2, &mut host).unwrap();
+        assert!(w.len() <= MAX_WIDGETS);
+        let rows = w.iter().find_map(|x| match x {
+            HostWidget::List { title, rows } if title == "Results" => Some(rows.clone()),
+            _ => None,
+        }).expect("results list");
+        assert_eq!(rows.len(), 4);
+        assert!(rows.iter().any(|r| r.primary == "Wi-Fi" && r.secondary == "Adds +7 dB" && r.meta == "Noisy" && r.accent));
+        assert!(rows.iter().any(|r| r.primary == "Screen light" && r.secondary == "Adds 0 dB" && r.meta == "OK"));
+
+        // Reach tab: reply count, gap, repeater rows.
+        let w = run_tick(&payload, &mut state, 3, &mut host).unwrap();
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::KpiRow { label1, val1, label2, val2 }
+            if label1 == "Replies" && val1 == "2" && label2 == "They hear you" && val2 == "8 dB worse")));
+        let rows = w.iter().find_map(|x| match x {
+            HostWidget::List { rows, .. } => Some(rows.clone()),
+            _ => None,
+        }).expect("repeater list");
+        assert_eq!(rows[0].primary, "Hilltop RPT");
+        assert_eq!(rows[0].secondary, "Hears you -4 dB · you hear it 4 dB");
+        assert_eq!(rows[0].meta, "-98 dBm");
+
+        // Verdict tab: badge, finding cards, one Apply button per fix.
+        let w = run_tick(&payload, &mut state, 4, &mut host).unwrap();
+        assert!(w.len() <= MAX_WIDGETS);
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::StatusBadge { label, value, good: false } if label == "Health" && value == "Needs attention")));
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::InfoCard { title, .. } if title == "They hear you 8 dB worse")));
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::InfoCard { title, .. } if title == "Wi-Fi adds +7 dB")));
+        let applies: Vec<i32> = w.iter().filter_map(|x| match x {
+            HostWidget::ActionButton { action_id, accent: true, .. } if *action_id > 20 => Some(*action_id),
+            _ => None,
+        }).collect();
+        assert_eq!(applies, [21, 27, 22]);
+    }
+
+    #[test]
+    fn rf_doctor_forwards_actions_and_gates_radio_cfg() {
+        let payload = rf_doctor_payload();
+        let mut host = RfdHost::new(metis_mesh_core::rf_diag::demo_snapshot(0));
+        let mut state = VmState::new(rfd_perms());
+        run_tick(&payload, &mut state, 10, &mut host).unwrap();
+        assert_eq!((host.selftests, state.regs[0]), (1, 1));
+        run_tick(&payload, &mut state, 11, &mut host).unwrap();
+        assert_eq!(host.aborts, 1);
+        run_tick(&payload, &mut state, 12, &mut host).unwrap();
+        assert_eq!((host.pings, host.filter, state.regs[0]), (1, Some(true), 2));
+        run_tick(&payload, &mut state, 22, &mut host).unwrap();
+        run_tick(&payload, &mut state, 28, &mut host).unwrap();
+        run_tick(&payload, &mut state, 20, &mut host).unwrap();
+        assert_eq!(host.applied, [2]);
+
+        // While scanning the Reach tab shows progress instead of the button.
+        host.scanning = true;
+        let w = run_tick(&payload, &mut state, 3, &mut host).unwrap();
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::InfoCard { title, body } if title == "Pinging repeaters…" && body.ends_with("4 s"))));
+
+        // Without RADIO_CFG the self-test and fixes are refused.
+        let mut limited = VmState::new(perm::RADIO_RX | perm::RADIO_TX);
+        assert_eq!(run_tick(&payload, &mut limited, 10, &mut host), Err(VmError::PermissionDenied));
+        assert_eq!(run_tick(&payload, &mut limited, 22, &mut host), Err(VmError::PermissionDenied));
+
+        // A dead radio shows the banner on every tab.
+        let mut dead = metis_mesh_core::rf_diag::RfdSnapshot::idle(7, 62_500);
+        dead.set(metis_mesh_core::rf_diag::key::RADIO_OK, 0);
+        dead.set_findings(metis_mesh_core::rf_diag::evaluate(&Default::default()));
+        let mut host = RfdHost::new(dead);
+        let mut state = VmState::new(rfd_perms());
+        let w = run_tick(&payload, &mut state, 0, &mut host).unwrap();
+        assert!(w.iter().any(|x| matches!(x, HostWidget::Banner { action_id: 4, .. })));
+        let w = run_tick(&payload, &mut state, 4, &mut host).unwrap();
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::InfoCard { title, .. } if title == "Radio not responding")));
+    }
+
+    #[test]
+    fn rf_doctor_manifest_requires_api_v7_and_radio_cfg() {
+        let manifest = MappManifest {
+            id: "rf_doctor".into(),
+            name: "RF Doctor".into(),
+            version: "1.0.0".into(),
+            author: "Metis".into(),
+            description: "RF diagnostics.".into(),
+            icon: "rf_doctor".into(),
+            runtime: RuntimeKind::MetisBytecodeV1,
+            permissions: rfd_perms(),
+            min_os_api: CURRENT_OS_API,
+            signed: false,
+        };
+        assert!(CURRENT_OS_API >= 7);
+        let payload = rf_doctor_payload();
+        let raw = metis_mesh_core::mapp::encode(&manifest, &payload, None).unwrap();
+        let decoded = metis_mesh_core::mapp::decode(&raw).unwrap();
+        assert_eq!(decoded.manifest.permissions & perm::RADIO_CFG, perm::RADIO_CFG);
         assert_eq!(decoded.payload, payload);
     }
 

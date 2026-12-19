@@ -27,6 +27,18 @@
       "sha256": "3403b3ab982308e1360fbaad10e06126c0a3ab0b4d0e34338219891118686ecc"
     },
     {
+      "id": "rf_doctor",
+      "name": "RF Doctor",
+      "version": "1.0.0",
+      "author": "Metis",
+      "description": "Find why messages arrive but sends fail: noise floor, self-noise, repeater reach, fixes.",
+      "icon": "rf_doctor",
+      "category": "Radio",
+      "file": "apps/RF.MAP",
+      "size": 5806,
+      "sha256": "b4c2af13cedc29c734cfafa86408f89f06e06c6e1acc211d69694a8a6aae1f2c"
+    },
+    {
       "id": "contact_exchange",
       "name": "Contact Exchange",
       "version": "1.0.0",

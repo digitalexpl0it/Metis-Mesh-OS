@@ -1118,7 +1118,7 @@ export component MarketView inherits Rectangle {
                     background: Theme.card-bg;
                     border-width: 1px;
                     border-color: Theme.card-border;
-                    Text { x: 10px; y: 5px; width: parent.width - 20px; text: w.a; color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; overflow: elide; }
+                    MarqueeText { x: 10px; y: 5px; width: parent.width - 20px; text: w.a; text-color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; }
                     // Long peer / body strings (e.g. XFER) may still overflow — marquee OK here.
                     MarqueeText { x: 10px; y: 23px; width: parent.width - 20px; text: w.b; text-color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 600; }
                 }
@@ -1129,8 +1129,8 @@ export component MarketView inherits Rectangle {
                     background: Theme.card-bg;
                     border-width: 1px;
                     border-color: w.flag ? Theme.good-green : Theme.card-border;
-                    Text { x: 10px; y: 8px; width: 170px; text: w.a; color: Theme.text-secondary; font-size: 11px * Theme.font-scale; overflow: elide; }
-                    Text { x: 184px; y: 0px; width: 110px; height: 34px; text: w.b; color: w.flag ? Theme.good-green : Theme.warn-amber; font-size: 12px * Theme.font-scale; font-weight: 700; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
+                    Text { x: 10px; y: 8px; width: 110px; text: w.a; color: Theme.text-secondary; font-size: 11px * Theme.font-scale; overflow: elide; }
+                    Text { x: 124px; y: 0px; width: parent.width - 134px; height: 34px; text: w.b; color: w.flag ? Theme.good-green : Theme.warn-amber; font-size: 12px * Theme.font-scale; font-weight: 700; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
                 }
 
                 Rectangle {
@@ -1140,7 +1140,7 @@ export component MarketView inherits Rectangle {
                     border-width: 1px;
                     border-color: w.flag ? Theme.accent : Theme.card-border;
                     Text { x: 10px; y: 5px; width: parent.width - 20px; text: w.a; color: w.flag ? Theme.bg-deep : Theme.text-primary; font-size: 12.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
-                    Text { x: 10px; y: 26px; width: parent.width - 20px; text: w.b; color: w.flag ? Theme.bg-deep : Theme.text-secondary; font-size: 10.5px * Theme.font-scale; overflow: elide; }
+                    MarqueeText { x: 10px; y: 26px; width: parent.width - 20px; text: w.b; text-color: w.flag ? Theme.bg-deep : Theme.text-secondary; font-size: 10.5px * Theme.font-scale; }
                     TouchArea { clicked => { root.app-action(w.action-id); } }
                 }
 

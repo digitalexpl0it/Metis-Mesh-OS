@@ -15,7 +15,9 @@ use crate::mapp::perm;
 pub const MAX_STEPS: usize = 4_096;
 pub const MAX_STACK: usize = 64;
 pub const NUM_REGS: usize = 16;
-pub const MAX_STRINGS: usize = 96;
+/// Static + runtime string handles per tick (raised from 96 in API v7; RF Doctor
+/// maps every finding code to text in bytecode).
+pub const MAX_STRINGS: usize = 256;
 pub const MAX_WIDGETS: usize = 24;
 pub const MAX_LIST_ROWS: usize = 32;
 pub const STORE_QUOTA_BYTES: i32 = 8 * 1024;
@@ -282,6 +284,14 @@ pub trait HostContext {
     fn on_fxfer_cancel(&mut self) {}
     fn on_fxfer_send_to(&mut self, _idx: i32) {}
     fn on_fxfer_set_path(&mut self, _path: &str) {}
+    // API v7 — RF Doctor (host owns the sampling engine; the app is its screen).
+    /// Packed `(field<<16)|index` lookup into the host's `rf_diag::RfdSnapshot`.
+    fn rfd_i32_at(&self, _packed: i32) -> i32 { 0 }
+    fn rfd_graph_path(&self) -> &str { "" }
+    fn on_rfd_selftest(&mut self) {}
+    fn on_rfd_abort(&mut self) {}
+    /// The host must only act on fix codes offered by a current finding.
+    fn on_rfd_apply(&mut self, _fix: i32) {}
 }
 
 /// Host syscall IDs for `SysI32`, `SysStr`, and `SysAct`.
@@ -368,6 +378,8 @@ pub mod sys {
     pub const CHAN_COUNT: u8 = 69;
     /// Joined channel: pops packed `(field<<16)|index`. Field `0` = id.
     pub const CHAN_I32_AT: u8 = 70;
+    /// API v7 RF Doctor: pops packed `(field<<16)|index` (see `rf_diag::key` / `rf_diag::field`).
+    pub const RFD_I32_AT: u8 = 71;
 
     // String queries (`SysStr`)
     pub const NODE_NAME: u8 = 1;
@@ -431,6 +443,8 @@ pub mod sys {
     pub const FXFER_LAST_ERROR: u8 = 50;
     /// Joined channel string field (SYS_STR_AT). Field `0` = name.
     pub const CHAN_STR_AT: u8 = 51;
+    /// RF Doctor 60 s noise-floor polyline (264×44, SYS_STR).
+    pub const RFD_GRAPH_PATH: u8 = 52;
 
     // Side-effect actions (`SysAct`)
     pub const PLAY_CHIME: u8 = 1;
@@ -484,6 +498,13 @@ pub mod sys {
     pub const FXFER_SET_PATH: u8 = 42;
     /// Select message thread: arg = `conv_id` (`0` = #Public).
     pub const MSG_SET_THREAD: u8 = 43;
+    // API v7 RF Doctor actions.
+    /// Start the self-noise A/B test (`perm::RADIO_CFG`).
+    pub const RFD_SELFTEST: u8 = 44;
+    /// Stop the self-noise test and restore anything it switched off.
+    pub const RFD_ABORT: u8 = 45;
+    /// Apply a fix code offered by a current finding (`SYS_ACT_AT`, `perm::RADIO_CFG`).
+    pub const RFD_APPLY: u8 = 46;
 }
 
 /// Bytecode opcodes for `RuntimeKind::MetisBytecodeV1`.
@@ -909,6 +930,11 @@ pub fn run_tick(
                         require_perm(state.permissions, perm::BLE_XFER)?;
                         i32::from(host.fxfer_consent_pending())
                     }
+                    sys::RFD_I32_AT => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        let packed = pop(&mut stack)?;
+                        host.rfd_i32_at(packed)
+                    }
                     _ => 0,
                 };
                 push(&mut stack, v)?;
@@ -1057,6 +1083,10 @@ pub fn run_tick(
                         require_perm(state.permissions, perm::BLE_XFER)?;
                         String::from(host.fxfer_last_error())
                     }
+                    sys::RFD_GRAPH_PATH => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        String::from(host.rfd_graph_path())
+                    }
                     _ => String::new(),
                 };
                 let idx = push_string(&mut strings, s)?;
@@ -1143,6 +1173,14 @@ pub fn run_tick(
                     sys::FXFER_CANCEL => {
                         require_perm(state.permissions, perm::BLE_XFER)?;
                         host.on_fxfer_cancel();
+                    }
+                    sys::RFD_SELFTEST => {
+                        require_perm(state.permissions, perm::RADIO_CFG)?;
+                        host.on_rfd_selftest();
+                    }
+                    sys::RFD_ABORT => {
+                        require_perm(state.permissions, perm::RADIO_RX)?;
+                        host.on_rfd_abort();
                     }
                     _ => {}
                 }
@@ -1270,6 +1308,10 @@ pub fn run_tick(
                     sys::MSG_SET_THREAD => {
                         require_perm(state.permissions, perm::CONTACTS)?;
                         host.on_msg_set_thread(arg);
+                    }
+                    sys::RFD_APPLY => {
+                        require_perm(state.permissions, perm::RADIO_CFG)?;
+                        host.on_rfd_apply(arg);
                     }
                     _ => {}
                 }
@@ -1625,8 +1667,10 @@ impl ProgramBuilder {
     pub fn add(&mut self) { self.code.push(op::ADD); }
     pub fn sub(&mut self) { self.code.push(op::SUB); }
     pub fn mul(&mut self) { self.code.push(op::MUL); }
+    pub fn div(&mut self) { self.code.push(op::DIV); }
     pub fn eq(&mut self) { self.code.push(op::EQ); }
     pub fn lt(&mut self) { self.code.push(op::LT); }
+    pub fn gt(&mut self) { self.code.push(op::GT); }
     pub fn not(&mut self) { self.code.push(op::NOT); }
     pub fn pop(&mut self) { self.code.push(op::POP); }
     pub fn dup(&mut self) { self.code.push(op::DUP); }
@@ -2293,6 +2337,9 @@ mod tests {
         fxfer_scanned: bool,
         msg_thread: i32,
         msg_set_thread: Option<i32>,
+        rfd_selftests: u32,
+        rfd_aborts: u32,
+        rfd_applied: Option<i32>,
     }
 
     fn mock_host() -> MockHost {
@@ -2320,6 +2367,9 @@ mod tests {
             fxfer_scanned: false,
             msg_thread: 0,
             msg_set_thread: None,
+            rfd_selftests: 0,
+            rfd_aborts: 0,
+            rfd_applied: None,
         }
     }
 
@@ -2338,6 +2388,17 @@ mod tests {
         fn gps_sats(&self) -> i32 { 9 }
         fn gps_lat_e6(&self) -> i32 { 34_052_200 }
         fn gps_lon_e6(&self) -> i32 { -118_243_700 }
+        fn rfd_i32_at(&self, packed: i32) -> i32 {
+            match (packed >> 16, packed & 0xFFFF) {
+                (0, 1) => -117,
+                (3, 0) => 6,
+                _ => 0,
+            }
+        }
+        fn rfd_graph_path(&self) -> &str { "M 0 30 L 264 22" }
+        fn on_rfd_selftest(&mut self) { self.rfd_selftests += 1; }
+        fn on_rfd_abort(&mut self) { self.rfd_aborts += 1; }
+        fn on_rfd_apply(&mut self, fix: i32) { self.rfd_applied = Some(fix); }
         fn on_play_chime(&mut self) { self.chimes += 1; }
         fn on_send_advert(&mut self) { self.adverts += 1; }
         fn xfer_status(&self) -> &str { "Advertising — waiting for a contact card" }
@@ -3066,6 +3127,72 @@ mod tests {
             run_tick(&payload, &mut denied, 0, &mut host),
             Err(VmError::PermissionDenied)
         );
+    }
+
+    #[test]
+    fn rfd_syscalls_read_snapshot_and_gate_controls() {
+        // Event 1 => self-test, 2 => abort, 3 => apply fix 6. Render: floor + graph.
+        let build = |event_only: bool| {
+            let mut b = ProgramBuilder::new();
+            for (ev, act) in [(1, sys::RFD_SELFTEST), (2, sys::RFD_ABORT)] {
+                b.load_event();
+                b.push_i32(ev);
+                b.eq();
+                let skip = b.jump_if_zero_placeholder();
+                b.sys_act(act);
+                b.patch_jump(skip);
+            }
+            b.load_event();
+            b.push_i32(3);
+            b.eq();
+            let skip = b.jump_if_zero_placeholder();
+            b.push_i32(6);
+            b.sys_act_at(sys::RFD_APPLY);
+            b.patch_jump(skip);
+            if !event_only {
+                b.push_str("Floor");
+                b.push_i32(1);
+                b.sys_i32(sys::RFD_I32_AT);
+                b.fmt_int("", " dBm");
+                b.push_str("Finding");
+                b.push_i32((3 << 16) | 0);
+                b.sys_i32(sys::RFD_I32_AT);
+                b.fmt_int("#", "");
+                b.emit_kpi();
+                b.push_str("Noise floor");
+                b.sys_str(sys::RFD_GRAPH_PATH);
+                b.push_str("-90");
+                b.push_str("-130");
+                b.emit_line_graph();
+            }
+            b.halt();
+            b.finish()
+        };
+        let payload = build(false);
+        let mut host = mock_host();
+        let all = perm::RADIO_RX | perm::RADIO_CFG;
+        let mut state = VmState::new(all);
+        let w = run_tick(&payload, &mut state, 0, &mut host).unwrap();
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::KpiRow { val1, val2, .. } if val1 == "-117 dBm" && val2 == "#6")));
+        assert!(w.iter().any(|x| matches!(x,
+            HostWidget::LineGraph { svg_path, .. } if svg_path == "M 0 30 L 264 22")));
+        for ev in 1..=3 {
+            run_tick(&payload, &mut state, ev, &mut host).unwrap();
+        }
+        assert_eq!((host.rfd_selftests, host.rfd_aborts, host.rfd_applied), (1, 1, Some(6)));
+
+        // Reading needs RADIO_RX.
+        let mut denied = VmState::new(perm::RADIO_CFG);
+        assert_eq!(run_tick(&payload, &mut denied, 0, &mut mock_host()), Err(VmError::PermissionDenied));
+        // Self-test and Apply need RADIO_CFG; Abort only RADIO_RX (always safe to stop).
+        let controls = build(true);
+        let mut rx_only = VmState::new(perm::RADIO_RX);
+        let mut host = mock_host();
+        assert_eq!(run_tick(&controls, &mut rx_only, 1, &mut host), Err(VmError::PermissionDenied));
+        assert_eq!(run_tick(&controls, &mut rx_only, 3, &mut host), Err(VmError::PermissionDenied));
+        run_tick(&controls, &mut rx_only, 2, &mut host).unwrap();
+        assert_eq!((host.rfd_selftests, host.rfd_aborts, host.rfd_applied), (0, 1, None));
     }
 
     #[test]

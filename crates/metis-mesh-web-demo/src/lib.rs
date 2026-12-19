@@ -25,12 +25,16 @@ use metis_mesh_core::models::{
 };
 use metis_mesh_core::parser::{format_coords, parse_message, strip_share_links};
 use metis_mesh_core::settings::Settings;
+use metis_mesh_ui::rf_doctor_demo::{self, RfDoctorDemo};
 use metis_mesh_ui::settings_bridge::{apply_settings, read_settings};
 use metis_mesh_ui::{
     AppShortcut, ComposerRun, ContactItem, ConversationItem, MarketAppItem, MessageItem,
     MetisMeshWindow, RxHeardEntry, SdEntry, SparkBar,
 };
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
+
+/// Signed Market build of RF Doctor; runs in the VM against a simulated radio.
+const RF_MAP: &[u8] = include_bytes!("../../../market/apps/RF.MAP");
 
 const LOCAL_NODE_NAME: &str = "Metis";
 const MAX_PINNED_APPS: usize = 8;
@@ -204,6 +208,20 @@ fn seed_market_catalog() -> Vec<MarketAppItem> {
             icon: SharedString::from("≋"),
             storage: SharedString::from("flash"),
             size_label: SharedString::from("64 KB"),
+            installed: false,
+            can_move: false,
+        },
+        MarketAppItem {
+            id: SharedString::from(rf_doctor_demo::APP_ID),
+            name: SharedString::from("RF Doctor"),
+            version: SharedString::from("1.0.0"),
+            author: SharedString::from("Metis"),
+            description: SharedString::from(
+                "Noise floor, self-noise test, repeater reach and one-tap fixes (simulated radio).",
+            ),
+            icon: SharedString::from("⌇"),
+            storage: SharedString::from("flash"),
+            size_label: SharedString::from(format!("{} KB", RF_MAP.len().div_ceil(1024))),
             installed: false,
             can_move: false,
         },
@@ -1424,11 +1442,55 @@ pub fn run_demo() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // RF Doctor is the one Market app with a live VM in the browser.
+    let rf_doctor: Rc<RefCell<Option<RfDoctorDemo>>> = Rc::new(RefCell::new(None));
+    let rf_started = Instant::now();
+    let rf_secs = move || rf_started.elapsed().as_secs().min(u64::from(u32::MAX)) as u32;
+    let rf_timer = Timer::default();
+    {
+        let ui_weak = ui.as_weak();
+        let rf_doctor = rf_doctor.clone();
+        rf_timer.start(TimerMode::Repeated, Duration::from_millis(1000), move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut slot = rf_doctor.borrow_mut();
+            if slot.as_mut().is_some_and(|app| app.tick(&ui, 0, rf_secs()).is_err()) {
+                slot.take();
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let rf_doctor = rf_doctor.clone();
+        ui.on_market_app_action(move |act| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut slot = rf_doctor.borrow_mut();
+            if slot.as_mut().is_some_and(|app| app.tick(&ui, act, rf_secs()).is_err()) {
+                slot.take();
+            }
+        });
+    }
+
     {
         let ui_weak = ui.as_weak();
         let state = state.clone();
+        let rf_doctor = rf_doctor.clone();
         ui.on_market_launch_app(move |id| {
             let id_str = id.to_string();
+            if id_str == rf_doctor_demo::APP_ID {
+                let Some(ui) = ui_weak.upgrade() else { return };
+                match RfDoctorDemo::new(RF_MAP) {
+                    Ok(mut app) => {
+                        if app.open(&ui, rf_secs()).is_ok() {
+                            *rf_doctor.borrow_mut() = Some(app);
+                        }
+                    }
+                    Err(e) => {
+                        ui.set_market_status_banner(SharedString::from(e.as_str()));
+                        ui.set_market_status_is_error(true);
+                    }
+                }
+                return;
+            }
             let st = state.borrow();
             let name = st
                 .market_installed
@@ -1458,8 +1520,12 @@ pub fn run_demo() -> Result<(), slint::PlatformError> {
 
     {
         let ui_weak = ui.as_weak();
+        let rf_doctor = rf_doctor.clone();
         ui.on_market_close_app(move || {
+            rf_doctor.borrow_mut().take();
             if let Some(ui) = ui_weak.upgrade() {
+                ui.set_market_host_widgets(ModelRc::new(VecModel::<metis_mesh_ui::HostWidgetItem>::default()));
+                ui.set_market_host_list_rows(ModelRc::new(VecModel::<metis_mesh_ui::MarketListRow>::default()));
                 ui.set_market_active_app_id(SharedString::from(""));
                 ui.set_market_active_app_name(SharedString::from(""));
                 ui.set_market_active_app_version(SharedString::from(""));
@@ -1471,12 +1537,12 @@ pub fn run_demo() -> Result<(), slint::PlatformError> {
     ui.on_market_install_sideload(|_id| {});
     ui.on_market_move_app(|_id| {});
     ui.on_market_category_changed(|_cat| {});
-    ui.on_market_app_action(|_id| {});
 
     // Timers stay in scope for the duration of ui.run() (same pattern as sim).
     let _focus_timer = focus_timer;
     let _settings_timer = settings_timer;
     let _theme_timer = theme_timer;
+    let _rf_timer = rf_timer;
 
     ui.run()
 }

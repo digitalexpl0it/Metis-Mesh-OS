@@ -82,7 +82,7 @@ pub fn list_wallpapers(
         }
     }
 
-    out.sort_by(|a, b| {
+    metis_mesh_core::small_sort::insertion_sort_by(&mut out, |a, b| {
         a.label
             .to_ascii_lowercase()
             .cmp(&b.label.to_ascii_lowercase())

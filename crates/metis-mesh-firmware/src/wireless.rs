@@ -613,7 +613,7 @@ async fn session_cmd_loop(
                                 });
                             }
                         }
-                        out.sort_by(|a, b| b.rssi.cmp(&a.rssi));
+                        metis_mesh_core::small_sort::insertion_sort_by(&mut out, |a, b| b.rssi.cmp(&a.rssi));
                         println!("Metis Mesh OS: Wi-Fi scan found {} unique APs", out.len());
                         emit(WirelessEvent::WifiScanResults(out));
                     }
@@ -2116,7 +2116,7 @@ async fn scan_nearby(stack: &BleStack<'_>) -> Vec<BleDevice> {
     drop(session);
 
     // MeshCore/NUS companions first, then named devices, then strongest signal.
-    found.sort_by(|a, b| {
+    metis_mesh_core::small_sort::insertion_sort_by(&mut found, |a, b| {
         b.has_nus_service
             .cmp(&a.has_nus_service)
             .then_with(|| b.name.is_some().cmp(&a.name.is_some()))
@@ -2191,7 +2191,7 @@ async fn scan_receivers(stack: &BleStack<'_>) -> Vec<XferPeer> {
         }
     }
     drop(session);
-    found.sort_by(|a, b| b.rssi.cmp(&a.rssi));
+    metis_mesh_core::small_sort::insertion_sort_by(&mut found, |a, b| b.rssi.cmp(&a.rssi));
     println!("Metis Mesh OS: Xfer scan found {} receiver(s)", found.len());
     found
 }
@@ -2361,7 +2361,7 @@ async fn scan_fxfer_receivers(stack: &BleStack<'_>) -> Vec<FxferPeer> {
         }
     }
     drop(session);
-    found.sort_by(|a, b| b.rssi.cmp(&a.rssi));
+    metis_mesh_core::small_sort::insertion_sort_by(&mut found, |a, b| b.rssi.cmp(&a.rssi));
     println!(
         "Metis Mesh OS: File-xfer scan found {} receiver(s)",
         found.len()

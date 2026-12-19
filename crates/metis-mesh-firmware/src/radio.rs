@@ -20,6 +20,7 @@ use esp_hal::{
 };
 use esp_println::println;
 use metis_mesh_core::meshcore::{DedupCache, Packet, RadioConfig};
+use metis_mesh_core::rf_diag::{is_valid_sample, NoiseFloorEstimator, LBT_MARGIN_DB};
 
 use crate::power::{self, ListenMode};
 use crate::sd::SharedSpi;
@@ -97,7 +98,23 @@ pub struct Sx1262Radio<'a, 'b> {
     cfg: RadioConfig,
     last_tx_at: Option<Instant>,
     listen_mode: ListenMode,
+    /// Listen-before-talk floor, fed by idle RSSI reads in [`Self::poll_rx`].
+    noise: NoiseFloorEstimator,
+    /// Idle floor-sample period (`0` = off); RF Doctor raises the rate.
+    floor_every_ms: u32,
+    last_floor_at: Option<Instant>,
+    floor_sample: Option<i16>,
+    floor_err_streak: u8,
+    /// A packet that finished while TX was pending; delivered by the next poll.
+    stash: Option<(alloc::vec::Vec<u8>, RxMeta)>,
+    lbt_rng: u32,
+    last_lbt: (u16, u32),
 }
+
+/// Idle floor-sample period while RF Doctor is closed (feeds LBT only).
+pub const FLOOR_SAMPLE_IDLE_MS: u32 = 250;
+/// Longest a transmit waits for a busy channel before sending anyway.
+const LBT_MAX_WAIT_MS: u32 = 2_000;
 
 impl<'a, 'b> Sx1262Radio<'a, 'b> {
     /// Resets and configures the SX1262 with 1.8 V TCXO (DIO3), DIO2 RF switch, and `cfg`.
@@ -127,6 +144,14 @@ impl<'a, 'b> Sx1262Radio<'a, 'b> {
             cfg,
             last_tx_at: None,
             listen_mode: ListenMode::Continuous,
+            noise: NoiseFloorEstimator::new(),
+            floor_every_ms: FLOOR_SAMPLE_IDLE_MS,
+            last_floor_at: None,
+            floor_sample: None,
+            floor_err_streak: 0,
+            stash: None,
+            lbt_rng: 0x9E37_79B9,
+            last_lbt: (0, 0),
         };
 
         radio.init_chip()?;
@@ -179,6 +204,10 @@ impl<'a, 'b> Sx1262Radio<'a, 'b> {
 
     /// Applies frequency, bandwidth, SF, CR, sync word, and TX power.
     pub fn apply_config(&mut self, cfg: RadioConfig) -> Result<(), RadioError> {
+        if cfg.freq_hz != self.cfg.freq_hz || cfg.bw_hz != self.cfg.bw_hz {
+            // The floor depends on channel and receive bandwidth; relearn it.
+            self.noise = NoiseFloorEstimator::new();
+        }
         self.cfg = cfg;
         self.write_cmd(OP_SET_STANDBY, &[0x00])?;
 
@@ -275,11 +304,108 @@ impl<'a, 'b> Sx1262Radio<'a, 'b> {
         self.listen_mode
     }
 
-    /// Non-blocking poll for a received packet. Returns `Ok(None)` immediately if `DIO1` is LOW.
+    /// Non-blocking poll for a received packet. While `DIO1` is LOW it only
+    /// takes a rate-limited idle RSSI sample (noise floor) and returns `Ok(None)`.
     pub fn poll_rx(&mut self, out: &mut [u8]) -> Result<Option<RxMeta>, RadioError> {
+        if let Some((buf, meta)) = self.stash.take() {
+            let n = buf.len().min(out.len());
+            out[..n].copy_from_slice(&buf[..n]);
+            return Ok(Some(RxMeta { len: n, ..meta }));
+        }
         if self.dio1.is_low() {
+            self.sample_floor();
             return Ok(None);
         }
+        self.service_irq(out)
+    }
+
+    /// Reads one idle RSSI sample when due. Only in continuous RX: in duty-cycle
+    /// mode the chip may be asleep and a command would break its cadence.
+    fn sample_floor(&mut self) {
+        if self.floor_every_ms == 0 || !matches!(self.listen_mode, ListenMode::Continuous) {
+            return;
+        }
+        let period = Duration::from_millis(u64::from(self.floor_every_ms));
+        if self.last_floor_at.is_some_and(|t| t.elapsed() < period) {
+            return;
+        }
+        self.last_floor_at = Some(Instant::now());
+        match self.get_rssi_inst() {
+            Ok(dbm) => {
+                self.floor_err_streak = 0;
+                if is_valid_sample(dbm) {
+                    self.noise.update(dbm);
+                    self.floor_sample = Some(dbm);
+                }
+            }
+            Err(_) => self.floor_err_streak = self.floor_err_streak.saturating_add(1),
+        }
+    }
+
+    /// Sets the idle floor-sample period (`0` disables sampling).
+    pub fn set_floor_sample_ms(&mut self, ms: u32) {
+        self.floor_every_ms = ms;
+    }
+
+    /// Takes the newest idle RSSI sample, if one arrived since the last call.
+    pub fn take_floor_sample(&mut self) -> Option<i16> {
+        self.floor_sample.take()
+    }
+
+    /// Consecutive failed idle RSSI reads (a stuck BUSY line or SPI fault).
+    pub fn floor_err_streak(&self) -> u8 {
+        self.floor_err_streak
+    }
+
+    /// `(defers, waited_ms)` from the last [`Self::transmit`] listen-before-talk.
+    pub fn last_lbt(&self) -> (u16, u32) {
+        self.last_lbt
+    }
+
+    /// Moves a packet that completed while TX was pending into the stash so
+    /// the TX buffer write (shared RX/TX buffer) cannot clobber it.
+    fn stash_rx(&mut self) {
+        if self.stash.is_some() || self.dio1.is_low() {
+            return;
+        }
+        let mut buf = alloc::vec![0u8; 255];
+        if let Ok(Some(meta)) = self.service_irq(&mut buf) {
+            buf.truncate(meta.len);
+            self.stash = Some((buf, meta));
+        }
+    }
+
+    /// Holds TX while the channel reads busy (RSSI above the tracked floor),
+    /// with a random 20–120 ms backoff, for at most [`LBT_MAX_WAIT_MS`].
+    fn listen_before_talk(&mut self) {
+        self.last_lbt = (0, 0);
+        if !matches!(self.listen_mode, ListenMode::Continuous) || self.noise.floor_dbm().is_none() {
+            return;
+        }
+        let (mut defers, mut waited) = (0u16, 0u32);
+        while waited < LBT_MAX_WAIT_MS {
+            self.stash_rx();
+            let Ok(rssi) = self.get_rssi_inst() else { break };
+            if !self.noise.is_busy(rssi, LBT_MARGIN_DB) {
+                break;
+            }
+            // xorshift32 seeded with the tick counter: decorrelates nodes that
+            // heard the same packet end.
+            let mut x = self.lbt_rng ^ (Instant::now().as_ticks() as u32) ^ 1;
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            self.lbt_rng = x;
+            let backoff = 20 + x % 101;
+            self.delay.delay_millis(backoff);
+            waited += backoff;
+            defers = defers.saturating_add(1);
+        }
+        self.last_lbt = (defers, waited);
+    }
+
+    /// Handles a raised DIO1: RX_DONE reads the packet, timeouts/CRC errors re-arm.
+    fn service_irq(&mut self, out: &mut [u8]) -> Result<Option<RxMeta>, RadioError> {
         let irq = self.get_irq()?;
         self.clear_irq(irq)?;
 
@@ -326,10 +452,13 @@ impl<'a, 'b> Sx1262Radio<'a, 'b> {
 
     /// Transmits `data` (up to 255 bytes), waits for `TxDone`, then re-arms listen mode.
     pub fn transmit(&mut self, data: &[u8]) -> Result<(), RadioError> {
+        self.last_lbt = (0, 0);
         if data.is_empty() || data.len() > 255 {
             return Err(RadioError::PayloadTooLong);
         }
         let _busy = power::BusyGuard::acquire();
+        self.listen_before_talk();
+        self.stash_rx();
         self.write_cmd(OP_SET_STANDBY, &[0x00])?;
         self.set_packet_params(data.len() as u8)?;
         self.write_buffer(0x00, data)?;
@@ -525,6 +654,10 @@ pub struct AirtimeTracker {
     err_pkts: u32,
     bucket_ms: u32,
     samples: alloc::vec::Vec<f32>,
+    /// Listen-before-talk holds. Kept apart from `tx_ms`/`bucket_ms`: waiting
+    /// in RX radiates nothing and must not count as airtime.
+    lbt_defers: u32,
+    lbt_wait_ms: u64,
 }
 
 impl AirtimeTracker {
@@ -537,7 +670,23 @@ impl AirtimeTracker {
             err_pkts: 0,
             bucket_ms: 0,
             samples: alloc::vec::Vec::new(),
+            lbt_defers: 0,
+            lbt_wait_ms: 0,
         }
+    }
+
+    /// Records the listen-before-talk backoffs taken before one transmission.
+    pub fn note_lbt_wait(&mut self, defers: u16, wait_ms: u32) {
+        self.lbt_defers = self.lbt_defers.saturating_add(u32::from(defers));
+        self.lbt_wait_ms = self.lbt_wait_ms.saturating_add(u64::from(wait_ms));
+    }
+
+    pub fn lbt_defers(&self) -> u32 {
+        self.lbt_defers
+    }
+
+    pub fn lbt_wait_ms(&self) -> u64 {
+        self.lbt_wait_ms
     }
 
     pub fn note_tx(&mut self, airtime_ms: u32) {
@@ -645,7 +794,10 @@ pub fn tx_packet<'r, 'd, const N: usize>(
 ) -> Result<usize, &'static str> {
     let r = radio.as_mut().ok_or("Radio offline")?;
     let wire = pkt.encode().map_err(|_| "Packet too long")?;
-    r.transmit(&wire).map_err(|e| {
+    let sent = r.transmit(&wire);
+    let (defers, waited_ms) = r.last_lbt();
+    airtime.note_lbt_wait(defers, waited_ms);
+    sent.map_err(|e| {
         airtime.note_err();
         println!("Metis Mesh OS: LoRa TX failed ({e:?})");
         "LoRa TX failed"

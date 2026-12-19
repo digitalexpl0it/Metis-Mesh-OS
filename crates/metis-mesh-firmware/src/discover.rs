@@ -344,7 +344,7 @@ pub(crate) fn sync_discover_to_ui(
         .collect();
 
     // Favorites first, then strongest RSSI, then most recently seen.
-    rows.sort_by(|a, b| {
+    metis_mesh_core::small_sort::insertion_sort_by(&mut rows, |a, b| {
         b.favorite
             .cmp(&a.favorite)
             .then_with(|| b.rssi_dbm.cmp(&a.rssi_dbm))

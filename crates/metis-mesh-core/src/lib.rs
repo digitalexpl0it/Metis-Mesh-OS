@@ -35,6 +35,8 @@ pub mod models;
 pub mod ota;
 pub mod parser;
 pub mod records;
+pub mod rf_diag;
+pub mod small_sort;
 pub mod settings;
 pub mod spectrum;
 pub mod store;

@@ -5,7 +5,7 @@ Normative contract for the sandboxed Market app host ABI. Firmware Mentions, Adm
 | Symbol | Value | Role |
 |--------|-------|------|
 | `MAPP_VERSION` | `1` | Bundle container format (unchanged) |
-| `CURRENT_OS_API` | **`6`** | Host syscall / widget ABI level (v2.4 message threads + richer PKT) |
+| `CURRENT_OS_API` | **`7`** | Host syscall / widget ABI level (v2.5 RF Doctor diagnostics) |
 | `manifest.min_os_api` | app-declared | Required host level; refused if `> CURRENT_OS_API` |
 
 ## Compatibility
@@ -29,6 +29,7 @@ Normative contract for the sandboxed Market app host ABI. Firmware Mentions, Adm
 | 6 | `NETWORK` | Consent HTTPS upload (`NETWORK_UPLOAD*`); enforced |
 | 7 | `BLE` | Contact Exchange |
 | 8 | `BLE_XFER` | Chunked BLE file transfer to/from SD (not Contact Exchange) |
+| 9 | `RADIO_CFG` | Change radio-related settings (RF Doctor fixes) and briefly switch Wi-Fi / BT / GPS / lights off for the self-noise test |
 
 Install still trusts catalog transport in v2.0; signature / install-time consent UI is later policy.
 
@@ -114,6 +115,20 @@ RAM-only channel/message selection (still ≤64 rows / thread). Joined-channel *
 | I32 | 62 | `PKT_I32_AT` field **7** | RX | `0` Flood (incl. transport-flood), `1` Direct (incl. transport-direct) |
 
 `MSG_I32_AT` field `5` is real unix seconds when known (`MessageItem.unix-secs` from `StoredMessage.timestamp_s`).
+
+### v2.5: RF Doctor (`CURRENT_OS_API` = 7)
+
+The firmware owns the engine (`metis-mesh-firmware/src/rf_diag.rs`, rules in `metis_mesh_core::rf_diag`); the app reads numbers and compact codes and owns every string. `MAX_STRINGS` (static + runtime handles per tick) is raised from 96 to **256**.
+
+| Kind | ID | Name | Perm | Notes |
+|------|----|------|------|-------|
+| I32 | 71 | `RFD_I32_AT` | RADIO_RX | Pops packed `(field<<16)\|idx`. Field `0` = scalar `rf_diag::key` (floor, peak, busy %, rise, sensitivity, LBT holds, self-test state/progress, graph bounds, health, radio-ok, charger, reach). Fields `1`/`2` = self-noise source/delta, `3`–`6` = finding code/severity/value/fix. `rf_diag::NO_VALUE` (`-9999`) = not measured |
+| STR | 52 | `RFD_GRAPH_PATH` | RADIO_RX | 60 s floor polyline for `LineGraph` (264×44) |
+| ACT | 44 | `RFD_SELFTEST` | RADIO_CFG | Start the self-noise A/B test (hardware switched directly, Settings untouched, always restored) |
+| ACT | 45 | `RFD_ABORT` | RADIO_RX | Stop the test and restore what it switched off |
+| ACT_AT | 46 | `RFD_APPLY` | RADIO_CFG | Apply `rf_diag::fix` code; the host only acts on a fix a current finding offers, via the Settings path (live + saved) |
+
+The two-way reach check reuses `DISC_SET_FILTER` / `DISC_SCAN_NOW` and `DISC_I32_AT` field `5` (remote SNR ×10).
 
 ## Syscall catalog — v2.0 additions
 

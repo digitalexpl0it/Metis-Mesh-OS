@@ -337,7 +337,7 @@ pub fn import(
 
     // Keep only numbered backups, newest first. Internal flash sorts before the card on a tie.
     candidates.retain(|c| parse_backup_index(&c.name).is_some());
-    candidates.sort_by(|a, b| {
+    metis_mesh_core::small_sort::insertion_sort_by(&mut candidates, |a, b| {
         let ia = parse_backup_index(&a.name).unwrap_or(0);
         let ib = parse_backup_index(&b.name).unwrap_or(0);
         ib.cmp(&ia).then_with(|| {

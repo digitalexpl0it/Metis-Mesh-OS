@@ -27,12 +27,14 @@ export component AppSvgIcon inherits Image {
         @image-url("../assets/icons/files.svg"),
         @image-url("../assets/icons/settings.svg"),
         @image-url("../assets/icons/market.svg"),
+        @image-url("../assets/icons/rf_doctor.svg"),
     ];
     private property <int> icon-ix:
         key == "home" ? 0 : key == "chat" ? 1 : key == "contacts" ? 2 : key == "map" ? 3 :
         key == "mentions" ? 4 : key == "advertise" ? 5 : key == "signal" ? 6 : key == "discover" ? 7 :
         key == "spectrum" ? 8 : key == "terminal" ? 9 : key == "airtime" ? 10 : key == "gps" ? 11 :
-        key == "transfer" ? 12 : key == "files" ? 13 : key == "settings" ? 14 : 15;
+        key == "transfer" ? 12 : key == "files" ? 13 : key == "settings" ? 14 :
+        key == "rf_doctor" ? 16 : 15;
 
     source: icon-table[icon-ix];
     colorize: root.tint;

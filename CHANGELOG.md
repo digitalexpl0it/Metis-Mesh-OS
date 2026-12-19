@@ -3,6 +3,24 @@
 All notable changes to **Metis Mesh OS** are documented here.
 The firmware on the device is **v0.1.20**.
 
+## Unreleased
+
+### Added
+- **RF Doctor (new built-in app, `RF.MAP`):** helps when your device hears the mesh but can't send. Four tabs:
+  - **Live:** noise floor, quiet baseline, how far above baseline you are, and how often the channel is busy, with a 60-second floor graph.
+  - **Noise:** a 15-second self-noise test that briefly switches off the screen light, Wi-Fi, Bluetooth, GPS and keyboard light to find what on the device raises the floor. Everything is switched back on when the test finishes or you stop it, close the app, the screen sleeps, or the radio stops responding. Shows whether the USB charger adds noise.
+  - **Reach:** pings nearby repeaters (Discover) and compares how well you hear them with how well they hear you.
+  - **Verdict:** a health badge and plain-language findings. Safe fixes (TX power to max, Wi-Fi / Bluetooth / GPS / keyboard light off, coding rate 4/8, region preset from GPS) apply with one tap, take effect immediately and save to Settings.
+- **Listen-before-talk:** before sending, the radio waits (20–120 ms random backoff, at most 2 s) while the channel is more than 10 dB above the measured floor. Waiting is counted separately and never shows up as airtime.
+- **App API v2.5 (`CURRENT_OS_API` = 7):** `RFD_*` host calls and a new `RADIO_CFG` permission for apps that change radio settings or toggle hardware ([`docs/mapp-api-v2.md`](docs/mapp-api-v2.md)).
+- **Simulator and web Try-demo:** RF Doctor runs its real app against a simulated radio (moving floor, self-noise test, repeater ping, working fixes).
+
+### Fixed
+- **Battery stuck on "charging" and 100%:** the charge detector and percentage curve assumed a full resting cell read 3.72 V, but the T-Deck Plus reads real LiPo voltages (about 4.04 V at ~88%, up to ~4.6 V on USB). Any reading over 3.95 V counted as USB, so unplugging flipped straight back to charging, and anything over 3.72 V showed 100%. Plug-in / unplug are now detected from the rise / drop (200 mV) with a 4.35 V absolute "must be USB" level, and the percentage uses a standard LiPo resting curve (4.19 V = 100%, 3.72 V = 50%). The Battery Stats graph updates again; samples recorded before the fix stay at 100% until they roll off.
+
+### Notes
+- Firmware stays inside the 5 MiB OTA budget (about 29 KiB under the cap) after replacing several library sorts with a small insertion sort. The Market catalog is re-signed for `RF.MAP`; the signing key is unchanged.
+
 ## Firmware v0.1.20 — 2026-12-18
 
 ### Added

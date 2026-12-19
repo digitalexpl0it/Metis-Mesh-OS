@@ -41,6 +41,7 @@ mod wallpapers;
 mod pending;
 mod power;
 mod radio;
+mod rf_diag;
 mod sd;
 mod storage;
 mod terminal;
@@ -1368,6 +1369,8 @@ async fn main(spawner: Spawner) {
     // scanning, the loop borrows the SX1262 from the mesh, sweeps 96 bins a
     // few at a time, and restores the mesh config when the scan stops.
     let mut spectrum = radio::SpectrumEngine::new(active_radio_cfg.freq_hz);
+    // RF Doctor (`RF.MAP`): idle-floor sampling + self-noise / reach / fixes while open.
+    let mut rf_diag = rf_diag::RfDiagEngine::new(active_radio_cfg);
     let mut last_mapp_tick = Instant::now();
     let mut market_was_open = false;
     let mut market_wifi_was_up = ui.get_wifi_status().as_str().starts_with("Connected:");
@@ -1943,6 +1946,25 @@ async fn main(spawner: Spawner) {
             market_open_now && ui.get_market_active_app_id().as_str() == "spectrum";
         let spec_owns_radio =
             spectrum.step(spectrum_running, active_radio_cfg, &mut radio);
+        {
+            let rfd_running = market_open_now
+                && !spec_owns_radio
+                && ui.get_market_active_app_id().as_str() == rf_diag::APP_ID;
+            let mut set_backlight = |level: u8| backlight.borrow_mut().set_level(level, &delay);
+            let mut env = rf_diag::RfdEnv {
+                ui: &ui,
+                cfg: active_radio_cfg,
+                airtime: &airtime,
+                discover_scanning: discover.scanning,
+                discover_results: &discover.results,
+                gps_fix: latest_gps_fix,
+                gps_power_mode: last_gps_power_mode,
+                brightness: saved_brightness.get(),
+                screen_asleep,
+                set_backlight: &mut set_backlight,
+            };
+            rf_diag.step(rfd_running, &mut env, &mut radio);
+        }
 
         // 1 Hz live auto-refresh while a `.mapp` app is open (live GPS skyplot/coords, RF spectrum, etc.).
         if market_rt.running.is_some()
@@ -1991,6 +2013,7 @@ async fn main(spawner: Spawner) {
                 &pkt_log,
                 &fxfer_state,
                 &fxfer_events,
+                &mut rf_diag,
             );
         }
 
@@ -3529,8 +3552,9 @@ async fn main(spawner: Spawner) {
             );
         }
 
-        // Continuous RX overrides for Spectrum / Discover (post-TX is timed inside power).
-        let force_rx = discover.scanning || spec_owns_radio;
+        // Continuous RX overrides for Spectrum / Discover / RF Doctor (instantaneous
+        // RSSI is only valid in continuous RX; post-TX is timed inside power).
+        let force_rx = discover.scanning || spec_owns_radio || rf_diag.wants_continuous_rx();
         if force_rx != last_force_continuous {
             last_force_continuous = force_rx;
             power::set_force_continuous(force_rx);

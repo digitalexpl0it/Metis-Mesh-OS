@@ -122,6 +122,7 @@ pub(crate) fn run_market_action(
     pkt_log: &crate::pkt_log::PktLogRing,
     fxfer_state: &crate::fxfer::FxferState,
     fxfer_events: &crate::fxfer::FxferEvents,
+    rf_diag: &mut crate::rf_diag::RfDiagEngine,
 ) {
     // Host-owned file-xfer consent (never bytecode-decided).
     if let MarketAction::AppEvent(9001) = action {
@@ -491,6 +492,10 @@ pub(crate) fn run_market_action(
         fxfer_cancel: false,
         fxfer_send_to: None,
         fxfer_set_path: None,
+        rfd: metis_mesh_core::rf_diag::RfdSnapshot::default(),
+        rfd_selftest: false,
+        rfd_abort: false,
+        rfd_apply: None,
     };
     if apps::market_action_needs_disc(&action, market_rt) {
         apps::fill_disc_snapshot(&mut host, ui);
@@ -528,6 +533,12 @@ pub(crate) fn run_market_action(
     if apps::market_action_needs_fxfer(&action, market_rt) {
         apps::fill_fxfer_snapshot(&mut host, &fxfer_state.snapshot_for_host());
     }
+    // Swapped (not copied) so the 1 Hz tick stays allocation-free; the engine
+    // drops intents raised before it opened.
+    let want_rfd = apps::market_action_needs_disc(&action, market_rt);
+    if want_rfd {
+        core::mem::swap(&mut host.rfd, &mut rf_diag.snap);
+    }
     let (rescanned, want_advert) = apps::handle_action(
         market_rt,
         action,
@@ -538,6 +549,10 @@ pub(crate) fn run_market_action(
         sd.as_mut(),
         &mut host,
     );
+    if want_rfd {
+        core::mem::swap(&mut host.rfd, &mut rf_diag.snap);
+        rf_diag.queue_intents(host.rfd_selftest, host.rfd_abort, host.rfd_apply);
+    }
     if let Some(conv_id) = host.msg_set_thread {
         if conv_id == 0 {
             market_rt.msg_thread = 0;

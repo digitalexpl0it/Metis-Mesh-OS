@@ -20,7 +20,7 @@
 
 use embedded_hal::digital::OutputPin;
 use esp_hal::delay::Delay;
-use metis_mesh_core::battery::calibrated_mv;
+use metis_mesh_core::battery::{calibrated_mv, lipo_mv_to_pct};
 
 /// Drives `GPIO10` (`BOARD_POWERON`) HIGH and waits 100 ms for peripheral
 /// power rails (LCD, touch, keyboard, trackball, SD, SX1262) to stabilize.
@@ -120,37 +120,4 @@ impl BatteryMonitor {
         (smoothed, lipo_mv_to_pct(calibrated_mv(smoothed, full_mv)))
     }
 
-}
-
-/// Maps the T-Deck Plus `GPIO4` battery voltage (`3100 mV ..= 3720 mV`) to `0..=100%`
-/// using a 10-point piecewise-linear discharge curve calibrated for resting full = `3.72 V`.
-pub fn lipo_mv_to_pct(mv: u32) -> u8 {
-    const CURVE: [(u32, u8); 10] = [
-        (3100, 0),
-        (3220, 5),
-        (3320, 12),
-        (3400, 25),
-        (3460, 40),
-        (3520, 55),
-        (3570, 68),
-        (3620, 78),
-        (3680, 92),
-        (3720, 100),
-    ];
-    if mv <= CURVE[0].0 {
-        return 0;
-    }
-    if mv >= CURVE[CURVE.len() - 1].0 {
-        return 100;
-    }
-    for w in CURVE.windows(2) {
-        let (v0, p0) = w[0];
-        let (v1, p1) = w[1];
-        if mv <= v1 {
-            let num = (mv - v0) * u32::from(p1 - p0);
-            let den = v1 - v0;
-            return p0 + (num / den) as u8;
-        }
-    }
-    100
 }

@@ -212,7 +212,7 @@ pub fn list_lang_packs(fs: &mut FlashFs) -> Vec<String> {
             }
         }
     }
-    out.sort_by(|a, b| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()));
+    metis_mesh_core::small_sort::insertion_sort_by(&mut out, |a, b| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()));
     out
 }
 
