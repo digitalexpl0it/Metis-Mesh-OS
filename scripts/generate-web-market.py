@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
-"""Generate web/market.html from market/catalog.json.
+"""Generate web/market.html from market/catalog.json and the firmware's built-in packs.
 
-Also:
-  - decodes MTPK theme packs for palette swatches
-  - writes wallpaper thumbnails under web/thumbs/wpaper/
+Sections:
+  - Built into the OS (static list below)
+  - Pre-installed apps (the firmware's BUILTIN_APPS seed list, parsed from apps.rs)
+  - Download from the Market (catalog apps that are not seeded)
+  - Themes (built-in + Market) as Settings-style cards from web/thumbs/themes/
+  - Wallpapers, languages, emoji
+
+Theme cards are drawn by the firmware's own preview code:
+  cargo run -p metis-mesh-web-demo --example web_shots
 """
 
 from __future__ import annotations
@@ -11,45 +17,60 @@ from __future__ import annotations
 import html
 import json
 import pathlib
+import re
 import struct
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "market" / "catalog.json"
 ICONS = ROOT / "web" / "icons"
 OUT = ROOT / "web" / "market.html"
-THUMB_DIR = ROOT / "web" / "thumbs" / "wpaper"
+WP_THUMBS = ROOT / "web" / "thumbs" / "wpaper"
+THEME_THUMBS = ROOT / "web" / "thumbs" / "themes"
+FW_PACKS = ROOT / "crates" / "metis-mesh-firmware" / "assets" / "packs"
+APPS_RS = ROOT / "crates" / "metis-mesh-firmware" / "src" / "apps.rs"
 
 ICON_FALLBACK = "market"
 
-PACK_ICONS = {
-    "theme": "emoji",
-    "lang": "files",
-    "wallpaper": "map",
-    "emoji": "emoji",
+# Firmware screens that are part of the OS image (not `.mapp` bundles).
+OS_APPS = [
+    ("Chat", "channels", "Public and private channels plus DMs, with emoji, mentions, delivery hops and share links."),
+    ("Contacts", "contacts", "Everyone heard on the mesh with signal, hops and favorites; claim and manage repeaters."),
+    ("Maps", "map", "Offline OpenStreetMap tiles from microSD, contact pins, fuzzy search and the Wardrive trail."),
+    ("Mentions", "search", "Every @mention in one inbox; swipe left to clear, or clear by age."),
+    ("Admin", "repeaters", "Claimed repeaters: status, radio, position and reboot over the mesh."),
+    ("Files", "files", "Browse, rename and delete on internal flash and microSD; format and repair."),
+    ("Settings", "settings", "Profile, radio and region, channels, Wi-Fi and Bluetooth, display and themes, lock, sound, clock, battery."),
+    ("Market", "market", "Install, update and move apps and packs over Wi-Fi or from microSD."),
+]
+
+# `mapp::perm` bits, in plain words.
+PERMS = [
+    (1 << 0, "GPS"),
+    (1 << 1, "Radio (listen)"),
+    (1 << 2, "Radio (send)"),
+    (1 << 3, "Contacts"),
+    (1 << 4, "Storage"),
+    (1 << 5, "Audio"),
+    (1 << 6, "Internet"),
+    (1 << 7, "Bluetooth"),
+    (1 << 8, "Bluetooth files"),
+    (1 << 9, "Radio settings"),
+]
+
+LANG_NAMES = {
+    "de": "Deutsch",
+    "es": "Español",
+    "fr": "Français",
+    "it": "Italiano",
+    "ja": "日本語 (Japanese)",
+    "nl": "Nederlands",
+    "pt": "Português",
 }
 
-# Prefer these MTPK tags for the swatch row (bg → accent → text → accent soft).
-SWATCH_PRIORITY = (
-    "bg_deep",
-    "bg_solid",
-    "bg_grad_start",
-    "accent",
-    "text_primary",
-    "bg_grad_end",
-    "bg_mid",
-    "card_tint",
-)
 
-TAG_NAMES = {
-    0x01: "bg_deep",
-    0x02: "bg_mid",
-    0x05: "card_tint",
-    0x0A: "text_primary",
-    0x0D: "accent",
-    0x0F: "bg_solid",
-    0x10: "bg_grad_start",
-    0x11: "bg_grad_end",
-}
+def esc(v: object) -> str:
+    return html.escape(str(v))
 
 
 def icon_exists(name: str) -> bool:
@@ -58,75 +79,241 @@ def icon_exists(name: str) -> bool:
 
 def resolve_icon(name: str | None) -> str:
     key = (name or "").strip() or ICON_FALLBACK
-    if icon_exists(key):
-        return key
-    return ICON_FALLBACK if icon_exists(ICON_FALLBACK) else key
+    return key if icon_exists(key) else ICON_FALLBACK
 
 
-def decode_theme_colors(path: pathlib.Path) -> list[str]:
-    """Return up to 4 distinct #RRGGBB swatches from an MTPK theme pack."""
+def seeded_app_files() -> list[str]:
+    """`BUILTIN_APPS` file names from the firmware (apps installed on first boot)."""
+    src = APPS_RS.read_text(encoding="utf-8")
+    block = re.search(r"const BUILTIN_APPS: &\[\(&str, &\[u8\]\)\] = &\[(.*?)\];", src, re.S)
+    if not block:
+        sys.exit("ERROR: BUILTIN_APPS not found in apps.rs")
+    return re.findall(r'\("([A-Z0-9_]+\.MAP)"', block.group(1))
+
+
+def mapp_permissions(path: pathlib.Path) -> int:
     raw = path.read_bytes()
-    if len(raw) < 12 or raw[:4] != b"MTPK":
-        return []
-    body = raw[12:]
-    off = 0
-    try:
-        nlen = body[off]
-        off += 1 + nlen
-        alen = body[off]
-        off += 1 + alen
-        tlv_count = struct.unpack_from("<H", body, off)[0]
-        off += 2
-    except (IndexError, struct.error):
-        return []
-
-    colors: dict[str, str] = {}
-    for _ in range(tlv_count):
-        if off + 3 > len(body):
-            break
-        tag = body[off]
-        off += 1
-        ln = struct.unpack_from("<H", body, off)[0]
-        off += 2
-        if off + ln > len(body):
-            break
-        val = body[off : off + ln]
-        off += ln
-        if tag in TAG_NAMES and ln == 4:
-            argb = struct.unpack_from("<I", val)[0]
-            colors[TAG_NAMES[tag]] = f"#{argb & 0xFFFFFF:06x}"
-
-    out: list[str] = []
-    seen: set[str] = set()
-    for key in SWATCH_PRIORITY:
-        hex_c = colors.get(key)
-        if not hex_c or hex_c in seen:
-            continue
-        seen.add(hex_c)
-        out.append(hex_c)
-        if len(out) >= 4:
-            break
-    return out
+    if raw[:4] != b"MAPP" or len(raw) < 12:
+        return 0
+    return struct.unpack_from("<I", raw, 8)[0]
 
 
-def write_wallpaper_thumb(src: pathlib.Path, dest: pathlib.Path) -> bool:
-    """Write a small JPEG/PNG preview; falls back to copying the PNG."""
+def perm_words(bits: int) -> str:
+    words = [w for b, w in PERMS if bits & b]
+    return ", ".join(words) if words else "No special access"
+
+
+def theme_name(path: pathlib.Path) -> str:
+    raw = path.read_bytes()
+    if raw[:4] != b"MTPK" or len(raw) < 13:
+        return path.stem.title()
+    n = raw[12]
+    return raw[13 : 13 + n].decode("utf-8", "replace")
+
+
+def lang_label(path: pathlib.Path) -> str:
+    raw = path.read_bytes()
+    if raw[:4] != b"MLPK" or len(raw) < 14:
+        return path.stem
+    code = raw[13 : 13 + raw[12]].decode("ascii", "replace")
+    return LANG_NAMES.get(code, code)
+
+
+def write_wallpaper_thumb(src: pathlib.Path, dest: pathlib.Path) -> str | None:
+    """Writes a 160×120 JPEG preview; falls back to copying the PNG. Returns the web path."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     try:
         from PIL import Image
 
+        jpg = dest.with_suffix(".jpg")
         with Image.open(src) as im:
             im = im.convert("RGB")
             im.thumbnail((160, 120))
-            dest = dest.with_suffix(".jpg")
-            im.save(dest, "JPEG", quality=82, optimize=True)
-        return True
+            im.save(jpg, "JPEG", quality=82, optimize=True)
+        return f"thumbs/wpaper/{jpg.name}"
     except Exception:
         try:
-            dest.write_bytes(src.read_bytes())
-            return True
+            png = dest.with_suffix(".png")
+            png.write_bytes(src.read_bytes())
+            return f"thumbs/wpaper/{png.name}"
         except OSError:
-            return False
+            return None
+
+
+def tag(text: str, kind: str = "") -> str:
+    cls = f"tag {kind}".strip()
+    return f'<span class="{cls}">{esc(text)}</span>'
+
+
+def app_card(app: dict, source_tag: str) -> str:
+    name = esc(app.get("name", ""))
+    icon = resolve_icon(app.get("icon"))
+    file_path = ROOT / "market" / str(app.get("file", ""))
+    perms = perm_words(mapp_permissions(file_path)) if file_path.is_file() else ""
+    size_kb = max(1, round(int(app.get("size", 0)) / 1024))
+    tags = [tag(source_tag, "accent"), tag(f"v{app.get('version', '')}"), tag(f"{size_kb} KB")]
+    min_fw = str(app.get("min_firmware", ""))
+    # Every release runs API 2 apps; only call out newer requirements.
+    if min_fw and min_fw != "0.1.0":
+        tags.append(tag(f"Requires firmware v{min_fw}+", "warn"))
+    return f"""          <article class="market-app">
+            <div class="market-thumb" aria-hidden="true">
+              <img src="icons/{esc(icon)}.svg" alt="" width="24" height="24" />
+            </div>
+            <div class="market-app-body">
+              <h3>{name}</h3>
+              <p>{esc(app.get("description", ""))}</p>
+              <div class="tag-row">{"".join(tags)}</div>
+              {f'<p class="perm-line">Uses: {esc(perms)}</p>' if perms else ""}
+            </div>
+            <span class="cat">{esc(app.get("category", ""))}</span>
+          </article>
+"""
+
+
+def os_card(name: str, icon: str, desc: str) -> str:
+    return f"""          <article class="market-app">
+            <div class="market-thumb" aria-hidden="true">
+              <img src="icons/{esc(resolve_icon(icon))}.svg" alt="" width="24" height="24" />
+            </div>
+            <div class="market-app-body">
+              <h3>{esc(name)}</h3>
+              <p>{esc(desc)}</p>
+            </div>
+            <span class="cat">Built in</span>
+          </article>
+"""
+
+
+def theme_cards(files: list[pathlib.Path], source: str) -> list[str]:
+    out = []
+    for f in files:
+        thumb = THEME_THUMBS / f"{f.stem.lower()}.png"
+        if not thumb.is_file():
+            print(f"warning: {thumb.relative_to(ROOT)} missing; run the web_shots example", file=sys.stderr)
+            continue
+        out.append(
+            f"""          <figure class="theme-card">
+            <img src="thumbs/themes/{esc(thumb.name)}" alt="{esc(theme_name(f))} theme preview" width="228" height="156" loading="lazy" />
+            <figcaption><strong>{esc(theme_name(f))}</strong>{tag(source, "accent" if source == "Market" else "")}</figcaption>
+          </figure>
+"""
+        )
+    return out
+
+
+def section(id_: str, label: str, icon: str, title: str, lede: str, body: str) -> str:
+    return f"""
+      <section class="section" aria-labelledby="{id_}">
+        <p class="section-label"><span class="icon icon-sm icon-{icon}" aria-hidden="true"></span>{esc(label)}</p>
+        <h2 id="{id_}">{esc(title)}</h2>
+        <p>{lede}</p>
+{body}      </section>
+"""
+
+
+def main() -> None:
+    data = json.loads(CATALOG.read_text(encoding="utf-8"))
+    apps = data.get("apps") or []
+    packs = data.get("packs") or []
+    seeded = set(seeded_app_files())
+    pre = [a for a in apps if pathlib.Path(str(a.get("file", ""))).name in seeded]
+    dl = [a for a in apps if a not in pre]
+
+    builtin_themes = sorted((FW_PACKS / "THEMES").glob("*.THE"))
+    # Default theme first, the rest alphabetical (matches the Settings strip start).
+    builtin_themes.sort(key=lambda p: (p.stem != "CYAN", theme_name(p).lower()))
+    market_themes = [ROOT / "market" / p["file"] for p in packs if p.get("kind") == "theme"]
+
+    parts = [HEADER]
+    parts.append(
+        section(
+            "os-title", "Built in", "home", "Part of the OS",
+            "These screens are part of the firmware itself and always there, no install needed.",
+            '        <div class="market-grid">\n' + "".join(os_card(*a) for a in OS_APPS) + "        </div>\n",
+        )
+    )
+    parts.append(
+        section(
+            "pre-title", "Pre-installed", "market", f"Pre-installed apps ({len(pre)})",
+            "Installed on first boot to internal flash, so they work without Wi-Fi or an SD card. "
+            "The Market keeps them up to date; you can move them to microSD or remove them.",
+            '        <div class="market-grid">\n' + "".join(app_card(a, "Pre-installed") for a in pre) + "        </div>\n",
+        )
+    )
+    if dl:
+        parts.append(
+            section(
+                "dl-title", "Market", "market", f"Download from the Market ({len(dl)})",
+                "Open Market on the device over Wi-Fi and tap Install, or copy the <code>.MAP</code> file to "
+                "<code>/sd/MARKET/</code> and install it from the SD list.",
+                '        <div class="market-grid">\n' + "".join(app_card(a, "Market") for a in dl) + "        </div>\n",
+            )
+        )
+
+    theme_html = theme_cards(builtin_themes, "Built-in") + theme_cards(market_themes, "Market")
+    parts.append(
+        section(
+            "themes-title", "Look & feel", "theme", f"Themes ({len(theme_html)})",
+            "Settings › Display &amp; Theme shows these as a swipeable strip; tap one to apply it instantly. "
+            "Customize the accent, cards and background, then Save as theme to keep your own.",
+            '        <div class="theme-grid">\n' + "".join(theme_html) + "        </div>\n",
+        )
+    )
+
+    wall_cards = []
+    for p in (q for q in packs if q.get("kind") == "wallpaper"):
+        src = ROOT / "market" / str(p.get("file", ""))
+        rel = write_wallpaper_thumb(src, WP_THUMBS / src.stem.lower()) if src.is_file() else None
+        if rel:
+            wall_cards.append(
+                f"""          <figure class="wall-card">
+            <img src="{esc(rel)}" alt="{esc(p.get("name", ""))} wallpaper" width="160" height="120" loading="lazy" />
+            <figcaption>{esc(p.get("name", ""))}</figcaption>
+          </figure>
+"""
+            )
+    parts.append(
+        section(
+            "walls-title", "Wallpapers", "wallpaper", f"Wallpapers ({len(wall_cards)} + Theme and Black)",
+            "Every theme also works with its own background or plain black. Image wallpapers download from the Market.",
+            '        <div class="wall-grid">\n' + "".join(wall_cards) + "        </div>\n",
+        )
+    )
+
+    builtin_langs = ["English"] + [lang_label(p) for p in sorted((FW_PACKS / "LANG").glob("*.LPK"))]
+    market_langs = [lang_label(ROOT / "market" / p["file"]) for p in packs if p.get("kind") == "lang"]
+    lang_html = (
+        '        <div class="tag-row roomy">'
+        + "".join(tag(n) for n in builtin_langs)
+        + "".join(tag(f"{n} · Market", "accent") for n in market_langs)
+        + "</div>\n"
+    )
+    parts.append(
+        section(
+            "lang-title", "Languages", "lang", f"Languages ({len(builtin_langs) + len(market_langs)})",
+            "Switch the whole interface live in Settings, no reboot. Built-in languages are always there; "
+            "more download from the Market.",
+            lang_html,
+        )
+    )
+
+    if any(p.get("kind") == "emoji" for p in packs):
+        parts.append(
+            section(
+                "emoji-title", "Emoji", "theme", "Emoji",
+                "Common emoji are built in. The full Twemoji pack (about 1 MB) downloads from the Market "
+                "for chat bubbles and the emoji picker.",
+                "",
+            )
+        )
+
+    parts.append(FOOTER)
+    OUT.write_text("".join(parts), encoding="utf-8")
+    print(
+        f"Wrote {OUT.relative_to(ROOT)} ({len(OS_APPS)} built in, {len(pre)} pre-installed, "
+        f"{len(dl)} downloadable, {len(theme_html)} themes, {len(wall_cards)} wallpapers)"
+    )
 
 
 HEADER = """<!DOCTYPE html>
@@ -134,18 +321,12 @@ HEADER = """<!DOCTYPE html>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Metis Mesh OS — Market</title>
+    <title>Metis Mesh OS | Market: apps, themes and packs</title>
     <meta
       name="description"
-      content="Apps and packs available in Metis Market for Metis Mesh OS on the T-Deck Plus."
+      content="Every app, theme, wallpaper and language for Metis Mesh OS on the T-Deck Plus. All free."
     />
     <link rel="stylesheet" href="css/site.css" />
-    <style>
-      .icon-app {{
-        --icon: url("icons/{fallback}.svg");
-      }}
-{icon_rules}
-    </style>
   </head>
   <body>
     <header class="site-header">
@@ -165,167 +346,27 @@ HEADER = """<!DOCTYPE html>
     <main>
       <h1 class="page-title"><span class="icon icon-md icon-market" aria-hidden="true"></span> Market</h1>
       <p class="page-lede">
-        Installable apps ship as signed <code>.mapp</code> bundles. On device,
-        open Market over Wi‑Fi to sync the GitHub catalog, or sideload from
-        microSD. Below is what the catalog currently lists.
+        Everything that runs on Metis Mesh OS, and all of it free. Apps are signed
+        <code>.mapp</code> bundles that run in a sandbox with only the access they
+        list. Open Market on the device over Wi-Fi to install and update, or sideload
+        from microSD.
       </p>
-
-      <section class="section" style="border-top: 0; padding-top: 0" aria-labelledby="apps-title">
-        <p class="section-label"><span class="icon icon-sm icon-market" aria-hidden="true"></span>Applications</p>
-        <h2 id="apps-title">Apps</h2>
-        <div class="market-grid">
 """
 
-FOOTER_START = """
-        </div>
-      </section>
-
-      <section class="section" aria-labelledby="packs-title">
-        <p class="section-label"><span class="icon icon-sm icon-theme" aria-hidden="true"></span>Packs</p>
-        <h2 id="packs-title">Themes, languages &amp; more</h2>
-        <p>
-          Packs install the same way as apps — themes, language packs,
-          wallpapers, and the emoji pack stay off the OTA image and download
-          when you need them.
-        </p>
-"""
-
-FOOTER_END = """
-      </section>
-    </main>
+FOOTER = """    </main>
 
     <footer class="site-footer">
       <a class="wordmark" href="./">
         <span class="metis">Metis</span> <span class="mesh">Mesh OS</span>
       </a>
-      <span>Generated from <code>market/catalog.json</code></span>
+      <span>
+        Generated from <code>market/catalog.json</code> ·
+        <a href="https://github.com/digitalexpl0it/Metis-Mesh-OS/">GitHub</a>
+      </span>
     </footer>
   </body>
 </html>
 """
-
-
-def render_pack_card(pack: dict) -> str:
-    kind = str(pack.get("kind", "pack"))
-    name = html.escape(str(pack.get("name", "")))
-    file_rel = str(pack.get("file", ""))
-    file_path = ROOT / "market" / file_rel if file_rel else None
-
-    extras = ""
-    if kind == "theme" and file_path and file_path.is_file():
-        swatches = decode_theme_colors(file_path)
-        if swatches:
-            dots = "".join(
-                f'<span class="pack-dot" style="background:{html.escape(c)}" title="{html.escape(c)}"></span>'
-                for c in swatches
-            )
-            extras = f'<div class="pack-swatches" aria-hidden="true">{dots}</div>'
-    elif kind == "wallpaper" and file_path and file_path.is_file():
-        stem = file_path.stem.lower()
-        thumb_rel = f"thumbs/wpaper/{stem}.jpg"
-        thumb_path = ROOT / "web" / thumb_rel
-        if write_wallpaper_thumb(file_path, thumb_path):
-            # Prefer .jpg; fall back if copy kept .png
-            if not thumb_path.is_file():
-                png = thumb_path.with_suffix(".png")
-                if png.is_file():
-                    thumb_rel = f"thumbs/wpaper/{stem}.png"
-            extras = (
-                f'<div class="pack-wp-thumb">'
-                f'<img src="{html.escape(thumb_rel)}" alt="" width="160" height="120" loading="lazy" />'
-                f"</div>"
-            )
-
-    return (
-        f'          <div class="pack-card">\n'
-        f'            <span class="pack-chip">{name}</span>\n'
-        f"            {extras}\n"
-        f"          </div>\n"
-    )
-
-
-def main() -> None:
-    data = json.loads(CATALOG.read_text(encoding="utf-8"))
-    apps = data.get("apps") or []
-    packs = data.get("packs") or []
-
-    icon_names: set[str] = {ICON_FALLBACK}
-    for app in apps:
-        icon_names.add(resolve_icon(app.get("icon")))
-    for kind in PACK_ICONS.values():
-        icon_names.add(kind)
-
-    icon_rules = "\n".join(
-        f'      .icon-app-{html.escape(name)} {{ --icon: url("icons/{html.escape(name)}.svg"); }}'
-        for name in sorted(icon_names)
-        if icon_exists(name)
-    )
-
-    parts = [HEADER.format(fallback=ICON_FALLBACK, icon_rules=icon_rules)]
-    for app in apps:
-        name = html.escape(str(app.get("name", "")))
-        cat = html.escape(str(app.get("category", "")))
-        desc = html.escape(str(app.get("description", "")))
-        ver = html.escape(str(app.get("version", "")))
-        icon = resolve_icon(app.get("icon"))
-        min_fw = str(app.get("min_firmware", ""))
-        # Every release runs API 2 apps; only call out newer requirements.
-        req = (
-            f'<p style="color:#f59e0b;font-weight:600;font-size:0.8rem;margin-top:0.25rem">'
-            f"Requires firmware v{html.escape(min_fw)}+</p>"
-            if min_fw and min_fw != "0.1.0"
-            else ""
-        )
-        parts.append(
-            f"""          <article class="market-app">
-            <div class="market-thumb" aria-hidden="true">
-              <img src="icons/{html.escape(icon)}.svg" alt="" width="24" height="24" />
-            </div>
-            <div class="market-app-body">
-              <h3>{name} <span style="color:var(--muted);font-weight:400;font-size:0.85rem">v{ver}</span></h3>
-              <p>{desc}</p>{req}
-            </div>
-            <span class="cat">{cat}</span>
-          </article>
-"""
-        )
-    parts.append(FOOTER_START)
-
-    by_kind: dict[str, list[dict]] = {}
-    for pack in packs:
-        kind = str(pack.get("kind", "pack"))
-        by_kind.setdefault(kind, []).append(pack)
-
-    kind_labels = {
-        "theme": "Themes",
-        "lang": "Languages",
-        "wallpaper": "Wallpapers",
-        "emoji": "Emoji",
-    }
-    # Stable order: themes, langs, wallpapers, emoji, then anything else.
-    kind_order = ["theme", "lang", "wallpaper", "emoji"] + [
-        k for k in by_kind if k not in ("theme", "lang", "wallpaper", "emoji")
-    ]
-
-    for kind in kind_order:
-        pack_list = by_kind.get(kind) or []
-        if not pack_list:
-            continue
-        label = html.escape(kind_labels.get(kind, kind.title()))
-        pack_icon = PACK_ICONS.get(kind, ICON_FALLBACK)
-        parts.append(
-            f'        <p style="margin:1rem 0 0.35rem;color:var(--ink);display:flex;align-items:center;gap:0.45rem">'
-            f'<span class="icon icon-sm icon-app-{html.escape(pack_icon)}" aria-hidden="true"></span>'
-            f"<strong>{label}</strong></p>\n"
-        )
-        parts.append('        <div class="pack-strip">\n')
-        for pack in pack_list:
-            parts.append(render_pack_card(pack))
-        parts.append("        </div>\n")
-
-    parts.append(FOOTER_END)
-    OUT.write_text("".join(parts), encoding="utf-8")
-    print(f"Wrote {OUT.relative_to(ROOT)} ({len(apps)} apps, {len(packs)} packs)")
 
 
 if __name__ == "__main__":

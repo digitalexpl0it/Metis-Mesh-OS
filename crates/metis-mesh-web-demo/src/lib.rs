@@ -797,8 +797,20 @@ fn publish_ui_mode(ui: &MetisMeshWindow) {
     );
 }
 
+/// A fully wired demo window plus the timers that drive it (dropping a timer stops it).
+pub struct DemoSession {
+    pub ui: MetisMeshWindow,
+    _timers: Vec<Timer>,
+}
+
 /// Starts the in-browser demo UI. Called from the wasm-bindgen entry point.
 pub fn run_demo() -> Result<(), slint::PlatformError> {
+    build_demo()?.ui.run()
+}
+
+/// Builds the demo window with sample chats, contacts, Market and themes, without
+/// entering the event loop (used by `run_demo` and the website screenshot tool).
+pub fn build_demo() -> Result<DemoSession, slint::PlatformError> {
     let ui = MetisMeshWindow::new()?;
     let settings = Settings::default();
     apply_settings(&ui, &settings);
@@ -1544,13 +1556,10 @@ pub fn run_demo() -> Result<(), slint::PlatformError> {
     ui.on_market_move_app(|_id| {});
     ui.on_market_category_changed(|_cat| {});
 
-    // Timers stay in scope for the duration of ui.run() (same pattern as sim).
-    let _focus_timer = focus_timer;
-    let _settings_timer = settings_timer;
-    let _theme_timer = theme_timer;
-    let _rf_timer = rf_timer;
-
-    ui.run()
+    Ok(DemoSession {
+        ui,
+        _timers: vec![focus_timer, settings_timer, theme_timer, rf_timer],
+    })
 }
 
 #[cfg(target_arch = "wasm32")]

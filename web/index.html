@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Metis Mesh OS | Web Flasher</title>
+    <title>Metis Mesh OS | Free off-grid MeshCore OS for the T-Deck Plus</title>
     <meta
       name="description"
-      content="Flash Metis Mesh OS, a MeshCore firmware for the LILYGO T-Deck Plus. Offline LoRa mesh chat, Market apps, maps, and companion BLE at https://metismeshos.com/."
+      content="Metis Mesh OS: a free, open-source MeshCore OS for the LILYGO T-Deck Plus. Encrypted LoRa chat without internet, offline maps, repeater admin, RF Doctor diagnostics and a signed app Market. Flash from your browser."
     />
     <link rel="stylesheet" href="css/site.css" />
   </head>
@@ -30,20 +30,26 @@
         <div class="hero-copy">
           <p class="beta-pill">
             <span class="icon icon-sm icon-demo" aria-hidden="true"></span>
-            Beta
+            Beta · Free &amp; open source
           </p>
           <h1 id="hero-title" class="hero-wordmark">
             <span class="metis">Metis</span> <span class="mesh">Mesh OS</span>
           </h1>
           <hr class="hero-rule" />
-          <h2>MeshCore firmware for the T-Deck Plus</h2>
+          <h2>Off-grid mesh messaging and radio tools for the T-Deck Plus</h2>
           <p class="lede">
-            Metis Mesh OS is a MeshCore client for the LILYGO T-Deck Plus
-            (ESP32-S3). Public and private channels, contacts, maps, GPS, and
-            installable Market apps. Flash over USB with Chrome, Edge, or
-            another Chromium browser.
+            A complete MeshCore operating system for the LILYGO T-Deck Plus. Encrypted
+            LoRa chat with no internet and no SIM, offline maps, repeater admin, a
+            sandboxed app Market and real radio diagnostics, all on the keyboard,
+            trackball and touch screen. Every feature is free. No paid tiers, no
+            unlock codes, no ads.
           </p>
-          <p class="fw-version">Firmware <span id="fw-version">0.1.21</span></p>
+          <div class="hero-actions">
+            <a class="flash-btn" href="#flash">Flash your T-Deck</a>
+            <a class="flash-btn secondary" href="demo/">Try it in the browser</a>
+            <a class="flash-btn secondary" href="market.html">Browse apps</a>
+          </div>
+          <p class="fw-version">Firmware <span id="fw-version">0.1.21</span> · GPL-3.0</p>
         </div>
         <div class="hero-device">
           <img
@@ -54,6 +60,167 @@
             decoding="async"
           />
         </div>
+      </section>
+
+      <div class="highlights" aria-label="Highlights">
+        <div class="highlight">
+          <strong>Free, no paid features</strong>
+          <span>Every app, tool, theme and update costs nothing. GPL-3.0 source on GitHub.</span>
+        </div>
+        <div class="highlight">
+          <strong>No SD card required</strong>
+          <span>Settings, chats, apps and themes live on internal flash. microSD is for maps and archives.</span>
+        </div>
+        <div class="highlight">
+          <strong>Signed and sandboxed</strong>
+          <span>Signed firmware with automatic rollback; Market apps run in a sandbox with listed permissions.</span>
+        </div>
+        <div class="highlight">
+          <strong>Built for the field</strong>
+          <span>Bare-metal Rust, a battery saver mode, and tools that tell you why a message didn't get out.</span>
+        </div>
+      </div>
+
+      <section class="section" aria-labelledby="screens-title">
+        <p class="section-label"><span class="icon icon-sm icon-demo" aria-hidden="true"></span>Screens</p>
+        <h2 id="screens-title">What it looks like</h2>
+        <p>Real screens rendered by the firmware's own UI, at the T-Deck's 320×240 resolution.</p>
+        <div class="shot-strip">
+          <figure class="shot"><img src="img/screens/lock.png" alt="Lock screen with clock and unread counts" width="640" height="480" loading="lazy" /><figcaption><strong>Lock screen</strong> · unread counts, packets heard, optional PIN</figcaption></figure>
+          <figure class="shot"><img src="img/screens/home.png" alt="Home screen with signal, nodes and message counts" width="640" height="480" loading="lazy" /><figcaption><strong>Home</strong> · signal, nodes, airtime, battery</figcaption></figure>
+          <figure class="shot"><img src="img/screens/chat-thread.png" alt="Chat thread on the Public channel" width="640" height="480" loading="lazy" /><figcaption><strong>Chat</strong> · hops, delivery and contact cards</figcaption></figure>
+          <figure class="shot"><img src="img/screens/contacts.png" alt="Contacts list" width="640" height="480" loading="lazy" /><figcaption><strong>Contacts</strong> · who's in range right now</figcaption></figure>
+          <figure class="shot"><img src="img/screens/shade.png" alt="Quick settings shade" width="640" height="480" loading="lazy" /><figcaption><strong>Quick settings</strong> · GPS, Wi-Fi, BT, saver, DND</figcaption></figure>
+          <figure class="shot"><img src="img/screens/drawer.png" alt="All apps drawer" width="640" height="480" loading="lazy" /><figcaption><strong>All apps</strong> · pin favorites to the dock</figcaption></figure>
+          <figure class="shot"><img src="img/screens/rf-doctor-graph.png" alt="RF Doctor live noise floor graph" width="640" height="480" loading="lazy" /><figcaption><strong>RF Doctor</strong> · live noise floor</figcaption></figure>
+          <figure class="shot"><img src="img/screens/settings-themes.png" alt="Theme filmstrip in Settings" width="640" height="480" loading="lazy" /><figcaption><strong>Themes</strong> · swipe and tap to apply</figcaption></figure>
+          <figure class="shot"><img src="img/screens/market.png" alt="Metis Market hub" width="640" height="480" loading="lazy" /><figcaption><strong>Market</strong> · apps, languages, themes, wallpapers, emoji</figcaption></figure>
+        </div>
+      </section>
+
+      <section id="about" class="section" aria-labelledby="about-title">
+        <p class="section-label"><span class="icon icon-sm icon-mesh" aria-hidden="true"></span>Product</p>
+        <h2 id="about-title">What it does</h2>
+
+        <div class="feature-row">
+          <div>
+            <h3>Mesh chat that works without the internet</h3>
+            <p>
+              Public and private channels plus direct messages over MeshCore LoRa, end-to-end
+              encrypted device to device. Type on the BlackBerry-style Q10 keyboard, move with
+              the trackball, or use the touch screen.
+            </p>
+            <ul>
+              <li>Hops, delivery and packet size on every message</li>
+              <li>@mentions inbox, emoji, share links and one-tap "Add contact" cards</li>
+              <li>The radio keeps listening on the lock screen</li>
+            </ul>
+            <span class="where">Home › Chat</span>
+          </div>
+          <div class="feature-shot"><img src="img/screens/chat-thread.png" alt="Chat thread" width="640" height="480" loading="lazy" /></div>
+        </div>
+
+        <div class="feature-row flip">
+          <div>
+            <h3>RF Doctor: find out why messages don't get out</h3>
+            <p>
+              The most common MeshCore problem is "I receive but can't send". RF Doctor measures
+              it instead of guessing:
+            </p>
+            <ul>
+              <li><strong>Live:</strong> noise floor, quiet baseline and channel busy, with a 60-second graph</li>
+              <li><strong>Noise:</strong> a 15-second test that finds what on your own device makes noise</li>
+              <li><strong>Reach:</strong> pings repeaters to see how well they hear you, not just how well you hear them</li>
+              <li><strong>Verdict:</strong> plain-language findings and safe one-tap fixes</li>
+            </ul>
+            <p>Every send also listens before talking, so the radio waits for a quiet channel.</p>
+            <span class="where">Apps › RF Doctor</span>
+          </div>
+          <div class="feature-shot"><img src="img/screens/rf-doctor-verdict.png" alt="RF Doctor verdict tab" width="640" height="480" loading="lazy" /></div>
+        </div>
+
+        <div class="feature-row">
+          <div>
+            <h3>A real app Market, on the device</h3>
+            <p>
+              Apps are small signed bundles that run in a sandbox and only get the access they
+              list (radio, GPS, storage…). Eleven come pre-installed; more install over Wi-Fi or
+              from microSD, and update automatically.
+            </p>
+            <ul>
+              <li>Spectrum analyzer with waterfall, Signal &amp; Traffic, Airtime, Discover, Advertise</li>
+              <li>Terminal for local and remote repeater CLI, Wardrive coverage logging</li>
+              <li>Apps that need newer firmware are clearly marked instead of breaking</li>
+            </ul>
+            <span class="where">Home › Market</span> · <a href="market.html">See every app</a>
+          </div>
+          <div class="feature-shot"><img src="img/screens/market.png" alt="Market hub" width="640" height="480" loading="lazy" /></div>
+        </div>
+
+        <div class="feature-row flip">
+          <div>
+            <h3>Make it yours</h3>
+            <p>
+              Fifteen themes, thirteen wallpapers and eight languages. Pick a theme from a
+              swipeable strip of live previews, then customize the accent, cards and background
+              and save it as your own. High Contrast is one switch away.
+            </p>
+            <span class="where">Settings › Display &amp; Theme</span>
+          </div>
+          <div class="feature-shot"><img src="img/screens/settings-themes.png" alt="Theme picker" width="640" height="480" loading="lazy" /></div>
+        </div>
+      </section>
+
+      <section class="section" aria-labelledby="features-title">
+        <p class="section-label"><span class="icon icon-sm icon-market" aria-hidden="true"></span>Features</p>
+        <h2 id="features-title">Everything included</h2>
+        <div class="feature-grid">
+          <div class="feature-card"><h3><span class="icon icon-sm icon-mesh" aria-hidden="true"></span>Contacts &amp; signal</h3><p>Who's in range now, with RSSI, SNR and hops. Favorites, filters, and a QR code to share yourself.</p></div>
+          <div class="feature-card"><h3><span class="icon icon-sm icon-map" aria-hidden="true"></span>Offline maps</h3><p>OpenStreetMap tiles from microSD with contact pins and search. Wi-Fi fills in missing tiles.</p></div>
+          <div class="feature-card"><h3><span class="icon icon-sm icon-gps" aria-hidden="true"></span>GPS &amp; skyplot</h3><p>Live fix, satellites, compass and clock sync. Picks your LoRa region preset from your position.</p></div>
+          <div class="feature-card"><h3><span class="icon icon-sm icon-guide" aria-hidden="true"></span>Repeater admin</h3><p>Claim repeaters with an encrypted admin password, then check status, change radio and position, or reboot over the mesh.</p></div>
+          <div class="feature-card"><h3><span class="icon icon-sm icon-ble" aria-hidden="true"></span>Contact Exchange</h3><p>Two Metis devices swap contact cards over Bluetooth with one tap; both end up DM-ready.</p></div>
+          <div class="feature-card"><h3><span class="icon icon-sm icon-ble" aria-hidden="true"></span>Phone companion</h3><p>Pair the MeshCore phone app over Bluetooth (bonded, PIN-protected) while the T-Deck stays usable.</p></div>
+          <div class="feature-card"><h3><span class="icon icon-sm icon-map" aria-hidden="true"></span>Wardrive</h3><p>Log coverage with GPS to microSD, draw a trail on Maps, and optionally upload to MeshMapper.</p></div>
+          <div class="feature-card"><h3><span class="icon icon-sm icon-wifi" aria-hidden="true"></span>Wi-Fi updates</h3><p>Signed firmware updates over Wi-Fi with automatic rollback if a new version fails to boot.</p></div>
+          <div class="feature-card"><h3><span class="icon icon-sm icon-flash" aria-hidden="true"></span>Battery saver</h3><p>80 MHz CPU, duty-cycled radio and light sleep, plus a battery history graph in Settings.</p></div>
+          <div class="feature-card"><h3><span class="icon icon-sm icon-lang" aria-hidden="true"></span>Eight languages</h3><p>English, Español, Deutsch and Français built in; Português, Italiano, Japanese and Nederlands from the Market.</p></div>
+          <div class="feature-card"><h3><span class="icon icon-sm icon-guide" aria-hidden="true"></span>Files</h3><p>Browse internal flash and microSD, rename, delete, format and repair, with hot-swap detection.</p></div>
+          <div class="feature-card"><h3><span class="icon icon-sm icon-home" aria-hidden="true"></span>Lock &amp; quick settings</h3><p>Optional PIN, Do Not Disturb, keyboard light, brightness and volume from a pull-down shade.</p></div>
+        </div>
+      </section>
+
+      <section class="section" aria-labelledby="trust-title">
+        <p class="section-label"><span class="icon icon-sm icon-flash" aria-hidden="true"></span>Security</p>
+        <h2 id="trust-title">Security you can check</h2>
+        <p>
+          Metis Mesh OS uses MeshCore's encryption for messages and adds its own protections
+          around the device. The source is public, so you can see exactly what it does.
+        </p>
+        <div class="feature-grid">
+          <div class="feature-card"><h3>Signed firmware</h3><p>Every update is signed; the device refuses anything else and rolls back after three failed boots.</p></div>
+          <div class="feature-card"><h3>Signed Market</h3><p>The app catalog is signed and every download is hash-checked before it is installed.</p></div>
+          <div class="feature-card"><h3>Sandboxed apps</h3><p>Apps run in a bytecode sandbox with an instruction budget and only the permissions they declare.</p></div>
+          <div class="feature-card"><h3>Encrypted secrets</h3><p>Backups use PBKDF2 + ChaCha20-Poly1305; repeater admin passwords are stored encrypted.</p></div>
+          <div class="feature-card"><h3>Locked-down Bluetooth</h3><p>The phone companion only accepts writes from a bonded, PIN-authenticated phone.</p></div>
+          <div class="feature-card"><h3>Power-cut safe</h3><p>Settings and logs use CRC-checked writes, so pulling the battery never corrupts them.</p></div>
+        </div>
+      </section>
+
+      <section class="section" aria-labelledby="hw-title">
+        <p class="section-label"><span class="icon icon-sm icon-gps" aria-hidden="true"></span>Hardware</p>
+        <h2 id="hw-title">Made for the LILYGO T-Deck Plus</h2>
+        <p>Every part of the T-Deck Plus is driven directly by the firmware.</p>
+        <dl class="spec-list">
+          <dt>Chip</dt><dd>ESP32-S3, 16 MB flash, 8 MB PSRAM</dd>
+          <dt>Screen</dt><dd>2.8" 320×240 IPS with capacitive touch</dd>
+          <dt>Input</dt><dd>BlackBerry Q10-style keyboard with backlight, trackball</dd>
+          <dt>Radio</dt><dd>SX1262 LoRa; presets for USA/Canada, EU/UK, Australia and New Zealand</dd>
+          <dt>GPS</dt><dd>Built-in GNSS for position, maps, clock and region detection</dd>
+          <dt>Audio</dt><dd>Speaker for notification tones and key clicks</dd>
+          <dt>Storage</dt><dd>Internal flash for everything; optional microSD for maps and archives</dd>
+          <dt>Wireless</dt><dd>Wi-Fi for the Market and updates; Bluetooth LE for the phone app and contact swaps</dd>
+        </dl>
       </section>
 
       <section id="flash" class="section" aria-labelledby="flash-title">
@@ -114,54 +281,13 @@
         </table>
       </section>
 
-      <section id="about" class="section" aria-labelledby="about-title">
-        <p class="section-label"><span class="icon icon-sm icon-mesh" aria-hidden="true"></span>Product</p>
-        <h2 id="about-title">On the T-Deck</h2>
-        <ul class="story-list">
-          <li>
-            <span class="icon icon-md icon-mesh" aria-hidden="true"></span>
-            <div>
-              <strong>Chats on the Q10.</strong> Public, private channels, and DMs.
-              Type on the keyboard; trackball moves focus. Mentions swipe left to
-              clear. Lock screen with optional PIN.
-            </div>
-          </li>
-          <li>
-            <span class="icon icon-md icon-market" aria-hidden="true"></span>
-            <div>
-              <strong>Market over Wi‑Fi.</strong> GPS, Spectrum, Discover, Wardrive,
-              Terminal, themes, languages, and wallpapers. Apps land under
-              <code>/flash/APPS/</code>; packs under their flash folders.
-            </div>
-          </li>
-          <li>
-            <span class="icon icon-md icon-gps" aria-hidden="true"></span>
-            <div>
-              <strong>Maps need microSD.</strong> Offline tiles on the card; Wi‑Fi
-              fills missing ones when connected. GPS app shows fix and skyplot.
-            </div>
-          </li>
-          <li>
-            <span class="icon icon-md icon-ble" aria-hidden="true"></span>
-            <div>
-              <strong>Companion BLE.</strong> Pair the MeshCore phone app for
-              contacts and channel text while the deck stays usable on its own.
-            </div>
-          </li>
-        </ul>
-        <p style="margin-top: 1.25rem">
-          Full app list on the
-          <a href="market.html">Market page</a>. How to use the shell and Settings
-          in the <a href="guide.html">user guide</a>.
-        </p>
-      </section>
-
       <section class="section" aria-labelledby="demo-title">
         <p class="section-label"><span class="icon icon-sm icon-demo" aria-hidden="true"></span>Try it</p>
         <h2 id="demo-title">Live UI demo</h2>
         <p>
-          Explore boot, lock screen, chat, and Market with sample data in your
-          browser, on its own page. No hardware required.
+          The real interface running in your browser with sample chats and contacts. Try the
+          lock screen, chat, themes, the Market and RF Doctor on a simulated radio. No hardware
+          required.
         </p>
         <a class="demo-card" href="demo/">
           <div class="demo-icon">
@@ -174,6 +300,60 @@
           <span class="flash-btn secondary">Launch demo</span>
         </a>
       </section>
+
+      <section class="section faq" aria-labelledby="faq-title">
+        <p class="section-label"><span class="icon icon-sm icon-guide" aria-hidden="true"></span>FAQ</p>
+        <h2 id="faq-title">Questions</h2>
+        <details>
+          <summary>Is it really free?</summary>
+          <p>
+            Yes. Every feature, every Market app and every update is free, and the source is on
+            GitHub under GPL-3.0. There are no paid tiers or unlock codes. If you want to support
+            development, there is an optional Ko-fi link, nothing more.
+          </p>
+        </details>
+        <details>
+          <summary>Does it talk to other MeshCore devices and the phone app?</summary>
+          <p>
+            Yes. It's a MeshCore companion, so it chats with any MeshCore device on the same radio
+            preset and channels, and the MeshCore phone app can pair with it over Bluetooth.
+          </p>
+        </details>
+        <details>
+          <summary>Do I need a microSD card?</summary>
+          <p>
+            No. Settings, chats, contacts, apps and themes are stored on internal flash. A card
+            adds offline map tiles, Wardrive logs and optional message archives.
+          </p>
+        </details>
+        <details>
+          <summary>Will flashing erase my messages?</summary>
+          <p>
+            <strong>Upgrade</strong> keeps everything. <strong>Fresh install</strong> keeps settings
+            and data unless you tick Erase. After the first install, updates arrive over Wi-Fi from
+            Settings and never wipe anything.
+          </p>
+        </details>
+        <details>
+          <summary>Which browsers can flash it?</summary>
+          <p>Chrome, Edge or another Chromium browser on a computer. Firefox, Safari and phones don't support Web Serial.</p>
+        </details>
+        <details>
+          <summary>Linux says "Failed to open serial port"</summary>
+          <p>Allow your user to open the T-Deck's USB port once, then unplug and replug it:</p>
+          <pre>echo 'SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/70-tdeck.rules
+sudo udevadm control --reload-rules &amp;&amp; sudo udevadm trigger</pre>
+          <p>Or add yourself to the serial group (<code>sudo usermod -aG dialout $USER</code>) and log in again.</p>
+        </details>
+        <details>
+          <summary>Can I go back to the stock firmware?</summary>
+          <p>Yes, any time, by flashing the original firmware with LILYGO's tool or esptool.</p>
+        </details>
+        <details>
+          <summary>Is this an official LILYGO firmware?</summary>
+          <p>No. Metis Mesh OS is an independent open-source project built on MeshCore.</p>
+        </details>
+      </section>
     </main>
 
     <footer class="site-footer">
@@ -184,7 +364,9 @@
         <a href="https://metismeshos.com/">metismeshos.com</a>
         ·
         <a href="https://github.com/digitalexpl0it/Metis-Mesh-OS/">GitHub</a>
-        · MeshCore · T-Deck Plus
+        ·
+        <a href="https://ko-fi.com/A2G62CBZPW">Support on Ko-fi</a>
+        · GPL-3.0 · Built on MeshCore
       </span>
     </footer>
 

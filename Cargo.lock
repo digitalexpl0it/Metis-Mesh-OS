@@ -2636,6 +2636,7 @@ dependencies = [
  "js-sys",
  "metis-mesh-core",
  "metis-mesh-ui",
+ "png",
  "slint",
  "wasm-bindgen",
  "web-sys",
