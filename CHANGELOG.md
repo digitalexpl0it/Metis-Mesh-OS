@@ -1,7 +1,12 @@
 # Changelog
 
 All notable changes to **Metis Mesh OS** are documented here.
-The firmware on the device is **v0.1.23**.
+The firmware on the device is **v0.1.24**.
+
+## Firmware v0.1.24 — 2026-12-20
+
+### Fixed
+- **Firmware update looked frozen:** tapping Install hid all three update rows and put a small progress card in their place. The page shrank by about 90 px, so the card often ended up off screen. The status was cut to one line, and the 6 px bar sat empty at 0% while the device connected, with nothing moving. Progress now shows in a centered window over Settings with the full status text, a percentage, a thicker bar, a sliding indicator while connecting, and Cancel. The update rows stay where they are (disabled), so the page no longer jumps.
 
 ## Firmware v0.1.23 — 2026-12-20
 

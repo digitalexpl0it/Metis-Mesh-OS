@@ -1113,10 +1113,9 @@ export component SettingsView inherits Rectangle {
                         font-size: 10px * Theme.font-scale;
                     }
 
-                    // Idle: Check / Install rows. Busy: one in-place progress card
-                    // (bar used to sit below SD Install + backups — easy to miss).
+                    // Rows stay put while an install runs (disabled); progress shows in a
+                    // modal so it can't scroll out of view when the page changes height.
                     SettingActionRow {
-                        visible: root.firmware-progress < 0;
                         title: "Check for update";
                         subtitle: !root.ota-wifi-ready
                             ? "Need Wi-Fi with an IP (wait for DHCP)"
@@ -1126,7 +1125,8 @@ export component SettingsView inherits Rectangle {
                                     ? ("Update available: v" + root.ota-available-version)
                                     : "Signed releases over Wi-Fi"));
                         value: "Check ›";
-                        enabled: root.firmware-installable && root.ota-wifi-ready;
+                        enabled: root.firmware-installable && root.ota-wifi-ready
+                            && root.firmware-progress < 0;
                         clicked => {
                             root.firmware-status = "Checking for updates…";
                             root.check-firmware-update();
@@ -1134,89 +1134,22 @@ export component SettingsView inherits Rectangle {
                     }
 
                     SettingActionRow {
-                        visible: root.firmware-progress < 0;
                         title: "Install over Wi-Fi";
                         subtitle: root.ota-update-available
                             ? ("Download & flash v" + root.ota-available-version)
                             : "Check for an update first";
                         value: "Install ›";
-                        enabled: root.firmware-installable
+                        enabled: root.firmware-installable && root.firmware-progress < 0
                             && root.ota-wifi-ready && root.ota-update-available;
                         clicked => { root.firmware-wifi-confirm-open = true; }
                     }
 
                     SettingActionRow {
-                        visible: root.firmware-progress < 0;
                         title: "⬇ Install firmware from SD";
                         subtitle: "FIRMWARE/UPDATE.BIN + UPDATE.SIG (signed)";
                         value: "Install ›";
-                        enabled: root.firmware-installable;
+                        enabled: root.firmware-installable && root.firmware-progress < 0;
                         clicked => { root.firmware-confirm-open = true; }
-                    }
-
-                    Rectangle {
-                        visible: root.firmware-progress >= 0;
-                        height: self.visible ? 52px : 0px;
-                        border-radius: 7px;
-                        background: Theme.card-bg;
-                        border-width: 1px;
-                        border-color: Theme.accent;
-                        VerticalLayout {
-                            padding-left: 8px;
-                            padding-right: 8px;
-                            padding-top: 5px;
-                            padding-bottom: 5px;
-                            spacing: 4px;
-                            HorizontalLayout {
-                                spacing: 6px;
-                                Text {
-                                    horizontal-stretch: 1;
-                                    text: root.firmware-status != ""
-                                        ? root.firmware-status
-                                        : "Installing firmware…";
-                                    color: Theme.text-primary;
-                                    font-size: 11px * Theme.font-scale;
-                                    font-weight: 700;
-                                    overflow: elide;
-                                    vertical-alignment: center;
-                                }
-                                Text {
-                                    text: round(max(0, min(100, root.firmware-progress))) + "%";
-                                    color: Theme.accent;
-                                    font-size: 11px * Theme.font-scale;
-                                    font-weight: 700;
-                                    vertical-alignment: center;
-                                }
-                                Rectangle {
-                                    visible: root.firmware-cancellable;
-                                    width: self.visible ? 52px : 0px;
-                                    border-radius: 5px;
-                                    border-width: 1px;
-                                    border-color: Theme.card-border;
-                                    background: cancel-ta.pressed ? Theme.card-border : transparent;
-                                    cancel-ta := TouchArea { clicked => { root.cancel-firmware-install(); } }
-                                    Text {
-                                        text: "Cancel";
-                                        color: Theme.text-secondary;
-                                        font-size: 10px * Theme.font-scale;
-                                        font-weight: 700;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                            }
-                            Rectangle {
-                                height: 6px;
-                                border-radius: 3px;
-                                background: Theme.card-border;
-                                Rectangle {
-                                    x: 0px; y: 0px; height: parent.height;
-                                    width: parent.width * max(0, min(100, root.firmware-progress)) / 100;
-                                    border-radius: 3px;
-                                    background: Theme.accent;
-                                }
-                            }
-                        }
                     }
 
                     HorizontalLayout {
@@ -1712,6 +1645,123 @@ export component SettingsView inherits Rectangle {
         confirm-label: "Install";
         confirmed => { root.install-firmware-wifi(); }
         closed => { root.firmware-wifi-confirm-open = false; }
+    }
+
+    // Firmware install progress. Modal: nothing else on this page should be tapped
+    // meanwhile, and it stays centered whatever the scroll position.
+    Rectangle {
+        visible: root.firmware-progress >= 0;
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        background: #000000b8;
+        TouchArea { }
+
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 272px;
+            height: 134px;
+            border-radius: 12px;
+            background: Theme.card-bg;
+            border-width: 1px;
+            border-color: Theme.accent;
+
+            Text {
+                x: 14px;
+                y: 10px;
+                width: 190px;
+                text: root.firmware-progress >= 100 ? "Restarting…" : "Updating firmware";
+                color: Theme.text-primary;
+                font-size: 12.5px * Theme.font-scale;
+                font-weight: 700;
+                overflow: elide;
+            }
+            Text {
+                visible: root.firmware-progress > 0;
+                x: 206px;
+                y: 10px;
+                width: 52px;
+                text: round(min(100, root.firmware-progress)) + "%";
+                color: Theme.accent;
+                font-size: 12.5px * Theme.font-scale;
+                font-weight: 700;
+                horizontal-alignment: right;
+            }
+            Text {
+                x: 14px;
+                y: 30px;
+                width: 244px;
+                height: 28px;
+                text: root.firmware-status != "" ? root.firmware-status : "Starting…";
+                color: Theme.text-secondary;
+                font-size: 10px * Theme.font-scale;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+
+            Rectangle {
+                x: 14px;
+                y: 62px;
+                width: 244px;
+                height: 8px;
+                border-radius: 4px;
+                background: Theme.bg-mid;
+                clip: true;
+                Rectangle {
+                    x: 0px;
+                    width: parent.width * clamp(root.firmware-progress, 0, 100) / 100;
+                    height: parent.height;
+                    border-radius: 4px;
+                    background: Theme.accent;
+                }
+                // Before any bytes arrive (DNS, TLS, signature): a sliding segment, so
+                // the wait never looks frozen.
+                Rectangle {
+                    visible: root.firmware-progress == 0;
+                    // Ternary first so the animation clock is only read while waiting.
+                    x: root.firmware-progress == 0
+                        ? mod(animation-tick() / 1ms, 1400) / 1400 * (parent.width + self.width) - self.width
+                        : -self.width;
+                    width: 64px;
+                    height: parent.height;
+                    border-radius: 4px;
+                    background: Theme.accent;
+                }
+            }
+
+            Text {
+                x: 14px;
+                y: 76px;
+                width: 244px;
+                text: "Keep the device powered on.";
+                color: Theme.text-muted;
+                font-size: 9.5px * Theme.font-scale;
+                overflow: elide;
+            }
+
+            Rectangle {
+                visible: root.firmware-cancellable;
+                x: 86px;
+                y: 96px;
+                width: 100px;
+                height: 28px;
+                border-radius: 8px;
+                background: Theme.bg-mid;
+                border-width: 1px;
+                border-color: Theme.danger-red;
+                Text {
+                    text: "Cancel";
+                    color: Theme.danger-red;
+                    font-size: 11px * Theme.font-scale;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                TouchArea { clicked => { root.cancel-firmware-install(); } }
+            }
+        }
     }
 
     if root.factory-reset-open : ConfirmModal {
