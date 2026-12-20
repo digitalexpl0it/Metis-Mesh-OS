@@ -802,6 +802,8 @@ impl SectorWriter for CardSectors<'_, '_, '_> {
         let zero: [Block; BATCH as usize] = core::array::from_fn(|_| Block::new());
         let mut done = 0u32;
         while done < count {
+            // Formatting a large card zeroes megabytes of FAT in one render-loop pass.
+            crate::crash::feed_watchdog();
             let n = (count - done).min(BATCH);
             BlockDevice::write(&*self.device, &zero[..n as usize], BlockIdx(lba + done)).map_err(|_| ())?;
             done += n;

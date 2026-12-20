@@ -326,9 +326,11 @@ export component MetisMeshWindow inherits Window {
     in-out property <bool> ota-update-available: false;
     in-out property <string> ota-available-version: "";
     in property <bool> ota-wifi-ready: false;
+    in property <bool> firmware-cancellable: false;
     callback install-firmware();
     callback check-firmware-update();
     callback install-firmware-wifi();
+    callback cancel-firmware-install();
 
     // Encrypted backups: status line in Settings, and the passphrase overlay. The Rust
     // side owns the passphrase text; these properties only mirror what to draw.
@@ -522,7 +524,15 @@ export component MetisMeshWindow inherits Window {
     in property <bool> market-status-is-error: false;
     in property <[string]> market-categories;
     in property <string> market-category: "";
+    // Installed items with a newer catalog version (found by the last Sync).
+    in property <int> market-updates-available: 0;
+    // The Updates overlay is open and the queue is running.
+    in property <bool> market-updating: false;
+    in property <float> market-update-progress: 0;
+    in property <string> market-update-status: "";
     callback market-refresh();
+    callback market-start-updates();
+    callback market-cancel-updates();
     callback market-category-changed(string);
     callback market-launch-app(string);
     callback market-close-app();
@@ -952,9 +962,11 @@ export component MetisMeshWindow inherits Window {
                 ota-update-available <=> root.ota-update-available;
                 ota-available-version <=> root.ota-available-version;
                 ota-wifi-ready: root.ota-wifi-ready;
+                firmware-cancellable: root.firmware-cancellable;
                 install-firmware => { root.install-firmware(); }
                 check-firmware-update => { root.check-firmware-update(); }
                 install-firmware-wifi => { root.install-firmware-wifi(); }
+                cancel-firmware-install => { root.cancel-firmware-install(); }
                 clock-format-changed(v) => { root.clock-format-changed(v); }
                 factory-reset-requested => { root.factory-reset-requested(); }
                 export-backup-sd => { root.export-backup-sd(); }
@@ -1022,6 +1034,12 @@ export component MetisMeshWindow inherits Window {
                     root.active-app = "home";
                 }
                 refresh-market => { root.market-refresh(); }
+                updates-available: root.market-updates-available;
+                updating: root.market-updating;
+                update-progress: root.market-update-progress;
+                update-status: root.market-update-status;
+                start-updates => { root.market-start-updates(); }
+                cancel-updates => { root.market-cancel-updates(); }
                 launch-app(id) => { root.market-launch-app(id); }
                 close-app => {
                     root.market-close-app();

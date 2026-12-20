@@ -95,6 +95,18 @@ pub fn wire_market(
     }
     {
         let p = pending.clone();
+        ui.on_market_start_updates(move || {
+            *p.borrow_mut() = Some(MarketAction::StartUpdates);
+        });
+    }
+    {
+        let p = pending.clone();
+        ui.on_market_cancel_updates(move || {
+            *p.borrow_mut() = Some(MarketAction::CancelUpdates);
+        });
+    }
+    {
+        let p = pending.clone();
         ui.on_market_category_changed(move |cat| {
             *p.borrow_mut() = Some(MarketAction::SetCategory(String::from(cat.as_str())));
         });

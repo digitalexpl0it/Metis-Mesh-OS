@@ -137,12 +137,14 @@ Publish a GitHub Release whose floating `latest` tag includes three assets:
 | `UPDATE.BIN` | `espflash save-image` output (magic `0xE9`, ≤ 5 MiB). |
 | `UPDATE.SIG` | From `sign-firmware sign`. |
 
-Well-known URLs:
+Well-known URLs, tried in order (`metis_mesh_core::ota::OTA_SOURCES`); the image and signature always come from the source whose manifest was used:
 
-- `https://github.com/digitalexpl0it/Metis-Mesh-OS/releases/latest/download/ota-manifest.json`
-- `…/UPDATE.BIN`, `…/UPDATE.SIG`
+1. `https://metismeshos.com/ota/ota-manifest.json` (+ `UPDATE.BIN`, `UPDATE.SIG`) — copied from the latest release by the web-flasher workflow on every deploy.
+2. `https://github.com/digitalexpl0it/Metis-Mesh-OS/releases/latest/download/ota-manifest.json` — fallback, and the only source firmware ≤ v0.1.21 knows.
 
-On the device (Wi-Fi connected with an IPv4): **Settings → System → Check for update**. When newer, an Update available badge appears on the System tile — then **Install over Wi‑Fi**. The image streams over HTTPS in chunks (not buffered in RAM); signature verify + flash read-back happen before otadata commit. TLS hosts/pins for `github.com`, `objects.githubusercontent.com`, and `release-assets.githubusercontent.com` live in `net_market.rs`; refresh with `./scripts/refresh-tls-pins.sh` when CDN leaves rotate.
+The Market works the same way: `https://metismeshos.com/market/` first, then `raw.githubusercontent.com/.../main/market/` (`metis_mesh_core::mapp::MARKET_ORIGINS`).
+
+On the device (Wi-Fi connected with an IPv4): **Settings → System → Check for update**. When newer, an Update available badge appears on the System tile — then **Install over Wi‑Fi**. The image streams over HTTPS in chunks (not buffered in RAM); signature verify + flash read-back happen before otadata commit. Market and firmware hosts are not certificate-pinned: the device verifies every catalog, file and image signature itself (`host_serves_signed_content` in `net_market.rs`). Map tile and upload hosts keep leaf pins; refresh those with `./scripts/refresh-tls-pins.sh` when they rotate.
 
 **CI (preferred):** push an annotated tag `vX.Y.Z`. The web-flasher workflow builds the image, and when repository secret `FIRMWARE_OTA_SIGNING_KEY` is set (64-char hex seed matching `FIRMWARE_PUBLIC_KEY`), it runs `scripts/prepare-ota-release.sh` and uploads the three assets to that GitHub Release. Local equivalent:
 

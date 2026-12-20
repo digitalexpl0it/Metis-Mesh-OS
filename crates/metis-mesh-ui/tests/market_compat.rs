@@ -29,7 +29,7 @@ fn item(id: &str, name: &str, needs: &str) -> MarketAppItem {
         author: "Metis".into(),
         description: "Radio diagnostics".into(),
         icon: id.into(),
-        storage: "GitHub".into(),
+        storage: "Online".into(),
         size_label: "6 KB".into(),
         installed: false,
         can_move: false,

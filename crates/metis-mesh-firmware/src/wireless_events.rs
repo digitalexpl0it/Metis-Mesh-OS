@@ -124,29 +124,36 @@ fn handle_market_event(
             market_rt.catalog = Some(cat);
             market_rt.sync_models(ui, sd_mounted);
             market_rt.enqueue_newer_updates(sd_mounted);
-            if market_rt.begin_next_update(ui) {
-                *market_banner_until = None;
+            market_rt.publish_updates_available(ui);
+            ui.set_market_syncing(false);
+            let ready = market_rt.update_queue.len();
+            let blocked = market_rt.updates_blocked;
+            let skipped = market_rt.updates_failed;
+            let avail = slint::Model::row_count(&ui.get_market_online_apps());
+            let mut msg = if ready > 0 {
+                format!("Market synced: {ready} update(s) ready. Tap Updates to install.")
+            } else if avail > 0 {
+                format!("Market synced: {avail} item(s) available")
             } else {
-                ui.set_market_syncing(false);
-                let avail = slint::Model::row_count(&ui.get_market_online_apps());
-                let skipped = market_rt.updates_failed;
-                let blocked = market_rt.updates_blocked;
-                let msg = if skipped > 0 {
-                    format!("GitHub synced: {skipped} update(s) need the microSD card")
-                } else if blocked > 0 {
-                    format!("GitHub synced: {blocked} update(s) need newer firmware")
-                } else if avail > 0 {
-                    format!("GitHub synced: {avail} item(s) available")
-                } else {
-                    format!(
-                        "GitHub synced: all {total_apps} app(s) + {total_packs} pack(s) up to date"
-                    )
-                };
-                set_market_banner(ui, &msg, skipped > 0, market_banner_until, BANNER_OK);
+                format!("Market synced: all {total_apps} app(s) + {total_packs} pack(s) up to date")
+            };
+            if skipped > 0 {
+                msg.push_str(&format!(" · {skipped} need the microSD card"));
             }
+            if blocked > 0 {
+                msg.push_str(&format!(" · {blocked} need newer firmware"));
+            }
+            set_market_banner(ui, &msg, false, market_banner_until, BANNER_OK);
         }
         wireless::WirelessEvent::MarketDownloaded { file, bytes } => {
             let from_queue = market_rt.download_is_inflight(&file);
+            if from_queue && !market_rt.updates_running {
+                // Arrived after the user cancelled the update run.
+                println!("Metis Mesh OS: discarding cancelled update download {file}");
+                market_rt.update_inflight = None;
+                ui.set_market_syncing(false);
+                return;
+            }
             // Bind the bytes to the signed catalog hash before any install.
             let hash_fail = if let Some(expected) = market_rt.expected_sha256_for_file(&file) {
                 if !metis_mesh_core::mapp::content_sha256_matches(expected, &bytes) {
@@ -283,6 +290,26 @@ fn handle_market_event(
         }
         wireless::WirelessEvent::MarketNetError(msg) => {
             ui.set_market_syncing(false);
+            // A network failure during the update queue stops the whole queue:
+            // the next download would hit the same outage, and leaving the
+            // in-flight id set would make the app's Update button a no-op.
+            let was_queued = market_rt.update_inflight.take().is_some();
+            if was_queued && !market_rt.updates_running {
+                // A cancelled run's last download failed; nothing left to report.
+                return;
+            }
+            let msg = if was_queued {
+                let skipped = market_rt.update_queue.len() as u32;
+                market_rt.update_queue.clear();
+                market_rt.updates_failed = market_rt.updates_failed.saturating_add(1 + skipped);
+                market_rt.cancel_updates(ui);
+                format!(
+                    "{} · {msg}. Tap Sync, then Updates, to try again.",
+                    apps::update_queue_summary(market_rt)
+                )
+            } else {
+                msg
+            };
             set_market_banner(ui, &msg, true, market_banner_until, BANNER_ERR);
             show_toast(ui, "error", "Metis Market", &msg);
         }
@@ -513,7 +540,7 @@ fn handle_ota_event(
             }
         }
         wireless::WirelessEvent::OtaNoPackage => {
-            println!("Metis Mesh OS: OTA check — no package on GitHub (treating as up to date)");
+            println!("Metis Mesh OS: OTA check — no package published (treating as up to date)");
             ota.pending = None;
             ui.set_ota_update_available(false);
             ui.set_ota_available_version(SharedString::from(""));
@@ -528,6 +555,11 @@ fn handle_ota_event(
             );
         }
         wireless::WirelessEvent::OtaDownloadReady => {
+            if !ota.download_active {
+                return;
+            }
+            ota.stream_started = true;
+            ota.last_progress_ms = embassy_time::Instant::now().as_millis();
             ui.set_firmware_status(SharedString::from(
                 "Downloading firmware. Keep Wi-Fi connected.",
             ));
@@ -537,12 +569,10 @@ fn handle_ota_event(
         }
         wireless::WirelessEvent::OtaError(msg) => {
             println!("Metis Mesh OS: Wi-Fi OTA error ({msg})");
+            ota.clear_download();
             ota.abort_install = true;
-            ota.download_active = false;
-            ota.download_done_bytes = None;
-            crate::wireless::clear_ota_install_start();
-            while crate::wireless::OTA_CHUNKS.try_receive().is_ok() {}
             ui.set_firmware_progress(-1.0);
+            ui.set_firmware_cancellable(false);
             ui.set_firmware_status(SharedString::from(msg.as_str()));
             show_toast(ui, "error", "Firmware update", &msg);
         }

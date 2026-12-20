@@ -61,6 +61,8 @@ impl Storage for FlashBlockDevice {
     }
 
     fn erase(&mut self, off: usize, len: usize) -> Result<usize, LfsError> {
+        // Large pack installs erase hundreds of blocks inside one render-loop pass.
+        crate::crash::feed_watchdog();
         let from = Self::abs(off);
         NorFlash::erase(&mut self.flash, from, from + len as u32).map_err(|_| LfsError::IO)?;
         Ok(len)

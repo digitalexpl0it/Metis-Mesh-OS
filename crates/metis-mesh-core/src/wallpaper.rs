@@ -83,6 +83,33 @@ pub fn migrate_legacy_name(name: &str) -> String {
     upper
 }
 
+/// Bytes [`check_wallpaper_header`] needs: PNG signature + the IHDR width/height.
+pub const WALLPAPER_HEADER_BYTES: usize = 24;
+
+/// Cheap listing gate: size cap, PNG signature, and a 320×240 IHDR, without inflating the
+/// image. `head` is the start of the file and `total_len` its full size. Installs and SD
+/// imports still run the full [`validate_wallpaper_png`]; this keeps directory scans fast.
+pub fn check_wallpaper_header(head: &[u8], total_len: usize) -> Result<(), PngError> {
+    if total_len > MAX_WALLPAPER_BYTES {
+        return Err(PngError::TooLarge);
+    }
+    if head.len() < WALLPAPER_HEADER_BYTES {
+        return Err(PngError::Truncated);
+    }
+    if &head[..8] != b"\x89PNG\r\n\x1a\n" {
+        return Err(PngError::BadSignature);
+    }
+    if &head[12..16] != b"IHDR" {
+        return Err(PngError::BadChunk("missing IHDR"));
+    }
+    let w = u32::from_be_bytes([head[16], head[17], head[18], head[19]]);
+    let h = u32::from_be_bytes([head[20], head[21], head[22], head[23]]);
+    if w != WALLPAPER_W || h != WALLPAPER_H {
+        return Err(PngError::Unsupported("wallpaper must be 320x240"));
+    }
+    Ok(())
+}
+
 /// Validates a Market/SD wallpaper PNG: size cap + 320×240 decode.
 pub fn validate_wallpaper_png(data: &[u8]) -> Result<(), PngError> {
     decode_wallpaper_rgb565(data).map(|_| ())
@@ -150,6 +177,27 @@ mod tests {
         assert_eq!(pretty_label("SNDWAVE.PNG"), "Sound Wave");
         assert_eq!(pretty_label("Topo Ridge"), "Topo Ridge");
         assert_eq!(pretty_label("CUSTOM.PNG"), "CUSTOM");
+    }
+
+    fn header(w: u32, h: u32) -> alloc::vec::Vec<u8> {
+        let mut v = alloc::vec::Vec::from(&b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"[..]);
+        v.extend_from_slice(&w.to_be_bytes());
+        v.extend_from_slice(&h.to_be_bytes());
+        v
+    }
+
+    #[test]
+    fn header_check_accepts_desktop_size_only() {
+        assert_eq!(check_wallpaper_header(&header(320, 240), 50_000), Ok(()));
+        assert!(check_wallpaper_header(&header(240, 320), 50_000).is_err());
+        assert_eq!(
+            check_wallpaper_header(&header(320, 240), MAX_WALLPAPER_BYTES + 1),
+            Err(PngError::TooLarge)
+        );
+        assert_eq!(check_wallpaper_header(&header(320, 240)[..20], 50_000), Err(PngError::Truncated));
+        let mut bad = header(320, 240);
+        bad[1] = b'X';
+        assert_eq!(check_wallpaper_header(&bad, 50_000), Err(PngError::BadSignature));
     }
 
     #[test]

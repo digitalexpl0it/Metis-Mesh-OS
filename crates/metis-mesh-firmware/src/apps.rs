@@ -555,7 +555,14 @@ pub fn format_size(bytes: usize) -> String {
 }
 
 pub enum MarketAction {
+    /// Sync button: rescan local storage, then fetch the catalog (never installs).
     Refresh,
+    /// Market opened: rescan local storage only (no network).
+    RescanLocal,
+    /// Updates button: install every queued update, one at a time.
+    StartUpdates,
+    /// Updates overlay Cancel: stop after the item in progress.
+    CancelUpdates,
     Launch(String),
     Close,
     AppEvent(i32),
@@ -584,6 +591,10 @@ pub struct MarketRuntime {
     pub update_inflight: Option<String>,
     pub updates_applied: u32,
     pub updates_failed: u32,
+    /// True between the Updates button and the queue draining (or Cancel).
+    pub updates_running: bool,
+    /// Queue length when the run started (progress denominator).
+    pub updates_total: u32,
     /// Catalog updates skipped because they need newer firmware.
     pub updates_blocked: u32,
     /// API v2 per-session app store (survives Market ticks while an app runs).
@@ -635,6 +646,8 @@ impl MarketRuntime {
             update_inflight: None,
             updates_applied: 0,
             updates_failed: 0,
+            updates_running: false,
+            updates_total: 0,
             updates_blocked: 0,
             app_store_kv: Vec::new(),
             app_store_id: String::new(),
@@ -667,6 +680,9 @@ impl MarketRuntime {
     /// a second copy is never written to flash. The in-flight id is left to
     /// finish and is not queued again.
     pub fn enqueue_newer_updates(&mut self, sd_mounted: bool) {
+        if self.updates_running {
+            return;
+        }
         self.update_queue.clear();
         self.updates_applied = 0;
         self.updates_failed = 0;
@@ -719,9 +735,15 @@ impl MarketRuntime {
     /// Pop the next queued update and start its download. Returns false when
     /// the queue is empty.
     pub fn begin_next_update(&mut self, ui: &metis_mesh_ui::MetisMeshWindow) -> bool {
+        use slint::SharedString;
+        if !self.updates_running {
+            self.update_inflight = None;
+            return false;
+        }
         let (file, name) = loop {
             let Some(id) = self.update_queue.first().cloned() else {
                 self.update_inflight = None;
+                self.finish_updates(ui);
                 return false;
             };
             self.update_queue.remove(0);
@@ -736,8 +758,58 @@ impl MarketRuntime {
                 }
             }
         };
+        let total = self.updates_total.max(1);
+        let index = total.saturating_sub(self.update_queue.len() as u32).max(1);
+        ui.set_market_update_progress((index - 1) as f32 / total as f32);
+        ui.set_market_update_status(SharedString::from(
+            format!("Downloading {name} ({index} of {total})…").as_str(),
+        ));
         dispatch_market_download(&file, &name, ui, "Updating");
         true
+    }
+
+    /// Updates button: runs the queue built by the last Sync. Returns false when
+    /// there was nothing to start.
+    pub fn start_updates(&mut self, ui: &metis_mesh_ui::MetisMeshWindow) -> bool {
+        if self.updates_running || self.update_queue.is_empty() {
+            return false;
+        }
+        self.updates_running = true;
+        self.updates_total = self.update_queue.len() as u32;
+        self.updates_applied = 0;
+        self.updates_failed = 0;
+        ui.set_market_updating(true);
+        ui.set_market_update_progress(0.0);
+        if !self.begin_next_update(ui) {
+            return false;
+        }
+        true
+    }
+
+    /// Overlay Cancel: drops the rest of the queue. A download already on the wire
+    /// finishes in the Wi-Fi task and is discarded when it arrives.
+    pub fn cancel_updates(&mut self, ui: &metis_mesh_ui::MetisMeshWindow) {
+        self.update_queue.clear();
+        self.updates_running = false;
+        ui.set_market_updating(false);
+        ui.set_market_update_progress(0.0);
+        ui.set_market_updates_available(0);
+        ui.set_market_syncing(false);
+    }
+
+    /// Queue drained: closes the overlay. The banner summary is set by the caller.
+    fn finish_updates(&mut self, ui: &metis_mesh_ui::MetisMeshWindow) {
+        self.updates_running = false;
+        ui.set_market_update_progress(1.0);
+        ui.set_market_updating(false);
+        ui.set_market_updates_available(0);
+    }
+
+    /// Mirrors the queue size onto the Updates button (after a Sync).
+    pub fn publish_updates_available(&self, ui: &metis_mesh_ui::MetisMeshWindow) {
+        if !self.updates_running {
+            ui.set_market_updates_available(self.update_queue.len() as i32);
+        }
     }
 
     /// True when `file` is the catalog path of the download currently in flight.
@@ -781,7 +853,7 @@ impl MarketRuntime {
 
     pub fn update_already_scheduled(&self, app_id: &str) -> bool {
         self.update_inflight.as_deref() == Some(app_id)
-            || self.update_queue.iter().any(|id| id == app_id)
+            || (self.updates_running && self.update_queue.iter().any(|id| id == app_id))
     }
 
     #[inline(never)]
@@ -871,7 +943,7 @@ impl MarketRuntime {
                 for entry in cat.apps.iter() {
                     let existing = self.installed.iter().find(|i| i.manifest.id == entry.id);
                     let storage_tag = match existing {
-                        None => "GitHub",
+                        None => "Online",
                         Some(inst)
                             if metis_mesh_core::mapp::version_is_newer(
                                 &inst.manifest.version,
@@ -900,7 +972,7 @@ impl MarketRuntime {
                 for entry in cat.packs.iter().filter(|entry| entry.category_label() == selected) {
                     let existing = self.find_installed_pack_for(entry);
                     let storage_tag = match existing {
-                        None => "GitHub",
+                        None => "Online",
                         Some(inst) => {
                             let have = if inst.version.is_empty() {
                                 "0.0.0"
@@ -959,7 +1031,24 @@ impl MarketRuntime {
         self.installed_packs = packs::scan_installed_packs_with_emoji(fs, kv);
         self.sync_models(ui, sd_mounted);
         sync_drawer_apps(ui, launcher_apps, &self.installed);
+        MARKET_LOCAL_DIRTY.store(false, core::sync::atomic::Ordering::Relaxed);
     }
+}
+
+/// Set until the first scan and whenever files change outside the Market (Files app rename or
+/// delete, format), so the next Market open rescans storage. Market actions and SD hot-plug
+/// rescan on their own; a full scan opens every app and pack on flash (over a second), so
+/// opening the Market skips it otherwise.
+static MARKET_LOCAL_DIRTY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(true);
+
+/// Flags installed apps and packs as possibly stale; see [`MARKET_LOCAL_DIRTY`].
+pub fn request_market_rescan() {
+    MARKET_LOCAL_DIRTY.store(true, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether storage changed outside the Market since the last scan.
+pub fn market_rescan_requested() -> bool {
+    MARKET_LOCAL_DIRTY.load(core::sync::atomic::Ordering::Relaxed)
 }
 
 /// Market card reason when this firmware can't run an app (empty when it can).
@@ -2754,16 +2843,32 @@ pub fn handle_action(
             let sd_mounted = sd.as_ref().is_some_and(|s| s.is_mounted());
             rt.sync_models(ui, sd_mounted);
         }
+        MarketAction::RescanLocal => {
+            needs_rescan = true;
+        }
+        MarketAction::StartUpdates => {
+            if !rt.start_updates(ui) {
+                ui.set_market_updating(false);
+                ui.set_market_updates_available(rt.update_queue.len() as i32);
+            }
+        }
+        MarketAction::CancelUpdates => {
+            rt.cancel_updates(ui);
+            ui.set_market_status_banner(SharedString::from(
+                "Updates cancelled. Items already updated are kept.",
+            ));
+            ui.set_market_status_is_error(false);
+        }
         MarketAction::Refresh => {
             needs_rescan = true;
             if ui.get_wifi_on() && ui.get_wifi_status().as_str().starts_with("Connected:") {
                 ui.set_market_syncing(true);
-                ui.set_market_status_banner(SharedString::from("Syncing catalog from GitHub…"));
+                ui.set_market_status_banner(SharedString::from("Syncing Market catalog…"));
                 ui.set_market_status_is_error(false);
                 crate::wireless::send_cmd(crate::wireless::WirelessCmd::MarketSync);
             } else {
                 ui.set_market_status_banner(SharedString::from(
-                    "Local storage refreshed (connect Wi-Fi to sync GitHub)",
+                    "Local storage refreshed (connect Wi-Fi to sync the Market)",
                 ));
                 ui.set_market_status_is_error(false);
             }
@@ -2942,6 +3047,7 @@ pub fn handle_action(
     }
 
     if needs_rescan {
+        MARKET_LOCAL_DIRTY.store(false, core::sync::atomic::Ordering::Relaxed);
         let sd_mounted = sd.as_ref().is_some_and(|s| s.is_mounted());
         rt.installed = scan_installed(fs, sd.as_deref_mut());
         rt.sideloads = scan_sd_sideloads(sd);

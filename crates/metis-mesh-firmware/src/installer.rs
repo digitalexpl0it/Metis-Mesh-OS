@@ -508,6 +508,11 @@ impl Install {
             && matches!(self.phase, Phase::ReadBack | Phase::Commit)
     }
 
+    /// Size of the signed image being installed.
+    pub fn image_len(&self) -> u32 {
+        self.len
+    }
+
     /// Bytes accepted from the Wi-Fi stream so far (written + buffered toward the next frame).
     pub fn wifi_bytes_received(&self) -> u32 {
         self.offset.saturating_add(self.wifi_fill as u32)

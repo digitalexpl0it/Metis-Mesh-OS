@@ -54,6 +54,12 @@ export component MarketView inherits Rectangle {
 
     callback back-home();
     callback refresh-market();
+    in property <int> updates-available: 0;
+    in property <bool> updating: false;
+    in property <float> update-progress: 0;
+    in property <string> update-status: "";
+    callback start-updates();
+    callback cancel-updates();
     callback category-selected(string);
     callback launch-app(string);
     callback close-app();
@@ -110,7 +116,7 @@ export component MarketView inherits Rectangle {
         Text {
             x: 62px;
             y: 5px;
-            width: 170px;
+            width: root.updates-available > 0 ? 92px : 170px;
             height: 18px;
             text: "Metis Market";
             color: Theme.text-primary;
@@ -118,6 +124,29 @@ export component MarketView inherits Rectangle {
             font-weight: 700;
             overflow: elide;
             vertical-alignment: center;
+        }
+
+        // Shown after a Sync finds newer versions; nothing installs until it is tapped.
+        Rectangle {
+            visible: root.updates-available > 0;
+            x: 158px;
+            y: 3px;
+            width: 78px;
+            height: 22px;
+            border-radius: 6px;
+            background: Theme.good-green;
+            Text {
+                text: "Updates (" + root.updates-available + ")";
+                color: #051610;
+                font-size: 10px * Theme.font-scale;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            TouchArea {
+                enabled: root.updates-available > 0 && !root.syncing && !root.updating;
+                clicked => { root.start-updates(); }
+            }
         }
 
         Rectangle {
@@ -139,7 +168,7 @@ export component MarketView inherits Rectangle {
             }
             TouchArea {
                 clicked => {
-                    if (!root.syncing) {
+                    if (!root.syncing && !root.updating) {
                         root.refresh-market();
                     }
                 }
@@ -638,7 +667,7 @@ export component MarketView inherits Rectangle {
                     }
                 }
 
-                // ── Available Online (GitHub) ──
+                // ── Available Online ──
                 VerticalLayout {
                     visible: root.tab == 0 && root.category != "" && root.online-apps.length > 0;
                     spacing: 7px;
@@ -699,7 +728,7 @@ export component MarketView inherits Rectangle {
                             overflow: elide;
                         }
 
-                        // Author / Size / GitHub pills
+                        // Author / Size / Online pills
                         HorizontalLayout {
                             x: 8px;
                             y: 59px;
@@ -752,7 +781,7 @@ export component MarketView inherits Rectangle {
                                     padding-left: 7px;
                                     padding-right: 7px;
                                     Text {
-                                        text: "GitHub";
+                                        text: "Online";
                                         color: Theme.good-green;
                                         font-size: 9.5px * Theme.font-scale;
                                         font-weight: 700;
@@ -1488,6 +1517,87 @@ export component MarketView inherits Rectangle {
                             w.kind == "textfield" ? 4px :
                             w.kind == "banner" ? 4px : 7px;
                 }
+            }
+        }
+    }
+
+    // ── Updates overlay (modal while the update queue runs) ──────────────
+    Rectangle {
+        visible: root.updating;
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        background: #000000a8;
+        // Swallow taps so nothing underneath starts while flash is being written.
+        TouchArea { }
+
+        Rectangle {
+            x: 24px;
+            y: (parent.height - 124px) / 2;
+            width: 272px;
+            height: 124px;
+            border-radius: 12px;
+            background: Theme.card-bg;
+            border-width: 1px;
+            border-color: Theme.accent;
+
+            Text {
+                x: 14px;
+                y: 10px;
+                width: 244px;
+                text: "Updating Market items";
+                color: Theme.text-primary;
+                font-size: 12.5px * Theme.font-scale;
+                font-weight: 700;
+            }
+            Text {
+                x: 14px;
+                y: 30px;
+                width: 244px;
+                height: 28px;
+                text: root.update-status;
+                color: Theme.text-secondary;
+                font-size: 10px * Theme.font-scale;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+
+            Rectangle {
+                x: 14px;
+                y: 62px;
+                width: 244px;
+                height: 8px;
+                border-radius: 4px;
+                background: Theme.bg-mid;
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width * clamp(root.update-progress, 0, 1);
+                    height: parent.height;
+                    border-radius: 4px;
+                    background: Theme.accent;
+                }
+            }
+
+            Rectangle {
+                x: 86px;
+                y: 84px;
+                width: 100px;
+                height: 28px;
+                border-radius: 8px;
+                background: Theme.bg-mid;
+                border-width: 1px;
+                border-color: Theme.danger-red;
+                Text {
+                    text: "Cancel";
+                    color: Theme.danger-red;
+                    font-size: 11px * Theme.font-scale;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                TouchArea { clicked => { root.cancel-updates(); } }
             }
         }
     }

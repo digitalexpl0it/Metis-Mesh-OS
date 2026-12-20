@@ -149,6 +149,34 @@ jobs:
           fail_on_unmatched_files: true
           generate_release_notes: true
 
+      # Devices on v0.1.22+ fetch the Market and Wi-Fi updates from metismeshos.com first
+      # (GitHub stays the fallback, and the only source for older firmware). Every file
+      # is signed, so serving copies here changes nothing about what the device trusts.
+      - name: Stage Market + latest OTA release on the site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OTA_DIR: ${{ steps.ota.outputs.dir }}
+        run: |
+          set -euo pipefail
+          rm -rf web/market web/ota
+          mkdir -p web/market web/ota
+          cp market/catalog.json market/catalog.json.sig web/market/
+          cp -R market/apps market/packs web/market/
+          if [[ -n "${OTA_DIR:-}" && -f "${OTA_DIR}/ota-manifest.json" ]]; then
+            cp "${OTA_DIR}/ota-manifest.json" "${OTA_DIR}/UPDATE.BIN" "${OTA_DIR}/UPDATE.SIG" web/ota/
+          elif ! gh release download --repo "${GITHUB_REPOSITORY}" \
+              --pattern ota-manifest.json --pattern UPDATE.BIN --pattern UPDATE.SIG \
+              --dir web/ota; then
+            echo "::warning::No OTA assets on the latest release; devices fall back to GitHub."
+            rm -rf web/ota
+          fi
+          # Publish all three or none, so a device never finds a manifest without its image.
+          if [[ -d web/ota ]] && ! [[ -f web/ota/ota-manifest.json && -f web/ota/UPDATE.BIN && -f web/ota/UPDATE.SIG ]]; then
+            echo "::warning::Incomplete OTA asset set; not publishing /ota/."
+            rm -rf web/ota
+          fi
+          ls -la web/market web/ota 2>/dev/null || true
+
       - name: Build browser Try-demo (WASM)
         run: |
           set -euo pipefail

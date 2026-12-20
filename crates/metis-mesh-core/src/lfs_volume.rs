@@ -183,10 +183,16 @@ impl<S: Storage> LfsVolume<S> {
 
     /// Reads a whole file. `Ok(None)` means it does not exist.
     pub fn read(&mut self, file: &str) -> Result<Option<Vec<u8>>, FsError> {
+        self.read_prefix(file, usize::MAX)
+    }
+
+    /// Reads up to `max` bytes from the start of a file (headers, without loading the whole
+    /// file). `Ok(None)` means it does not exist.
+    pub fn read_prefix(&mut self, file: &str, max: usize) -> Result<Option<Vec<u8>>, FsError> {
         let path = to_path(file)?;
         let result = self.with_fs(|fs| {
             fs.open_file_and_then(&path, |f| {
-                let len = f.len()?;
+                let len = f.len()?.min(max);
                 let mut buf = alloc::vec![0u8; len];
                 let mut off = 0usize;
                 while off < len {

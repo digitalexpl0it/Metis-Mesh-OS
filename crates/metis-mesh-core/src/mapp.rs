@@ -440,8 +440,21 @@ mod tests {
         assert!(cat.base_url.ends_with("/market/"));
         assert_eq!(
             market_download_url("clock.MAP"),
-            "https://raw.githubusercontent.com/digitalexpl0it/Metis-Mesh-OS/main/market/clock.MAP"
+            "https://metismeshos.com/market/clock.MAP"
         );
+        assert_eq!(
+            market_fallback_url("https://metismeshos.com/market/apps/GPS.MAP").as_deref(),
+            Some("https://raw.githubusercontent.com/digitalexpl0it/Metis-Mesh-OS/main/market/apps/GPS.MAP")
+        );
+        assert_eq!(
+            market_fallback_url(
+                "https://raw.githubusercontent.com/digitalexpl0it/Metis-Mesh-OS/main/market/apps/GPS.MAP"
+            ),
+            None
+        );
+        assert_eq!(market_fallback_url("https://metismeshos.com/marketx/a.MAP"), None);
+        assert_eq!(market_fallback_url("https://evil.example/market/a.MAP"), None);
+        assert_eq!(market_fallback_url("https://metismeshos.com/market/../x"), None);
         assert!(is_safe_market_file_path("apps/GPS.MAP"));
         assert!(market_download_url("../etc/passwd").is_empty());
         assert!(market_download_url("https://evil.example/x").is_empty());
@@ -642,9 +655,17 @@ mod tests {
 // Zero-dependency `no_std` JSON parser for `market/catalog.json`
 // ---------------------------------------------------------------------------
 
-/// Default public Metis Market catalog URL.
-pub const DEFAULT_MARKET_CATALOG_URL: &str =
-    "https://raw.githubusercontent.com/digitalexpl0it/Metis-Mesh-OS/main/market/catalog.json";
+/// Primary Market origin: the project site on Cloudflare (CI copies `market/` there).
+pub const MARKET_ORIGIN: &str = "https://metismeshos.com/market";
+/// Fallback Market origin: the GitHub repo. Firmware up to v0.1.21 only knows this one,
+/// so `market/` must stay published here too.
+pub const MARKET_FALLBACK_ORIGIN: &str =
+    "https://raw.githubusercontent.com/digitalexpl0it/Metis-Mesh-OS/main/market";
+/// Origins in the order they are tried. Each serves the same signed files.
+pub const MARKET_ORIGINS: [&str; 2] = [MARKET_ORIGIN, MARKET_FALLBACK_ORIGIN];
+
+/// Default public Metis Market catalog URL (primary origin).
+pub const DEFAULT_MARKET_CATALOG_URL: &str = "https://metismeshos.com/market/catalog.json";
 
 /// True when a catalog `file` path is safe to append under the Market origin
 /// (no scheme, host, `..`, or odd characters).
@@ -670,21 +691,34 @@ pub fn is_safe_market_file_path(file: &str) -> bool {
     true
 }
 
-/// Builds a Market download URL under the trusted catalog origin.
+/// Builds a Market download URL under the primary origin.
 ///
 /// Ignores any `base_url` from catalog JSON so a forged catalog cannot redirect
-/// downloads to a different host (TLS pin + signed `.mapp` then apply).
+/// downloads to a different host (the signed catalog hash + `.mapp` signature apply).
 /// Returns an empty string when `file` fails [`is_safe_market_file_path`].
 pub fn market_download_url(file: &str) -> alloc::string::String {
+    market_url_at(MARKET_ORIGIN, file)
+}
+
+/// Builds `origin/file` for one of [`MARKET_ORIGINS`]; empty when `file` is unsafe.
+pub fn market_url_at(origin: &str, file: &str) -> alloc::string::String {
     if !is_safe_market_file_path(file) {
         return alloc::string::String::new();
     }
-    let dir = DEFAULT_MARKET_CATALOG_URL
-        .rsplit_once('/')
-        .map(|(d, _)| d)
-        .unwrap_or("https://raw.githubusercontent.com/digitalexpl0it/Metis-Mesh-OS/main/market");
     let file = file.trim().trim_start_matches('/');
-    alloc::format!("{dir}/{file}")
+    alloc::format!("{origin}/{file}")
+}
+
+/// The same file on the next origin in [`MARKET_ORIGINS`], or `None` when `url`
+/// is already on the last origin (or on none of them).
+pub fn market_fallback_url(url: &str) -> Option<alloc::string::String> {
+    let idx = MARKET_ORIGINS.iter().position(|o| {
+        url.strip_prefix(o).is_some_and(|rest| rest.starts_with('/'))
+    })?;
+    let next = MARKET_ORIGINS.get(idx + 1)?;
+    let file = &url[MARKET_ORIGINS[idx].len() + 1..];
+    let out = market_url_at(next, file);
+    (!out.is_empty()).then_some(out)
 }
 
 /// One downloadable `.mapp` entry from `market/catalog.json`.
@@ -829,9 +863,9 @@ pub const CATALOG_SIG_FILE_LEN: usize = 4 + 1 + 3 + 64;
 pub const CATALOG_SIGNING_CONTEXT: &[u8] = b"metis-mesh-os market catalog v1";
 pub const CATALOG_SIGNING_MESSAGE_LEN: usize = CATALOG_SIGNING_CONTEXT.len() + 4 + 32;
 
-/// Default URL for the Ed25519 catalog signature sidecar.
+/// Default URL for the Ed25519 catalog signature sidecar (primary origin).
 pub const DEFAULT_MARKET_CATALOG_SIG_URL: &str =
-    "https://raw.githubusercontent.com/digitalexpl0it/Metis-Mesh-OS/main/market/catalog.json.sig";
+    "https://metismeshos.com/market/catalog.json.sig";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CatalogSigError {

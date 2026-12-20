@@ -168,11 +168,14 @@ export component SettingsView inherits Rectangle {
     in-out property <bool> ota-update-available: false;
     in-out property <string> ota-available-version: "";
     in property <bool> ota-wifi-ready: false;
+    // True while an install can still be stopped safely (anything before the final commit).
+    in property <bool> firmware-cancellable: false;
     property <bool> firmware-confirm-open: false;
     property <bool> firmware-wifi-confirm-open: false;
     callback install-firmware();
     callback check-firmware-update();
     callback install-firmware-wifi();
+    callback cancel-firmware-install();
     in-out property <string> backup-status: "";
     property <bool> factory-reset-open: false;
     callback factory-reset-requested();
@@ -1121,11 +1124,11 @@ export component SettingsView inherits Rectangle {
                                 ? root.firmware-status
                                 : (root.ota-update-available
                                     ? ("Update available: v" + root.ota-available-version)
-                                    : "GitHub Releases over Wi-Fi"));
+                                    : "Signed releases over Wi-Fi"));
                         value: "Check ›";
                         enabled: root.firmware-installable && root.ota-wifi-ready;
                         clicked => {
-                            root.firmware-status = "Checking GitHub Releases…";
+                            root.firmware-status = "Checking for updates…";
                             root.check-firmware-update();
                         }
                     }
@@ -1183,6 +1186,23 @@ export component SettingsView inherits Rectangle {
                                     font-size: 11px * Theme.font-scale;
                                     font-weight: 700;
                                     vertical-alignment: center;
+                                }
+                                Rectangle {
+                                    visible: root.firmware-cancellable;
+                                    width: self.visible ? 52px : 0px;
+                                    border-radius: 5px;
+                                    border-width: 1px;
+                                    border-color: Theme.card-border;
+                                    background: cancel-ta.pressed ? Theme.card-border : transparent;
+                                    cancel-ta := TouchArea { clicked => { root.cancel-firmware-install(); } }
+                                    Text {
+                                        text: "Cancel";
+                                        color: Theme.text-secondary;
+                                        font-size: 10px * Theme.font-scale;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
                                 }
                             }
                             Rectangle {
@@ -1688,7 +1708,7 @@ export component SettingsView inherits Rectangle {
 
     if root.firmware-wifi-confirm-open : ConfirmModal {
         title: "Install over Wi-Fi?";
-        body: "Downloads the signed image from GitHub Releases and flashes the inactive slot. Keep Wi-Fi connected and power on. Rolls back automatically if boot fails.";
+        body: "Downloads the signed image from metismeshos.com and flashes the inactive slot. Keep Wi-Fi connected and power on. Rolls back automatically if boot fails.";
         confirm-label: "Install";
         confirmed => { root.install-firmware-wifi(); }
         closed => { root.firmware-wifi-confirm-open = false; }

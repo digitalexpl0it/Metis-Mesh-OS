@@ -29,3 +29,6 @@ web/demo/pkg/**
 web/demo/tdeck_mmos.png
 # Stamped by scripts/prepare-web-flash.sh during CI / local prepare
 web/firmware-version.txt
+# Staged by the web-flasher workflow from market/ and the latest GitHub Release
+web/market/
+web/ota/

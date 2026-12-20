@@ -3,15 +3,18 @@
 //! All large TCP and TLS 1.3 record buffers are heap-allocated (PSRAM) only for the
 //! duration of an active request and freed immediately afterward, so idle RAM usage is 0 B.
 //!
-//! TLS authenticity uses a budget-safe **leaf certificate digest pin** (SHA-256 of
-//! the first presented cert must match [`PINNED_CERT_SHA256`]). Full CertificateVerify
-//! is deferred (OTA size). Market integrity does **not** rely on TLS alone:
-//! `catalog.json` is Ed25519-signed (`catalog.json.sig`) and every app/pack entry
-//! carries a content `sha256` checked before install. `.mapp` bundles keep their
-//! own Ed25519 trailer. OSM map tiles remain TLS-pin-only (visual; not executable).
+//! CertificateVerify is not checked (flash budget), so TLS here encrypts but cannot prove
+//! who is on the other end. Trust comes from signatures the device checks itself:
+//! `catalog.json` is Ed25519-signed (`catalog.json.sig`), every app/pack entry carries a
+//! content `sha256` checked before install, `.mapp` bundles keep their own Ed25519 trailer,
+//! and firmware images need a valid `UPDATE.SIG`. Hosts that only serve that signed
+//! content ([`host_serves_signed_content`]) are therefore not certificate-pinned. Other
+//! hosts (map tiles, upload endpoints) keep a **leaf certificate digest pin**
+//! ([`PINNED_CERT_SHA256`]).
 //!
-//! Allowed hosts: `raw.githubusercontent.com`, `tile.openstreetmap.org`,
-//! `github.com`, `objects.githubusercontent.com` (Releases CDN), plus upload self-test hosts.
+//! Allowed hosts: `metismeshos.com` (primary Market + firmware origin), the GitHub
+//! fallbacks (`raw.githubusercontent.com`, `github.com`, Releases CDN), `tile.openstreetmap.org`,
+//! plus upload self-test hosts.
 
 use alloc::boxed::Box;
 use alloc::format;
@@ -23,7 +26,11 @@ use metis_mesh_core::ota::MAX_IMAGE_BYTES;
 use embassy_net::dns::DnsQueryType;
 use embassy_net::tcp::TcpSocket;
 use embassy_net::Stack;
-use embassy_time::{Duration, Instant, with_timeout};
+use core::cell::RefCell;
+use embassy_net::IpAddress;
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::blocking_mutex::Mutex as BlockingMutex;
+use embassy_time::{Duration, Instant, Timer, with_timeout};
 use embedded_io_async::Write;
 use embedded_tls::{
     Aes128GcmSha256, CertificateEntryRef, CertificateRef, CertificateVerifyRef, CryptoProvider,
@@ -125,8 +132,22 @@ const PINNED_CERT_SHA256: &[[u8; 32]] = &[
     ],
 ];
 
+/// Hosts that only ever serve signed content to us: the Market catalog (Ed25519),
+/// Market files (SHA-256 bound by that catalog, `.mapp` Ed25519 trailer) and firmware
+/// images (Ed25519 `UPDATE.SIG`). The device checks those signatures itself, so it does
+/// not pin these hosts' TLS certificates, which their CDNs rotate every few months.
+/// TLS still encrypts the connection.
+fn host_serves_signed_content(host: &str) -> bool {
+    host.eq_ignore_ascii_case("metismeshos.com")
+        || host.eq_ignore_ascii_case("raw.githubusercontent.com")
+        || host.eq_ignore_ascii_case("objects.githubusercontent.com")
+        || host.eq_ignore_ascii_case("release-assets.githubusercontent.com")
+        || host.eq_ignore_ascii_case("github.com")
+}
+
 fn host_allowed(host: &str) -> bool {
-    host.eq_ignore_ascii_case("raw.githubusercontent.com")
+    host.eq_ignore_ascii_case("metismeshos.com")
+        || host.eq_ignore_ascii_case("raw.githubusercontent.com")
         || host.eq_ignore_ascii_case("objects.githubusercontent.com")
         || host.eq_ignore_ascii_case("release-assets.githubusercontent.com")
         || host.eq_ignore_ascii_case("github.com")
@@ -145,16 +166,19 @@ pub const MAX_HTTPS_POST_BODY: usize = 24 * 1024;
 /// Cap response body we keep after POST (status validation only needs a little).
 pub const MAX_HTTPS_POST_RESP: usize = 4 * 1024;
 
-/// TLS verifier that accepts a chain iff the **leaf** (first) cert's SHA-256 matches a pin.
+/// TLS verifier that accepts a chain iff the **leaf** (first) cert's SHA-256 matches a pin,
+/// or any presented certificate when the host only serves signed content.
 struct PinnedCertVerifier<CipherSuite: TlsCipherSuite> {
     pinned_ok: bool,
+    pin_required: bool,
     _marker: PhantomData<CipherSuite>,
 }
 
-impl<CipherSuite: TlsCipherSuite> Default for PinnedCertVerifier<CipherSuite> {
-    fn default() -> Self {
+impl<CipherSuite: TlsCipherSuite> PinnedCertVerifier<CipherSuite> {
+    fn for_host(host: &str) -> Self {
         Self {
             pinned_ok: false,
+            pin_required: !host_serves_signed_content(host),
             _marker: PhantomData,
         }
     }
@@ -182,6 +206,14 @@ where
         let der = match entry {
             CertificateEntryRef::X509(der) | CertificateEntryRef::RawPublicKey(der) => *der,
         };
+        if !self.pin_required {
+            self.pinned_ok = !der.is_empty();
+            return if self.pinned_ok {
+                Ok(())
+            } else {
+                Err(TlsError::InvalidCertificate)
+            };
+        }
         let digest = Sha256::digest(der);
         if PINNED_CERT_SHA256
             .iter()
@@ -213,12 +245,102 @@ struct PinnedCertProvider {
 }
 
 impl PinnedCertProvider {
-    fn new() -> Self {
+    fn for_host(host: &str) -> Self {
         Self {
             rng: HwTlsRng::new(),
-            verifier: PinnedCertVerifier::default(),
+            verifier: PinnedCertVerifier::for_host(host),
         }
     }
+}
+
+/// How long a resolved address is reused. Each Market sync makes several requests to the
+/// same host; looking it up once keeps a slow or flaky router DNS out of the way.
+const DNS_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
+const DNS_CACHE_SLOTS: usize = 6;
+/// Per-attempt budget; [`resolve_host`] makes up to [`DNS_ATTEMPTS`] attempts.
+const DNS_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(6);
+const DNS_ATTEMPTS: u64 = 3;
+
+type DnsCache = Vec<(String, IpAddress, Instant)>;
+
+static DNS_CACHE: BlockingMutex<CriticalSectionRawMutex, RefCell<DnsCache>> =
+    BlockingMutex::new(RefCell::new(Vec::new()));
+
+/// Forgets every cached address (call when joining a network).
+pub fn dns_cache_clear() {
+    DNS_CACHE.lock(|c| c.borrow_mut().clear());
+}
+
+/// Drops `host` so the next request looks it up again (after a failed connect).
+fn dns_cache_forget(host: &str) {
+    DNS_CACHE.lock(|c| c.borrow_mut().retain(|(h, _, _)| !h.eq_ignore_ascii_case(host)));
+}
+
+/// Resolves `host` to an IPv4 address: cached when fresh, otherwise up to
+/// [`DNS_ATTEMPTS`] lookups with a short back-off between them.
+async fn resolve_host(stack: Stack<'_>, host: &str) -> Result<IpAddress, String> {
+    let now = Instant::now();
+    let cached = DNS_CACHE.lock(|c| {
+        c.borrow()
+            .iter()
+            .find(|(h, _, until)| h.eq_ignore_ascii_case(host) && *until > now)
+            .map(|(_, ip, _)| *ip)
+    });
+    if let Some(ip) = cached {
+        return Ok(ip);
+    }
+    let mut last_err = String::from("DNS timed out");
+    for attempt in 0..DNS_ATTEMPTS {
+        if attempt > 0 {
+            Timer::after(Duration::from_millis(500 * attempt)).await;
+        }
+        let t0 = Instant::now();
+        match with_timeout(DNS_ATTEMPT_TIMEOUT, stack.dns_query(host, DnsQueryType::A)).await {
+            Ok(Ok(addrs)) => {
+                let Some(&ip) = addrs.first() else {
+                    last_err = String::from("DNS returned no address");
+                    continue;
+                };
+                println!(
+                    "https: DNS {host} -> {ip} ({} ms, attempt {})",
+                    t0.elapsed().as_millis(),
+                    attempt + 1
+                );
+                DNS_CACHE.lock(|c| {
+                    let mut c = c.borrow_mut();
+                    c.retain(|(h, _, until)| !h.eq_ignore_ascii_case(host) && *until > now);
+                    if c.len() >= DNS_CACHE_SLOTS {
+                        c.remove(0);
+                    }
+                    c.push((String::from(host), ip, Instant::now() + DNS_CACHE_TTL));
+                });
+                return Ok(ip);
+            }
+            Ok(Err(e)) => last_err = format!("DNS failed ({e:?})"),
+            Err(_) => last_err = String::from("DNS timed out"),
+        }
+        println!("https: DNS {host} attempt {} failed: {last_err}", attempt + 1);
+    }
+    Err(last_err)
+}
+
+/// Opens a TCP connection to `host:port`, dropping a cached address that no longer answers.
+async fn connect_tcp(
+    socket: &mut TcpSocket<'_>,
+    stack: Stack<'_>,
+    host: &str,
+    port: u16,
+) -> Result<(), String> {
+    let ip = resolve_host(stack, host).await?;
+    let result = match with_timeout(Duration::from_secs(12), socket.connect((ip, port))).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(e)) => Err(format!("TCP connect failed ({e:?})")),
+        Err(_) => Err(String::from("TCP connect timed out")),
+    };
+    if result.is_err() {
+        dns_cache_forget(host);
+    }
+    result
 }
 
 impl CryptoProvider for PinnedCertProvider {
@@ -363,26 +485,11 @@ async fn https_get_buffered(
         host_owned, port, path_owned
     );
 
-    let addrs = with_timeout(
-        Duration::from_secs(10),
-        stack.dns_query(&host_owned, DnsQueryType::A),
-    )
-    .await
-    .map_err(|_| String::from("DNS timed out"))?
-    .map_err(|e| format!("DNS failed ({e:?})"))?;
-    let Some(&ip) = addrs.first() else {
-        return Err(String::from("DNS returned no address"));
-    };
-
     let mut tcp_rx = Box::new([0u8; 8192]);
     let mut tcp_tx = Box::new([0u8; 8192]);
     let mut socket = TcpSocket::new(stack, &mut *tcp_rx, &mut *tcp_tx);
     socket.set_timeout(Some(Duration::from_secs(15)));
-
-    with_timeout(Duration::from_secs(12), socket.connect((ip, port)))
-        .await
-        .map_err(|_| String::from("TCP connect timed out"))?
-        .map_err(|e| format!("TCP connect failed ({e:?})"))?;
+    connect_tcp(&mut socket, stack, &host_owned, port).await?;
 
     let mut tls_rx = Box::new([0u8; 16_640]);
     let mut tls_tx = Box::new([0u8; 16_640]);
@@ -390,7 +497,7 @@ async fn https_get_buffered(
         .with_server_name(host_owned.as_str())
         .enable_rsa_signatures();
     let mut tls = TlsConnection::new(socket, &mut *tls_rx, &mut *tls_tx);
-    let mut provider = PinnedCertProvider::new();
+    let mut provider = PinnedCertProvider::for_host(&host_owned);
     with_timeout(
         Duration::from_secs(15),
         tls.open(TlsContext::new(&config, &mut provider)),
@@ -504,6 +611,9 @@ async fn https_get_buffered(
 /// Streams an HTTPS GET body into an embassy channel (back-pressure via `send`).
 /// Follows allowlisted redirects. Chunked transfer-encoding is not supported
 /// (GitHub CDN uses Content-Length for release assets).
+///
+/// Never blocks forever on the consumer: a chunk that waits longer than `handoff_timeout`
+/// for the channel, or `keep_going()` turning false, ends the stream with an error.
 pub async fn stream_https_to_channel<const N: usize>(
     stack: Stack<'_>,
     url: &str,
@@ -514,10 +624,20 @@ pub async fn stream_https_to_channel<const N: usize>(
         Vec<u8>,
         N,
     >,
+    handoff_timeout: Duration,
+    keep_going: &dyn Fn() -> bool,
 ) -> Result<u32, String> {
     let mut current = String::from(url);
+    let sink = ChunkSink {
+        chunks,
+        handoff_timeout,
+        keep_going,
+    };
     for _ in 0..=MAX_HTTPS_REDIRECTS {
-        match https_get_stream(stack, &current, max_bytes, user_agent, chunks).await? {
+        if !keep_going() {
+            return Err(String::from("Cancelled"));
+        }
+        match https_get_stream(stack, &current, max_bytes, user_agent, &sink).await? {
             HttpsStreamOutcome::Done(n) => {
                 println!("Metis Mesh OS: HTTPS stream 200 OK ({n} B)");
                 return Ok(n);
@@ -536,16 +656,34 @@ enum HttpsStreamOutcome {
     Redirect(String),
 }
 
+/// Consumer side of [`stream_https_to_channel`].
+struct ChunkSink<'c, const N: usize> {
+    chunks: &'c embassy_sync::channel::Channel<
+        embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
+        Vec<u8>,
+        N,
+    >,
+    handoff_timeout: Duration,
+    keep_going: &'c dyn Fn() -> bool,
+}
+
+impl<const N: usize> ChunkSink<'_, N> {
+    async fn push(&self, data: &[u8]) -> Result<(), String> {
+        if !(self.keep_going)() {
+            return Err(String::from("Cancelled"));
+        }
+        with_timeout(self.handoff_timeout, self.chunks.send(data.to_vec()))
+            .await
+            .map_err(|_| String::from("Installer stopped taking data"))
+    }
+}
+
 async fn https_get_stream<const N: usize>(
     stack: Stack<'_>,
     url: &str,
     max_bytes: usize,
     user_agent: &str,
-    chunks: &embassy_sync::channel::Channel<
-        embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
-        Vec<u8>,
-        N,
-    >,
+    sink: &ChunkSink<'_, N>,
 ) -> Result<HttpsStreamOutcome, String> {
     let (host, port, path) = parse_https_url(url).map_err(String::from)?;
     let host_owned = String::from(host);
@@ -555,26 +693,11 @@ async fn https_get_stream<const N: usize>(
         host_owned, port, path_owned
     );
 
-    let addrs = with_timeout(
-        Duration::from_secs(10),
-        stack.dns_query(&host_owned, DnsQueryType::A),
-    )
-    .await
-    .map_err(|_| String::from("DNS timed out"))?
-    .map_err(|e| format!("DNS failed ({e:?})"))?;
-    let Some(&ip) = addrs.first() else {
-        return Err(String::from("DNS returned no address"));
-    };
-
     let mut tcp_rx = Box::new([0u8; 8192]);
     let mut tcp_tx = Box::new([0u8; 8192]);
     let mut socket = TcpSocket::new(stack, &mut *tcp_rx, &mut *tcp_tx);
     socket.set_timeout(Some(Duration::from_secs(30)));
-
-    with_timeout(Duration::from_secs(12), socket.connect((ip, port)))
-        .await
-        .map_err(|_| String::from("TCP connect timed out"))?
-        .map_err(|e| format!("TCP connect failed ({e:?})"))?;
+    connect_tcp(&mut socket, stack, &host_owned, port).await?;
 
     let mut tls_rx = Box::new([0u8; 16_640]);
     let mut tls_tx = Box::new([0u8; 16_640]);
@@ -582,7 +705,7 @@ async fn https_get_stream<const N: usize>(
         .with_server_name(host_owned.as_str())
         .enable_rsa_signatures();
     let mut tls = TlsConnection::new(socket, &mut *tls_rx, &mut *tls_tx);
-    let mut provider = PinnedCertProvider::new();
+    let mut provider = PinnedCertProvider::for_host(&host_owned);
     with_timeout(
         Duration::from_secs(15),
         tls.open(TlsContext::new(&config, &mut provider)),
@@ -683,7 +806,7 @@ async fn https_get_stream<const N: usize>(
         if total as usize > max_bytes {
             return Err(String::from("File too large"));
         }
-        chunks.send(initial.to_vec()).await;
+        sink.push(initial).await?;
     }
     loop {
         match with_timeout(Duration::from_secs(30), tls.read(&mut chunk)).await {
@@ -693,7 +816,7 @@ async fn https_get_stream<const N: usize>(
                 if total as usize > max_bytes {
                     return Err(String::from("File too large"));
                 }
-                chunks.send(chunk[..n].to_vec()).await;
+                sink.push(&chunk[..n]).await?;
             }
             Ok(Err(_)) | Err(_) => break,
         }
@@ -733,23 +856,11 @@ pub async fn post_https_json(
         body.len()
     );
 
-    let addrs = with_timeout(Duration::from_secs(10), stack.dns_query(host, DnsQueryType::A))
-        .await
-        .map_err(|_| String::from("DNS timed out"))?
-        .map_err(|e| format!("DNS failed ({e:?})"))?;
-    let Some(&ip) = addrs.first() else {
-        return Err(String::from("DNS returned no address"));
-    };
-
     let mut tcp_rx = Box::new([0u8; 8192]);
     let mut tcp_tx = Box::new([0u8; 8192]);
     let mut socket = TcpSocket::new(stack, &mut *tcp_rx, &mut *tcp_tx);
     socket.set_timeout(Some(Duration::from_secs(15)));
-
-    with_timeout(Duration::from_secs(12), socket.connect((ip, port)))
-        .await
-        .map_err(|_| String::from("TCP connect timed out"))?
-        .map_err(|e| format!("TCP connect failed ({e:?})"))?;
+    connect_tcp(&mut socket, stack, host, port).await?;
 
     let mut tls_rx = Box::new([0u8; 16_640]);
     let mut tls_tx = Box::new([0u8; 16_640]);
@@ -757,7 +868,7 @@ pub async fn post_https_json(
         .with_server_name(host)
         .enable_rsa_signatures();
     let mut tls = TlsConnection::new(socket, &mut *tls_rx, &mut *tls_tx);
-    let mut provider = PinnedCertProvider::new();
+    let mut provider = PinnedCertProvider::for_host(host);
     with_timeout(
         Duration::from_secs(15),
         tls.open(TlsContext::new(&config, &mut provider)),
@@ -1075,36 +1186,18 @@ async fn fetch_group(
         rounds += 1;
         leftover.clear();
         let t0 = Instant::now();
-        let addrs = match with_timeout(Duration::from_secs(10), stack.dns_query(host, DnsQueryType::A)).await {
-            Ok(Ok(a)) => a,
-            Ok(Err(e)) => {
-                println!("https: batch DNS failed ({e:?})");
-                break;
-            }
-            Err(_) => {
-                println!("https: batch DNS timed out");
-                break;
-            }
-        };
-        let Some(&ip) = addrs.first() else {
-            println!("https: batch DNS returned no address");
-            break;
-        };
-        let dns_ms = t0.elapsed().as_millis();
         let mut socket = TcpSocket::new(stack, &mut *tcp_rx, &mut *tcp_tx);
         socket.set_timeout(Some(Duration::from_secs(15)));
-        let t1 = Instant::now();
-        let connected = with_timeout(Duration::from_secs(12), socket.connect((ip, port))).await;
-        if !matches!(connected, Ok(Ok(()))) {
-            println!("https: batch TCP connect to {host} failed");
+        if let Err(e) = connect_tcp(&mut socket, stack, host, port).await {
+            println!("https: batch connect to {host} failed: {e}");
             break;
         }
-        let tcp_ms = t1.elapsed().as_millis();
+        let connect_ms = t0.elapsed().as_millis();
         let config = TlsConfig::new()
             .with_server_name(host)
             .enable_rsa_signatures();
         let mut tls = TlsConnection::new(socket, &mut *tls_rx, &mut *tls_tx);
-        let mut provider = PinnedCertProvider::new();
+        let mut provider = PinnedCertProvider::for_host(host);
         let t2 = Instant::now();
         let opened = with_timeout(
             Duration::from_secs(20),
@@ -1123,7 +1216,7 @@ async fn fetch_group(
             }
         }
         println!(
-            "https: {host} batch — dns {dns_ms} ms, tcp {tcp_ms} ms, tls {} ms (one handshake, reused for {} file(s))",
+            "https: {host} batch — dns+tcp {connect_ms} ms, tls {} ms (one handshake, reused for {} file(s))",
             t2.elapsed().as_millis(),
             paths.len() - results.len()
         );

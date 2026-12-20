@@ -1,7 +1,36 @@
 # Changelog
 
 All notable changes to **Metis Mesh OS** are documented here.
-The firmware on the device is **v0.1.21**.
+The firmware on the device is **v0.1.22**.
+
+## Firmware v0.1.22 — 2026-12-19
+
+### Fixed
+- **Wi-Fi update looked frozen after tapping Install:** the download waited behind any other Wi-Fi job (Market sync, app auto-updates, map tiles) while the progress card hid every button, so it sat at 0% with no way out. A full Wi-Fi queue also dropped the request silently. Now:
+  - the progress card has a **Cancel** button (safe at any point before the final commit; the running firmware is never touched);
+  - the status says what is happening ("Waiting for Wi-Fi…", "Downloading and writing 1.2 / 4.9 MB", "Checking what was written");
+  - a download that doesn't start within 2 minutes, or stops for 75 seconds, ends with a clear reason;
+  - installs that can't proceed (for example while a new firmware is still being confirmed) are refused before downloading anything;
+  - after a failure or cancel, **Install** stays available without checking again.
+- **The image stream can no longer hang the Wi-Fi task:** a chunk that isn't taken within 20 seconds, or a cancelled request, ends the download. Previously a stopped install left Wi-Fi (Market, maps, update checks) dead until a restart.
+- **A crash no longer freezes the screen:** panics and CPU exceptions used to halt with the last frame showing until a power cycle. The device now logs the error and backtrace over USB, restarts, and shows "Restarted after an error: …" once after the lock screen.
+- **Hang watchdog:** if the main loop stops for 45 seconds the device restarts and reports what it was doing (for example "during firmware update"). Long SD formats and large flash writes keep the watchdog fed.
+- **Market updates stuck after a network error:** if an automatic app update failed (for example a DNS timeout), the queue never cleared, so tapping **Update** on that app did nothing and the remaining updates never ran. The queue now stops cleanly and says what happened.
+- **Background updates made the device crawl:** opening the Market, or Wi-Fi reconnecting while a Market app was open (RF Doctor's noise test cycles Wi-Fi), started a catalog sync and then installed every update in the background. Installs write flash on the main loop (the 1 MB emoji pack takes a while), so the screen lagged and the lock screen ignored unlock gestures until they finished.
+- **DNS timeouts:** every request looked up its host again with one 10-second try. Addresses are now cached for 10 minutes per Wi-Fi session, and a failed lookup is retried up to three times. A cached address that stops answering is dropped.
+- **Market slow to open:** every open rescanned flash and SD, opening every app, theme, language pack and wallpaper (each wallpaper was fully decoded just to check it). That took over a second and froze the screen. The Market now opens with what it already knows and rescans only when files changed outside it (Files app rename or delete, formatting); installs, removals and SD insert/remove still refresh it right away. Wallpaper listings check the PNG header instead of decoding the image.
+- **Display & Theme froze for several seconds the first time:** each wallpaper thumbnail was decoded from the full PNG (about half a second each) on every boot. Thumbnails are now saved in `/flash/WPTHUMB` after the first decode, so later visits load them instantly. Replaced or removed wallpapers update their thumbnails.
+- **Emoji pack SD copy:** the optional SD mirror used a name FAT can't store (`emoji/emoji.pack`); it now writes `EMOJI/EMOJI.PAC`, where the card loader looks.
+
+### Changed
+- **Market updates are now manual.** Opening the Market never goes online; it does so only when you tap **Sync**, and Sync never installs anything. When newer versions exist, an **Updates (N)** button appears next to Sync. Tapping it opens an overlay with a progress bar ("Downloading Twemoji Pack (2 of 3)…") and **Cancel**, which stops after the item in progress and keeps what was already updated. A network error stops the run and says how many items were skipped.
+- **Market and Wi-Fi updates come from metismeshos.com** (Cloudflare), with GitHub as the automatic fallback. One host instead of GitHub's redirect chain means fewer lookups and handshakes per file. Older firmware keeps using GitHub, which still publishes everything.
+- **Trust is based on signatures, not certificate pins, for Market and firmware hosts.** The catalog, each Market file and each firmware image are signature-checked on the device, so these hosts' rotating TLS certificates can no longer break the Market or updates (the GitHub pin was due to expire around February 2027). Map tiles and upload hosts keep their pins.
+
+### Notes
+- Updating **to** v0.1.22 over Wi-Fi still runs the older installer on the device. If it seems stuck at 0%, restart, wait for Market updates to finish, then tap Install again, or use the web flasher's **Upgrade** (keeps your data).
+- OTA image is 32 bytes under the budget cap (the cap itself keeps 128 KiB of the 5 MiB slot spare). The next feature needs a size-trimming pass first.
+- Web flasher builds this version when tagged `v0.1.22`.
 
 ## Firmware v0.1.21 — 2026-12-19
 

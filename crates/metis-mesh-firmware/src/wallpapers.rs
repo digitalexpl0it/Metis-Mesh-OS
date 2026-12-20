@@ -1,9 +1,13 @@
 //! Desktop wallpaper discovery and Slint image load (`/flash/WPAPER` then `/sd/wpaper`).
+//!
+//! Picker thumbnails are cached in `/flash/WPTHUMB` so each PNG is decoded once, not on
+//! every boot: a full 320×240 decode blocks the render loop for hundreds of milliseconds.
 
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use esp_println::println;
+use metis_mesh_core::crc::crc32;
 use metis_mesh_core::wallpaper::{self, WALLPAPER_H, WALLPAPER_W};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
@@ -19,9 +23,12 @@ pub struct WallpaperEntry {
     /// True when the flash copy exists (SD copies disappear with the card).
     #[allow(dead_code)]
     pub on_flash: bool,
+    /// Source PNG size in bytes; keys the thumbnail cache.
+    pub size: u32,
 }
 
-/// Flash-first, then SD; dedupe by uppercase filename (flash wins).
+/// Flash-first, then SD; dedupe by uppercase filename (flash wins). Only PNG headers are
+/// read here; a file that later fails to decode just has no thumbnail and won't apply.
 pub fn list_wallpapers(
     fs: &mut FlashFs,
     sd: Option<&mut SdService<'_, '_>>,
@@ -38,10 +45,10 @@ pub fn list_wallpapers(
                 continue;
             }
             let path = format!("{WPAPER_FLASH_DIR}/{}", e.name);
-            let Ok(Some(raw)) = fs.read(&path) else {
+            let Ok(Some(head)) = fs.read_prefix(&path, wallpaper::WALLPAPER_HEADER_BYTES) else {
                 continue;
             };
-            if wallpaper::validate_wallpaper_png(&raw).is_err() {
+            if wallpaper::check_wallpaper_header(&head, e.size as usize).is_err() {
                 continue;
             }
             let label = wallpaper::pretty_label(&filename);
@@ -49,6 +56,7 @@ pub fn list_wallpapers(
                 filename,
                 label,
                 on_flash: true,
+                size: e.size,
             });
         }
     }
@@ -65,10 +73,11 @@ pub fn list_wallpapers(
                         continue;
                     }
                     let sd_path = format!("{WPAPER_SD_DIR}/{}", f.name);
-                    let Ok(Some(raw)) = sd.read_file(&sd_path) else {
+                    let mut head = [0u8; wallpaper::WALLPAPER_HEADER_BYTES];
+                    let Ok(n) = sd.read_at(&sd_path, 0, &mut head) else {
                         continue;
                     };
-                    if wallpaper::validate_wallpaper_png(&raw).is_err() {
+                    if wallpaper::check_wallpaper_header(&head[..n], f.size as usize).is_err() {
                         continue;
                     }
                     let label = wallpaper::pretty_label(&filename);
@@ -76,6 +85,7 @@ pub fn list_wallpapers(
                         filename,
                         label,
                         on_flash: false,
+                        size: f.size as u32,
                     });
                 }
             }
@@ -111,19 +121,106 @@ pub fn load_wallpaper_image(
     Some(rgb565_to_slint(&img.rgb565))
 }
 
-/// Decodes one installed wallpaper into a small filmstrip thumbnail (PNG decode + box filter;
-/// the full-size RGB565 buffer is freed before returning).
+/// Thumbnail cache directory on `/flash` (one file per wallpaper, same filename).
+const THUMB_DIR: &str = "WPTHUMB";
+const THUMB_MAGIC: &[u8; 4] = b"MWT2";
+/// magic, width u16, height u16, source size u32, CRC-32 of the RGBA payload u32.
+const THUMB_HEADER: usize = 16;
+
+fn thumb_path(file: &str) -> String {
+    format!("{THUMB_DIR}/{file}")
+}
+
+/// Returns the filmstrip thumbnail for one wallpaper: from the flash cache when it matches
+/// `src_size`, otherwise by decoding the PNG (the full-size RGB565 buffer is freed before
+/// returning) and caching the result. Cache write failures only cost a re-decode next boot.
 pub fn load_wallpaper_thumb(
     file: &str,
+    src_size: u32,
     fs: &mut FlashFs,
     sd: Option<&mut SdService<'_, '_>>,
 ) -> Option<metis_mesh_ui::theme_catalog::Pixels> {
+    if let Some(px) = read_cached_thumb(file, src_size, fs) {
+        return Some(px);
+    }
     let raw = read_wallpaper_bytes(file, fs, sd)?;
-    match wallpaper::decode_wallpaper_rgb565(&raw) {
+    let thumb = match wallpaper::decode_wallpaper_rgb565(&raw) {
         Ok(img) => metis_mesh_ui::theme_catalog::thumb_from_rgb565(&img.rgb565, WALLPAPER_W, WALLPAPER_H),
         Err(e) => {
             println!("wallpapers: thumb {file} failed ({e})");
             None
+        }
+    }?;
+    let size = u32::try_from(raw.len()).unwrap_or(u32::MAX);
+    drop(raw);
+    write_cached_thumb(file, size, &thumb, fs);
+    Some(thumb)
+}
+
+fn read_cached_thumb(
+    file: &str,
+    src_size: u32,
+    fs: &mut FlashFs,
+) -> Option<metis_mesh_ui::theme_catalog::Pixels> {
+    let raw = fs.read(&thumb_path(file)).ok()??;
+    let (hdr, body) = raw.split_at_checked(THUMB_HEADER)?;
+    let u16_at = |i: usize| u32::from(u16::from_le_bytes([hdr[i], hdr[i + 1]]));
+    let u32_at = |i: usize| u32::from_le_bytes([hdr[i], hdr[i + 1], hdr[i + 2], hdr[i + 3]]);
+    let (w, h) = (u16_at(4), u16_at(6));
+    if &hdr[..4] != THUMB_MAGIC
+        || u32_at(8) != src_size
+        || body.len() != (w * h * 4) as usize
+        || u32_at(12) != crc32(body)
+    {
+        return None;
+    }
+    let mut buf = metis_mesh_ui::theme_catalog::Pixels::new(w, h);
+    buf.make_mut_bytes().copy_from_slice(body);
+    Some(buf)
+}
+
+fn write_cached_thumb(
+    file: &str,
+    src_size: u32,
+    thumb: &metis_mesh_ui::theme_catalog::Pixels,
+    fs: &mut FlashFs,
+) {
+    let body = thumb.as_bytes();
+    let mut out = Vec::with_capacity(THUMB_HEADER + body.len());
+    out.extend_from_slice(THUMB_MAGIC);
+    out.extend_from_slice(&(thumb.width() as u16).to_le_bytes());
+    out.extend_from_slice(&(thumb.height() as u16).to_le_bytes());
+    out.extend_from_slice(&src_size.to_le_bytes());
+    out.extend_from_slice(&crc32(body).to_le_bytes());
+    out.extend_from_slice(body);
+    let _ = fs.mkdir(THUMB_DIR);
+    let tmp = format!("{THUMB_DIR}/THUMB.TMP");
+    let dst = thumb_path(file);
+    let res = fs.write(&tmp, &out).and_then(|()| {
+        let _ = fs.remove(&dst);
+        fs.rename(&tmp, &dst)
+    });
+    if res.is_err() {
+        let _ = fs.remove(&tmp);
+    }
+}
+
+/// Drops the cached thumbnail for `file` (call when the wallpaper is replaced).
+pub fn forget_thumb(file: &str, fs: &mut FlashFs) {
+    let _ = fs.remove(&thumb_path(file));
+}
+
+/// Deletes cached thumbnails whose wallpaper is no longer installed.
+pub fn prune_thumbs(installed: &[WallpaperEntry], fs: &mut FlashFs) {
+    let Ok(entries) = fs.list(THUMB_DIR) else {
+        return;
+    };
+    for e in entries {
+        if e.is_dir {
+            continue;
+        }
+        if !installed.iter().any(|w| w.filename.eq_ignore_ascii_case(&e.name)) {
+            let _ = fs.remove(&thumb_path(&e.name));
         }
     }
 }
@@ -154,18 +251,9 @@ fn read_wallpaper_bytes(
     if let Some(sd) = sd {
         if sd.is_mounted() {
             let sd_path = format!("{WPAPER_SD_DIR}/{file}");
+            // FAT short names match case-insensitively, so no directory scan is needed.
             if let Ok(Some(raw)) = sd.read_file(&sd_path) {
                 return Some(raw);
-            }
-            if let Ok(files) = sd.list_dir(WPAPER_SD_DIR) {
-                for f in files {
-                    if f.name.eq_ignore_ascii_case(file) {
-                        let path = format!("{WPAPER_SD_DIR}/{}", f.name);
-                        if let Ok(Some(raw)) = sd.read_file(&path) {
-                            return Some(raw);
-                        }
-                    }
-                }
             }
         }
     }

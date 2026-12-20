@@ -6,8 +6,8 @@
 //!
 //! # Wi-Fi OTA manifest
 //!
-//! GitHub Releases publish `ota-manifest.json` next to `UPDATE.BIN` / `UPDATE.SIG`. See
-//! [`OtaManifest`] and [`DEFAULT_OTA_MANIFEST_URL`].
+//! Each release publishes `ota-manifest.json` next to `UPDATE.BIN` / `UPDATE.SIG`, on the
+//! project site and on GitHub Releases. See [`OtaManifest`] and [`OTA_SOURCES`].
 //!
 //! # Slots and otadata
 //!
@@ -37,20 +37,33 @@ use sha2::{Digest, Sha256};
 use crate::crc::{crc32, crc32_raw};
 use crate::mapp::version_is_newer;
 
-/// Well-known GitHub Releases manifest (floating `latest` tag).
-pub const DEFAULT_OTA_MANIFEST_URL: &str =
+/// Latest-release manifest on the project site (Cloudflare; CI copies the release assets).
+pub const DEFAULT_OTA_MANIFEST_URL: &str = "https://metismeshos.com/ota/ota-manifest.json";
+/// Directory on the project site holding `UPDATE.BIN` / `UPDATE.SIG`.
+pub const DEFAULT_OTA_ASSET_BASE: &str = "https://metismeshos.com/ota/";
+/// GitHub Releases manifest (floating `latest` tag). Firmware up to v0.1.21 only knows this one.
+pub const GITHUB_OTA_MANIFEST_URL: &str =
     "https://github.com/digitalexpl0it/Metis-Mesh-OS/releases/latest/download/ota-manifest.json";
-/// Directory URL for release assets named in the manifest (`UPDATE.BIN`, `UPDATE.SIG`).
-pub const DEFAULT_OTA_ASSET_BASE: &str =
+/// GitHub Releases directory for the assets named in its manifest.
+pub const GITHUB_OTA_ASSET_BASE: &str =
     "https://github.com/digitalexpl0it/Metis-Mesh-OS/releases/latest/download/";
 
-/// Parsed `ota-manifest.json` from a GitHub Release.
+/// `(manifest URL, asset directory)` pairs, tried in order. Assets always come from the
+/// same source as the manifest that named them.
+pub const OTA_SOURCES: [(&str, &str); 2] = [
+    (DEFAULT_OTA_MANIFEST_URL, DEFAULT_OTA_ASSET_BASE),
+    (GITHUB_OTA_MANIFEST_URL, GITHUB_OTA_ASSET_BASE),
+];
+
+/// Parsed `ota-manifest.json`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OtaManifest {
     pub version: String,
     pub image: String,
     pub sig: String,
     pub size: u32,
+    /// Asset directory (one of the [`OTA_SOURCES`] bases) the image and signature come from.
+    pub base: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,12 +78,12 @@ pub enum OtaManifestError {
 impl OtaManifest {
     /// Absolute HTTPS URL for the image asset.
     pub fn image_url(&self) -> String {
-        asset_url(&self.image)
+        asset_url(self.base, &self.image)
     }
 
     /// Absolute HTTPS URL for the signature asset.
     pub fn sig_url(&self) -> String {
-        asset_url(&self.sig)
+        asset_url(self.base, &self.sig)
     }
 
     /// True when `self.version` is strictly newer than the running firmware version.
@@ -79,8 +92,8 @@ impl OtaManifest {
     }
 }
 
-fn asset_url(name: &str) -> String {
-    let mut out = String::from(DEFAULT_OTA_ASSET_BASE);
+fn asset_url(base: &str, name: &str) -> String {
+    let mut out = String::from(base);
     out.push_str(name);
     out
 }
@@ -136,8 +149,17 @@ fn safe_asset_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
 }
 
-/// Parses a Release `ota-manifest.json` body (UTF-8 JSON object).
+/// Parses an `ota-manifest.json` body (UTF-8 JSON object) whose assets live on the
+/// primary source ([`DEFAULT_OTA_ASSET_BASE`]).
 pub fn parse_ota_manifest(bytes: &[u8]) -> Result<OtaManifest, OtaManifestError> {
+    parse_ota_manifest_at(bytes, DEFAULT_OTA_ASSET_BASE)
+}
+
+/// Parses an `ota-manifest.json` body whose assets live under `base`.
+pub fn parse_ota_manifest_at(
+    bytes: &[u8],
+    base: &'static str,
+) -> Result<OtaManifest, OtaManifestError> {
     if bytes.is_empty() {
         return Err(OtaManifestError::Truncated);
     }
@@ -158,6 +180,7 @@ pub fn parse_ota_manifest(bytes: &[u8]) -> Result<OtaManifest, OtaManifestError>
         image,
         sig,
         size,
+        base,
     })
 }
 
@@ -840,7 +863,16 @@ mod tests {
         assert_eq!(m.size, 5_000_000);
         assert!(m.is_newer_than("0.1.12"));
         assert!(!m.is_newer_than("0.1.13"));
-        assert!(m.image_url().ends_with("/UPDATE.BIN"));
+        assert_eq!(m.image_url(), "https://metismeshos.com/ota/UPDATE.BIN");
+        assert_eq!(m.sig_url(), "https://metismeshos.com/ota/UPDATE.SIG");
+        let gh = parse_ota_manifest_at(ok, GITHUB_OTA_ASSET_BASE).unwrap();
+        assert_eq!(
+            gh.image_url(),
+            "https://github.com/digitalexpl0it/Metis-Mesh-OS/releases/latest/download/UPDATE.BIN"
+        );
+        for (manifest, base) in OTA_SOURCES {
+            assert!(manifest.starts_with(base) && base.ends_with('/'));
+        }
 
         let bad = br#"{"version":"1.0.0","image":"../x.bin","sig":"UPDATE.SIG","size":4096}"#;
         assert_eq!(parse_ota_manifest(bad), Err(OtaManifestError::BadName));

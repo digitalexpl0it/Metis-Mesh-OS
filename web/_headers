@@ -7,6 +7,12 @@
 /firmware/*
   Cache-Control: public, max-age=300
 
+/market/*
+  Cache-Control: public, max-age=60
+
+/ota/*
+  Cache-Control: public, max-age=60
+
 /vendor/*
   Cache-Control: public, max-age=31536000, immutable
 

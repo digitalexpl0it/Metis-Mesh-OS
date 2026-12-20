@@ -132,6 +132,7 @@ pub fn rename(
     if new == old {
         return Ok(());
     }
+    crate::apps::request_market_rescan();
     let (volume, rel) = split(dir).ok_or_else(|| String::from("Unknown location"))?;
     match volume {
         Volume::Flash => flash
@@ -158,6 +159,7 @@ pub fn delete(
     flash: &mut FlashFs,
     card: Option<&mut SdService<'_, '_>>,
 ) -> Result<(), String> {
+    crate::apps::request_market_rescan();
     let (volume, rel) = split(dir).ok_or_else(|| String::from("Unknown location"))?;
     match volume {
         Volume::Flash => flash.remove(&join(dir, name)).map_err(flash_message),
@@ -175,6 +177,7 @@ pub fn delete(
 
 /// Formats the card as FAT32 and remounts it. Blocking; the caller shows a notice first.
 pub fn format_card(card: &mut SdService<'_, '_>, serial: u32) -> Result<(), String> {
+    crate::apps::request_market_rescan();
     card.format_card(serial).map_err(card_message)?;
     if card.is_mounted() {
         Ok(())
@@ -187,6 +190,7 @@ pub fn format_card(card: &mut SdService<'_, '_>, serial: u32) -> Result<(), Stri
 /// on `/flash`, including battery history and backups. Works on a damaged volume, which is the
 /// point: it is the only way to recover one. The caller records the marker afterwards.
 pub fn format_flash(flash: &mut FlashFs) -> Result<(), String> {
+    crate::apps::request_market_rescan();
     flash.reformat().map_err(|e| match e {
         FsError::Mount => String::from("Internal storage could not be formatted. Try again."),
         other => flash_message(other),

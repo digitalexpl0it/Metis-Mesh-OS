@@ -18,6 +18,7 @@ use alloc::vec::Vec;
 use embassy_futures::select::{select, Either};
 use embassy_net::{Config as NetConfig, Stack as NetStack, StackResources};
 use core::cell::RefCell;
+use core::sync::atomic::{AtomicU32, Ordering};
 
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::blocking_mutex::Mutex as BlockingMutex;
@@ -152,19 +153,19 @@ pub enum WirelessCmd {
     WifiConnect { ssid: String, passphrase: String },
     /// Leaves the current network but keeps the radio on.
     WifiDisconnect,
-    /// Fetches `market/catalog.json` over HTTPS from GitHub.
+    /// Fetches the signed `catalog.json` from the first reachable Market origin.
     MarketSync,
-    /// Downloads a `.MAP` bundle over HTTPS from GitHub.
+    /// Downloads a Market file, falling back to the next origin on failure.
     MarketDownload {
         file: String,
         url: String,
     },
-    /// Fetch `ota-manifest.json` from GitHub Releases (small buffered GET).
-    OtaCheck {
-        manifest_url: String,
-    },
+    /// Fetch `ota-manifest.json` from the first reachable [`metis_mesh_core::ota::OTA_SOURCES`].
+    OtaCheck,
     /// Fetch `UPDATE.SIG`, then stream `UPDATE.BIN` into [`OTA_CHUNKS`] (sig first so flash can start).
     OtaDownload {
+        /// Request id from [`begin_ota_request`]; stale once the main loop cancels it.
+        id: u32,
         image_url: String,
         sig_url: String,
         expected_size: u32,
@@ -365,11 +366,39 @@ pub fn clear_ota_install_start() {
     });
 }
 
+/// Id of the Wi-Fi OTA download the main loop still wants. Any other id is stale: the Wi-Fi
+/// task skips a queued stale request and aborts a running one.
+static OTA_ACTIVE_ID: AtomicU32 = AtomicU32::new(0);
+
+/// How long the image stream waits for the installer to take a chunk before giving up.
+const OTA_CHUNK_HANDOFF_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Starts a new OTA request and returns its id (invalidates any earlier request).
+pub fn begin_ota_request() -> u32 {
+    OTA_ACTIVE_ID.fetch_add(1, Ordering::AcqRel).wrapping_add(1)
+}
+
+/// Stops the current OTA download: the Wi-Fi task drops it at its next chunk.
+pub fn cancel_ota_request() {
+    OTA_ACTIVE_ID.fetch_add(1, Ordering::AcqRel);
+    clear_ota_install_start();
+    while OTA_CHUNKS.try_receive().is_ok() {}
+}
+
+fn ota_request_live(id: u32) -> bool {
+    OTA_ACTIVE_ID.load(Ordering::Acquire) == id
+}
+
 /// Advertisement reports collected by [`ScanHandler`] while a BLE scan is running.
 static SCAN_REPORTS: Channel<CriticalSectionRawMutex, ScanReport, 16> = Channel::new();
 
 /// Non-blocking enqueue from the main loop. Commands are routed to the owning radio task.
 pub fn send_cmd(cmd: WirelessCmd) {
+    let _ = try_send_cmd(cmd);
+}
+
+/// Like [`send_cmd`], but reports whether the command was queued.
+pub fn try_send_cmd(cmd: WirelessCmd) -> bool {
     let result = match cmd {
         WirelessCmd::SetWifiEnabled { .. }
         | WirelessCmd::WifiScan
@@ -377,15 +406,17 @@ pub fn send_cmd(cmd: WirelessCmd) {
         | WirelessCmd::WifiDisconnect
         | WirelessCmd::MarketSync
         | WirelessCmd::MarketDownload { .. }
-        | WirelessCmd::OtaCheck { .. }
+        | WirelessCmd::OtaCheck
         | WirelessCmd::OtaDownload { .. }
         | WirelessCmd::MapTilesFetch { .. }
         | WirelessCmd::HttpsPost { .. } => WIFI_CMDS.try_send(cmd).map_err(|_| "Wi-Fi"),
         _ => BLE_CMDS.try_send(cmd).map_err(|_| "BLE"),
     };
-    if result.is_err() {
-        println!("Metis Mesh OS: radio command queue full, dropping command");
+    if let Err(queue) = result {
+        println!("Metis Mesh OS: {queue} command queue full, dropping command");
+        return false;
     }
+    true
 }
 
 fn dhcp_status_line(stack: embassy_net::Stack<'_>, ssid: &str) -> String {
@@ -467,7 +498,7 @@ pub async fn wifi_task(wifi: WIFI<'static>) {
                     "Connect Wi-Fi first",
                 )));
             }
-            WirelessCmd::OtaCheck { .. } | WirelessCmd::OtaDownload { .. } => {
+            WirelessCmd::OtaCheck | WirelessCmd::OtaDownload { .. } => {
                 emit(WirelessEvent::OtaError(String::from("Connect Wi-Fi first")));
             }
             WirelessCmd::HttpsPost { .. } => {
@@ -535,6 +566,7 @@ async fn run_wifi_session(wifi: &WIFI<'static>, first_cmd: WirelessCmd) {
         seed,
     );
     println!("Metis Mesh OS: Wi-Fi radio + net stack started");
+    crate::net_market::dns_cache_clear();
 
     let _ = select(
         runner.run(),
@@ -543,6 +575,56 @@ async fn run_wifi_session(wifi: &WIFI<'static>, first_cmd: WirelessCmd) {
     .await;
 
     println!("Metis Mesh OS: Wi-Fi radio stopped");
+}
+
+/// Fetches and verifies the Market catalog from the first origin that serves a valid,
+/// signed copy. The catalog and its signature always come from the same origin.
+async fn sync_market_catalog(stack: NetStack<'_>) -> Result<metis_mesh_core::mapp::Catalog, String> {
+    let mut first_err: Option<String> = None;
+    for origin in metis_mesh_core::mapp::MARKET_ORIGINS {
+        match fetch_catalog_from(stack, origin).await {
+            Ok(cat) => {
+                println!(
+                    "Metis Mesh OS: Market catalog synced from {origin} ({} apps, signed)",
+                    cat.apps.len()
+                );
+                return Ok(cat);
+            }
+            Err(err) => {
+                println!("Metis Mesh OS: Market catalog from {origin} failed: {err}");
+                first_err.get_or_insert(err);
+            }
+        }
+    }
+    Err(first_err.unwrap_or_else(|| String::from("No Market origin")))
+}
+
+async fn fetch_catalog_from(
+    stack: NetStack<'_>,
+    origin: &str,
+) -> Result<metis_mesh_core::mapp::Catalog, String> {
+    use metis_mesh_core::mapp;
+    let json_bytes = crate::net_market::fetch_https(
+        stack,
+        &format!("{origin}/catalog.json"),
+        crate::net_market::MAX_MARKET_DOWNLOAD_BYTES,
+    )
+    .await?;
+    let sig_bytes = crate::net_market::fetch_https(stack, &format!("{origin}/catalog.json.sig"), 256)
+        .await
+        .map_err(|e| format!("Catalog signature missing ({e})"))?;
+    // With a publisher key, refuse unsigned or tampered indexes: the signature (not TLS)
+    // is what stops a network attacker from rewriting file hashes.
+    if let Some(pk) = crate::apps::MARKET_PUBLISHER_PUBLIC_KEY {
+        mapp::verify_catalog_signature(&pk, &json_bytes, &sig_bytes)
+            .map_err(|e| format!("Catalog signature invalid ({e:?})"))?;
+    }
+    let text = core::str::from_utf8(&json_bytes).map_err(|_| String::from("Catalog not UTF-8"))?;
+    let cat = mapp::parse_catalog_json(text).map_err(|e| format!("Catalog JSON invalid ({e:?})"))?;
+    if cat.schema < 2 {
+        return Err(String::from("Catalog too old (need schema 2 + hashes)"));
+    }
+    Ok(cat)
 }
 
 async fn session_cmd_loop(
@@ -646,81 +728,9 @@ async fn session_cmd_loop(
                     )));
                     continue;
                 }
-                // Fetch catalog.json then catalog.json.sig. When the publisher
-                // key is configured, refuse unsigned / tampered indexes so a
-                // TLS MITM cannot rewrite pack hashes or point at malware.
-                match crate::net_market::fetch_https(
-                    stack,
-                    metis_mesh_core::mapp::DEFAULT_MARKET_CATALOG_URL,
-                    crate::net_market::MAX_MARKET_DOWNLOAD_BYTES,
-                )
-                .await
-                {
-                    Ok(json_bytes) => {
-                        let sig_result = crate::net_market::fetch_https(
-                            stack,
-                            metis_mesh_core::mapp::DEFAULT_MARKET_CATALOG_SIG_URL,
-                            256,
-                        )
-                        .await;
-                        match (core::str::from_utf8(&json_bytes), sig_result) {
-                            (Ok(text), Ok(sig_bytes)) => {
-                                if let Some(pk) = crate::apps::MARKET_PUBLISHER_PUBLIC_KEY {
-                                    if let Err(e) = metis_mesh_core::mapp::verify_catalog_signature(
-                                        &pk, &json_bytes, &sig_bytes,
-                                    ) {
-                                        println!(
-                                            "Metis Mesh OS: Market catalog signature failed ({e:?})"
-                                        );
-                                        emit(WirelessEvent::MarketNetError(String::from(
-                                            "Catalog signature invalid",
-                                        )));
-                                        continue;
-                                    }
-                                }
-                                match metis_mesh_core::mapp::parse_catalog_json(text) {
-                                    Ok(cat) => {
-                                        if cat.schema < 2 {
-                                            emit(WirelessEvent::MarketNetError(String::from(
-                                                "Catalog too old (need schema 2 + hashes)",
-                                            )));
-                                            continue;
-                                        }
-                                        println!(
-                                            "Metis Mesh OS: Market catalog synced ({} apps, signed)",
-                                            cat.apps.len()
-                                        );
-                                        emit(WirelessEvent::MarketCatalog(cat));
-                                    }
-                                    Err(e) => {
-                                        println!(
-                                            "Metis Mesh OS: Market catalog parse error ({e:?})"
-                                        );
-                                        emit(WirelessEvent::MarketNetError(String::from(
-                                            "Catalog JSON invalid",
-                                        )));
-                                    }
-                                }
-                            }
-                            (Err(_), _) => {
-                                emit(WirelessEvent::MarketNetError(String::from(
-                                    "Catalog not UTF-8",
-                                )));
-                            }
-                            (Ok(_), Err(err)) => {
-                                println!(
-                                    "Metis Mesh OS: Market catalog.sig fetch failed: {err}"
-                                );
-                                emit(WirelessEvent::MarketNetError(String::from(
-                                    "Catalog signature missing",
-                                )));
-                            }
-                        }
-                    }
-                    Err(err) => {
-                        println!("Metis Mesh OS: Market sync failed: {}", err);
-                        emit(WirelessEvent::MarketNetError(format!("Sync: {err}")));
-                    }
+                match sync_market_catalog(stack).await {
+                    Ok(cat) => emit(WirelessEvent::MarketCatalog(cat)),
+                    Err(err) => emit(WirelessEvent::MarketNetError(format!("Sync: {err}"))),
                 }
             }
 
@@ -731,13 +741,15 @@ async fn session_cmd_loop(
                     )));
                     continue;
                 }
-                match crate::net_market::fetch_https(
-                    stack,
-                    &url,
-                    crate::net_market::MAX_MARKET_DOWNLOAD_BYTES,
-                )
-                .await
-                {
+                let max = crate::net_market::MAX_MARKET_DOWNLOAD_BYTES;
+                let mut result = crate::net_market::fetch_https(stack, &url, max).await;
+                if let Err(ref err) = result {
+                    if let Some(next) = metis_mesh_core::mapp::market_fallback_url(&url) {
+                        println!("Metis Mesh OS: download '{file}' failed ({err}), trying {next}");
+                        result = crate::net_market::fetch_https(stack, &next, max).await;
+                    }
+                }
+                match result {
                     Ok(bytes) => {
                         println!(
                             "Metis Mesh OS: downloaded '{}' ({} B)",
@@ -753,54 +765,70 @@ async fn session_cmd_loop(
                 }
             }
 
-            WirelessCmd::OtaCheck { manifest_url } => {
+            WirelessCmd::OtaCheck => {
                 if !stack.is_config_up() {
                     emit(WirelessEvent::OtaError(String::from(
                         "No Wi-Fi IP yet — wait for DHCP, then Check again",
                     )));
                     continue;
                 }
-                // One retry on DNS timeout (common right after association).
-                let mut result = crate::net_market::fetch_https(stack, &manifest_url, 8 * 1024).await;
-                if let Err(ref err) = result {
-                    if err.contains("DNS") {
-                        println!("Metis Mesh OS: OTA check DNS miss, retrying once…");
-                        Timer::after(Duration::from_millis(750)).await;
-                        result =
-                            crate::net_market::fetch_https(stack, &manifest_url, 8 * 1024).await;
+                // First source that serves a valid manifest wins; a 404 everywhere just
+                // means no release is published yet.
+                let mut first_err: Option<String> = None;
+                let mut found = None;
+                for (manifest_url, base) in metis_mesh_core::ota::OTA_SOURCES {
+                    match crate::net_market::fetch_https(stack, manifest_url, 8 * 1024).await {
+                        Ok(bytes) => {
+                            match metis_mesh_core::ota::parse_ota_manifest_at(&bytes, base) {
+                                Ok(m) => {
+                                    found = Some(m);
+                                    break;
+                                }
+                                Err(e) => {
+                                    println!("Metis Mesh OS: OTA manifest at {manifest_url} invalid ({e:?})");
+                                    first_err.get_or_insert(format!("Manifest: {e:?}"));
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            println!("Metis Mesh OS: OTA check at {manifest_url} failed: {err}");
+                            if !err.contains("HTTP 404") {
+                                first_err.get_or_insert(err);
+                            }
+                        }
                     }
                 }
-                match result {
-                    Ok(bytes) => match metis_mesh_core::ota::parse_ota_manifest(&bytes) {
-                        Ok(m) => {
-                            println!(
-                                "Metis Mesh OS: OTA manifest ok (v{}, {} B image)",
-                                m.version, m.size
-                            );
-                            emit(WirelessEvent::OtaManifest(m));
-                        }
-                        Err(e) => {
-                            emit(WirelessEvent::OtaError(format!("Manifest: {e:?}")));
-                        }
-                    },
-                    // Missing Release asset is not a broken device link — nothing to install yet.
-                    Err(err) if err.contains("HTTP 404") => {
-                        emit(WirelessEvent::OtaNoPackage);
+                match (found, first_err) {
+                    (Some(m), _) => {
+                        println!(
+                            "Metis Mesh OS: OTA manifest ok (v{}, {} B image, from {})",
+                            m.version, m.size, m.base
+                        );
+                        emit(WirelessEvent::OtaManifest(m));
                     }
-                    Err(err) if err.contains("DNS") => {
+                    (None, None) => emit(WirelessEvent::OtaNoPackage),
+                    (None, Some(err)) if err.contains("DNS") => {
                         emit(WirelessEvent::OtaError(String::from(
-                            "DNS timed out — wait for Wi-Fi IP, then Check again",
+                            "Couldn't look up the update server (DNS). Check Wi-Fi, then Check again.",
                         )));
                     }
-                    Err(err) => emit(WirelessEvent::OtaError(format!("Check failed: {err}"))),
+                    (None, Some(err)) => {
+                        emit(WirelessEvent::OtaError(format!("Check failed: {err}")))
+                    }
                 }
             }
 
             WirelessCmd::OtaDownload {
+                id,
                 image_url,
                 sig_url,
                 expected_size,
             } => {
+                // Cancelled (or superseded) while it waited behind another Wi-Fi job.
+                if !ota_request_live(id) {
+                    println!("Metis Mesh OS: OTA request {id} cancelled before start");
+                    continue;
+                }
                 if !stack.is_config_up() {
                     emit(WirelessEvent::OtaError(String::from("No Wi-Fi IP yet")));
                     continue;
@@ -809,28 +837,42 @@ async fn session_cmd_loop(
                 let sig = match crate::net_market::fetch_https(stack, &sig_url, 256).await {
                     Ok(s) => s,
                     Err(err) => {
-                        let msg = if err.contains("HTTP 404") {
-                            String::from("Signature asset missing on GitHub (broken release)")
-                        } else {
-                            format!("Sig: {err}")
-                        };
-                        emit(WirelessEvent::OtaError(msg));
+                        if ota_request_live(id) {
+                            let msg = if err.contains("HTTP 404") {
+                                String::from("Signature file missing from the release")
+                            } else {
+                                format!("Sig: {err}")
+                            };
+                            emit(WirelessEvent::OtaError(msg));
+                        }
                         continue;
                     }
                 };
+                if !ota_request_live(id) {
+                    continue;
+                }
                 OTA_INSTALL_START.lock(|cell| {
                     *cell.borrow_mut() = Some((expected_size, sig));
                 });
                 emit(WirelessEvent::OtaDownloadReady);
-                match crate::net_market::stream_https_to_channel(
+                let result = crate::net_market::stream_https_to_channel(
                     stack,
                     &image_url,
                     crate::net_market::MAX_FIRMWARE_DOWNLOAD_BYTES,
                     "MetisMeshOS/0.1",
                     &OTA_CHUNKS,
+                    OTA_CHUNK_HANDOFF_TIMEOUT,
+                    &|| ota_request_live(id),
                 )
-                .await
-                {
+                .await;
+                if !ota_request_live(id) {
+                    // The main loop already reset its state; drop leftovers quietly.
+                    println!("Metis Mesh OS: OTA request {id} cancelled during download");
+                    clear_ota_install_start();
+                    while OTA_CHUNKS.try_receive().is_ok() {}
+                    continue;
+                }
+                match result {
                     Ok(n) => {
                         if expected_size != 0 && n != expected_size {
                             clear_ota_install_start();
@@ -846,7 +888,7 @@ async fn session_cmd_loop(
                         clear_ota_install_start();
                         while OTA_CHUNKS.try_receive().is_ok() {}
                         let msg = if err.contains("HTTP 404") {
-                            String::from("Image asset missing on GitHub (broken release)")
+                            String::from("Firmware file missing from the release")
                         } else {
                             format!("Download: {err}")
                         };

@@ -1,8 +1,9 @@
 //! Firmware host for the Display & Theme pickers.
 //!
 //! Owns the [`ThemeController`] (shared with the simulator): loads the theme catalog from
-//! `/flash/THEMES`, the wallpaper list from `/flash/WPAPER` + `/sd/wpaper`, decodes wallpaper
-//! thumbnails lazily (one per loop iteration, only once the Display page has been opened),
+//! `/flash/THEMES`, the wallpaper list from `/flash/WPAPER` + `/sd/wpaper`, loads wallpaper
+//! thumbnails lazily (one per loop iteration, only once the Display page has been opened;
+//! cached on flash after the first decode),
 //! handles "Save as theme", "Get more" and Customize, and applies theme changes live.
 //!
 //! Other modules (SD hot-plug, Market installs) only flag a refresh via
@@ -42,6 +43,8 @@ pub struct ThemeUi {
     ctl: ThemeController,
     save_req: Rc<RefCell<Option<String>>>,
     thumbs_wanted: Rc<Cell<bool>>,
+    /// `(filename, source size)` from the last listing; keys the thumbnail cache.
+    wallpaper_sizes: Vec<(String, u32)>,
 }
 
 impl ThemeUi {
@@ -73,6 +76,7 @@ impl ThemeUi {
             ctl: ThemeController::new(),
             save_req,
             thumbs_wanted,
+            wallpaper_sizes: Vec::new(),
         }
     }
 
@@ -119,7 +123,10 @@ impl ThemeUi {
 
     #[inline(never)]
     fn reload_wallpapers(&mut self, fs: &mut FlashFs, sd: Option<&mut SdService<'_, '_>>) {
-        let list: Vec<WallpaperInfo> = wallpapers::list_wallpapers(fs, sd)
+        let entries = wallpapers::list_wallpapers(fs, sd);
+        wallpapers::prune_thumbs(&entries, fs);
+        self.wallpaper_sizes = entries.iter().map(|w| (w.filename.clone(), w.size)).collect();
+        let list: Vec<WallpaperInfo> = entries
             .into_iter()
             .map(|w| WallpaperInfo {
                 file: w.filename,
@@ -134,7 +141,12 @@ impl ThemeUi {
         let Some(file) = self.ctl.next_missing_thumb() else {
             return;
         };
-        let thumb = wallpapers::load_wallpaper_thumb(&file, fs, sd);
+        let size = self
+            .wallpaper_sizes
+            .iter()
+            .find(|(f, _)| *f == file)
+            .map_or(0, |(_, s)| *s);
+        let thumb = wallpapers::load_wallpaper_thumb(&file, size, fs, sd);
         self.ctl.set_thumb(&file, thumb);
     }
 

@@ -1,6 +1,6 @@
 [package]
 name = "metis-mesh-firmware"
-version = "0.1.21"
+version = "0.1.22"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Bare-metal ESP32-S3 (LILYGO T-Deck Plus) firmware for Metis Mesh OS"
@@ -27,7 +27,8 @@ esp-hal = { version = "1.2", features = ["esp32s3", "unstable"] }
 esp-rtos = { version = "0.4", features = ["embassy", "esp32s3", "esp-alloc", "esp-radio"] }
 esp-alloc = { version = "0.11", features = ["esp32s3"] }
 esp-bootloader-esp-idf = { version = "0.5", features = ["esp32s3"] }
-esp-backtrace = { version = "0.19", features = ["esp32s3", "panic-handler", "println"] }
+# Backtrace capture only: `crash.rs` owns the panic handler (records + restarts instead of halting).
+esp-backtrace = { version = "0.19", features = ["esp32s3", "println"] }
 esp-println = { version = "0.17", default-features = false, features = ["esp32s3", "jtag-serial", "log-04"] }
 
 embassy-executor = "0.10"

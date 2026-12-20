@@ -28,8 +28,8 @@ pub const WPAPER_SD_DIR: &str = wallpaper::SD_DIR;
 pub const EMOJI_VER_FILE: &str = "EMOJI.VER";
 /// Canonical Market / SD emoji pack filename (FAT 8.3).
 pub const EMOJI_PACK_FILENAME: &str = "EMOJI.PAC";
-/// Optional SD mirror directory (matches existing SD discover path).
-pub const EMOJI_SD_DIR: &str = "emoji";
+/// Optional SD mirror directory (matches the `EMOJI/` path `SdService::load_emoji_pack` scans).
+pub const EMOJI_SD_DIR: &str = "EMOJI";
 
 /// Built-in starter packs (about 4 KB total) compiled into the firmware. [`seed_builtin_packs`]
 /// writes them to `/flash` at boot, so a fresh device has them without a microSD card.
@@ -530,7 +530,13 @@ fn scan_pack_dir(fs: &mut FlashFs, dir: &str, kind: PackKind, out: &mut Vec<Inst
             continue;
         }
         let path = format!("{dir}/{}", e.name);
-        let Ok(Some(raw)) = fs.read(&path) else {
+        // Wallpapers were fully validated on install; only their header is checked here.
+        let read = if matches!(kind, PackKind::Wallpaper) {
+            fs.read_prefix(&path, wallpaper::WALLPAPER_HEADER_BYTES)
+        } else {
+            fs.read(&path)
+        };
+        let Ok(Some(raw)) = read else {
             continue;
         };
         let display_name = match kind {
@@ -543,7 +549,7 @@ fn scan_pack_dir(fs: &mut FlashFs, dir: &str, kind: PackKind, out: &mut Vec<Inst
                 Err(_) => continue,
             },
             PackKind::Wallpaper => {
-                if wallpaper::validate_wallpaper_png(&raw).is_err() {
+                if wallpaper::check_wallpaper_header(&raw, e.size as usize).is_err() {
                     continue;
                 }
                 wallpaper::pretty_label(&e.name)
@@ -620,6 +626,9 @@ pub fn install_downloaded_pack(
     fs.rename(&tmp, &dst)
         .map_err(|e| format!("Flash commit failed: {e:?}"))?;
     write_ver_sidecar(fs, dir, &filename, catalog_version);
+    if matches!(kind, PackKind::Wallpaper) {
+        crate::wallpapers::forget_thumb(&filename, fs);
+    }
 
     if save_to_sd {
         if let Some(sd) = sd.as_deref_mut() {
@@ -683,7 +692,7 @@ pub fn install_downloaded_emoji(
     if save_to_sd {
         if let Some(sd) = sd.as_deref_mut() {
             if sd.is_mounted() {
-                let sd_path = format!("{EMOJI_SD_DIR}/emoji.pack");
+                let sd_path = format!("{EMOJI_SD_DIR}/{EMOJI_PACK_FILENAME}");
                 if let Err(e) = sd.write_file(&sd_path, pack.as_bytes()) {
                     println!("packs: SD mirror of {sd_path} failed ({e:?})");
                 }
@@ -715,8 +724,7 @@ pub fn remove_emoji_pack(
     let _ = fs.remove(EMOJI_VER_FILE);
     if let Some(sd) = sd.as_deref_mut() {
         if sd.is_mounted() {
-            let _ = sd.remove_file(&format!("{EMOJI_SD_DIR}/emoji.pack"));
-            let _ = sd.remove_file("emoji.pack");
+            let _ = sd.remove_file(&format!("{EMOJI_SD_DIR}/{EMOJI_PACK_FILENAME}"));
         }
     }
     Ok(String::from("Removed Twemoji Pack — using built-in emojis"))

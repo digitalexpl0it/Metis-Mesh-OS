@@ -104,6 +104,8 @@ impl FlashIo for InternalFlash {
     }
 
     fn erase_sector(&mut self, offset: u32) -> Result<(), Self::Error> {
+        // Blob saves (e.g. the 1 MiB emoji pack) erase hundreds of sectors in one call.
+        crate::crash::feed_watchdog();
         NorFlash::erase(&mut self.flash, offset, offset + FlashStorage::SECTOR_SIZE)
     }
 

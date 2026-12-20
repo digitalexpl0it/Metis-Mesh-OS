@@ -17,6 +17,7 @@ mod clock;
 mod companion_bridge;
 mod companion_link;
 mod contacts;
+mod crash;
 mod discover;
 mod display;
 mod files;
@@ -79,7 +80,6 @@ use embedded_graphics_core::{
     pixelcolor::Rgb565,
     prelude::RgbColor,
 };
-use esp_backtrace as _;
 use esp_hal::{
     analog::adc::{Adc, AdcCalCurve, AdcConfig, Attenuation},
     delay::Delay,
@@ -270,7 +270,6 @@ async fn main(spawner: Spawner) {
         "Metis Mesh OS: boot start (last reset reason: {:?})",
         esp_hal::system::reset_reason()
     );
-
     // Sticky Saver preference (80 or 240 MHz). Live toggles soft-reboot; cold boot
     // does not do a second post-lock-screen reboot (that flashed and cleared badges/clock).
     let cpu_clock = power::boot_cpu_clock();
@@ -307,6 +306,9 @@ async fn main(spawner: Spawner) {
         esp_alloc::heap_allocator!(size: 128 * 1024);
         println!("Metis Mesh OS: heap ready (128 KB internal SRAM, PSRAM off)");
     }
+    // Shown once after the lock screen appears. Needs the heap, and must run before the
+    // render loop writes new breadcrumbs.
+    let mut crash_notice = crash::take_boot_report();
 
     let mut delay = Delay::new();
 
@@ -1373,7 +1375,6 @@ async fn main(spawner: Spawner) {
     let mut rf_diag = rf_diag::RfDiagEngine::new(active_radio_cfg);
     let mut last_mapp_tick = Instant::now();
     let mut market_was_open = false;
-    let mut market_wifi_was_up = ui.get_wifi_status().as_str().starts_with("Connected:");
     let mut market_banner_until: Option<Instant> = None;
     let mut wifi_connected_toast_sent = false;
 
@@ -1392,6 +1393,11 @@ async fn main(spawner: Spawner) {
     {
         let install_wifi_requested = install_wifi_requested.clone();
         ui.on_install_firmware_wifi(move || install_wifi_requested.set(true));
+    }
+    let cancel_install_requested = Rc::new(Cell::new(false));
+    {
+        let cancel_install_requested = cancel_install_requested.clone();
+        ui.on_cancel_firmware_install(move || cancel_install_requested.set(true));
     }
     let mut installer_job: Option<Install> = None;
     let mut ota_session = ota_session::OtaSession::default();
@@ -1509,7 +1515,11 @@ async fn main(spawner: Spawner) {
     let mut last_gps_power_mode = loaded.gps_power_mode;
     let mut last_force_continuous = false;
 
+    crash::start_watchdog(TimerGroup::new(peripherals.TIMG1).wdt);
+
     loop {
+        crash::feed_watchdog();
+        crash::set_stage("main loop");
         let now_ms = Instant::now().as_millis();
         let screen_asleep = ui.get_screen_asleep();
 
@@ -1714,6 +1724,7 @@ async fn main(spawner: Spawner) {
         }
 
         // microSD heartbeat: mounts a newly inserted card, drops a removed one.
+        crash::set_stage("microSD poll");
         loop_storage_hotplug::poll_sd(
             &ui,
             &mut sd,
@@ -1923,20 +1934,22 @@ async fn main(spawner: Spawner) {
         }
 
         // Metis Market & .mapp runtime host actions (out-of-line in `apps::handle_action`).
-        // Opening Market always local-rescans installed apps (so SD apps show even if the
-        // boot mount path was skipped). Wi-Fi catalog sync runs on open when connected,
-        // and again when Wi-Fi comes up while Market is already on screen.
+        // Opening Market rescans local storage only when it changed outside the Market
+        // (`apps::request_market_rescan`); installs and SD hot-plug already rescan. The
+        // network is only used when the user taps Sync, and
+        // updates only install from the Updates button: background installs write flash
+        // on this loop and made the whole device crawl.
         let market_open_now = ui.get_active_app().as_str() == "market";
-        let wifi_up = ui.get_wifi_status().as_str().starts_with("Connected:");
         let opened_market = market_open_now && !market_was_open;
-        let wifi_just_up = wifi_up && !market_wifi_was_up;
-        if pending_market_action.borrow().is_none() && !ui.get_market_syncing() {
-            if opened_market || (market_open_now && wifi_up && wifi_just_up) {
-                *pending_market_action.borrow_mut() = Some(apps::MarketAction::Refresh);
-            }
+        if opened_market
+            && apps::market_rescan_requested()
+            && market_rt.running.is_none()
+            && pending_market_action.borrow().is_none()
+            && !ui.get_market_syncing()
+        {
+            *pending_market_action.borrow_mut() = Some(apps::MarketAction::RescanLocal);
         }
         market_was_open = market_open_now;
-        market_wifi_was_up = wifi_up;
 
         // Swept spectrum: owns the radio while the Spectrum app is open and
         // scanning (mesh RX/TX below is gated on `spec_owns_radio`). Opening
@@ -1981,6 +1994,7 @@ async fn main(spawner: Spawner) {
         }
 
         if let Some(action) = pending_market_action.borrow_mut().take() {
+            crash::set_stage("Market action");
             host_telemetry::run_market_action(
                 action,
                 &ui,
@@ -2043,7 +2057,9 @@ async fn main(spawner: Spawner) {
             apply_lang_pack(&ui, pack.as_ref());
         }
         // Theme picker: lazy thumbnails, save requests, live palette apply.
+        crash::set_stage("Display & Theme");
         theme_ui.poll(&ui, &mut flash_fs, sd.as_mut());
+        crash::set_stage("main loop");
         // Invalid / empty PIN strings keep the last good value — never silently
         // re-apply the factory `123456` fallback.
         if let Some(cur_bt_pin) = wireless::parse_bt_pin(ui.get_bt_pin().as_str()) {
@@ -2079,6 +2095,7 @@ async fn main(spawner: Spawner) {
             });
         }
         {
+            crash::set_stage("Wi-Fi/BT events");
             let mut companion_intents = Vec::new();
             wireless_events::drain_wireless_events(
                 &ui,
@@ -2936,6 +2953,7 @@ async fn main(spawner: Spawner) {
         }
 
         if let Some(r) = radio.as_mut().filter(|_| !spec_owns_radio) {
+            crash::set_stage("LoRa receive");
             let mut rx = loop_mesh_rx::MeshRx {
                 ui: &ui,
                 identity: &identity,
@@ -3150,6 +3168,7 @@ async fn main(spawner: Spawner) {
         }
         focus.tick(&ui, now_ms);
 
+        crash::set_stage("screen redraw");
         slint::platform::update_timers_and_animations();
         // Skip LCD flush while the panel is in SLPIN under Battery Saver (dirty draws resume on wake).
         if !(screen_asleep && power::battery_saver_on() && panel_asleep) {
@@ -3375,33 +3394,51 @@ async fn main(spawner: Spawner) {
                     InstallFailure::NoPublicKey.message(),
                 ));
             } else {
-                ui.set_firmware_status(SharedString::from("Checking GitHub Releases…"));
-                wireless::send_cmd(wireless::WirelessCmd::OtaCheck {
-                    manifest_url: alloc::string::String::from(
-                        metis_mesh_core::ota::DEFAULT_OTA_MANIFEST_URL,
-                    ),
-                });
+                ui.set_firmware_status(SharedString::from("Checking for updates…"));
+                wireless::send_cmd(wireless::WirelessCmd::OtaCheck);
             }
         }
-        if install_wifi_requested.replace(false) && installer_job.is_none() {
+        crash::set_stage("firmware update");
+        if install_wifi_requested.replace(false)
+            && installer_job.is_none()
+            && !ota_session.download_active
+        {
             match ota_session.pending.clone() {
+                // Refuse before downloading anything: the installer would reject the image
+                // anyway, after the user waited for megabytes to arrive.
+                Some(_) if boot_state.install_blocker.is_some() => {
+                    let msg = boot_state
+                        .install_blocker
+                        .map_or("Installs are off this boot.", InstallFailure::message);
+                    ui.set_firmware_status(SharedString::from(msg));
+                    show_toast(&ui, "warn", "Firmware update", msg);
+                }
                 Some(manifest) if wifi_up => {
-                    ota_session.download_active = true;
-                    ota_session.download_done_bytes = None;
-                    ui.set_ota_update_available(false);
-                    ui.set_firmware_progress(0.0);
-                    ui.set_firmware_status(SharedString::from(
-                        "Fetching signature, then downloading image…",
-                    ));
-                    wireless::send_cmd(wireless::WirelessCmd::OtaDownload {
+                    let id = wireless::begin_ota_request();
+                    let queued = wireless::try_send_cmd(wireless::WirelessCmd::OtaDownload {
+                        id,
                         image_url: manifest.image_url(),
                         sig_url: manifest.sig_url(),
                         expected_size: manifest.size,
                     });
-                    println!(
-                        "Metis Mesh OS: Wi-Fi OTA download started (v{})",
-                        manifest.version
-                    );
+                    if queued {
+                        ota_session.begin_download(now_ms);
+                        ui.set_ota_update_available(false);
+                        ui.set_firmware_progress(0.0);
+                        ui.set_firmware_cancellable(true);
+                        ui.set_firmware_status(SharedString::from(
+                            "Waiting for Wi-Fi, then downloading…",
+                        ));
+                        println!(
+                            "Metis Mesh OS: Wi-Fi OTA download requested (v{}, request {id})",
+                            manifest.version
+                        );
+                    } else {
+                        wireless::cancel_ota_request();
+                        let msg = "Wi-Fi is busy with other downloads. Try again in a minute.";
+                        ui.set_firmware_status(SharedString::from(msg));
+                        show_toast(&ui, "warn", "Firmware update", msg);
+                    }
                 }
                 Some(_) => {
                     ui.set_firmware_status(SharedString::from("Connect Wi-Fi to install."));
@@ -3413,21 +3450,57 @@ async fn main(spawner: Spawner) {
                 }
             }
         }
+
+        // Cancel: safe at any point before commit (the running slot is never touched).
+        if cancel_install_requested.replace(false)
+            && (installer_job.is_some() || ota_session.download_active)
+        {
+            installer_job = None;
+            ota_session.clear_download();
+            ui.set_firmware_progress(-1.0);
+            ui.set_firmware_cancellable(false);
+            ui.set_ota_update_available(ota_session.pending.is_some());
+            let msg = "Update cancelled. The current firmware is unchanged.";
+            ui.set_firmware_status(SharedString::from(msg));
+            show_toast(&ui, "info", "Firmware update", msg);
+            println!("Metis Mesh OS: firmware install cancelled by user");
+        }
+
+        // A download that stops making progress fails with a reason instead of sitting at
+        // the same percentage forever.
+        if let Some(job) = installer_job.as_ref().filter(|j| j.needs_wifi_chunks()) {
+            ota_session.note_bytes(job.wifi_bytes_received(), now_ms);
+        }
+        if installer_job.as_ref().map_or(true, |j| j.needs_wifi_chunks()) {
+            if let Some(reason) = ota_session.stall_reason(now_ms) {
+                println!("Metis Mesh OS: Wi-Fi OTA stalled ({reason})");
+                installer_job = None;
+                ota_session.clear_download();
+                ui.set_firmware_progress(-1.0);
+                ui.set_firmware_cancellable(false);
+                ui.set_ota_update_available(ota_session.pending.is_some());
+                ui.set_firmware_status(SharedString::from(reason));
+                show_toast(&ui, "error", "Install stopped", reason);
+            }
+        }
         // Start Wi-Fi install once the signature handshake is ready.
         if installer_job.is_none() {
             if let Some((len, sig)) = wireless::take_ota_install_start() {
                 match Install::start_wifi(&boot_state, len, &sig) {
-                    Ok(job) => {
+                    Ok(job) if ota_session.download_active => {
                         installer_job = Some(job);
-                        ota_session.pending = None;
                         ui.set_firmware_status(SharedString::from(
-                            "Writing firmware. Keep the device powered on.",
+                            "Downloading and writing. Keep the device powered on.",
                         ));
                         println!("Metis Mesh OS: Wi-Fi firmware install started");
                     }
+                    // Signature from a request that was cancelled meanwhile.
+                    Ok(_) => wireless::cancel_ota_request(),
                     Err(failure) => {
                         ota_session.clear_download();
                         ui.set_firmware_progress(-1.0);
+                        ui.set_firmware_cancellable(false);
+                        ui.set_ota_update_available(ota_session.pending.is_some());
                         ui.set_firmware_status(SharedString::from(failure.message()));
                         show_toast(&ui, "error", "Install stopped", failure.message());
                     }
@@ -3442,6 +3515,7 @@ async fn main(spawner: Spawner) {
                     Ok(job) => {
                         installer_job = Some(job);
                         ui.set_firmware_progress(0.0);
+                        ui.set_firmware_cancellable(true);
                         ui.set_firmware_status(SharedString::from(
                             "Verifying the signature. Keep the device powered on.",
                         ));
@@ -3458,6 +3532,7 @@ async fn main(spawner: Spawner) {
         if ota_session.abort_install {
             installer_job = None;
             ota_session.clear_download();
+            ui.set_ota_update_available(ota_session.pending.is_some());
         }
         if let Some(job) = installer_job.as_mut() {
             let step = if job.needs_wifi_chunks() {
@@ -3497,8 +3572,31 @@ async fn main(spawner: Spawner) {
                 }
             };
             match step {
-                Step::Working(percent) => ui.set_firmware_progress(f32::from(percent)),
+                Step::Working(percent) => {
+                    ui.set_firmware_progress(f32::from(percent));
+                    if let Some(job) = installer_job.as_ref() {
+                        if job.needs_wifi_chunks() {
+                            let mb = |b: u32| f64::from(b) / (1024.0 * 1024.0);
+                            let status = alloc::format!(
+                                "Downloading and writing {:.1} / {:.1} MB",
+                                mb(job.wifi_bytes_received()),
+                                mb(job.image_len())
+                            );
+                            if ui.get_firmware_status().as_str() != status {
+                                ui.set_firmware_status(SharedString::from(status));
+                            }
+                        } else if job.needs_flash_steps()
+                            && !ui.get_firmware_status().starts_with("Checking")
+                        {
+                            ui.set_firmware_status(SharedString::from(
+                                "Checking what was written. Keep the device powered on.",
+                            ));
+                        }
+                    }
+                }
                 Step::Installed => {
+                    ui.set_firmware_cancellable(false);
+                    ota_session.pending = None;
                     ota_session.clear_download();
                     ui.set_firmware_progress(100.0);
                     ui.set_firmware_status(SharedString::from(
@@ -3512,6 +3610,8 @@ async fn main(spawner: Spawner) {
                     installer_job = None;
                     ota_session.clear_download();
                     ui.set_firmware_progress(-1.0);
+                    ui.set_firmware_cancellable(false);
+                    ui.set_ota_update_available(ota_session.pending.is_some());
                     ui.set_firmware_status(SharedString::from(failure.message()));
                     show_toast(&ui, "error", "Install stopped", failure.message());
                 }
@@ -3535,6 +3635,14 @@ async fn main(spawner: Spawner) {
                     println!("Metis Mesh OS: firmware confirm failed ({failure:?}); retrying");
                     confirm_retry_at_ms = now_ms + 10_000;
                 }
+            }
+        }
+
+        // Tell the user once, after the lock screen is up, that the last restart was a crash
+        // or a hang (the details are also in the USB log).
+        if crash_notice.is_some() && !ui.get_booting() && ui.get_locked() {
+            if let Some(msg) = crash_notice.take() {
+                show_toast(&ui, "warn", "Restarted", &msg);
             }
         }
 
