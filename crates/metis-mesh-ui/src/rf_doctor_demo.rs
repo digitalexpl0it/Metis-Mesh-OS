@@ -10,7 +10,7 @@ use metis_mesh_core::mapp_vm::{self, VmState};
 use metis_mesh_core::rf_diag::{fix, DemoHost};
 use slint::SharedString;
 
-use crate::mapp_bridge::{list_rows_to_model, widgets_to_model_with_waterfall};
+use crate::mapp_bridge::apply_host_widgets;
 use crate::MetisMeshWindow;
 
 pub const APP_ID: &str = "rf_doctor";
@@ -69,8 +69,7 @@ impl RfDoctorDemo {
         self.host.advance(t_secs);
         match mapp_vm::run_tick(&self.payload, &mut self.vm, event, &mut self.host) {
             Ok(widgets) => {
-                ui.set_market_host_widgets(widgets_to_model_with_waterfall(ui, &widgets, None));
-                ui.set_market_host_list_rows(list_rows_to_model(&widgets));
+                apply_host_widgets(ui, &widgets, None);
                 ui.set_market_status_banner(SharedString::new());
                 ui.set_market_status_is_error(false);
             }

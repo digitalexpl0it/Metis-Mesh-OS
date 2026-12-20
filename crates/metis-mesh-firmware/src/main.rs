@@ -1025,12 +1025,14 @@ async fn main(spawner: Spawner) {
         Rc::new(RefCell::new(alloc::string::String::new()));
     let pending_map_focus: Rc<RefCell<Option<(f64, f64)>>> = Rc::new(RefCell::new(None));
     let pending_map_pan: Rc<RefCell<(f32, f32)>> = Rc::new(RefCell::new((0.0, 0.0)));
+    let pending_map_recenter: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     maps::wire_map_callbacks(
         &ui,
         &pending_map_download,
         &pending_map_refresh,
         &pending_map_filter,
         &pending_map_pan,
+        &pending_map_recenter,
     );
     ui_wiring::wire_gps_pin(&ui, &pending_map_focus);
 
@@ -1039,8 +1041,8 @@ async fn main(spawner: Spawner) {
     // Maps outgoing channel packet dedup_hash -> (MessageItem.id, conv_id) so repeated copies increment heard_count.
     let mut recent_tx_hashes: alloc::vec::Vec<([u8; 8], i32, i32)> = alloc::vec::Vec::new();
     // Wall clock with WADAMESH-style source hierarchy:
-    //   0 = Floor (cold-boot restored message) / single unconfirmed peer
-    //   1 = PeerConsensus (2+ distinct peers agreeing within +/-5 min)
+    //   0 = Floor (last time saved to flash, cold-boot restored message) / single unconfirmed peer
+    //   1 = PeerConsensus (2+ distinct peers agreeing within +/-5 min) / Wi-Fi (HTTPS Date)
     //   2 = GpsUtc (authoritative GNSS time — always wins)
     let mut wall_clock = WallClock::default();
     let mut peer_clock_votes: alloc::vec::Vec<([u8; 32], u32, Instant)> = alloc::vec::Vec::new();
@@ -1057,7 +1059,9 @@ async fn main(spawner: Spawner) {
         apply_clock_to_ui(&ui, rtc_unix);
         println!("Metis Mesh OS: clock preloaded from ESP32-S3 RTC ({})", rtc_unix);
     } else if let Some(flash_unix) = load_wall_clock_unix(&mut kv) {
-        wall_clock.set(flash_unix, 1);
+        // Rank 0: this is stale by however long the device was off, so the first mesh
+        // peer, Wi-Fi time or GPS fix may replace it.
+        wall_clock.set(flash_unix, 0);
         rtc_save_wall_clock(&rtc, flash_unix);
         apply_clock_to_ui(&ui, flash_unix);
         println!(
@@ -2341,6 +2345,15 @@ async fn main(spawner: Spawner) {
         // Refresh top-bar & lock-screen clock every 5 seconds once synced from GPS or mesh.
         if last_clock_ui_update.elapsed() >= Duration::from_secs(5) {
             last_clock_ui_update = Instant::now();
+            // Wi-Fi time (HTTPS `Date:` header) ranks with mesh consensus; GPS still wins.
+            if let Some(unix) = crate::net_market::take_net_time() {
+                if unix >= crate::clock::MIN_VALID_UNIX && wall_clock.source() != Some(2) {
+                    wall_clock.set(unix, 1);
+                    rtc_save_wall_clock(&rtc, unix);
+                    let _ = save_wall_clock_unix(&mut kv, unix);
+                    last_wall_clock_flash = Instant::now();
+                }
+            }
             if let Some((base_unix, synced_at, _)) = *wall_clock {
                 let now_unix = base_unix.saturating_add(synced_at.elapsed().as_secs() as u32);
                 apply_clock_to_ui(&ui, now_unix);
@@ -2808,6 +2821,7 @@ async fn main(spawner: Spawner) {
             &pending_map_filter,
             &pending_map_focus,
             &pending_map_pan,
+            &pending_map_recenter,
         );
 
         // Transfer (BLE contact exchange) lifecycle: start/stop advertising

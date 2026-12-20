@@ -1,7 +1,19 @@
 # Changelog
 
 All notable changes to **Metis Mesh OS** are documented here.
-The firmware on the device is **v0.1.22**.
+The firmware on the device is **v0.1.23**.
+
+## Firmware v0.1.23 — 2026-12-20
+
+### Fixed
+- **Clock stuck on the wrong time after power-off:** at boot the clock resumes from the last time saved to flash, which is behind by however long the device was off. That saved time was trusted as much as a mesh consensus, so a single node's correct time couldn't replace it, and indoors (no GPS fix) the clock stayed wrong. It now counts as the weakest source, so the first mesh node, Wi-Fi or GPS corrects it.
+- **Display & Theme took about 8 seconds to respond:** every wallpaper thumbnail that loaded threw away the theme-card previews, so all 16 were redrawn once per wallpaper. Previews are kept, cached thumbnails load together in one pass, and they preload after boot, so the page is ready when you open it.
+- **Maps "center on me" button did nothing:** it only re-centered while the GPS had a live position fix, and gave no feedback otherwise. Indoors the GPS often keeps time without a position, and the button was already lit when the map opened, so tapping it changed nothing. A tap now always snaps to your live position, or to your last fix if the GPS has lost it. With no position at all, a message says whether GPS is off or still searching, and the map centers on you as soon as it locks. Following also ignores sub-3-pixel GPS jitter instead of redrawing the map every second.
+- **GPS & Skyplot app stuck on "Searching..." with an empty sky view:** in Balanced GPS mode (the default) the satellite list shared a 2-second throttle with position fixes. Each fix reset it just before the satellite list was checked, so the list almost never reached the app. They now have separate timers. Without a position fix, the status counts satellites in view ("Acquiring (5 sats)") instead of saying "Searching...".
+- **RF Doctor text cut off:** card explanations ("What this means", "Self-noise test", "Charger check", "Can repeaters hear you?") now wrap in full, repeater names get their own line in the list, and long titles such as "They hear you 8 dB worse" and "Weak link" scroll again. App screens used to rebuild every card once a second, which restarted those scrolling labels before they could move; only the cards that changed are updated now.
+
+### Added
+- **Clock sync over Wi-Fi:** the time is taken from the `Date:` header of HTTPS responses (a small request to metismeshos.com right after Wi-Fi connects, plus every Market or update request). It ranks with mesh consensus; GPS time still wins.
 
 ## Firmware v0.1.22 — 2026-12-19
 

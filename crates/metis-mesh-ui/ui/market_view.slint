@@ -1104,8 +1104,8 @@ export component MarketView inherits Rectangle {
                         w.kind == "graph"   ? 58px :
                         w.kind == "kpi"     ? 48px :
                         w.kind == "badge"   ? 34px :
-                        w.kind == "card"    ? 52px :
-                        w.kind == "list"    ? (22px + 36px * root.host-list-rows.length) : 48px;
+                        w.kind == "card"    ? max(52px, card-body.height + 30px) :
+                        w.kind == "list"    ? (22px + 44px * root.host-list-rows.length) : 48px;
 
                 // Short static labels use Text+elide (no marquee timers) so
                 // Flickable scrolling stays smooth on the software renderer.
@@ -1151,8 +1151,18 @@ export component MarketView inherits Rectangle {
                     border-width: 1px;
                     border-color: Theme.card-border;
                     MarqueeText { x: 10px; y: 5px; width: parent.width - 20px; text: w.a; text-color: Theme.text-muted; font-size: 10.5px * Theme.font-scale; }
-                    // Long peer / body strings (e.g. XFER) may still overflow — marquee OK here.
-                    MarqueeText { x: 10px; y: 23px; width: parent.width - 20px; text: w.b; text-color: Theme.text-primary; font-size: 12px * Theme.font-scale; font-weight: 600; }
+                    // Body wraps in full; the card grows to fit and the page scrolls.
+                    card-body := Text {
+                        x: 10px;
+                        y: 22px;
+                        width: parent.width - 20px;
+                        height: self.preferred-height;
+                        text: w.b;
+                        color: Theme.text-primary;
+                        font-size: 11.5px * Theme.font-scale;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                    }
                 }
 
                 Rectangle {
@@ -1187,41 +1197,41 @@ export component MarketView inherits Rectangle {
                         font-weight: 700;
                         overflow: elide;
                     }
+                    // Name on its own line; detail and value underneath, so long details
+                    // no longer squeeze the name.
                     for row in root.host-list-rows : Rectangle {
-                        height: 32px;
+                        height: 40px;
                         border-radius: 7px;
                         background: Theme.card-bg;
                         border-width: 1px;
                         border-color: row.accent ? Theme.accent : Theme.card-border;
                         TouchArea { clicked => { root.app-action(row.action-id); } }
-                        HorizontalLayout {
-                            padding-left: 8px;
-                            padding-right: 8px;
-                            spacing: 6px;
-                            Text {
-                                horizontal-stretch: 1;
-                                text: row.primary;
-                                color: Theme.text-primary;
-                                font-size: 11.5px * Theme.font-scale;
-                                font-weight: 700;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            Text {
-                                text: row.secondary;
-                                color: Theme.text-secondary;
-                                font-size: 10.5px * Theme.font-scale;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            Text {
-                                text: row.meta;
-                                color: row.accent ? Theme.accent : Theme.text-muted;
-                                font-size: 10.5px * Theme.font-scale;
-                                font-weight: 700;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
+                        Text {
+                            x: 8px;
+                            y: 3px;
+                            width: parent.width - 16px;
+                            text: row.primary;
+                            color: Theme.text-primary;
+                            font-size: 11.5px * Theme.font-scale;
+                            font-weight: 700;
+                            overflow: elide;
+                        }
+                        Text {
+                            x: 8px;
+                            y: 21px;
+                            width: parent.width - 16px - meta-lbl.preferred-width - 6px;
+                            text: row.secondary;
+                            color: Theme.text-secondary;
+                            font-size: 10.5px * Theme.font-scale;
+                            overflow: elide;
+                        }
+                        meta-lbl := Text {
+                            x: parent.width - 8px - self.preferred-width;
+                            y: 21px;
+                            text: row.meta;
+                            color: row.accent ? Theme.accent : Theme.text-muted;
+                            font-size: 10.5px * Theme.font-scale;
+                            font-weight: 700;
                         }
                     }
                 }

@@ -2316,6 +2316,22 @@ fn refresh_map(ui: &MetisMeshWindow, lat: f64, lon: f64) {
         });
     }
 
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_recenter_map(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let (lat, lon) = {
+                    let mut st = state.borrow_mut();
+                    st.map_lat = 38.7521;
+                    st.map_lon = -121.2880;
+                    (st.map_lat, st.map_lon)
+                };
+                refresh_map(&ui, lat, lon);
+            }
+        });
+    }
+
     // Firmware parity: while Maps is open with Wi-Fi on, an SD card
     // present, and no tiles cached yet, download the current view
     // automatically instead of waiting for the Download button.

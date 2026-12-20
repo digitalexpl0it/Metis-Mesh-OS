@@ -43,6 +43,9 @@ export component MapView inherits Rectangle {
     // Drag ended: pixel offset the user panned (firmware re-centers the
     // map by it, fetching newly exposed tiles / reusing SD tiles).
     callback pan-by(float, float);
+    // Center button: snap back to my position (firmware falls back to the
+    // last fix, or explains why it can't).
+    callback recenter();
     callback filter-map-contacts(string);
     callback focus-contact(float, float, string);
     callback back-home();
@@ -359,6 +362,7 @@ export component MapView inherits Rectangle {
                     root.pan-x = 0px;
                     root.pan-y = 0px;
                     root.auto-follow = true;
+                    root.recenter();
                 }
             }
             Image {

@@ -491,6 +491,34 @@ fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+/// Parses an HTTP `Date:` value (IMF-fixdate, `Sun, 20 Dec 2026 17:14:05 GMT`, any case)
+/// into Unix seconds. Returns `None` for other formats or out-of-range fields.
+#[inline(never)]
+pub fn parse_http_date(value: &str) -> Option<u32> {
+    // After "Sun, " the layout is fixed: "20 Dec 2026 17:14:05 GMT".
+    let v = value.trim().as_bytes();
+    let comma = v.iter().position(|&b| b == b',')?;
+    let f = v.get(comma + 2..comma + 22)?;
+    let num = |r: core::ops::Range<usize>| -> Option<u32> {
+        f[r].iter().try_fold(0u32, |acc, &b| {
+            b.is_ascii_digit().then(|| acc * 10 + u32::from(b - b'0'))
+        })
+    };
+    const MONTHS: &[u8; 36] = b"janfebmaraprmayjunjulaugsepoctnovdec";
+    let mon = [f[3] | 0x20, f[4] | 0x20, f[5] | 0x20];
+    let month = MONTHS.chunks_exact(3).position(|m| m == mon)? as u8 + 1;
+    if f[2] != b' ' || f[6] != b' ' || f[11] != b' ' || f[14] != b':' || f[17] != b':' {
+        return None;
+    }
+    let (day, year) = (num(0..2)?, num(7..11)?);
+    let (h, m, s) = (num(12..14)?, num(15..17)?, num(18..20)?);
+    if !(1..=31).contains(&day) || year < 1970 || h > 23 || m > 59 || s > 60 {
+        return None;
+    }
+    let days = days_from_civil(year as i32, month, day as u8);
+    u32::try_from(days * 86_400 + i64::from(h * 3600 + m * 60 + s)).ok()
+}
+
 /// Parses NMEA `HHMMSS[.ss]` + `DDMMYY` into UTC Unix epoch seconds.
 fn parse_nmea_utc_date(utc: &str, date: &str) -> Option<u32> {
     if utc.len() < 6 || date.len() < 6 {
@@ -632,6 +660,19 @@ pub fn format_date_long(unix_secs: u32, tz_offset_secs: i32) -> alloc::string::S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_http_dates() {
+        assert_eq!(parse_http_date("Thu, 01 Jan 1970 00:00:00 GMT"), Some(0));
+        // 2026-12-20 17:14:05 UTC
+        assert_eq!(parse_http_date("Sun, 20 Dec 2026 17:14:05 GMT"), Some(1_797_786_845));
+        assert_eq!(parse_http_date(" sun, 20 dec 2026 17:14:05 gmt"), Some(1_797_786_845));
+        assert_eq!(parse_http_date("Sun, 29 Feb 2032 23:59:59 GMT"), Some(1_961_711_999));
+        assert_eq!(parse_http_date("Sunday, 20-Dec-26 17:14:05 GMT"), None);
+        assert_eq!(parse_http_date("Sun, 20 Dex 2026 17:14:05 GMT"), None);
+        assert_eq!(parse_http_date("Sun, 20 Dec 2026 24:00:00 GMT"), None);
+        assert_eq!(parse_http_date("garbage"), None);
+    }
 
     #[test]
     fn parses_rmc_utc_date_and_formats_local_time() {

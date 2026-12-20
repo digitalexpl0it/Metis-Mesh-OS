@@ -102,6 +102,9 @@ pub struct MapState {
     /// started for, so a failed batch is never auto-retried in a loop —
     /// the on-screen Download button remains the manual retry.
     pub auto_view_key: Option<(i32, i32, i32, bool)>,
+    /// Last GPS position with a fix; the center button falls back to it while the
+    /// receiver has lost its fix (indoors the GPS keeps time but often no position).
+    pub last_self: Option<(f64, f64)>,
 }
 
 impl MapState {
@@ -120,6 +123,7 @@ impl MapState {
             located: Vec::new(),
             query: String::new(),
             auto_view_key: None,
+            last_self: None,
         }
     }
 }
@@ -475,7 +479,10 @@ pub fn wire_map_callbacks(
     refresh: &Rc<Cell<bool>>,
     filter: &Rc<RefCell<alloc::string::String>>,
     pan: &Rc<RefCell<(f32, f32)>>,
+    recenter: &Rc<Cell<bool>>,
 ) {
+    let recenter = recenter.clone();
+    ui.on_recenter_map(move || recenter.set(true));
     let download = download.clone();
     ui.on_download_map_tiles(move || download.set(true));
     let refresh = refresh.clone();
@@ -584,6 +591,20 @@ pub fn start_map_tile_download(
     true
 }
 
+/// Screen distance (Manhattan px) of `to` from the viewport center at `from`.
+fn px_offset(from: (f64, f64), to: (f64, f64), zoom: u32) -> i32 {
+    let (x, y) = map_tiles::project_to_viewport(
+        from.0,
+        from.1,
+        to.0,
+        to.1,
+        zoom,
+        map_tiles::MAP_W,
+        map_tiles::MAP_H,
+    );
+    (x - map_tiles::MAP_W / 2).abs() + (y - map_tiles::MAP_H / 2).abs()
+}
+
 /// Maps app pump: keeps the availability gate honest (Wi-Fi connected + SD
 /// tiles), starts viewport tile downloads, and recomposes/pins on change.
 /// Runs cheap checks only while the Map app is open.
@@ -600,7 +621,11 @@ pub fn pump_map(
     filter: &RefCell<alloc::string::String>,
     focus: &RefCell<Option<(f64, f64)>>,
     pan: &RefCell<(f32, f32)>,
+    recenter: &Cell<bool>,
 ) {
+    if gps.is_some() {
+        state.last_self = gps;
+    }
     let open = ui.get_active_app().as_str() == "map";
     let open_edge = open && !state.was_open;
     state.was_open = open;
@@ -608,11 +633,19 @@ pub fn pump_map(
         let _ = download_flag.replace(false);
         let _ = refresh_flag.replace(false);
         let _ = pan.replace((0.0, 0.0));
+        let _ = recenter.replace(false);
         return;
     }
 
     let wifi_connected = ui.get_wifi_status().as_str().starts_with("Connected:");
     let sd_mounted = sd.as_ref().is_some_and(|s| s.is_mounted());
+
+    let zoom = ui.get_map_zoom().clamp(6, 16) as u32;
+    let follow = ui.get_map_auto_follow();
+    let tapped = recenter.replace(false);
+    if tapped {
+        let _ = pan.replace((0.0, 0.0));
+    }
 
     // Center: explicit focus (GPS chip / Contacts-on-Map) wins, then GPS
     // follow, then any located contact so the app opens somewhere real.
@@ -620,11 +653,23 @@ pub fn pump_map(
         state.center = Some(f);
         state.force_compose = true;
         println!("map: center focused at {:.4},{:.4}", f.0, f.1);
-    } else if ui.get_map_auto_follow() {
-        if let Some(g) = gps {
-            if state.center != Some(g) {
-                state.center = Some(g);
+    } else if follow {
+        match state.last_self {
+            // Follow ignores sub-3 px GPS jitter so a parked device doesn't recompose
+            // from SD every second; a tap on the center button always snaps.
+            Some(me) if tapped || state.center.map_or(true, |c| px_offset(c, me, zoom) >= 3) => {
+                state.center = Some(me);
+                state.force_compose = true;
             }
+            None if tapped => {
+                let msg = if ui.get_gps_on() {
+                    "No GPS fix yet. The map will center on you once it locks."
+                } else {
+                    "GPS is off. Turn it on in Settings to center on you."
+                };
+                crate::show_toast(ui, "info", "My location", msg);
+            }
+            _ => {}
         }
     }
     if state.center.is_none() {
@@ -652,7 +697,6 @@ pub fn pump_map(
     let prev_avail = state.availability;
     push_availability(ui, state, avail);
 
-    let zoom = ui.get_map_zoom().clamp(6, 16) as u32;
     let topo = ui.get_map_topo();
     let night = ui.get_map_night_mode();
 
@@ -739,6 +783,7 @@ pub fn pump_map(
 
     let composed = compose_if_needed(ui, state, sd, zoom, topo, night);
     if open_edge || composed || query_changed {
-        sync_contacts_and_pins(ui, state, heard, gps, zoom);
+        let me = state.last_self;
+        sync_contacts_and_pins(ui, state, heard, me, zoom);
     }
 }

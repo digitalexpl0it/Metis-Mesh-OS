@@ -195,19 +195,19 @@ pub(crate) fn run_market_action(
                 spd_str,
                 format!("{:03}°", (f.course_deg as i32).rem_euclid(360)),
             )
-        } else if let Some(f) = fix.filter(|f| f.satellites > 0) {
-            (
-                format!("Acquiring ({} sats)", f.satellites),
-                String::from("--"),
-                String::from("--"),
-                String::from("--"),
-                String::from("--"),
-                String::from("--"),
-                String::from("--"),
-            )
         } else {
+            // No position yet: count satellites in view too, so a receiver that is
+            // tracking but not locked says so instead of "Searching...".
+            let in_view = latest_skyplot
+                .as_ref()
+                .map_or(0, |s| s.satellites().iter().filter(|s| s.prn != 0).count());
+            let seen = fix.map_or(0, |f| usize::from(f.satellites)).max(in_view);
             (
-                String::from("Searching..."),
+                if seen > 0 {
+                    format!("Acquiring ({seen} sats)")
+                } else {
+                    String::from("Searching...")
+                },
                 String::from("--"),
                 String::from("--"),
                 String::from("--"),

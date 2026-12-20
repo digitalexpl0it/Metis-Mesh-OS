@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 use metis_mesh_core::mapp_vm::HostWidget;
-use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 
 use crate::graph_img::{render_polyline_image, rgba8_from_argb, ACCENT_CYAN};
 use crate::{HostWidgetItem, MarketListRow, MarketRowButton, MetisMeshWindow, Theme};
@@ -33,8 +33,16 @@ pub fn widgets_to_model_with_waterfall(
     widgets: &[HostWidget],
     waterfall: Option<Image>,
 ) -> ModelRc<HostWidgetItem> {
+    ModelRc::new(VecModel::from(widget_items(ui, widgets, waterfall)))
+}
+
+fn widget_items(
+    ui: &MetisMeshWindow,
+    widgets: &[HostWidget],
+    waterfall: Option<Image>,
+) -> Vec<HostWidgetItem> {
     let accent = theme_accent_rgba(ui);
-    let items: Vec<HostWidgetItem> = widgets
+    widgets
         .iter()
         .map(|w| {
             let mut item = widget_to_item(w, accent);
@@ -45,8 +53,43 @@ pub fn widgets_to_model_with_waterfall(
             }
             item
         })
-        .collect();
-    ModelRc::new(VecModel::from(items))
+        .collect()
+}
+
+/// Publishes an app frame to the Market view, updating the existing models in place.
+///
+/// Apps re-render every second. Replacing the models recreated every card, which reset
+/// scrolling labels before they could move and redrew the whole page; changing only the
+/// rows that differ keeps unchanged cards (and their scroll position) as they are.
+pub fn apply_host_widgets(ui: &MetisMeshWindow, widgets: &[HostWidget], waterfall: Option<Image>) {
+    let items = widget_items(ui, widgets, waterfall);
+    if let Some(fresh) = sync_rows(ui.get_market_host_widgets(), items) {
+        ui.set_market_host_widgets(fresh);
+    }
+    if let Some(fresh) = sync_rows(ui.get_market_host_list_rows(), list_rows(widgets)) {
+        ui.set_market_host_list_rows(fresh);
+    }
+}
+
+/// Makes `current` hold `items`, touching only rows that changed. Returns a new model
+/// when `current` is not a [`VecModel`] (the property's initial empty model).
+#[inline(never)]
+fn sync_rows<T: Clone + PartialEq + 'static>(current: ModelRc<T>, items: Vec<T>) -> Option<ModelRc<T>> {
+    let Some(vm) = current.as_any().downcast_ref::<VecModel<T>>() else {
+        return Some(ModelRc::new(VecModel::from(items)));
+    };
+    let old_len = vm.row_count();
+    while vm.row_count() > items.len() {
+        vm.remove(vm.row_count() - 1);
+    }
+    for (i, item) in items.into_iter().enumerate() {
+        if i >= old_len {
+            vm.push(item);
+        } else if vm.row_data(i).as_ref() != Some(&item) {
+            vm.set_row_data(i, item);
+        }
+    }
+    None
 }
 
 pub fn widget_to_item(w: &HostWidget, graph_stroke: [u8; 4]) -> HostWidgetItem {
@@ -299,7 +342,11 @@ pub fn widget_to_item(w: &HostWidget, graph_stroke: [u8; 4]) -> HostWidgetItem {
 
 /// Extract list rows from the first `HostWidget::List` in `widgets` (empty if none).
 pub fn list_rows_to_model(widgets: &[HostWidget]) -> ModelRc<MarketListRow> {
-    let rows: Vec<MarketListRow> = widgets
+    ModelRc::new(VecModel::from(list_rows(widgets)))
+}
+
+fn list_rows(widgets: &[HostWidget]) -> Vec<MarketListRow> {
+    widgets
         .iter()
         .find_map(|w| match w {
             HostWidget::List { rows, .. } => Some(
@@ -315,6 +362,5 @@ pub fn list_rows_to_model(widgets: &[HostWidget]) -> ModelRc<MarketListRow> {
             ),
             _ => None,
         })
-        .unwrap_or_default();
-    ModelRc::new(VecModel::from(rows))
+        .unwrap_or_default()
 }

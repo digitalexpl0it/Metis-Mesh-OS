@@ -52,6 +52,9 @@ pub async fn gps_task(mut uart: Uart<'static, Async>) {
     // `Instant::now() - 10s` — embassy panics if uptime is still under 10s when
     // this task first runs (common: spawned early, first polled after boot yield).
     let mut last_publish = Instant::from_ticks(0);
+    // Separate from `last_publish`: sharing it starved the skyplot, because the fix
+    // publish just before always reset the 2 s throttle.
+    let mut last_sky_publish = Instant::from_ticks(0);
 
     loop {
         if mode == 0 {
@@ -141,7 +144,8 @@ pub async fn gps_task(mut uart: Uart<'static, Async>) {
                     }
                 }
                 if let Some(sky) = parser.take_skyplot_if_updated() {
-                    if mode == 2 || last_publish.elapsed() >= Duration::from_secs(2) {
+                    if mode == 2 || last_sky_publish.elapsed() >= Duration::from_secs(2) {
+                        last_sky_publish = Instant::now();
                         GPS_SKYPLOT.signal(sky);
                     }
                 }

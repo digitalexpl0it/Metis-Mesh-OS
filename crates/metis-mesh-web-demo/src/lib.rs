@@ -1363,6 +1363,7 @@ pub fn build_demo() -> Result<DemoSession, slint::PlatformError> {
     ui.on_download_map_tiles(|| {});
     ui.on_refresh_map_tiles(|| {});
     ui.on_pan_map(|_dx, _dy| {});
+    ui.on_recenter_map(|| {});
 
     // --- Fake Market (no network) ---
     {

@@ -1097,6 +1097,16 @@ async fn connect_wifi(
                     ssid: String::from(ssid),
                     status,
                 });
+                // Clock source: any HTTPS response's `Date:` header sets the wall clock
+                // (see `net_market::take_net_time`). The OTA manifest is tiny.
+                if stack.is_config_up() {
+                    let _ = crate::net_market::fetch_https(
+                        stack,
+                        metis_mesh_core::ota::DEFAULT_OTA_MANIFEST_URL,
+                        1024,
+                    )
+                    .await;
+                }
                 return;
             }
             Ok(Err(e)) => {

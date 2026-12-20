@@ -2,8 +2,7 @@
 //!
 //! Owns the [`ThemeController`] (shared with the simulator): loads the theme catalog from
 //! `/flash/THEMES`, the wallpaper list from `/flash/WPAPER` + `/sd/wpaper`, loads wallpaper
-//! thumbnails lazily (one per loop iteration, only once the Display page has been opened;
-//! cached on flash after the first decode),
+//! thumbnails in short batches after boot (cached on flash after the first decode),
 //! handles "Save as theme", "Get more" and Customize, and applies theme changes live.
 //!
 //! Other modules (SD hot-plug, Market installs) only flag a refresh via
@@ -51,7 +50,9 @@ impl ThemeUi {
     /// Registers the picker callbacks. The catalog loads on the first [`poll`](Self::poll).
     pub fn new(ui: &MetisMeshWindow) -> Self {
         let save_req: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
-        let thumbs_wanted = Rc::new(Cell::new(false));
+        // Preload from boot: thumbnails are cached on flash, so this costs a few short passes
+        // and Display & Theme opens ready. A missing cache entry decodes once.
+        let thumbs_wanted = Rc::new(Cell::new(true));
         let ts = ui.global::<ThemeSettings>();
         {
             let req = save_req.clone();
@@ -136,18 +137,23 @@ impl ThemeUi {
         self.ctl.set_wallpapers(list);
     }
 
+    /// Loads thumbnails until about 30 ms have passed, so cached ones arrive together (one
+    /// model rebuild) while a full PNG decode still takes a pass of its own.
     #[inline(never)]
-    fn next_thumb(&mut self, fs: &mut FlashFs, sd: Option<&mut SdService<'_, '_>>) {
-        let Some(file) = self.ctl.next_missing_thumb() else {
-            return;
-        };
-        let size = self
-            .wallpaper_sizes
-            .iter()
-            .find(|(f, _)| *f == file)
-            .map_or(0, |(_, s)| *s);
-        let thumb = wallpapers::load_wallpaper_thumb(&file, size, fs, sd);
-        self.ctl.set_thumb(&file, thumb);
+    fn next_thumb(&mut self, fs: &mut FlashFs, mut sd: Option<&mut SdService<'_, '_>>) {
+        let started = embassy_time::Instant::now();
+        while let Some(file) = self.ctl.next_missing_thumb() {
+            let size = self
+                .wallpaper_sizes
+                .iter()
+                .find(|(f, _)| *f == file)
+                .map_or(0, |(_, s)| *s);
+            let thumb = wallpapers::load_wallpaper_thumb(&file, size, fs, sd.as_deref_mut());
+            self.ctl.set_thumb(&file, thumb);
+            if started.elapsed() >= embassy_time::Duration::from_millis(30) {
+                break;
+            }
+        }
     }
 
     #[inline(never)]

@@ -266,6 +266,26 @@ type DnsCache = Vec<(String, IpAddress, Instant)>;
 static DNS_CACHE: BlockingMutex<CriticalSectionRawMutex, RefCell<DnsCache>> =
     BlockingMutex::new(RefCell::new(Vec::new()));
 
+/// Latest server time from an HTTP `Date:` header, with the moment it was read.
+static NET_TIME: BlockingMutex<CriticalSectionRawMutex, core::cell::Cell<Option<(u32, Instant)>>> =
+    BlockingMutex::new(core::cell::Cell::new(None));
+
+/// Records a response's `Date:` header as a clock source (whole-second accuracy).
+fn note_http_date(key: &str, value: &str) {
+    if key.eq_ignore_ascii_case("date") {
+        if let Some(unix) = metis_mesh_core::gps::parse_http_date(value) {
+            NET_TIME.lock(|t| t.set(Some((unix, Instant::now()))));
+        }
+    }
+}
+
+/// Takes the server time seen since the last call, advanced to now.
+pub fn take_net_time() -> Option<u32> {
+    NET_TIME
+        .lock(|t| t.take())
+        .map(|(unix, at)| unix.saturating_add(at.elapsed().as_secs() as u32))
+}
+
 /// Forgets every cached address (call when joining a network).
 pub fn dns_cache_clear() {
     DNS_CACHE.lock(|c| c.borrow_mut().clear());
@@ -544,51 +564,20 @@ async fn https_get_buffered(
 
     let _ = tls.close().await;
 
-    let hdr_end = raw
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .ok_or_else(|| String::from("Malformed HTTP response"))?;
-    let headers_str = core::str::from_utf8(&raw[..hdr_end])
-        .map_err(|_| String::from("Invalid HTTP headers"))?;
-    let status_line = headers_str.lines().next().unwrap_or("");
-    let status_code = status_line
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse::<u16>().ok())
-        .unwrap_or(0);
+    let (status_code, content_len, is_chunked, _, head_len) =
+        parse_head(&raw).ok_or_else(|| String::from("Malformed HTTP response"))?;
 
     if matches!(status_code, 301 | 302 | 303 | 307 | 308) {
-        let mut location = None;
-        for line in headers_str.lines().skip(1) {
-            if let Some((k, v)) = line.split_once(':') {
-                if k.eq_ignore_ascii_case("location") {
-                    location = Some(v.trim());
-                    break;
-                }
-            }
-        }
-        let loc = location.ok_or_else(|| String::from("Redirect without Location"))?;
+        let loc = header_value(&raw[..head_len], "location")
+            .ok_or_else(|| String::from("Redirect without Location"))?;
         return Ok(HttpsOutcome::Redirect(location_to_url(&host_owned, loc)?));
     }
     if status_code != 200 {
         return Err(format!("HTTP {status_code}"));
     }
 
-    let mut is_chunked = false;
-    let mut content_len: Option<usize> = None;
-    for line in headers_str.lines().skip(1) {
-        if let Some((k, v)) = line.split_once(':') {
-            if k.eq_ignore_ascii_case("transfer-encoding")
-                && v.to_ascii_lowercase().contains("chunked")
-            {
-                is_chunked = true;
-            } else if k.eq_ignore_ascii_case("content-length") {
-                content_len = v.trim().parse::<usize>().ok();
-            }
-        }
-    }
 
-    let body_slice = &raw[hdr_end + 4..];
+    let body_slice = &raw[head_len..];
     let body = if is_chunked {
         decode_chunked(body_slice, max_bytes).map_err(String::from)?
     } else if let Some(expected) = content_len {
@@ -725,7 +714,6 @@ async fn https_get_stream<const N: usize>(
 
     let mut header_buf = Vec::with_capacity(1024);
     let mut chunk = alloc::vec![0u8; 4096];
-    let mut hdr_end = None;
     loop {
         match with_timeout(Duration::from_secs(30), tls.read(&mut chunk)).await {
             Ok(Ok(0)) => break,
@@ -734,8 +722,7 @@ async fn https_get_stream<const N: usize>(
                     return Err(String::from("HTTP headers too large"));
                 }
                 header_buf.extend_from_slice(&chunk[..n]);
-                if let Some(pos) = header_buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                    hdr_end = Some(pos);
+                if header_buf.windows(4).any(|w| w == b"\r\n\r\n") {
                     break;
                 }
             }
@@ -747,27 +734,12 @@ async fn https_get_stream<const N: usize>(
             }
         }
     }
-    let hdr_end = hdr_end.ok_or_else(|| String::from("Malformed HTTP response"))?;
-    let headers_str = core::str::from_utf8(&header_buf[..hdr_end])
-        .map_err(|_| String::from("Invalid HTTP headers"))?;
-    let status_line = headers_str.lines().next().unwrap_or("");
-    let status_code = status_line
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse::<u16>().ok())
-        .unwrap_or(0);
+    let (status_code, content_len, is_chunked, _, head_len) =
+        parse_head(&header_buf).ok_or_else(|| String::from("Malformed HTTP response"))?;
 
     if matches!(status_code, 301 | 302 | 303 | 307 | 308) {
-        let mut location = None;
-        for line in headers_str.lines().skip(1) {
-            if let Some((k, v)) = line.split_once(':') {
-                if k.eq_ignore_ascii_case("location") {
-                    location = Some(v.trim());
-                    break;
-                }
-            }
-        }
-        let loc = location.ok_or_else(|| String::from("Redirect without Location"))?;
+        let loc = header_value(&header_buf[..head_len], "location")
+            .ok_or_else(|| String::from("Redirect without Location"))?;
         let _ = tls.close().await;
         return Ok(HttpsStreamOutcome::Redirect(location_to_url(
             &host_owned, loc,
@@ -777,19 +749,6 @@ async fn https_get_stream<const N: usize>(
         return Err(format!("HTTP {status_code}"));
     }
 
-    let mut is_chunked = false;
-    let mut content_len: Option<usize> = None;
-    for line in headers_str.lines().skip(1) {
-        if let Some((k, v)) = line.split_once(':') {
-            if k.eq_ignore_ascii_case("transfer-encoding")
-                && v.to_ascii_lowercase().contains("chunked")
-            {
-                is_chunked = true;
-            } else if k.eq_ignore_ascii_case("content-length") {
-                content_len = v.trim().parse::<usize>().ok();
-            }
-        }
-    }
     if is_chunked {
         return Err(String::from("Chunked stream not supported for firmware"));
     }
@@ -800,7 +759,7 @@ async fn https_get_stream<const N: usize>(
     }
 
     let mut total = 0u32;
-    let initial = &header_buf[hdr_end + 4..];
+    let initial = &header_buf[head_len..];
     if !initial.is_empty() {
         total = total.saturating_add(initial.len() as u32);
         if total as usize > max_bytes {
@@ -923,37 +882,14 @@ pub async fn post_https_json(
     }
     let _ = tls.close().await;
 
-    let hdr_end = raw
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .ok_or_else(|| String::from("Malformed HTTP response"))?;
-    let headers_str = core::str::from_utf8(&raw[..hdr_end])
-        .map_err(|_| String::from("Invalid HTTP headers"))?;
-    let status_line = headers_str.lines().next().unwrap_or("");
-    let status_code = status_line
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse::<u16>().ok())
-        .unwrap_or(0);
+    let (status_code, content_len, is_chunked, _, head_len) =
+        parse_head(&raw).ok_or_else(|| String::from("Malformed HTTP response"))?;
     if !(200..300).contains(&status_code) {
         return Err(format!("HTTP {status_code}"));
     }
 
-    let mut is_chunked = false;
-    let mut content_len: Option<usize> = None;
-    for line in headers_str.lines().skip(1) {
-        if let Some((k, v)) = line.split_once(':') {
-            if k.eq_ignore_ascii_case("transfer-encoding")
-                && v.to_ascii_lowercase().contains("chunked")
-            {
-                is_chunked = true;
-            } else if k.eq_ignore_ascii_case("content-length") {
-                content_len = v.trim().parse::<usize>().ok();
-            }
-        }
-    }
 
-    let body_slice = &raw[hdr_end + 4..];
+    let body_slice = &raw[head_len..];
     let resp_body = if is_chunked {
         decode_chunked(body_slice, max_resp).map_err(String::from)?
     } else if let Some(expected) = content_len {
@@ -974,8 +910,20 @@ pub async fn post_https_json(
 
 type HttpsConn<'a> = TlsConnection<'a, TcpSocket<'a>, Aes128GcmSha256>;
 
-/// Parsed HTTP response head:
+/// Value of response header `name` (case-insensitive) in `head`, trimmed.
+fn header_value<'a>(head: &'a [u8], name: &str) -> Option<&'a str> {
+    core::str::from_utf8(head)
+        .ok()?
+        .lines()
+        .skip(1)
+        .filter_map(|l| l.split_once(':'))
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.trim())
+}
+
+/// Parsed HTTP response head (also records the `Date:` header as a clock source):
 /// (status, content_length, chunked, close_after, head_len).
+#[inline(never)]
 fn parse_head(raw: &[u8]) -> Option<(u16, Option<usize>, bool, bool, usize)> {
     let hdr_end = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
     let headers_str = core::str::from_utf8(&raw[..hdr_end]).ok()?;
@@ -990,6 +938,7 @@ fn parse_head(raw: &[u8]) -> Option<(u16, Option<usize>, bool, bool, usize)> {
     let mut close_after = false;
     for line in headers_str.lines().skip(1) {
         if let Some((k, v)) = line.split_once(':') {
+            note_http_date(k, v);
             let v = v.trim().to_ascii_lowercase();
             if k.eq_ignore_ascii_case("content-length") {
                 content_length = v.parse::<usize>().ok();

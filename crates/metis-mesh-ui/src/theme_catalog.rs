@@ -119,7 +119,9 @@ impl ThemeController {
             w.tried = true;
             if thumb.is_some() {
                 w.thumb = thumb;
-                self.preview_key = None;
+                // Theme-card previews only use the selected wallpaper's thumb, and
+                // `PreviewKey::has_thumb` already notices when that one arrives. Clearing
+                // them here redrew every card once per thumbnail (seconds on the device).
                 self.models_dirty = true;
             }
         }
