@@ -1370,6 +1370,9 @@ async fn main(spawner: Spawner) {
         });
     }
     let mut latest_gps_fix: Option<GpsFix> = None;
+    // Region not chosen yet and GPS can still pick it: the Home tile says so, and automatic
+    // adverts wait (bounded) so a fresh install doesn't announce itself on the wrong frequency.
+    let mut region_pending_prev = false;
     let mut latest_skyplot: Option<metis_mesh_core::gps::GpsSkyplot> = None;
     // Swept-spectrum engine (Spectrum `.mapp`): while that app is open and
     // scanning, the loop borrows the SX1262 from the mesh, sweeps 96 bins a
@@ -1936,6 +1939,19 @@ async fn main(spawner: Spawner) {
                 }
             }
         }
+
+        let region_pending = !ui.get_lora_preset_locked() && ui.get_gps_on();
+        if region_pending != region_pending_prev {
+            region_pending_prev = region_pending;
+            let preset = ui.get_lora_preset();
+            ui.set_region_label(SharedString::from(if region_pending {
+                "Detecting…"
+            } else {
+                region_label_from_preset(preset.as_str())
+            }));
+        }
+        // Without a fix (indoors) adverts go out after 10 minutes anyway.
+        let region_hold = region_pending && Instant::now().as_secs() < 600;
 
         // Metis Market & .mapp runtime host actions (out-of-line in `apps::handle_action`).
         // Opening Market rescans local storage only when it changed outside the Market
@@ -2868,7 +2884,7 @@ async fn main(spawner: Spawner) {
         // SX1262 LoRa TX (queued Advertise) + non-blocking RX poll (single GPIO read when idle).
         // The advert stays queued while the spectrum sweep owns the radio.
         // Auto schedule / on-boot Flood share the same queue (one advert per loop).
-        if !spec_owns_radio && radio.is_some() && pending_advert.borrow().is_none() {
+        if !spec_owns_radio && radio.is_some() && pending_advert.borrow().is_none() && !region_hold {
             if boot_advert_pending {
                 boot_advert_pending = false;
                 *pending_advert.borrow_mut() =

@@ -3,6 +3,11 @@
 All notable changes to **Metis Mesh OS** are documented here.
 The firmware on the device is **v0.1.24**.
 
+## Unreleased
+
+### Fixed
+- **Fresh install looked like it had picked the wrong region:** until the GPS gets its first position (a minute or more after an erase, longer indoors), the radio runs on the default USA/Canada preset and Home showed that as if it were your choice. While the region is still unset and GPS is on, Home now says "Detecting…", and the Community Presets row in Settings says it is waiting for a GPS fix. Automatic adverts (including the one at boot) wait for the region, up to 10 minutes after boot, so a new device doesn't announce itself on the wrong frequency. Without a fix they go out after that.
+
 ## Firmware v0.1.24 — 2026-12-20
 
 ### Fixed

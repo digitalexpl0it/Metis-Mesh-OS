@@ -343,6 +343,9 @@ export component SettingsView inherits Rectangle {
 
                     SettingActionRow {
                         title: "Community Presets";
+                        subtitle: root.lora-preset-locked ? "" : (root.gps-on
+                            ? "Region not set yet: waiting for a GPS fix"
+                            : "Region not set yet: pick one below");
                         value: root.lora-preset + " ▾";
                         clicked => { root.preset-open = true; }
                     }
