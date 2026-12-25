@@ -1,11 +1,13 @@
 # Changelog
 
 All notable changes to **Metis Mesh OS** are documented here.
-The firmware on the device is **v0.1.24**.
+The firmware on the device is **v0.1.25**.
 
-## Unreleased
+## Firmware v0.1.25 — 2026-12-25
 
 ### Fixed
+- **Boot loop when Bluetooth restarted:** if the Bluetooth host stopped (it can happen while Wi-Fi is connecting) or Bluetooth was restarted (toggling it, companion mode, renaming the node), rebuilding the Bluetooth services crashed the device. The crash repeated on every boot, so the device kept restarting a few seconds after the lock screen. The Bluetooth library kept the device name and the larger message buffers in memory that could only be set up once. It now reuses that memory, so Bluetooth restarts cleanly.
+- **Bluetooth ignored commands while waiting for a phone:** with Bluetooth on and no phone connected, the device stopped reading its command queue. Channel messages queued for the app's next sync were dropped after eight, and turning Bluetooth off, renaming the node or opening Receive waited until a phone connected. It now keeps reading commands while it advertises.
 - **Fresh install looked like it had picked the wrong region:** until the GPS gets its first position (a minute or more after an erase, longer indoors), the radio runs on the default USA/Canada preset and Home showed that as if it were your choice. While the region is still unset and GPS is on, Home now says "Detecting…", and the Community Presets row in Settings says it is waiting for a GPS fix. Automatic adverts (including the one at boot) wait for the region, up to 10 minutes after boot, so a new device doesn't announce itself on the wrong frequency. Without a fix they go out after that.
 
 ## Firmware v0.1.24 — 2026-12-20

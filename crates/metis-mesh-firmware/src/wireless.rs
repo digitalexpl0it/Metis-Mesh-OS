@@ -18,7 +18,7 @@ use alloc::vec::Vec;
 use embassy_futures::select::{select, Either};
 use embassy_net::{Config as NetConfig, Stack as NetStack, StackResources};
 use core::cell::RefCell;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::blocking_mutex::Mutex as BlockingMutex;
@@ -1213,6 +1213,28 @@ type BleController = ExternalController<BleConnector<'static>, CONTROLLER_SLOTS>
 type BleResources = HostResources<BleController, DefaultPacketPool, BLE_CONNECTIONS, BLE_CHANNELS, BLE_ADV_SETS, BLE_BONDS>;
 type BleStack<'a> = Stack<'a, BleController, DefaultPacketPool>;
 
+/// Set while a `CompanionServer` exists. The vendored GATT macros reuse one static buffer per
+/// large characteristic across server builds, so two live servers would alias that storage.
+static GATT_SERVER_LIVE: AtomicBool = AtomicBool::new(false);
+
+/// Held for the lifetime of one `CompanionServer`; releases the slot on drop (any exit path).
+struct GattServerSlot;
+
+impl GattServerSlot {
+    fn acquire() -> Option<Self> {
+        GATT_SERVER_LIVE
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| GattServerSlot)
+    }
+}
+
+impl Drop for GattServerSlot {
+    fn drop(&mut self) {
+        GATT_SERVER_LIVE.store(false, Ordering::Release);
+    }
+}
+
 /// GATT server: MeshCore companion NUS + contact-transfer + framework file-xfer.
 #[gatt_server]
 struct CompanionServer {
@@ -1650,6 +1672,12 @@ async fn run_session(bt: &BT<'static>, cfg: &mut BleConfig) -> Flow {
     set_fixed_passkey(Some(cfg.pin));
 
     let device_name = cfg.name.clone();
+    // Declared before `server` so it is dropped after it.
+    let Some(_server_slot) = GattServerSlot::acquire() else {
+        println!("Metis Mesh OS: GATT server still active; not starting a second one");
+        emit(WirelessEvent::BtError(String::from("Bluetooth busy, try again")));
+        return Flow::Stop;
+    };
     let server = match CompanionServer::new_with_config(GapConfig::Peripheral(PeripheralConfig {
         name: &device_name,
         appearance: &appearance::UNKNOWN,
@@ -1702,31 +1730,9 @@ async fn run_app(
                 connected: false,
             });
             let cmd = BLE_CMDS.receive().await;
-            match apply_command(cmd, cfg) {
-                Flow::Continue => {}
-                Flow::Scan => {
-                    let devices = scan_nearby(stack).await;
-                    emit(WirelessEvent::BtScanResults(devices));
-                }
-                Flow::XferScan => {
-                    let peers = scan_receivers(stack).await;
-                    emit(WirelessEvent::XferPeers(peers));
-                }
-                Flow::XferSend => {
-                    if let Some((addr, random, payload)) = cfg.pending_xfer_send.take() {
-                        xfer_send(stack, addr, random, &payload).await;
-                    }
-                }
-                Flow::FxferScan => {
-                    let peers = scan_fxfer_receivers(stack).await;
-                    emit(WirelessEvent::FxferPeers(peers));
-                }
-                Flow::FxferSend => {
-                    if let Some((addr, random, file, name)) = cfg.pending_fxfer_send.take() {
-                        fxfer_send(stack, addr, random, &file, &name).await;
-                    }
-                }
-                other => return other,
+            let flow = apply_command(cmd, cfg);
+            if let Some(end) = run_idle_flow(stack, cfg, flow).await {
+                return end;
             }
             continue;
         }
@@ -1765,19 +1771,43 @@ async fn run_app(
         );
         match select(advertising, BLE_CMDS.receive()).await {
             Either::First(Ok(advertiser)) => {
-                let conn = match advertiser.accept().await {
-                    Ok(conn) => conn,
-                    Err(_) => {
-                        println!("Metis Mesh OS: BLE accept failed");
-                        Timer::after(Duration::from_millis(500)).await;
-                        continue;
+                // Keep draining commands while waiting for a phone: otherwise queued messages
+                // overflow the channel and Bluetooth off / rename / receive wait for a connection.
+                let adv_key = AdvKey::of(cfg);
+                let outcome = {
+                    let mut accept = core::pin::pin!(advertiser.accept());
+                    loop {
+                        match select(accept.as_mut(), BLE_CMDS.receive()).await {
+                            Either::First(result) => break Ok(result),
+                            Either::Second(cmd) => {
+                                let flow = apply_command(cmd, cfg);
+                                if flow == Flow::Continue && AdvKey::of(cfg) == adv_key {
+                                    continue;
+                                }
+                                // Dropping `accept` stops advertising before the flow runs.
+                                break Err(flow);
+                            }
+                        }
                     }
                 };
-                crate::companion_link::set_phone_live(false);
-                let flow = serve_connection(server, conn, cfg).await;
-                crate::companion_link::set_phone_live(false);
-                if let Some(flow) = flow {
-                    return flow;
+                match outcome {
+                    Ok(Ok(conn)) => {
+                        crate::companion_link::set_phone_live(false);
+                        let flow = serve_connection(server, conn, cfg).await;
+                        crate::companion_link::set_phone_live(false);
+                        if let Some(flow) = flow {
+                            return flow;
+                        }
+                    }
+                    Ok(Err(_)) => {
+                        println!("Metis Mesh OS: BLE accept failed");
+                        Timer::after(Duration::from_millis(500)).await;
+                    }
+                    Err(flow) => {
+                        if let Some(end) = run_idle_flow(stack, cfg, flow).await {
+                            return end;
+                        }
+                    }
                 }
             }
             Either::First(Err(_)) => {
@@ -1785,34 +1815,66 @@ async fn run_app(
                 emit(WirelessEvent::BtError(String::from("Advertising failed")));
                 Timer::after(Duration::from_secs(2)).await;
             }
-            Either::Second(cmd) => match apply_command(cmd, cfg) {
-                Flow::Continue => {}
-                Flow::Scan => {
-                    let devices = scan_nearby(stack).await;
-                    emit(WirelessEvent::BtScanResults(devices));
+            Either::Second(cmd) => {
+                let flow = apply_command(cmd, cfg);
+                if let Some(end) = run_idle_flow(stack, cfg, flow).await {
+                    return end;
                 }
-                Flow::XferScan => {
-                    let peers = scan_receivers(stack).await;
-                    emit(WirelessEvent::XferPeers(peers));
-                }
-                Flow::XferSend => {
-                    if let Some((addr, random, payload)) = cfg.pending_xfer_send.take() {
-                        xfer_send(stack, addr, random, &payload).await;
-                    }
-                }
-                Flow::FxferScan => {
-                    let peers = scan_fxfer_receivers(stack).await;
-                    emit(WirelessEvent::FxferPeers(peers));
-                }
-                Flow::FxferSend => {
-                    if let Some((addr, random, file, name)) = cfg.pending_fxfer_send.take() {
-                        fxfer_send(stack, addr, random, &file, &name).await;
-                    }
-                }
-                other => return other,
-            },
+            }
         }
     }
+}
+
+/// The settings that shape the advertisement; a change means advertising must restart.
+#[derive(PartialEq, Eq)]
+struct AdvKey {
+    name: String,
+    companion: bool,
+    xfer_receive: bool,
+    fxfer_receive: bool,
+}
+
+impl AdvKey {
+    fn of(cfg: &BleConfig) -> Self {
+        AdvKey {
+            name: cfg.name.clone(),
+            companion: cfg.companion,
+            xfer_receive: cfg.xfer_receive,
+            fxfer_receive: cfg.fxfer_receive,
+        }
+    }
+}
+
+/// Runs a command outcome while no phone is connected. Returns the flow that ends the session
+/// (Bluetooth off or restart), or `None` to keep going.
+async fn run_idle_flow(stack: &BleStack<'_>, cfg: &mut BleConfig, flow: Flow) -> Option<Flow> {
+    match flow {
+        Flow::Continue => {}
+        Flow::Scan => {
+            let devices = scan_nearby(stack).await;
+            emit(WirelessEvent::BtScanResults(devices));
+        }
+        Flow::XferScan => {
+            let peers = scan_receivers(stack).await;
+            emit(WirelessEvent::XferPeers(peers));
+        }
+        Flow::XferSend => {
+            if let Some((addr, random, payload)) = cfg.pending_xfer_send.take() {
+                xfer_send(stack, addr, random, &payload).await;
+            }
+        }
+        Flow::FxferScan => {
+            let peers = scan_fxfer_receivers(stack).await;
+            emit(WirelessEvent::FxferPeers(peers));
+        }
+        Flow::FxferSend => {
+            if let Some((addr, random, file, name)) = cfg.pending_fxfer_send.take() {
+                fxfer_send(stack, addr, random, &file, &name).await;
+            }
+        }
+        other => return Some(other),
+    }
+    None
 }
 
 /// Serves one connected MeshCore app until it disconnects. Returns `Some(flow)` when the

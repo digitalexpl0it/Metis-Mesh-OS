@@ -1,6 +1,6 @@
 [package]
 name = "metis-mesh-firmware"
-version = "0.1.24"
+version = "0.1.25"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Bare-metal ESP32-S3 (LILYGO T-Deck Plus) firmware for Metis Mesh OS"
@@ -77,11 +77,12 @@ bt-hci = "0.9"
 embedded-io-async = "0.7"
 heapless = "0.9"
 libm = "0.2"
-# Static storage for the GATT server attribute values (used by trouble-host-macros).
-static_cell = "2"
 
 [patch.crates-io]
 trouble-host = { path = "../../third_party/trouble-host" }
+# Vendored so GATT attribute storage can be rebuilt on every Bluetooth restart (upstream
+# uses one-shot `StaticCell`s that panic when the server is built a second time).
+trouble-host-macros = { path = "../../third_party/trouble-host-macros" }
 
 [profile.dev]
 opt-level = "s"

@@ -3846,7 +3846,7 @@ dependencies = [
 
 [[package]]
 name = "metis-mesh-core"
-version = "0.1.24"
+version = "0.1.25"
 dependencies = [
  "aes",
  "chacha20poly1305",
@@ -3861,7 +3861,7 @@ dependencies = [
 
 [[package]]
 name = "metis-mesh-firmware"
-version = "0.1.24"
+version = "0.1.25"
 dependencies = [
  "bt-hci",
  "display-interface-spi",
@@ -3896,14 +3896,13 @@ dependencies = [
  "rand_core 0.6.4",
  "sha2",
  "slint",
- "static_cell",
  "trouble-host",
  "typenum",
 ]
 
 [[package]]
 name = "metis-mesh-ui"
-version = "0.1.24"
+version = "0.1.25"
 dependencies = [
  "metis-mesh-core",
  "qrcodegen-no-heap",
@@ -6180,8 +6179,6 @@ dependencies = [
 [[package]]
 name = "trouble-host-macros"
 version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2562dc74f79ad12f7bf088da55c936d5eb1d022f2caac9849175326307a5eec1"
 dependencies = [
  "convert_case 0.8.0",
  "darling 0.20.11",
